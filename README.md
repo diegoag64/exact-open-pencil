@@ -18,6 +18,8 @@ The first checkpoint is a file a second editor can read. Open `gold-preview.fig`
 
 ## Home and local document tabs
 
+Use **+** to open a New tab with search focused. Home and each New tab remember separate searches while open. Search by visible file name or detail. Creating a design replaces the active New tab.
+
 Choose **New design** to start with an empty page. Add a rectangle and use **Save Copy** to keep it. Home shows up to 10 recent browser copies or local Mac files. **Remove** hides an entry and keeps the file. Web copies live in this browser until site data is cleared. Download important work separately.
 
 **Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. Use **Save Copy** before closing to keep changes. See [workspace progress](evidence/0201.md) for current limits.

@@ -64,6 +64,9 @@ def verify(product, folder, bun):
     assert marker.read_text() == "pencil.welcome.v1"
     launch(product, folder, "welcome-return", "wait:400")
     assert json.loads((folder / "welcome-return.json").read_text())["dialogs_presented"] == 0
+    launch(product, folder, "welcome-picker", "press:tabbar-new;wait:500")
+    picker = json.loads((folder / "welcome-picker.json").read_text())
+    assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
     marker.unlink()
     launch(product, folder, "welcome-tour", "press:welcome-tour;wait:4500;press:tour-next;wait:2000")
     assert marker.exists()

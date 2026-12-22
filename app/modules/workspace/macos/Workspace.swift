@@ -14,6 +14,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
     board.startRecents()
+    board.picker = { [weak self] id in try? self?.emitPicker(id) }
     board.selected = { [weak self] id in try? self?.emitSelected(id) }
     board.removed = { [weak self] id in try? self?.emitRemoved(id) }
     board.historyState = { [weak self] value in try? self?.emitHistory(value) }
@@ -30,6 +31,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .tour: board.tour()
       case .nextChapter: board.chapter(forward: true)
       case .previousChapter: board.chapter(forward: false)
+      case .newTab: board.newTab()
       case .newDesign: board.newDesign()
       case .reopen(let token): board.reopen(token)
       case .forget(let token): board.forget(token)

@@ -73,7 +73,7 @@ class Workspace {
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
     this.beforeUnload = (event) => {
-      if (this.editing || [...this.tabs.values()].some(tab => tab.state.dirty)) {
+      if (this.editing || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -127,11 +127,16 @@ class Workspace {
       return;
     }
     // A toolbar click can blur a number input and start a move before the click fires.
-    if (this.editing && ["saveCopy", "undo", "activate", "closeTab"].includes(name)) {
+    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
     if (this.busy || this.drag || this.closed) return;
+    if (name === "newTab") {
+      const id = crypto.randomUUID();
+      this.tabs.set(id, { picker: true });
+      return this.activate(id);
+    }
     if (name === "activate") return this.activate(args.key);
     if (name === "closeTab") return this.closeTab();
     if (name === "tour") return void this.run(() => this.open(null, undefined, true));
@@ -196,7 +201,9 @@ class Workspace {
         for (const { bitmap } of images.values()) bitmap.close();
         return;
       }
-      const id = crypto.randomUUID();
+      // Only a successful New design consumes the picker, in its existing position.
+      const replace = !file && !tour && this.tabs.get(this.active)?.picker;
+      const id = replace ? this.active : crypto.randomUUID();
       this.tabs.set(id, { worker: next, filename, sourceKey, images, state });
       this.activate(id);
     } catch (error) {
@@ -211,11 +218,12 @@ class Workspace {
     const tab = this.tabs.get(id);
     if (id !== "" && !tab) return;
     this.active = id;
-    this.find(".shell").classList.toggle("home", !tab);
-    if (!tab) this.find(".shell").classList.remove("tour");
-    this.events.emit("selected", id);
+    const browsing = !tab || tab.picker === true;
+    this.find(".shell").classList.toggle("home", browsing);
+    if (browsing) this.find(".shell").classList.remove("tour");
+    this.events.emit(tab?.picker ? "picker" : "selected", id);
     delete this.host.dataset.saved;
-    if (tab) {
+    if (!browsing) {
       this.worker = tab.worker;
       this.filename = tab.filename;
       this.images = tab.images;
@@ -235,7 +243,7 @@ class Workspace {
   }
   closeTab() {
     const id = this.active;
-    if (!id || (this.state.dirty && !confirm("Discard unsaved edits to " + this.filename + "?"))) return;
+    if (!id || (this.state?.dirty && !confirm("Discard unsaved edits to " + this.filename + "?"))) return;
     const keys = [...this.tabs.keys()];
     const index = keys.indexOf(id);
     this.release(this.tabs.get(id));
@@ -474,6 +482,7 @@ class Workspace {
     };
   }
   release(tab) {
+    if (tab.picker) return;
     tab.worker.terminate();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();

@@ -33,7 +33,9 @@ style Card:
 
 fn part(entry: string, index: number) -> string = match entry.split("|").at(index) { case some(value) => value, case none => "" }
 
-type Tab = { id: string, label: string }
+fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
+
+type Tab = { id: string, label: string, query: string }
 
 component App:
   state welcomeMode = ""
@@ -74,15 +76,40 @@ component App:
     drawing-view.forget(target="board", token=token)
   state tabs: Tab[] = []
   state active = ""
+  state picking = false
+  state query = ""
+  state homeQuery = ""
+  derive browsing = active == "" || picking
+  derive needle = folded(query.trim())
+  derive matches = recentList.filter(entry => folded(part(entry, 1)).includes(needle) || folded(part(entry, 2)).includes(needle))
+  action search(value: string):
+    query = value
+    if active == "":
+      homeQuery = value
+    else:
+      tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, query=value) : t)
+  action newTab():
+    drawing-view.newTab(target="board")
+  action pick(value: string):
+    active = value
+    picking = true
+    query = match tabs.filter(t => t.id == value).at(0) { case some(tab) => tab.query, case none => "" }
+    historyState = "none"
+    if !tabs.map(t => t.id).includes(value):
+      tabs = tabs.concat([Tab(id=value, label="New tab", query="")])
+    scrollIntoView(`tab-${value}`, block="nearest", inline="nearest")
+    focus("file-search")
   state historyState = "none"
   action selectTab(value: string):
+    picking = false
+    query = value == "" ? homeQuery : ""
     active = value
     historyState = "none"
     if value == "":
       title = "No document"
     else:
       if !tabs.map(t => t.id).includes(value):
-        tabs = tabs.concat([Tab(id=value, label="Opening")])
+        tabs = tabs.concat([Tab(id=value, label="Opening", query="")])
   action removeTab(value: string):
     tabs = tabs.filter(t => t.id != value)
   action historyChanged(value: string):
@@ -96,7 +123,7 @@ component App:
   state title = "No document"
   action update(value: string):
     title = value
-    tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=value) : t)
+    tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=value, query="") : t)
     scrollIntoView(`tab-${active}`, block="nearest", inline="nearest")
   action chooseFile():
     drawing-view.choose(target="board")
@@ -144,6 +171,8 @@ component App:
           for tab in tabs key=tab.id:
             button(style=[Tool], press=activateTab(tab.id), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "#285df6" : "#303744")):
               text(tab.label, testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
+        button(style=[Tool], press=newTab, testId="tabbar-new", aria-label="New tab"):
+          text("+", font-size=20)
         button(style=[Tool], press=closeActive, disabled=(active == ""), testId="close"):
           text "Close"
         if historyState == "tour":
@@ -153,15 +182,15 @@ component App:
           button(style=[Primary], press=nextChapter, testId="tour-next"):
             text "Next chapter"
         else:
-          button(style=[Tool], press=insert, disabled=(active == ""), testId="insert"):
+          button(style=[Tool], press=insert, disabled=browsing, testId="insert"):
             text "+ Rectangle"
           button(style=[Tool], press=back, disabled=(historyState != "undo" && historyState != "both"), testId="undo"):
             text "Undo"
           button(style=[Tool], press=forward, disabled=(historyState != "redo" && historyState != "both"), testId="redo"):
             text "Redo"
-          button(style=[Primary], press=save, disabled=(active == ""), testId="save"):
+          button(style=[Primary], press=save, disabled=browsing, testId="save"):
             text "Save Copy"
-      if active == "":
+      if browsing:
         column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="#f2f4f8", align-items="center"):
           column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
             row(align-items="center", gap=10):
@@ -169,7 +198,7 @@ component App:
               text("Pencil", font-size=21, font-weight=700, color="#182238")
             row(background-color="#192c55", border-radius=18, padding=32, align-items="center", gap=28):
               column(flex=1, gap=10):
-                text("Local workspace", font-weight=700, font-size=32, color="#ffffff")
+                text(picking ? "New tab" : "Local workspace", font-weight=700, font-size=32, color="#ffffff")
                 text("Start a blank design or open a FIG from this device.", font-size=15, color="#c5d5f6")
               button(style=[Card], height=46, press=newDesign, testId="home-new-design"):
                 text("+  New design", font-size=15, font-weight=650)
@@ -179,12 +208,19 @@ component App:
               text("Recent files", flex=1, font-size=20, font-weight=650, color="#182238")
               button(style=[Card], height=38, press=tour, testId="home-tour"):
                 text("Take the tour", font-size=14, font-weight=600, color="#2452cf")
-            if recentList.length == 0:
+            row(align-items="center", gap=10):
+              input(id="file-search", type="search", testId="file-search", aria-label="Search files…", placeholder="Search files…", value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="#d3dae7", border-radius=10, background-color="#ffffff", color="#182238", font-size=15)
+              if query != "":
+                button(style=[Card], height=44, press=search(""), testId="clear-search"):
+                  text("Clear", font-size=14, color="#2452cf")
+            if needle != "" && matches.length == 0:
+              text("No matching files", testId="no-matches", color="#52617b", font-size=15)
+            elif recentList.length == 0:
               column(background-color="#ffffff", border-radius=12, padding=32, gap=8):
                 text("No recent files", font-size=16, font-weight=600, color="#182238")
                 text("Save a local copy to find it here.", font-size=14, color="#54637c")
             column(gap=8):
-              for entry in recentList key=entry:
+              for entry in matches key=entry:
                 row(align-items="center", background-color="#ffffff", border-radius=12):
                   button(style=[Card], flex=1, min-width=0, gap=16, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
                     text("FIG", font-size=11, font-weight=700, color="#2452cf", background-color="#e9efff", padding=9, border-radius=6)
@@ -192,4 +228,4 @@ component App:
                     text(part(entry, 2), color="#52617b", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="#52617b")
-      drawing-view(welcome=welcome, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(active == "" ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(picker=pick, welcome=welcome, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

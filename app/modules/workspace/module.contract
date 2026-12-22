@@ -14,6 +14,8 @@ module:
     command tour() once
     command nextChapter() once
     command previousChapter() once
+    event picker(value: string)
+    command newTab() once
     command newDesign() once
     command reopen(token: string) once
     command forget(token: string) once

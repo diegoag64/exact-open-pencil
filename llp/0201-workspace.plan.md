@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `tools/file.py`, `engine/fig-document.mjs`, `engine/mac-host.mjs`, `app/app.contract`, `app/modules/workspace/`, `tools/file/web.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `evidence/0201.md`
-**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
+**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `src/components/home/HomeWorkspace.vue`, `src/components/home/search/HomeSearchActions.vue`, `src/app/recent-files/workspace.ts`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
 **Related:** LLP 0103
 
 ## Properties
@@ -29,6 +29,8 @@
 
 [First-run evidence](../evidence/0201.md#first-run-welcome) covers dismissal, persistence, the offline tour and the demo entry. [Modal checks](../evidence/0201.md#demo-welcome-after-loading) cover focus and Escape after the tour loads. Guided AI setup and configured-provider detection stay with 0401. Cloud remains deferred.
 
-Next in step 1, implement the searchable New tab and recent-file settings. Add split views, the shared command registry, Forma styling, settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[Searchable New tabs](../evidence/0201.md#searchable-new-tabs) cover separate searches, focus and creating a local design in place. Full path matching, inactive tab close controls and responsive search remain open.
+
+Next in step 1, implement recent-file settings. Add split views, the shared command registry, Forma styling, settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.tour` (previously `drawing-view.activate`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

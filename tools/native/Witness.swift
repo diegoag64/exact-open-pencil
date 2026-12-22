@@ -61,9 +61,22 @@ extension Board {
         if trial == "home" {
           let original = active
           let recent = recentFiles[0].token
-          activate("")
+          newTab()
+          let pickerID = active
+          guard order.count == 2, engine == nil, state == nil else { throw Failure("Picker owns a document") }
+          reopen(recent)
+          guard active == original else { throw Failure("Picker duplicated existing file") }
+          activate(pickerID)
+          newTab()
+          let second = active
+          activate(pickerID)
           newDesign()
           try await settle()
+          guard order == [original, pickerID, second], active == pickerID,
+                !pickers.contains(pickerID) else { throw Failure("Picker position changed") }
+          activate(second)
+          closeTab()
+          guard active == pickerID, pickers.isEmpty else { throw Failure("Picker close") }
           guard state?.rows.isEmpty == true, state?.dirty == false else { throw Failure("Blank design") }
           insert()
           try await settle()

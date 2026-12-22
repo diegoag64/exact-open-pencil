@@ -94,6 +94,16 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   var status: ((String) -> Void)?
+  var picker: ((String) -> Void)?
+  private var pickers = Set<String>()
+  func newTab() {
+    guard !busy, !closed, start == nil else { return }
+    let id = UUID().uuidString
+    pickers.insert(id)
+    order.append(id)
+    activate(id)
+  }
+
   var selected: ((String) -> Void)?
   var removed: ((String) -> Void)?
   var historyState: ((String) -> Void)?
@@ -226,15 +236,17 @@ final class Board: NSView, NSTextFieldDelegate {
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
   }
-  private func show(_ next: Snapshot, replacing: Bool = false) throws {
+  private func show(_ next: Snapshot, replacing: Bool = false, consumePicker: Bool = false) throws {
     var cache = replacing ? [:] : pictures
     for raster in next.images {
       guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
       cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
     }
     if replacing {
-      active = UUID().uuidString
-      order.append(active)
+      if !consumePicker || pickers.remove(active) == nil {
+        active = UUID().uuidString
+        order.append(active)
+      }
       selected?(active)
     }
     pictures = cache
@@ -299,7 +311,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func activate(_ id: String) {
-    guard !busy, !closed, start == nil, active != id, id.isEmpty || tabs[id] != nil else { return }
+    guard !busy, !closed, start == nil, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
     park()
     let tab = tabs.removeValue(forKey: id)
     active = id
@@ -307,11 +319,11 @@ final class Board: NSView, NSTextFieldDelegate {
     state = tab?.state
     pictures = tab?.pictures ?? [:]
     filename = tab?.filename ?? ""
-    selected?(id)
+    if pickers.contains(id) { picker?(id) } else { selected?(id) }
     if let state { present(state) }
     else { notice.stringValue = ""; needsLayout = true; needsDisplay = true }
     inspect()
-    window?.makeFirstResponder(self)
+    if state != nil { window?.makeFirstResponder(self) }
   }
 
   func closeTab() {
@@ -324,6 +336,7 @@ final class Board: NSView, NSTextFieldDelegate {
       guard prompt.runModal() == .alertSecondButtonReturn else { return }
     }
     let id = order.remove(at: index)
+    pickers.remove(id)
     paths.removeValue(forKey: id)
     removed?(id)
     activate(order.isEmpty ? "" : order[min(index, order.count - 1)])
@@ -370,7 +383,7 @@ final class Board: NSView, NSTextFieldDelegate {
       park()
       let previous = filename
       filename = name
-      do { try show(snapshot, replacing: true) }
+      do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
       catch { tabs.removeValue(forKey: active); filename = previous; throw error }
       if let path { paths[active] = path; remember(path) }
       engine = next
@@ -516,6 +529,7 @@ final class Board: NSView, NSTextFieldDelegate {
     tabs.removeAll()
     paths.removeAll()
     order.removeAll()
+    pickers.removeAll()
     pending?.close()
     engine?.close()
     engine = nil
