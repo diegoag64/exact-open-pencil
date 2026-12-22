@@ -1,4 +1,5 @@
-import { figFormat, pngFormat } from "@open-pencil/core/io";
+import { openArchive } from "./archive.mjs";
+import { pngFormat } from "@open-pencil/core/io";
 import { exportBounds } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { fontManager } from "@open-pencil/core/text";
@@ -26,7 +27,7 @@ async function fonts() {
   }
 }
 
-let graph, session, view, ticket;
+let archive, graph, session, view, ticket;
 const rendered = new Set();
 
 // Headless rendering can allocate its own graph. Give only user insertions
@@ -62,7 +63,8 @@ function insertRectangle(editor, page, { name, x, y, width, height }) {
 
 async function open({ name, data }) {
   if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
-  ({ graph } = await figFormat.readDocument({ name, data }));
+  archive = await openArchive(data);
+  graph = archive.graph;
   const [page] = graph.getPages();
   const layers = page && graph.getChildren(page.id);
   if (
@@ -81,7 +83,7 @@ async function open({ name, data }) {
     throw Error("This version supports a first-page frame with top-level rectangles");
   }
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertRectangle);
+  session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive.repaired);
   view = session.attach("canvas");
 }
 
@@ -122,7 +124,7 @@ export async function dispatch(message) {
   if (message.op === "save") {
     ticket = session.beginSave();
     try {
-      const { data } = await figFormat.writeDocument(graph);
+      const { data } = await archive.save();
       return { data, revision: ticket.revision };
     } catch (error) {
       ticket.complete(false);

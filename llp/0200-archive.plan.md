@@ -1,7 +1,8 @@
 # LLP 0200: Preserve FIG archives, page sessions and identities
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Complete
+**Governs:** `engine/archive.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/archive.py`, `tools/archive/`, `tools/file/web.mjs`, `evidence/0200/`
 **Source:** `packages/kiwi/src`, `packages/fig/src/record-patch`, `packages/core/src/kiwi/fig/session`, `packages/docs/development/document-identity.md`, `packages/fig/tests/document/retained-records.test.ts`, `packages/core/tests/io/formats/fig/roundtrip`
 **Related:** LLP 0103
 
@@ -9,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0200/archive` | Opening and editing one page preserves unloaded pages, unknown fields, shared resources and stable identities. (Step 3) | — | unmeasured |
+| `0200/archive` | Opening and editing one page preserves unloaded pages, unknown fields, shared resources and stable identities. (Step 3) | `python3 tools/archive.py` | holds |
 
 ## Implementation
 
@@ -18,8 +19,12 @@
 
 ## Verification
 
-3. Round-trip all six FIGs twice with a no-op and a single change. Edit page one before loading page two. Compare raw retained records, page order, resource digests and decoded fields including IDs. Truncate the ZIP and exceed a decompression budget. Refuse safely and keep the prior session usable.
+3. Round-trip all six FIGs twice with a no-op and a single change. Edit page one before loading page two. Compare raw retained records, page order, resource digests and decoded fields including IDs. Save again after lazy loads and compare retained records and metadata. Edit a component whose users load during save and verify the retained component and instance records, including prototype interactions and overrides. Check that intentional instance edits survive a second save and reopen. Change a page background and compare its reopened color with the preview metadata. Truncate the ZIP, shorten its central directory, append a second Zstandard frame and exceed a decompression budget. Refuse safely and keep the prior session usable.
 
 ## Source discrepancy
 
 Reproduce the [schema case](../evidence/README.md#heavy-source-checks-and-one-conflicting-expectation) before choosing a comparator. Assert byte equality on unedited gold-preview. For a page rename, verify the writer’s schema extension, decode all original type and field numbers and check a second save for stability. Track the conflicting source assertion by selector. Never discard all schema differences to obtain a pass.
+
+## Proof
+
+[Six-file results and reproduction](../evidence/0200/README.md) cover first-page renames, lazy population, raw retained records, schema extension and failure controls. The port keeps the pinned Core reader, writer and dependency closure. The browser and macOS hosts share the archive adapter. UI page navigation remains in 0201 and persistent recovery in 0202.

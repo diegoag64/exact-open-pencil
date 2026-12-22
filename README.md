@@ -42,6 +42,10 @@ open .parity/pencil-mac/Pencil.app
 
 Use a disposable FIG such as `.parity/source/tests/fixtures/gold-preview.fig`. Choose Open FIG, add a rectangle, drag it and use Save Copy with a new filename before closing. There is no recovery on close. The app uses a temporary local WebKit engine behind the Exact toolbar and AppKit canvas. Launch the packaged app so it can find its engine resources.
 
+## Verify FIG preservation
+
+After reference preparation, run `python3 tools/archive.py --fetch` to hydrate missing FIGs in the disposable export and verify all six files. Subsequent runs can omit `--fetch`. See the [archive results](evidence/0200/README.md) for memory use, schema changes and thumbnail limits.
+
 ## Verify document sessions
 
 After reference preparation and [Chromium setup](evidence/0101.md), run `python3 tools/session.py`. [LLP 0102](evidence/0102.md) compares the shared document engine with OpenPencil in Bun and a browser worker. The [web file exchange](evidence/0103/README.md) exercises the Exact workspace.

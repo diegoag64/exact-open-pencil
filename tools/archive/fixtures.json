@@ -1,0 +1,8 @@
+{
+  "tests/fixtures/circle-text.fig": "23fd94a2593021ca996d96ebe33701aca0831936299f2b2da6819f3709f6136a",
+  "tests/fixtures/gold-preview.fig": "8e54efe5f1e11a1bf3cce669a4de8e3fa42047f4325472da2d8cd3b152c2da33",
+  "tests/fixtures/material3.fig": "75c99e40a4a0e62db6e8f1127ef586369cc6737bd8c9f6369191ce7431f43519",
+  "tests/fixtures/nuxtui.fig": "add13fd8037ea2d1c3df1e86a224425b0c11dfa093f102a60b9e122ac8ea4361",
+  "tests/fixtures/slots.fig": "5d3c0855b44db5552c8ac801225062b5f4d88bed08fc7e1a72b829cbb00b29a6",
+  "tests/fixtures/variable-override-precedence.fig": "636796f9c78161e084ebd972b5a7d78a7d7c5211e48047e576249946d3237e78"
+}

@@ -185,6 +185,18 @@ try {
   });
   await page.getByText(/Could not open FIG/).waitFor();
   assert.deepEqual(await idle(0), initial);
+  await open({
+    name: "truncated.fig",
+    mimeType: "application/octet-stream",
+    buffer: (await readFile(fixture)).subarray(0, -10),
+  });
+  await page.getByText(/Incomplete FIG directory/).waitFor();
+  assert.deepEqual(await idle(0), initial);
+  const damaged = await readFile(fixture);
+  damaged[damaged.length - 9] ^= 1;
+  await open({ name: "partial.fig", mimeType: "application/octet-stream", buffer: damaged });
+  await page.getByText(/Inconsistent FIG directory/).waitFor();
+  assert.deepEqual(await idle(0), initial);
   await click("insert");
   const created = await check("insert", 1, 16, 20);
   assert.equal(created.undo, "Create rectangle");

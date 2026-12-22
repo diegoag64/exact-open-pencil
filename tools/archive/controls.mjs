@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { deflateSync } from "fflate";
+import { figFormat } from "@open-pencil/core/io";
+import { parseFigBuffer, writeFigArchive } from "@open-pencil/fig";
+import { initCodec, getSchemaBytes } from "@open-pencil/kiwi/fig/codec";
+import { compileSchema, decodeBinarySchema, encodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
+import { libraryResourcesPastedTwice } from "@open-pencil/test-support/library";
+import { SceneGraph } from "@open-pencil/scene-graph";
+const { openArchive } = await import(process.env.ADAPTER);
+const { bindDocument } = await import(new URL("./session.mjs", import.meta.resolve(process.env.ADAPTER)).href);
+await initCodec();
+
+// Extend an actual document with a field the editor has never modeled.
+const graph = new SceneGraph();
+const first = graph.getPages()[0];
+const frame = graph.createNode("FRAME", first.id, { name: "Export me" });
+const second = graph.addPage("Later");
+graph.createNode("RECTANGLE", second.id, { name: "Unopened" });
+graph.createNode("RECTANGLE", second.id, { name: "Second creation" });
+const source = await figFormat.writeDocument(graph);
+const parsed = parseFigBuffer(source.data.slice().buffer);
+const schema = decodeBinarySchema(getSchemaBytes());
+const fields = schema.definitions.find(d => d.name === "NodeChange").fields;
+fields.push({ name: "futureValue", type: "string", value: 1 + Math.max(...fields.map(f => f.value)),
+  isArray: false, isDeprecated: false, line: 0, column: 0 });
+const codec = compileSchema(schema);
+for (const record of parsed.nodeChanges) record.futureValue = "keep:" + record.name;
+const meta = JSON.parse(parsed.metaJSON);
+meta.file_name = "Design";
+meta.developer_related_links = [{ url: "https://example.invalid/design" }];
+meta.extension = { value: [42] };
+meta.client_meta.extension = "preserve";
+meta.client_meta.render_coordinates.unit = "px";
+const bytes = writeFigArchive({
+  schemaDeflated: deflateSync(encodeBinarySchema(schema)),
+  kiwiData: codec.encodeMessage({ type: "NODE_CHANGES", sessionID: 0, ackID: 0, nodeChanges: parsed.nodeChanges }),
+  thumbnailPNG: parsed.thumbnailPNG, metaJSON: JSON.stringify(meta),
+  compress: deflateSync,
+});
+const archive = await openArchive(bytes);
+assert(archive.pending(second.id));
+archive.graph.updateNode(first.id, { name: "Changed" });
+const saved = (await archive.save()).data;
+const output = parseFigBuffer(saved.slice().buffer);
+assert.deepEqual(JSON.parse(output.metaJSON), meta);
+const records = output.nodeChanges;
+assert.deepEqual(records.map(r => r.futureValue), parsed.nodeChanges.map(r => r.futureValue));
+assert(archive.pending(second.id));
+const partial = await figFormat.exportContent({
+  graph: archive.graph, target: { scope: "node", nodeId: frame.id },
+});
+const subset = parseFigBuffer(partial.data.slice().buffer).nodeChanges;
+assert(subset.some(r => r.name === "Export me"));
+assert(!subset.some(r => r.name === "Unopened"));
+assert(records.some(r => r.name === "Unopened"));
+// Inject a failure after one layer was actually created, then retry the same page.
+const ids = [...archive.graph.nodes.keys()];
+const create = archive.graph.createNodeWithId;
+let calls = 0;
+archive.graph.createNodeWithId = function (...args) {
+  if (++calls === 2) throw Error("Population interrupted");
+  return create.apply(this, args);
+};
+try {
+  assert.throws(() => archive.load(second.id), /Population interrupted/);
+} finally {
+  archive.graph.createNodeWithId = create;
+}
+assert(archive.pending(second.id));
+assert.deepEqual([...archive.graph.nodes.keys()], ids);
+assert.equal(archive.graph.getNode(first.id).name, "Changed");
+assert(archive.load(second.id));
+assert.equal(archive.graph.getChildren(second.id).length, 2);
+archive.close();
+
+const duplicate = await figFormat.writeDocument(libraryResourcesPastedTwice());
+const repair = await openArchive(duplicate.data);
+assert(repair.repaired);
+const session = bindDocument("repair", repair.graph, undefined, repair.repaired);
+const view = session.attach("test");
+assert(view.snapshot().dirty);
+session.beginSave().complete(false);
+assert(view.snapshot().dirty);
+const ticket = session.beginSave();
+const fixed = await openArchive((await repair.save()).data);
+assert(!fixed.repaired);
+ticket.complete(true);
+assert(!view.snapshot().dirty);
+session.close();
+fixed.close();
+console.log("Passed future fields, deflate, scoped export, failed population retry and duplicate repair checkpoint");
+
+// A late instance derives its state from the edited component, unlike a kept master.
+const cards = new SceneGraph();
+const component = cards.createNode("COMPONENT", cards.getPages()[0].id, { name: "Card" });
+const label = cards.createNode("TEXT", component.id, { name: "Label", text: "Before" });
+const uses = cards.addPage("Uses");
+assert(cards.createInstance(component.id, uses.id));
+const opened = await openArchive((await figFormat.writeDocument(cards)).data);
+opened.graph.updateNode(label.id, { text: "After" });
+function checkInstance(doc, name) {
+  assert(doc.load(uses.id));
+  const [instance] = doc.graph.getChildren(uses.id);
+  assert.equal(doc.graph.getChildren(instance.id)[0].text, "After");
+  if (name) assert.equal(instance.name, name);
+  return instance;
+}
+const instance = checkInstance(opened);
+const customName = "Card on Uses";
+opened.graph.updateNode(instance.id, { name: customName });
+const firstSave = (await opened.save()).data;
+assert.deepEqual((await opened.save()).data, firstSave);
+const copy = await openArchive(firstSave);
+checkInstance(copy, customName);
+copy.close();
+opened.close();
+console.log("Passed metadata extensions and edited component through lazy load, save and reopen");

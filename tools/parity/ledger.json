@@ -22,9 +22,9 @@
       "owner": "0200",
       "expected": "Renamed page persists. Source byte equality assertion fails on deliberate schema widening.",
       "fixture": "tests/fixtures/gold-preview.fig",
-      "evidence": "evidence/README.md",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0200/README.md",
+      "target": "python3 tools/archive.py",
+      "result": "matched"
     },
     {
       "id": "pointer.cancel",

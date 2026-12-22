@@ -19,7 +19,7 @@ export function openDocument(doc, generateId) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertRectangle) {
+export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -35,7 +35,7 @@ export function bindDocument(doc, graph, insertRectangle) {
     sequence = 0,
     closed = false,
     picker = null;
-  let saved = null,
+  let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.

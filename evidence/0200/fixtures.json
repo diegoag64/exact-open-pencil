@@ -1,0 +1,122 @@
+[
+  {
+    "file": "tests/fixtures/circle-text.fig",
+    "original": "23fd94a2593021ca996d96ebe33701aca0831936299f2b2da6819f3709f6136a",
+    "pages": 1,
+    "firstNodes": 8,
+    "pending": 0,
+    "records": 8,
+    "blobs": 95,
+    "images": 0,
+    "videos": 0,
+    "schemaBytes": [
+      28464,
+      31961,
+      31961
+    ],
+    "thumbnailBytes": [
+      26802,
+      70
+    ]
+  },
+  {
+    "file": "tests/fixtures/gold-preview.fig",
+    "original": "8e54efe5f1e11a1bf3cce669a4de8e3fa42047f4325472da2d8cd3b152c2da33",
+    "pages": 1,
+    "firstNodes": 2369,
+    "pending": 0,
+    "records": 3519,
+    "blobs": 642,
+    "images": 3,
+    "videos": 0,
+    "schemaBytes": [
+      25036,
+      32060,
+      32060
+    ],
+    "thumbnailBytes": [
+      23810,
+      70
+    ]
+  },
+  {
+    "file": "tests/fixtures/material3.fig",
+    "original": "75c99e40a4a0e62db6e8f1127ef586369cc6737bd8c9f6369191ce7431f43519",
+    "pages": 33,
+    "firstNodes": 920,
+    "pending": 32,
+    "records": 87237,
+    "blobs": 3909,
+    "images": 89,
+    "videos": 0,
+    "schemaBytes": [
+      24892,
+      32060,
+      32060
+    ],
+    "thumbnailBytes": [
+      30205,
+      70
+    ]
+  },
+  {
+    "file": "tests/fixtures/nuxtui.fig",
+    "original": "add13fd8037ea2d1c3df1e86a224425b0c11dfa093f102a60b9e122ac8ea4361",
+    "pages": 120,
+    "firstNodes": 96655,
+    "pending": 119,
+    "records": 315274,
+    "blobs": 15707,
+    "images": 746,
+    "videos": 0,
+    "schemaBytes": [
+      24892,
+      32060,
+      32060
+    ],
+    "thumbnailBytes": [
+      20315,
+      70
+    ]
+  },
+  {
+    "file": "tests/fixtures/slots.fig",
+    "original": "5d3c0855b44db5552c8ac801225062b5f4d88bed08fc7e1a72b829cbb00b29a6",
+    "pages": 2,
+    "firstNodes": 14,
+    "pending": 1,
+    "records": 75,
+    "blobs": 65,
+    "images": 0,
+    "videos": 0,
+    "schemaBytes": [
+      29822,
+      31948,
+      31948
+    ],
+    "thumbnailBytes": [
+      3743,
+      70
+    ]
+  },
+  {
+    "file": "tests/fixtures/variable-override-precedence.fig",
+    "original": "636796f9c78161e084ebd972b5a7d78a7d7c5211e48047e576249946d3237e78",
+    "pages": 2,
+    "firstNodes": 26,
+    "pending": 1,
+    "records": 206,
+    "blobs": 35,
+    "images": 0,
+    "videos": 0,
+    "schemaBytes": [
+      29895,
+      31934,
+      31934
+    ],
+    "thumbnailBytes": [
+      1747,
+      70
+    ]
+  }
+]
