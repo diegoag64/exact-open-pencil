@@ -185,6 +185,25 @@ async function webkitTour() {
   }
 }
 
+async function checkViewMenu(canSplit) {
+  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "split-right", "split-down"];
+  const enabled = canSplit ? ids : ids.slice(0, 4);
+  await page.getByTestId("view-menu").press("Enter");
+  await page.locator('[data-testid="zoom-100"]:focus').waitFor();
+  const items = page.getByRole("menuitem");
+  assert.deepEqual(await items.allTextContents(),
+    ["Zoom to 100%", "Zoom to Fit", "Zoom In", "Zoom Out", "Split right", "Split down"]);
+  for (const id of ids) assert.equal(await page.getByTestId(id).isEnabled(), enabled.includes(id));
+  for (const key of ["ArrowDown", "ArrowUp"]) {
+    const order = enabled.slice(1);
+    if (key === "ArrowUp") order.reverse();
+    for (const id of [...order, enabled[0]]) {
+      await page.keyboard.press(key);
+      await page.locator(`[data-testid="${id}"]:focus`).waitFor();
+    }
+  }
+}
+
 async function viewAction(name) {
   await click("view-menu");
   await page.getByRole("menuitem", { name, exact: true }).click();
@@ -291,8 +310,7 @@ async function splitDown(revision) {
   const x = page.getByRole("spinbutton").first();
   const original = await idle(revision);
   assert.equal(await x.inputValue(), "200");
-  await page.getByTestId("view-menu").press("Enter");
-  await page.locator('[data-testid="zoom-100"]:focus').waitFor();
+  await checkViewMenu(true);
   await page.keyboard.press("ArrowUp");
   assert(await page.getByTestId("split-down").evaluate(el => el === document.activeElement));
   await page.keyboard.press("Enter");
@@ -351,12 +369,8 @@ async function nestedViews(revision) {
   await splitFromView("down");
   await button("Activate left bottom view").waitFor();
   assert.equal((await idle(revision)).selection, "");
-  await click("view-menu");
-  for (const id of ["split-right", "split-down"]) assert(await page.getByTestId(id).isDisabled());
-  await page.keyboard.press("ArrowUp");
-  await page.locator('[data-testid="zoom-out"]:focus').waitFor();
-  await page.keyboard.press("ArrowDown");
-  await page.locator('[data-testid="zoom-100"]:focus').waitFor();
+  await checkViewMenu(false);
+  await page.screenshot({ path: capture + "/view-at-cap.png" });
   await page.keyboard.press("Escape");
   await page.getByTestId("view-actions").waitFor({ state: "hidden" });
   await page.getByLabel("Left bottom view", { exact: true }).press("Control+Shift+Backslash");
@@ -369,6 +383,9 @@ async function nestedViews(revision) {
   await page.screenshot({ path: capture + "/nested.png" });
   await button("Close left bottom view").click();
   await button("Activate left view").waitFor();
+  await checkViewMenu(true);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("view-actions").waitFor({ state: "hidden" });
   assert.equal(await right.getAttribute("aria-valuenow"), "55");
   await button("Activate right bottom view").click();
   await idle(revision);

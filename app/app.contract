@@ -35,6 +35,8 @@ fn part(entry: string, index: number) -> string = match entry.split("|").at(inde
 
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
+type ViewCommand = { id: string, label: string, enabled: bool }
+
 type Tab = { id: string, label: string, query: string }
 
 component App:
@@ -160,26 +162,40 @@ component App:
   state splitEnabled = false
   action updateSplit(value: bool):
     splitEnabled = value
-  action moveInView(previous: string, following: string, key: string):
+  derive viewAvailable = !browsing && historyState != "tour"
+  derive viewCommands = [
+    ViewCommand(id="zoom-100", label="Zoom to 100%", enabled=viewAvailable),
+    ViewCommand(id="zoom-fit", label="Zoom to Fit", enabled=viewAvailable),
+    ViewCommand(id="zoom-in", label="Zoom In", enabled=viewAvailable),
+    ViewCommand(id="zoom-out", label="Zoom Out", enabled=viewAvailable),
+    ViewCommand(id="split-right", label="Split right", enabled=viewAvailable && splitEnabled),
+    ViewCommand(id="split-down", label="Split down", enabled=viewAvailable && splitEnabled)
+  ]
+  derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
+  action moveInView(id: string, key: string):
     if key == "Escape":
       hidePopover("view-actions")
       focus("view-menu")
       preventDefault()
-    elif key == "ArrowUp" || key == "ArrowDown":
-      focus(key == "ArrowUp" ? previous : following)
+    elif (key == "ArrowUp" || key == "ArrowDown") && enabledViews.length > 0:
+      let count = enabledViews.length
+      let next = (enabledViews.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
+      focus(match enabledViews.at(next) { case some(target) => `command-${target}`, case none => "view-menu" })
       preventDefault()
-  action zoom100():
-    drawing-view.zoom100(target="board")
-  action zoomFit():
-    drawing-view.zoomFit(target="board")
-  action zoomIn():
-    drawing-view.zoomIn(target="board")
-  action zoomOut():
-    drawing-view.zoomOut(target="board")
-  action splitRight():
-    drawing-view.splitRight(target="board")
-  action splitDown():
-    drawing-view.splitDown(target="board")
+  action runView(id: string):
+    if enabledViews.includes(id):
+      if id == "zoom-100":
+        drawing-view.zoom100(target="board")
+      elif id == "zoom-fit":
+        drawing-view.zoomFit(target="board")
+      elif id == "zoom-in":
+        drawing-view.zoomIn(target="board")
+      elif id == "zoom-out":
+        drawing-view.zoomOut(target="board")
+      elif id == "split-right":
+        drawing-view.splitRight(target="board")
+      elif id == "split-down":
+        drawing-view.splitDown(target="board")
   action insert():
     drawing-view.rectangle(target="board")
   action back():
@@ -260,22 +276,13 @@ component App:
           button(style=[Primary], press=nextChapter, testId="tour-next"):
             text "Next chapter"
         else:
-          if !browsing:
+          if viewAvailable:
             button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
               text "View"
             column(id="view-actions", testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=6, gap=2, border-width=0, border-radius=10, background-color="#303744", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
-              button(style=[Tool], width=160, role="menuitem", color="#ffffff", autofocus=true, id="zoom-100", keydown=moveInView((splitEnabled ? "split-down" : "zoom-out"), "zoom-fit"), press=zoom100, testId="zoom-100", popovertarget="view-actions", popovertargetaction="hide"):
-                text "Zoom to 100%"
-              button(style=[Tool], width=160, role="menuitem", color="#ffffff", id="zoom-fit", keydown=moveInView("zoom-100", "zoom-in"), press=zoomFit, testId="zoom-fit", popovertarget="view-actions", popovertargetaction="hide"):
-                text "Zoom to Fit"
-              button(style=[Tool], width=160, role="menuitem", color="#ffffff", id="zoom-in", keydown=moveInView("zoom-fit", "zoom-out"), press=zoomIn, testId="zoom-in", popovertarget="view-actions", popovertargetaction="hide"):
-                text "Zoom In"
-              button(style=[Tool], width=160, role="menuitem", color="#ffffff", id="zoom-out", keydown=moveInView("zoom-in", (splitEnabled ? "split-right" : "zoom-100")), press=zoomOut, testId="zoom-out", popovertarget="view-actions", popovertargetaction="hide"):
-                text "Zoom Out"
-              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-right", keydown=moveInView("zoom-out", "split-down"), press=splitRight, testId="split-right", popovertarget="view-actions", popovertargetaction="hide"):
-                text "Split right"
-              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-down", keydown=moveInView("split-right", "zoom-100"), press=splitDown, testId="split-down", popovertarget="view-actions", popovertargetaction="hide"):
-                text "Split down"
+              for item, index in viewCommands key=item.id:
+                button(style=[Tool], width=160, role="menuitem", color=(item.enabled ? "#ffffff" : "#a6adba"), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runView(item.id), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
+                  text(item.label)
           button(style=[Tool], press=insert, disabled=browsing, testId="insert"):
             text "+ Rectangle"
           button(style=[Tool], press=back, disabled=(historyState != "undo" && historyState != "both"), testId="undo"):
