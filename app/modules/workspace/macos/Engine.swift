@@ -16,7 +16,7 @@ struct Raster: Decodable {
 struct Snapshot: Decodable {
   let metrics: [String: Int]?
   let revision, nodes: Int
-  let dirty, framed: Bool
+  let dirty, framed, tour: Bool
   let page, pageName: String
   let selection: [String]
   let rows: [Layer]

@@ -24,6 +24,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       switch command {
       case .activate(let key): board.activate(key)
       case .closeTab: board.closeTab()
+      case .tour: board.tour()
+      case .nextChapter: board.chapter(forward: true)
+      case .previousChapter: board.chapter(forward: false)
       case .newDesign: board.newDesign()
       case .reopen(let token): board.reopen(token)
       case .forget(let token): board.forget(token)

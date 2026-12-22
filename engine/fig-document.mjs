@@ -1,3 +1,4 @@
+import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
 import { figFormat, pngFormat } from "@open-pencil/core/io";
@@ -89,8 +90,15 @@ async function open({ name, data }) {
 
 // Each supported top-level layer has fixed contents. Only placement changes.
 // Keep its Core raster in the view across selection, moves and history replay.
-async function projection() {
+let chapters;
+let chapter = 0;
+async function projection(index = chapter) {
   const state = view.snapshot();
+  if (chapters) {
+    state.rows = [chapters[index]];
+    state.dirty = false;
+    state.pageName = chapters[index].name;
+  }
   const images = [];
   for (const row of state.rows) {
     if (rendered.has(row.id)) continue;
@@ -105,10 +113,28 @@ async function projection() {
   }
   for (const image of images) rendered.add(image.id);
   const framed = graph.getChildren(state.page)[0]?.type === "FRAME";
-  return { ...state, framed, images, pageName: graph.getNode(state.page).name, nodes: graph.nodes.size };
+  chapter = index;
+  return { ...state, tour: !!chapters, framed: !!chapters || framed, images,
+    pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
 }
 
 export async function dispatch(message) {
+  // Only the bundled, digest-checked tour may bypass the editable layer subset.
+  if (message.op === "tour" && !session) {
+    graph = (await openArchive(demo.buffer)).graph;
+    await fonts();
+    session = bindDocument(crypto.randomUUID(), graph, insertRectangle);
+    view = session.attach("canvas");
+    chapters = view.snapshot().rows.filter(row => graph.getNode(row.id).type === "SECTION")
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+    if (!chapters.length) throw Error("No tour chapters");
+    return projection();
+  }
+  if (chapters) {
+    if (message.op !== "chapter") throw Error("The tour is read-only");
+    const step = message.forward ? 1 : -1;
+    return projection((chapter + step + chapters.length) % chapters.length);
+  }
   if (message.op === "open" || message.op === "new") {
     if (message.op === "open" && !message.data) throw Error("Missing FIG data");
     await open(message.op === "new" ? { name: "Untitled.fig" } : message);

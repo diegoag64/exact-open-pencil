@@ -7,6 +7,10 @@ header { font-weight:650; margin:0 0 12px }
 h3 {font-size:11px;font-weight:650;letter-spacing:1px;text-transform:uppercase;color:#637089;margin:24px 0 9px}
 main { min-width:0;min-height:0;background-color:#e9ebef;background-image:radial-gradient(#cdd1d8 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
 canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px }
+.shell.tour {grid-template-columns:minmax(0,1fr)}
+.tour aside {display:none}
+.tour aside:last-child:has(output.error) {display:block;position:absolute;bottom:0}
+.tour aside:last-child > :not(output) {display:none}
 .home {display:block;background:#f2f4f8}
 .home main,.home aside:first-child,.home aside > :is(header,strong,h3,small,.fields){display:none}
 .home aside {display:flex;height:100%;align-items:center;gap:16px;padding:0 6%;justify-content:flex-end}

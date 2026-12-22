@@ -24,6 +24,27 @@ extension Board {
           return
         }
         record("open")
+        if trial == "tour" {
+          let original = active
+          insert()
+          try await settle()
+          activate("")
+          tour()
+          try await settle()
+          guard state?.tour == true, state?.pageName == "1 · Hello", state?.nodes == 603,
+                !pictures.isEmpty else { throw Failure("Tour launch " + notice.stringValue) }
+          insert()
+          chapter(forward: true)
+          try await settle()
+          guard state?.pageName == "2 · Slots", state?.revision == 0 else { throw Failure("Tour next") }
+          chapter(forward: false)
+          try await settle()
+          guard state?.pageName == "1 · Hello" else { throw Failure("Tour back") }
+          closeTab()
+          print("tour-isolated", active == original && state?.dirty == true &&
+                state?.undo != nil && recentFiles.count == 1)
+          return
+        }
         if trial == "home" {
           let original = active
           let recent = recentFiles[0].token

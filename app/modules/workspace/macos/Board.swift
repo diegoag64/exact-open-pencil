@@ -67,6 +67,19 @@ final class Board: NSView, NSTextFieldDelegate {
     open(URL(fileURLWithPath: item.path))
   }
 
+  func tour() {
+    load(nil, name: "Demo.fig", tour: true)
+  }
+
+  func chapter(forward: Bool) {
+    guard state?.tour == true, let engine else { return }
+    run { [self] in
+      let next: Snapshot = try await engine.request(["op": "chapter", "forward": forward])
+      guard !closed else { return }
+      try show(next)
+    }
+  }
+
   func newDesign() {
     untitled += 1
     load(nil, name: untitled == 1 ? "Untitled.fig" : "Untitled \(untitled).fig")
@@ -134,6 +147,14 @@ final class Board: NSView, NSTextFieldDelegate {
       notice.frame = CGRect(x: 20, y: 12, width: max(0, bounds.width - 40), height: 34)
       return
     }
+    if state?.tour == true, let first = state?.rows.first {
+      for item in [title, xLabel, yLabel, xField, yField] { item.isHidden = true }
+      notice.frame = CGRect(x: 20, y: 8, width: max(0, bounds.width - 40), height: 24)
+      let frame = first.box.insetBy(dx: -80, dy: -80)
+      scale = min(1, max(1, bounds.width - 64) / frame.width, max(1, bounds.height - 80) / frame.height)
+      origin = CGPoint(x: bounds.midX - frame.midX * scale, y: bounds.midY - frame.midY * scale)
+      return
+    }
     let left = bounds.width - 186
     title.frame = CGRect(x: left, y: 20, width: 176, height: 24)
     xLabel.frame = CGRect(x: left, y: 61, width: 16, height: 22)
@@ -169,7 +190,7 @@ final class Board: NSView, NSTextFieldDelegate {
     bounds.fill()
     guard let state else { return }
     NSGraphicsContext.saveGraphicsState()
-    NSBezierPath(rect: CGRect(x: 0, y: 0, width: max(0, bounds.width - 200), height: bounds.height)).addClip()
+    NSBezierPath(rect: CGRect(x: 0, y: 0, width: state.tour ? bounds.width : max(0, bounds.width - 200), height: bounds.height)).addClip()
     for row in state.rows {
       guard let (image, offset) = pictures[row.id] else { continue }
       let selected = state.selection.contains(row.id)
@@ -224,6 +245,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func publishHistory(_ next: Snapshot) {
+    if next.tour { historyState?("tour"); return }
     historyState?(next.undo != nil ? (next.redo != nil ? "both" : "undo") :
                   (next.redo != nil ? "redo" : "none"))
   }
@@ -233,6 +255,7 @@ final class Board: NSView, NSTextFieldDelegate {
     needsLayout = true
     needsDisplay = true
     notice.stringValue = "\(next.pageName) · Revision \(next.revision) · \(next.nodes) nodes"
+    if next.tour { status?(filename + "  ·  " + next.pageName); return }
     status?(filename + (next.dirty ? "  •  Unsaved" : "  ·  Saved"))
   }
 
@@ -317,7 +340,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     load(path, name: url.lastPathComponent)
   }
-  private func load(_ path: URL?, name: String) {
+  private func load(_ path: URL?, name: String, tour: Bool = false) {
     run { [self] in
       let next = Engine()
       pending = next
@@ -327,7 +350,7 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       try await next.start()
       guard !closed else { return }
-      var message: [String: Any] = ["op": "new"]
+      var message: [String: Any] = ["op": tour ? "tour" : "new"]
       if let path {
         message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
       }
@@ -356,6 +379,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func saveCopy() {
+    guard state?.tour != true else { return }
     guard !busy, state != nil, let window else { return }
     let panel = NSSavePanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
@@ -401,6 +425,7 @@ final class Board: NSView, NSTextFieldDelegate {
     run { [self] in try await submit(intent) }
   }
   func insert() {
+    guard state?.tour != true else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
   func history(_ kind: String) {
@@ -444,7 +469,7 @@ final class Board: NSView, NSTextFieldDelegate {
     return true
   }
   override func mouseDown(with event: NSEvent) {
-    guard !busy, let state else { return }
+    guard !busy, let state, !state.tour else { return }
     let p = convert(event.locationInWindow, from: nil)
     window?.makeFirstResponder(self)
     guard !busy else { return }

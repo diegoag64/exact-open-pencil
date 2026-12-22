@@ -79,6 +79,9 @@ class Workspace {
     };
     window.addEventListener("beforeunload", this.beforeUnload);
     this.bindInput();
+    if (/^\/demo\/?$/.test(location.pathname)) {
+      queueMicrotask(() => this.command("tour"));
+    }
     this.observer = new ResizeObserver(() => this.paint());
     this.observer.observe(this.canvas);
   }
@@ -121,6 +124,7 @@ class Workspace {
     if (this.busy || this.drag || this.closed) return;
     if (name === "activate") return this.activate(args.key);
     if (name === "closeTab") return this.closeTab();
+    if (name === "tour") return void this.run(() => this.open(null, undefined, true));
     if (name === "newDesign") return void this.run(() => this.open(null));
     if (name === "forget") {
       return void this.changeRecent(Number(args.token), "forget")
@@ -144,6 +148,11 @@ class Workspace {
       return;
     }
     if (!this.state) return this.notice("Open a FIG first", true);
+    if (this.state.tour) {
+      if (name === "nextChapter" || name === "previousChapter")
+        return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
+      return;
+    }
     if (name === "saveCopy") return void this.run(() => this.save());
     if (name === "rectangle") {
       this.apply({ kind: "create", name: "Port witness", x: 16, y: 20, width: 80, height: 60 });
@@ -158,15 +167,15 @@ class Workspace {
       worker.postMessage(message);
     });
   }
-  async open(file, sourceKey) {
+  async open(file, sourceKey, tour = false) {
     if (file && !file.name.toLowerCase().endsWith(".fig"))
       throw Error("Unsupported file. Choose a .fig document.");
     const next = (this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
       type: "module",
     }));
     try {
-      const filename = file ? file.name : (++this.untitled === 1 ? "Untitled.fig" : "Untitled " + this.untitled + ".fig");
-      const state = await this.ask(next, file ? {
+      const filename = tour ? "Demo.fig" : file ? file.name : (++this.untitled === 1 ? "Untitled.fig" : "Untitled " + this.untitled + ".fig");
+      const state = await this.ask(next, tour ? { op: "tour" } : file ? {
         op: "open",
         name: file.name,
         data: await file.arrayBuffer(),
@@ -191,6 +200,7 @@ class Workspace {
     if (id !== "" && !tab) return;
     this.active = id;
     this.find(".shell").classList.toggle("home", !tab);
+    if (!tab) this.find(".shell").classList.remove("tour");
     this.events.emit("selected", id);
     delete this.host.dataset.saved;
     if (tab) {
@@ -229,9 +239,9 @@ class Workspace {
     }
     return images;
   }
-  apply(intent) {
+  apply(intent, request) {
     return this.run(async () => {
-      const state = await this.ask(this.worker, {
+      const state = await this.ask(this.worker, request ?? {
         op: "apply",
         revision: this.state.revision,
         requestId: crypto.randomUUID(),
@@ -239,7 +249,7 @@ class Workspace {
       });
       for (const [id, image] of await this.decode(state)) this.images.set(id, image);
       this.update(state);
-    }, true);
+    }, !request);
   }
   async save() {
     const { revision, data } = await this.ask(this.worker, {
@@ -326,7 +336,8 @@ class Workspace {
       undo: state.undo || "",
       redo: state.redo || "",
     });
-    this.events.emit("status", this.filename + (dirty ? "  •  Unsaved" : "  ·  Saved"));
+    this.events.emit("status", this.filename + (state.tour ? "  ·  " + pageName : dirty ? "  •  Unsaved" : "  ·  Saved"));
+    this.find(".shell").classList.toggle("tour", state.tour);
     this.find("#page").textContent = pageName;
     this.find(".layers").classList.toggle("framed", state.framed);
     this.find(".layers").replaceChildren(
@@ -348,7 +359,7 @@ class Workspace {
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
     const { undo, redo } = this.state;
-    this.events.emit("history", draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none"));
+    this.events.emit("history", this.state.tour ? "tour" : draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none"));
   }
   inspect() {
     this.publishHistory();
@@ -381,6 +392,9 @@ class Workspace {
         h = bottom - y;
       }
     }
+    if (this.state.tour) {
+      x -= 80; y -= 80; w += 160; h += 160;
+    }
     const fit = Math.min(1, Math.max(1, width - 64) / w, Math.max(1, height - 80) / h);
     const scale = this.scale = framed ? Math.max(0.01, fit) : fit;
     // Keep the usual origin for small edits and shift only enough to reveal distant layers.
@@ -403,7 +417,7 @@ class Workspace {
   bindInput() {
     const c = this.canvas;
     c.onpointerdown = (e) => {
-      if (this.busy || !this.state || this.drag || e.button !== 0) return;
+      if (this.busy || !this.state || this.state.tour || this.drag || e.button !== 0) return;
       const x = (e.offsetX - this.left) / this.scale,
         y = (e.offsetY - this.top) / this.scale;
       const hit = [...this.state.rows]

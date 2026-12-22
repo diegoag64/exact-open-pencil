@@ -26,16 +26,30 @@ def build(work, dist, fixed):
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js")
+    # Static servers resolve /demo to /demo/. Keep the same root assets.
+    (dist / "demo").mkdir()
+    index = (dist / "index.html").read_text()
+    # WebKit resolves inline dynamic imports relative to the page despite <base>.
+    # Check the pinned SDK output before rewriting only the nested entry.
+    loader = 'import("./exact-modules.mjs")'
+    if index.count("<head>") != 1 or index.count(loader) != 1:
+        raise ValueError("Exact web entry changed. Check the demo module URL.")
+    demo = index.replace("<head>", '<head><base href="../">', 1)
+    demo = demo.replace(loader, 'import(new URL("./exact-modules.mjs", document.baseURI))', 1)
+    (dist / "demo/index.html").write_text(demo)
     publication_digest(dist)
 
 
 def bundle(work, engine, fixed, entry, output):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
+    demo = "public/demo.fig"
+    check_asset(SOURCE / demo, LEDGER["sha256"][demo])
+    shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
     (work / "node_modules").symlink_to(SOURCE / "node_modules")
     subprocess.run([
         work / "node_modules/.bin/esbuild", "engine/" + entry, "--bundle",
-        "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
+        "--loader:.fig=binary", "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
         "--external:undici", "--alias:unifont=" + str(ROOT / "tools/session/offline.mjs"),
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"

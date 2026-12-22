@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 
 const [source, dist, fixture, capture] = process.argv.slice(2);
-const { chromium } = await import(source + "/node_modules/@playwright/test/index.mjs");
+const { chromium, webkit } = await import(source + "/node_modules/@playwright/test/index.mjs");
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
-  const file = resolve(dist, "." + (path === "/" ? "/index.html" : path));
+  const file = resolve(dist, "." + (path === "/" ? "/index.html" : path === "/demo/" ? "/demo/index.html" : path));
   try {
     if (!file.startsWith(dist + "/")) throw Error("outside site");
     const bytes = await readFile(file);
@@ -31,12 +32,13 @@ const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1800, height: 960 } });
 const external = [],
   errors = [];
-await context.route("**/*", (route) => {
+function localOnly(route) {
   const url = new URL(route.request().url());
   if (url.origin === origin) return route.continue();
   external.push(url.href);
   return route.abort();
-});
+}
+await context.route("**/*", localOnly);
 let page;
 async function start() {
   page = await context.newPage();
@@ -118,8 +120,87 @@ async function drag(cancel) {
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
 }
+async function webkitTour() {
+  if (!existsSync(webkit.executablePath())) {
+    console.log("Skipped WebKit tour (install with playwright install webkit)");
+    return;
+  }
+  const engine = await webkit.launch();
+  try {
+    const tab = await engine.newPage({ viewport: { width: 900, height: 900 } });
+    tab.setDefaultTimeout(15000);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.route("**/*", localOnly);
+    const [response] = await Promise.all([
+      tab.waitForResponse(r => r.url().endsWith("/exact-modules.mjs")),
+      tab.goto(origin + "/demo/"),
+    ]);
+    assert.equal(response.url(), origin + "/exact-modules.mjs");
+    assert.equal(response.status(), 200);
+    await tab.getByTestId("tour-next").waitFor();
+    assert.match(await tab.getByTestId("document").innerText(), /1 · Hello/);
+    assert.equal((await tab.getByLabel("Drawing").boundingBox()).width, 900);
+    await tab.screenshot({ path: capture + "/webkit-tour.png" });
+    await tab.getByTestId("tour-next").click();
+    await tab.getByTestId("document").filter({ hasText: "2 · Slots" }).waitFor();
+    await tab.getByTestId("close").click();
+    await tab.getByTestId("home-new-design").click();
+    await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
+    console.log("Passed WebKit", engine.version(), "direct demo, next chapter and new design");
+  } finally {
+    await engine.close();
+  }
+}
+
 await context.tracing.start({ screenshots: true, snapshots: true });
 try {
+  await webkitTour();
+  await start();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/demo/");
+  await page.getByTestId("tour-next").waitFor();
+  assert.equal((await idle(0)).nodes, "603");
+  assert.match(await page.getByTestId("document").innerText(), /Demo.fig.*1 · Hello/);
+  assert.equal(await page.getByTestId("save").count(), 0);
+  await page.screenshot({ path: capture + "/demo.png" });
+  for (const width of [901, 900, 640, 800]) {
+    await page.setViewportSize({ width, height: 900 });
+    const size = await canvas().boundingBox();
+    assert.equal(size.width, width, `Tour canvas at ${width}px`);
+    // ResizeObserver must also update the paint buffer at device scale 1.
+    await page.waitForFunction(width => {
+      const canvas = document.querySelector("[data-page]").shadowRoot.querySelector("canvas");
+      return canvas.width === width;
+    }, width);
+    if (width === 900) await page.screenshot({ path: capture + "/demo-900.png" });
+  }
+  for (const title of ["Slots", "Controls", "Modes", "Shaders", "Code", "Lint", "Yours", "Hello"]) {
+    await click("tour-next");
+    await idle(0);
+    assert.ok((await page.getByTestId("document").innerText()).includes(title), title);
+    assert.ok(await canvas().evaluate(c => c.getContext("2d").getImageData(0,0,c.width,c.height)
+      .data.some((value, i) => i % 4 === 3 && value > 0)));
+  }
+  await click("tour-prev");
+  await idle(0);
+  assert.match(await page.getByTestId("document").innerText(), /8 · Yours/);
+  await click("close");
+  await click("home-new-design");
+  await idle(0);
+  await click("insert");
+  await idle(1);
+  await click("home");
+  await click("home-tour");
+  await idle(0);
+  assert.equal((await canvas().boundingBox()).width, 800);
+  await click("close");
+  assert.equal((await idle(1)).dirty, "true");
+  assert.equal((await canvas().boundingBox()).width, 800 - 160 - 172);
+  assert.equal(await page.locator("aside:visible").count(), 2);
+  await click("undo");
+  await idle(2);
+  await page.close();
+  log.push({ stage: "offline-tour" });
   await start();
   const native = process.argv[6];
   if (native) {

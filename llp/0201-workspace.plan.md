@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/fig-document.mjs`, `engine/mac-host.mjs`, `app/app.contract`, `app/modules/workspace/`, `tools/file/web.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `evidence/0201.md`
-**Source:** `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
+**Governs:** `tools/file.py`, `engine/fig-document.mjs`, `engine/mac-host.mjs`, `app/app.contract`, `app/modules/workspace/`, `tools/file/web.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `evidence/0201.md`
+**Source:** `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
 **Related:** LLP 0103
 
 ## Properties
@@ -25,6 +25,8 @@
 
 [Local tab and command evidence](../evidence/0201.md) covers the first part of step 1. Home starts a blank design, opens local files and lists recent entries. The browser tracks saved copies across windows and macOS distinguishes matching names by folder. Both hosts show up to ten recent files and keep distant rectangles in view on unframed pages. Home and local FIG tabs share the Exact toolbar. The providers retain each document’s engine, history and selection. The browser checks active-tab visibility during overflow. Both host tests exercise toolbar Undo during the first coordinate edit. Step 3 and the overall property remain unmeasured.
 
-Next in step 1, implement the demo and onboarding launch modes. Add the searchable New tab and recent-file settings. Add split views, the shared command registry, Forma styling, settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[Offline tour evidence](../evidence/0201.md#offline-tour) covers the local eight-chapter preview on both hosts and direct web launch. [Narrow web checks](../evidence/0201.md#narrow-web-tour) cover both sides of the 900 px breakpoint and returning to the editor. [Direct WebKit launch](../evidence/0201.md#direct-webkit-launch) covers the nested entry and return to editing. Full tour editing, continuous navigation and theme following remain open.
+
+Next in step 1, implement first-run onboarding, including a way to skip setup and suppress the tour invitation on demo launch. Keep provider configuration with 0401 and Cloud deferred. Add the searchable New tab and recent-file settings. Add split views, the shared command registry, Forma styling, settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.activate`. The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

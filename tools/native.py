@@ -55,6 +55,8 @@ def verify(product, folder, bun):
     shutil.copy(SOURCE / FIXTURE, original)
     existing = folder / "exists.fig"
     existing.write_bytes(b"untouched")
+    tour = launch(product, folder, "tour", "wait:12000")
+    assert "tour-isolated true" in tour
     edit = launch(product, folder, "edit",
                   "wait:4000;press:insert;wait:1500;press:redo;wait:500;press:save;wait:3000")
     assert existing.read_bytes() == b"untouched"

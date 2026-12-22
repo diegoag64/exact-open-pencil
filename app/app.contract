@@ -39,6 +39,12 @@ component App:
   state recentList: string[] = []
   action listRecent(value: string):
     recentList = value.split("\n").filter(line => line != "")
+  action tour():
+    drawing-view.tour(target="board")
+  action nextChapter():
+    drawing-view.nextChapter(target="board")
+  action previousChapter():
+    drawing-view.previousChapter(target="board")
   action newDesign():
     drawing-view.newDesign(target="board")
   action reopen(token: string):
@@ -94,14 +100,21 @@ component App:
               text(tab.label, testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
         button(style=[Tool], press=closeActive, disabled=(active == ""), testId="close"):
           text "Close"
-        button(style=[Tool], press=insert, disabled=(active == ""), testId="insert"):
-          text "+ Rectangle"
-        button(style=[Tool], press=back, disabled=(historyState != "undo" && historyState != "both"), testId="undo"):
-          text "Undo"
-        button(style=[Tool], press=forward, disabled=(historyState != "redo" && historyState != "both"), testId="redo"):
-          text "Redo"
-        button(style=[Primary], press=save, disabled=(active == ""), testId="save"):
-          text "Save Copy"
+        if historyState == "tour":
+          text("Read only", color="#ced3dd", font-size=13)
+          button(style=[Tool], press=previousChapter, testId="tour-prev"):
+            text "Previous"
+          button(style=[Primary], press=nextChapter, testId="tour-next"):
+            text "Next chapter"
+        else:
+          button(style=[Tool], press=insert, disabled=(active == ""), testId="insert"):
+            text "+ Rectangle"
+          button(style=[Tool], press=back, disabled=(historyState != "undo" && historyState != "both"), testId="undo"):
+            text "Undo"
+          button(style=[Tool], press=forward, disabled=(historyState != "redo" && historyState != "both"), testId="redo"):
+            text "Redo"
+          button(style=[Primary], press=save, disabled=(active == ""), testId="save"):
+            text "Save Copy"
       if active == "":
         column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="#f2f4f8", align-items="center"):
           column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
@@ -116,7 +129,10 @@ component App:
                 text("+  New design", font-size=15, font-weight=650)
               button(style=[Card], height=46, background-color="#314978", press=chooseFile, testId="home-open"):
                 text("Open file", font-size=15, font-weight=600, color="#ffffff")
-            text("Recent files", font-size=20, font-weight=650, color="#182238", margin-top=10)
+            row(align-items="center"):
+              text("Recent files", flex=1, font-size=20, font-weight=650, color="#182238")
+              button(style=[Card], height=38, press=tour, testId="home-tour"):
+                text("Take the tour", font-size=14, font-weight=600, color="#2452cf")
             if recentList.length == 0:
               column(background-color="#ffffff", border-radius=12, padding=32, gap=8):
                 text("No recent files", font-size=16, font-weight=600, color="#182238")

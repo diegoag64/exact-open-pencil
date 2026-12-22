@@ -22,9 +22,13 @@ Choose **New design** to start with an empty page. Add a rectangle and use **Sav
 
 **Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. Use **Save Copy** before closing to keep changes. See [workspace progress](evidence/0201.md) for current limits.
 
+## Offline demo
+
+Choose **Take the tour** on Home or open [the demo](http://127.0.0.1:8080/demo/) on the local web server. **Next chapter** and **Previous** cycle through eight chapters. The port shows a read-only preview of the bundled OpenPencil design. The interactive instructions inside the artwork refer to features of the original editor. Close the tab to return to your work.
+
 ## Run the first web workspace
 
-After [reference setup](tools/parity/README.md) and [Chromium setup](evidence/0101.md), run `python3 tools/file.py` to verify the exchange in a disposable browser. To use the app locally, build into a new directory and serve it on loopback.
+After [reference setup](tools/parity/README.md) and [Chromium setup](evidence/0101.md), run `python3 tools/file.py` to verify the exchange in a disposable browser. Install Playwright WebKit with `.parity/source/node_modules/.bin/playwright install webkit` to include the direct demo launch check. The runner reports a skip when WebKit is missing. To use the app locally, build into a new directory and serve it on loopback.
 
 ```sh
 python3 tools/file.py --build .parity/pencil

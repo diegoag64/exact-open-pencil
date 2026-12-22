@@ -3,6 +3,18 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.tour",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/demo-workspace.spec.ts::the tour opens on its first chapter, the rest below it",
+      "owner": "0201",
+      "expected": "Open on the topmost section with the remaining chapters below it.",
+      "fixture": "public/demo.fig",
+      "evidence": "evidence/0201.md",
+      "target": "python3 tools/file.py",
+      "result": "different"
+    },
+    {
       "id": "workspace.home",
       "host": "web",
       "mode": "browser",
@@ -118,6 +130,7 @@
     "packages/core/assets/NotoNaskhArabic-Regular.ttf": "c34fdbd98af4dbc45ca192a23d2eeb77032add83086f5fe32957d23b3f36b221",
     "packages/core/assets/Inter-SemiBold.ttf": "e7a1aaf7eda9f2fad4131725fa556265ec75ca7b2d756260173a040363e8d4f7",
     "tests/fixtures/gold-preview.fig": "8e54efe5f1e11a1bf3cce669a4de8e3fa42047f4325472da2d8cd3b152c2da33",
-    "tests/fixtures/fonts/SmallCapsTest.ttf": "3c9520ac601adc16852aae5d4e4cfee3d073862b9a56498ca83935a73f6f492c"
+    "tests/fixtures/fonts/SmallCapsTest.ttf": "3c9520ac601adc16852aae5d4e4cfee3d073862b9a56498ca83935a73f6f492c",
+    "public/demo.fig": "08bab1969ed5557c88546a508cafb990fe1f179f4be3c0ff5d4c211d485c07d7"
   }
 }
