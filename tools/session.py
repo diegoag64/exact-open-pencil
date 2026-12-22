@@ -1,0 +1,29 @@
+"""Run the same session suite against pinned packages in Bun and Chromium."""
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
+from run import ROOT, SOURCE, WORK, LEDGER, runtime
+
+bun = runtime()
+with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+    work = Path(tmp)
+    digest = hashlib.sha256()
+    for directory in ("engine", "tools/session"):
+        shutil.copytree(ROOT / directory, work / directory)
+        for file in sorted((work / directory).rglob("*")):
+            if file.is_file():
+                digest.update(str(file.relative_to(work)).encode() + b"\0" + file.read_bytes())
+    print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], "suite", digest.hexdigest(), flush=True)
+    (work / "node_modules").symlink_to(SOURCE / "node_modules")
+    subprocess.run([bun, "tools/session/suite.mjs"], cwd=work, check=True)
+    shutil.copy(SOURCE / "packages/taffy/dist/taffy.wasm", work)
+    subprocess.run([work / "node_modules/.bin/esbuild", "tools/session/suite.mjs", "engine/worker.mjs",
+                    "--bundle", "--format=esm", "--platform=browser", "--external:module",
+                    "--external:node:*", "--external:undici", "--alias:unifont=./tools/session/offline.mjs",
+                    "--outdir=.", "--entry-names=[name]", "--log-level=error"], cwd=work, check=True)
+    subprocess.run(["node", "tools/session/browser.mjs"], cwd=work, check=True)

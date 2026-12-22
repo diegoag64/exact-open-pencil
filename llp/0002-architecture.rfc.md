@@ -47,6 +47,14 @@ Detach(view) / Close(doc, incarnation)
 
 Keep identifiers as strings. A command has one terminal result. Deduplicate retries within a session. Reject stale destructive UI edits and resync on revision gaps. Use the collaboration algorithm for concurrent peer updates. Separate revision from the saved history cursor so undo can return to clean. An edit during a save remains dirty. A late reply for a closed incarnation has no effect. Never emit a durable edit for hover, cancelled interaction or presence. Coalesce view samples locally, preserve committed input order and place a finite bound on projection queues. Test gap recovery by dropping one delta.
 
+### Session protocol from 0102
+
+Give the trusted shell one [worker](../engine/worker.mjs) per open document. Send `open` with a document ID, then `attach` with the returned incarnation, a view ID and its host-granted access. Each reply echoes the transport call ID. The attachment token changes on every mount. Use it on `apply`, `sync` and `detach`. Only the owner closes the document. Keep the port private to the shell.
+
+Send the revision visible when the gesture started, a unique request ID per document incarnation and a JSON intent. Retry the same envelope unchanged. A view keeps only its latest draft locally and submits one absolute position on release. On a stale refusal, pull state before requesting another edit. Read-only views may select and navigate. A move-only attachment may also move and reverse its own position steps while they are at the history boundary.
+
+Call `sync` with the last displayed revision. Apply [projection updates](../engine/projection.mjs) in sequence order. A null result requires a fresh snapshot. Revisions order committed changes, while sequence numbers also order selection, camera and successful save acknowledgements. A save captures the undo position before I/O. [Evidence](../evidence/0102.md) covers the acknowledgement boundary. The FIG writer and shell integration belong to 0103.
+
 ## D4. Make replacement reversible
 
 Keep reference fixtures, public API tests and behaviour traces independent of the selected provider. Run a candidate in read-only comparison mode on copied data. Switch one capability only after its property checks pass. Roll back on divergent output, leaked resources or missed budgets. Avoid engine-specific fields in user files. Record external versions, notices, local patches and a removal criterion for each bridge. The final app must work after deleting the reference checkout.

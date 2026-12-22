@@ -20,6 +20,10 @@ The first checkpoint is a file a second editor can read. Open `gold-preview.fig`
 
 [LLP 0100](llp/0100-baseline.plan.md) has a working headless reference runner. Follow [setup](tools/parity/README.md) once, then run `python3 tools/parity/run.py verify`. Use the same scenario files to compare future Exact adapters.
 
+## Verify document sessions
+
+After reference preparation and [Chromium setup](evidence/0101.md), run `python3 tools/session.py`. [LLP 0102](evidence/0102.md) compares the shared document engine with OpenPencil in Bun and a browser worker. The Exact workspace and first real file exchange are next.
+
 ## Run the audit checks
 
 From the repo root, run these separately. Python 3.9+, Git and a POSIX shell are enough for the record and fixture checks.

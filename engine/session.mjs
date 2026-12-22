@@ -1,0 +1,402 @@
+// One synchronous writer per document. Only the host creates attachments or
+// acknowledges a save. Views receive closures scoped to a single attachment.
+import { createEditor } from "@open-pencil/core";
+import { SceneGraph } from "@open-pencil/scene-graph";
+
+const uuid = () => crypto.randomUUID();
+const finite = (...values) => values.every(Number.isFinite);
+const key = (value) => typeof value === "string" && value.length > 0;
+const local = new Set(["select", "camera"]);
+const edits = new Set(["create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+
+function row({ id, parentId, name, x, y, width, height, opacity }) {
+  return { id, parentId, name, x, y, width, height, opacity };
+}
+
+// The first slice accepts new, single-page rectangle documents. A test may
+// supply an isolated GUID generator without changing the process-wide session.
+export function openDocument(doc, generateId) {
+  if (!key(doc)) throw new TypeError("document id");
+  const incarnation = uuid();
+  let graph = new SceneGraph(generateId);
+  let editor = createEditor({ graph });
+  const page = editor.state.currentPageId;
+  let history = editor.undo;
+  // A move-only attachment can reverse its own moves, never a step that
+  // predates its grant or contains another writer's unrestricted changes.
+  const moveOwners = new WeakMap();
+  const views = new Map();
+  const replies = new Map();
+  const journal = [];
+  let revision = 0,
+    sequence = 0,
+    closed = false,
+    picker = null;
+  let saved = null,
+    saving = null;
+  // After Core trims history, undoing every remaining step no longer
+  // returns to the original document.
+  let floor = null,
+    delta = null;
+  const cursor = () => history.peekUndo()?.id ?? floor;
+  const rows = () => graph.getChildren(page).map(row);
+  const live = (id) => graph.getNode(id)?.parentId === page;
+  const header = () => ({ doc, incarnation, revision, sequence });
+  const refuse = (reason) => ({ ...header(), reason });
+
+  function metadata(view) {
+    return {
+      ...header(),
+      page,
+      view: view.id,
+      attachment: view.token,
+      access: view.access,
+      selection: [...view.selection],
+      camera: { ...view.camera },
+      dirty: cursor() !== saved,
+      undo: allowed(view, "undo") ? history.undoLabel : null,
+      redo: allowed(view, "redo") ? history.redoLabel : null,
+    };
+  }
+
+  function snapshot(view) {
+    return { ...metadata(view), rows: rows() };
+  }
+
+  // Validate the whole batch before touching history. Batches group absolute
+  // positions, so a malformed inner move cannot leave a partially applied edit.
+  function validate(intent, depth = 0) {
+    if (!intent || typeof intent !== "object" || depth > 16) return "invalid";
+    const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
+    if (depth && kind !== "move" && kind !== "batch") return "invalid";
+    switch (kind) {
+      case "create":
+        return key(name) && finite(x, y, width, height) && width > 0 && height > 0
+          ? null
+          : "invalid";
+      case "select":
+        return Array.isArray(intent.ids) && intent.ids.every(live) ? null : "unknown-layer";
+      case "camera":
+        return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
+      case "move":
+        if (!live(id)) return "unknown-layer";
+        return finite(x, y) ? null : "invalid";
+      case "batch":
+        if (!Array.isArray(items) || !items.length) return "invalid";
+        for (const item of items) {
+          const error = validate(item, depth + 1);
+          if (error) return error;
+        }
+        return null;
+      case "opacity":
+        if (!live(id)) return "unknown-layer";
+        return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+      case "delete":
+        return live(id) ? null : "unknown-layer";
+      case "undo":
+        return history.canUndo ? null : "empty-history";
+      case "redo":
+        return history.canRedo ? null : "empty-history";
+      default:
+        return "invalid";
+    }
+  }
+
+  function move(intent) {
+    if (intent.kind === "batch") {
+      history.runBatch("Move layers", () => intent.items.forEach(move));
+      return;
+    }
+    const { id, x, y } = intent;
+    const node = graph.getNode(id);
+    if (x === node.x && y === node.y) return;
+    const before = { x: node.x, y: node.y };
+    editor.updateNode(id, { x, y });
+    editor.commitMove(new Map([[id, before]]));
+  }
+
+  function allowed(view, kind) {
+    if (local.has(kind) || view.access === "edit") return true;
+    if (view.access !== "move") return false;
+    if (kind === "undo") return moveOwners.get(history.peekUndo()) === view.token;
+    if (kind === "redo") return moveOwners.get(history.peekRedo()) === view.token;
+    return kind === "move" || kind === "batch";
+  }
+
+  function execute(view, intent) {
+    const { kind, id, x, y } = intent ?? {};
+    if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
+    if (!allowed(view, kind)) return refuse("forbidden");
+    const error = validate(intent);
+    if (error) return refuse(error);
+    // Core's low-level updater records edited fields even for an unchanged value.
+    if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    sequence++;
+    if (kind === "camera") {
+      view.camera = { x, y, zoom: intent.zoom };
+      journal.push({ view: view.token, intent });
+      return metadata(view);
+    }
+
+    // Core's selection belongs to the caller only for this synchronous turn.
+    editor.select(view.selection);
+    const before = cursor();
+    const oldest = history.stacks.undo[0];
+    const previous = kind === "select" ? null : rows();
+    let created;
+    if (kind !== "opacity" && kind !== "select") picker = null;
+    switch (kind) {
+      case "select":
+        editor.select(intent.ids);
+        break;
+      case "create":
+        created = editor.createShape(
+          "RECTANGLE",
+          x,
+          y,
+          intent.width,
+          intent.height,
+          page,
+          intent.name,
+        );
+        editor.select([created]);
+        break;
+      case "delete":
+        editor.select([id]);
+        editor.deleteSelected();
+        break;
+      case "move":
+      case "batch":
+        move(intent);
+        break;
+      case "opacity": {
+        // Close each tick synchronously. Only adjacent ticks in this gesture
+        // may coalesce, so another writer or Undo can interrupt the picker.
+        if (picker?.view !== view.token || picker.id !== id || picker.gesture !== intent.gesture) {
+          picker = { view: view.token, id, gesture: intent.gesture, key: uuid() };
+        }
+        history.runBatch(
+          "Change opacity",
+          () => {
+            editor.updateNodeWithUndo(id, { opacity: intent.value });
+          },
+          picker.key,
+        );
+        break;
+      }
+      case "undo":
+        history.undo();
+        break;
+      case "redo":
+        history.redo();
+        break;
+    }
+    view.selection = [...editor.state.selectedIds].filter(live);
+    if (cursor() !== before) {
+      if ((kind === "move" || kind === "batch") && history.peekUndo()) {
+        moveOwners.set(history.peekUndo(), view.token);
+      }
+      if (
+        kind !== "undo" &&
+        kind !== "redo" &&
+        oldest &&
+        history.stacks.undo.length > 1 &&
+        oldest !== history.stacks.undo[0]
+      )
+        floor = oldest.id;
+      revision++;
+      const old = new Map(previous.map((r) => [r.id, r]));
+      const current = rows();
+      const changed = current.filter((r) => {
+        const prior = old.get(r.id);
+        old.delete(r.id);
+        return !prior || Object.keys(r).some((k) => r[k] !== prior[k]);
+      });
+      delta = { changed, removed: [...old.keys()], order: current.map((r) => r.id) };
+      for (const other of views.values()) {
+        other.selection = other.selection.filter(live);
+        other.draft = null;
+      }
+    }
+    journal.push({ view: view.token, intent, created });
+    return { ...metadata(view), created };
+  }
+
+  function apply(view, request) {
+    if (closed || views.get(view.id) !== view) return refuse("detached");
+    if (
+      !request ||
+      request.doc !== doc ||
+      request.incarnation !== incarnation ||
+      request.attachment !== view.token
+    )
+      return refuse("wrong-session");
+    const { requestId, baseRevision, intent } = request;
+    if (!key(requestId) || !Number.isSafeInteger(baseRevision)) return refuse("invalid");
+    const signature = JSON.stringify([view.token, baseRevision, intent]);
+    const prior = replies.get(requestId);
+    if (prior)
+      return prior.signature === signature
+        ? structuredClone(prior.result)
+        : refuse("request-conflict");
+    const result =
+      baseRevision !== revision ? refuse("stale") : execute(view, structuredClone(intent));
+    replies.set(requestId, { signature, result });
+    return structuredClone(result);
+  }
+
+  function attach(id, access = "edit") {
+    if (closed || !key(id) || views.has(id) || !["edit", "move", "read"].includes(access)) {
+      throw new Error("invalid attachment");
+    }
+    const view = {
+      id,
+      access,
+      token: uuid(),
+      selection: [],
+      camera: { x: 0, y: 0, zoom: 1 },
+      draft: null,
+    };
+    views.set(id, view);
+    journal.push({ attach: id, access, view: view.token });
+    const active = () => !closed && views.get(id) === view;
+    const request = (intent, requestId = uuid(), baseRevision = revision) => ({
+      doc,
+      incarnation,
+      attachment: view.token,
+      baseRevision,
+      requestId,
+      intent: structuredClone(intent),
+    });
+    return {
+      request,
+      apply: (message) => apply(view, message),
+      snapshot: () => (active() ? snapshot(view) : refuse("detached")),
+      // A single shared delta is enough. A slow consumer pulls a fresh snapshot.
+      sync(lastRevision) {
+        if (!active()) return refuse("detached");
+        if (lastRevision === revision) return metadata(view);
+        if (delta && lastRevision === revision - 1) {
+          return { ...metadata(view), delta: structuredClone(delta) };
+        }
+        return snapshot(view);
+      },
+      beginDrag(layer, baseRevision = revision) {
+        if (baseRevision !== revision || !active() || access === "read" || !live(layer))
+          return null;
+        const draft = { intent: null };
+        view.draft = draft;
+        const current = () => active() && view.draft === draft;
+        return {
+          sample(x, y) {
+            if (!current() || !finite(x, y)) return false;
+            draft.intent = { kind: "move", id: layer, x, y };
+            return true;
+          },
+          preview: () => (current() && draft.intent ? { ...draft.intent } : null),
+          cancel() {
+            if (current()) view.draft = null;
+          },
+          finish(requestId) {
+            if (!current()) return refuse("no-draft");
+            view.draft = null;
+            if (!draft.intent) return refuse("no-draft");
+            return apply(view, request(draft.intent, requestId));
+          },
+        };
+      },
+      detach() {
+        if (!active()) return;
+        views.delete(id);
+        view.draft = null;
+        journal.push({ detach: view.token });
+      },
+    };
+  }
+
+  return {
+    attach,
+    ready: () => (closed ? refuse("closed") : { ...header(), pageIds: [page] }),
+    log: () => structuredClone(journal),
+    // Capture the checkpoint before asynchronous I/O. The writer is added in 0103.
+    beginSave() {
+      if (closed || saving) throw new Error("save unavailable");
+      picker = null;
+      journal.push({ save: "begin" });
+      const ticket = { ...header(), cursor: cursor() };
+      saving = ticket;
+      return {
+        ...header(),
+        complete(ok) {
+          if (closed || saving !== ticket) return false;
+          saving = null;
+          journal.push({ save: ok === true ? "written" : "failed" });
+          if (ok === true) {
+            saved = ticket.cursor;
+            sequence++;
+          }
+          return true;
+        },
+      };
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      views.clear();
+      replies.clear();
+      journal.length = 0;
+      editor.dispose();
+      editor.releaseGraphResources();
+      graph = editor = history = delta = saving = null;
+    },
+  };
+}
+
+// Rebuild the same logical trace with fresh document, attachment and layer IDs.
+// This is an internal journal of accepted commands, never imported file data.
+export function replay(doc, log, generateId) {
+  const session = openDocument(doc, generateId);
+  let save;
+  const handles = new Map(),
+    ids = new Map(),
+    views = new Map();
+  function remap(intent) {
+    // A batch can reference the same object more than once.
+    if (["delete", "opacity", "move"].includes(intent.kind)) {
+      return { ...intent, id: ids.get(intent.id) };
+    }
+    if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
+    if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
+    return intent;
+  }
+  try {
+    for (const entry of structuredClone(log)) {
+      if (entry.attach) {
+        const handle = session.attach(entry.attach, entry.access);
+        handles.set(entry.view, handle);
+        views.set(entry.attach, handle);
+      } else if (entry.detach) {
+        const handle = handles.get(entry.detach);
+        views.delete(handle.snapshot().view);
+        handle.detach();
+      } else if (entry.save) {
+        if (entry.save === "begin") save = session.beginSave();
+        else {
+          save.complete(entry.save === "written");
+          save = undefined;
+        }
+      } else {
+        const handle = handles.get(entry.view);
+        const result = handle.apply(handle.request(remap(entry.intent)));
+        if (result.reason) throw new Error(result.reason);
+        if (entry.created) ids.set(entry.created, result.created);
+      }
+    }
+    // In-flight I/O belongs to the original incarnation. Keep the last confirmed checkpoint.
+    save?.complete(false);
+    return { session, views };
+  } catch (error) {
+    session.close();
+    throw error;
+  }
+}

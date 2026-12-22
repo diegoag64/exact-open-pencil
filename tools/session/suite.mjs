@@ -1,0 +1,427 @@
+import { createEditor } from "@open-pencil/core";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { openDocument, replay } from "../../engine/session.mjs";
+import { receive } from "../../engine/projection.mjs";
+
+const passed = [];
+function test(name, run) {
+  try {
+    run();
+    passed.push(name);
+  } catch (error) {
+    throw Error(name + ": " + error.message + "\n" + error.stack);
+  }
+}
+function equal(actual, expected) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw Error(JSON.stringify({ actual, expected }));
+  }
+}
+function ids(session = 4242) {
+  let next = 0;
+  return () => session + ":" + ++next;
+}
+const create = { kind: "create", name: "Port witness", x: 16, y: 20, width: 80, height: 60 };
+const move = (id, x, y = 12) => ({ kind: "move", id, x, y });
+const pick = (id, value) => ({ kind: "opacity", id, value, gesture: "picker" });
+const select = (...ids) => ({ kind: "select", ids });
+const undo = { kind: "undo" },
+  redo = { kind: "redo" };
+function send(view, intent) {
+  const result = view.apply(view.request(intent));
+  if (result.reason) throw Error(JSON.stringify({ intent, result }));
+  return result;
+}
+const reject = (view, intent, reason) => equal(view.apply(view.request(intent)).reason, reason);
+
+// Independent source projection and direct editor actions. No session internals.
+function compare(view, source) {
+  const { rows, selection, undo, redo } = view.snapshot();
+  const nodes = source.graph.getChildren(source.state.currentPageId);
+  equal(
+    rows,
+    nodes.map(({ id, parentId, name, x, y, width, height, opacity }) => ({
+      id,
+      parentId,
+      name,
+      x,
+      y,
+      width,
+      height,
+      opacity,
+    })),
+  );
+  equal(selection, [...source.state.selectedIds]);
+  equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel]);
+}
+
+test("source parity, two views, independent file, cancel and one commit", () => {
+  const source = createEditor({ graph: new SceneGraph(ids()) });
+  const doc = openDocument("A", ids()),
+    other = openDocument("B", ids());
+  const a = doc.attach("left"),
+    b = doc.attach("right"),
+    c = other.attach("left");
+  const id = send(a, create).created;
+  const ref = source.createShape(
+    "RECTANGLE",
+    16,
+    20,
+    80,
+    60,
+    source.state.currentPageId,
+    "Port witness",
+  );
+  source.select([ref]);
+  equal(ref, id);
+  compare(a, source);
+  send(c, create); // Deliberately colliding GUIDs.
+  const untouched = c.snapshot();
+  const camera = { kind: "camera", x: 7, y: 13, zoom: 2 };
+  send(b, camera);
+  equal(a.snapshot().camera, { x: 0, y: 0, zoom: 1 });
+  const initial = a.snapshot();
+  const drag = a.beginDrag(id);
+  for (let i = 1; i <= 100; i++) equal(drag.sample(16 + (32 * i) / 100, 20 - (8 * i) / 100), true);
+  equal(drag.preview(), move(id, 48));
+  equal(a.snapshot(), initial);
+  equal(b.snapshot().rows, initial.rows);
+  const result = drag.finish("drag");
+  equal(result.revision, 2);
+  equal(drag.finish("again").reason, "no-draft");
+  const retry = { ...a.request(move(id, 48), "drag"), baseRevision: 1 };
+  equal(a.apply(retry), result);
+  source.graph.updateNode(ref, { x: 48, y: 12 });
+  source.commitMove(new Map([[ref, { x: 16, y: 20 }]]));
+  compare(a, source);
+  equal(b.snapshot().rows, a.snapshot().rows);
+  equal(b.snapshot().selection, []);
+  equal(b.snapshot().camera, { x: 7, y: 13, zoom: 2 });
+  send(a, undo);
+  source.undo.undo();
+  compare(a, source);
+  equal(a.snapshot().rows, initial.rows);
+  send(a, redo);
+  source.undo.redo();
+  compare(a, source);
+  const cancelled = a.beginDrag(id);
+  cancelled.sample(100, 120);
+  cancelled.cancel();
+  equal(cancelled.finish("cancel").reason, "no-draft");
+  equal(a.snapshot().revision, 4);
+  compare(a, source);
+  equal(c.snapshot(), untouched);
+  // Negative control: a one-unit source discrepancy must fail comparison.
+  source.graph.updateNode(id, { x: 49 });
+  let caught = false;
+  try {
+    compare(a, source);
+  } catch {
+    caught = true;
+  }
+  equal(caught, true);
+  source.dispose();
+  doc.close();
+  other.close();
+});
+
+test("selection restoration, nested batches, redo branch and replay", () => {
+  const doc = openDocument("A", ids());
+  const a = doc.attach("a"),
+    b = doc.attach("b");
+  const x = send(a, create).created,
+    y = send(a, create).created;
+  send(b, select(y));
+  send(a, select(x));
+  const batch = {
+    kind: "batch",
+    items: [move(x, 33), { kind: "batch", items: [move(y, 50), move(x, 60)] }],
+  };
+  const initial = b.snapshot().rows;
+  send(a, batch);
+  equal(
+    b.snapshot().rows.map((r) => r.x),
+    [60, 50],
+  );
+  send(b, undo);
+  equal(b.snapshot().rows, initial);
+  equal(b.snapshot().selection, [y]);
+  send(b, redo);
+  const after = a.snapshot();
+  reject(
+    a,
+    { kind: "batch", items: [move(x, 77), { kind: "batch", items: [move("absent", 5)] }] },
+    "unknown-layer",
+  );
+  equal(a.snapshot(), after);
+  send(a, { kind: "delete", id: x });
+  equal(a.snapshot().selection, []);
+  send(a, undo);
+  equal(a.snapshot().selection, [x]);
+  equal(b.snapshot().selection, [y]);
+  equal(a.snapshot().rows, after.rows);
+  send(a, move(x, 99));
+  reject(a, redo, "empty-history");
+  send(b, { kind: "camera", x: 8, y: 1, zoom: 3 });
+  const log = JSON.parse(JSON.stringify(doc.log()));
+  const copy = replay("copy", log, ids(77));
+  for (const view of [a, b]) {
+    const actual = copy.views.get(view.snapshot().view).snapshot();
+    const expected = view.snapshot();
+    for (const field of ["revision", "rows", "selection", "undo", "redo", "camera", "dirty"]) {
+      equal(actual[field], JSON.parse(JSON.stringify(expected[field]).replaceAll("4242:", "77:")));
+    }
+  }
+  copy.session.close();
+  doc.close();
+});
+
+test("picker interrupted by undo, another writer and save", () => {
+  const doc = openDocument("A", ids());
+  const a = doc.attach("a"),
+    b = doc.attach("b");
+  const id = send(a, create).created;
+  send(a, pick(id, 0.8));
+  send(a, pick(id, 0.4));
+  send(a, undo);
+  equal(a.snapshot().rows[0].opacity, 1);
+  send(a, redo);
+  equal(a.snapshot().rows[0].opacity, 0.4);
+  send(a, pick(id, 0.3));
+  send(b, move(id, 75));
+  send(a, pick(id, 0.1));
+  send(b, undo);
+  equal(b.snapshot().rows[0].opacity, 0.3);
+  send(b, undo);
+  equal(a.snapshot().rows[0].x, 16);
+  send(a, pick(id, 0.5));
+  const ticket = doc.beginSave();
+  send(a, pick(id, 0.6));
+  equal(ticket.complete(true), true);
+  equal(ticket.complete(true), false);
+  equal(a.snapshot().dirty, true);
+  send(a, undo);
+  equal(a.snapshot().dirty, false);
+  equal(a.snapshot().rows[0].opacity, 0.5);
+  send(a, move(id, 82));
+  doc.beginSave().complete(false);
+  equal(a.snapshot().dirty, true);
+  doc.close();
+});
+
+test("capabilities, invalid coordinates and interrupted drag", () => {
+  const doc = openDocument("A", ids());
+  const a = doc.attach("editor"),
+    b = doc.attach("mover", "move"),
+    c = doc.attach("reader", "read");
+  const id = send(a, create).created;
+  send(c, select(id));
+  const before = a.snapshot();
+  for (const view of [b, c]) {
+    for (const command of [create, undo, redo, { kind: "delete", id }, pick(id, 0.5)]) {
+      reject(view, command, "forbidden");
+    }
+  }
+  reject(c, move(id, 44), "forbidden");
+  equal(c.beginDrag(id), null);
+  reject(b, move(id, Infinity), "invalid");
+  equal(a.snapshot(), before);
+  const draft = a.beginDrag(id);
+  draft.sample(82, 42);
+  send(b, move(id, 31));
+  equal(draft.sample(100, 120), false);
+  equal(draft.finish().reason, "no-draft");
+  equal(a.snapshot().rows[0].x, 31);
+  equal(c.snapshot().undo, null);
+  send(b, undo);
+  equal(a.snapshot().rows[0].x, 16);
+  reject(b, undo, "forbidden");
+  send(b, redo);
+  equal(a.snapshot().rows[0].x, 31);
+  send(a, pick(id, 0.3));
+  reject(b, undo, "forbidden");
+  send(a, { kind: "delete", id });
+  equal(c.snapshot().selection, []);
+  doc.close();
+});
+
+test("gap recovery, stale edits, conflicts and old incarnations", () => {
+  const doc = openDocument("A", ids());
+  const a = doc.attach("a"),
+    b = doc.attach("b");
+  const initial = b.snapshot();
+  const id = send(a, create).created;
+  const first = receive(initial, b.sync(0));
+  equal(first, b.snapshot());
+  const stale = b.request({ kind: "delete", id });
+  send(a, move(id, 23)); // Drop this delta.
+  send(a, move(id, 42));
+  equal(receive(first, b.sync(2)), null);
+  const fresh = b.sync(first.revision);
+  equal(fresh, b.snapshot());
+  equal(receive(first, fresh), fresh);
+  const refused = b.apply(stale);
+  equal(refused.reason, "stale");
+  equal(b.snapshot(), fresh);
+  const request = a.request(move(id, 63));
+  send(a, move(id, 44));
+  equal(b.apply(stale), refused);
+  equal(b.apply({ ...stale, intent: create }).reason, "request-conflict");
+  equal(a.apply(request).reason, "stale");
+  const old = b.snapshot();
+  send(b, select(id));
+  equal(receive(b.snapshot(), old), b.snapshot());
+  const late = b.request({ kind: "delete", id });
+  b.detach();
+  const next = doc.attach("b");
+  equal(next.apply(late).reason, "wrong-session");
+  equal(b.apply(late).reason, "detached");
+  const save = doc.beginSave();
+  const pending = next.request({ kind: "delete", id });
+  doc.close();
+  const reopened = openDocument("A", ids());
+  const replacement = reopened.attach("b");
+  equal(send(replacement, create).created, id);
+  const now = replacement.snapshot();
+  equal(save.complete(true), false);
+  equal(replacement.apply(pending).reason, "wrong-session");
+  equal(receive(now, old), now);
+  equal(replacement.snapshot(), now);
+  reopened.close();
+});
+
+test("delta replay, detached drafts and checkpoint ordering", () => {
+  const doc = openDocument("A", ids()),
+    a = doc.attach("a");
+  const b = doc.attach("b");
+  let state = b.snapshot();
+  const sync = () => {
+    state = receive(state, b.sync(state.revision));
+    equal(state, b.snapshot());
+  };
+  const x = send(a, create).created;
+  sync();
+  const y = send(a, create).created;
+  sync();
+  const draft = a.beginDrag(x);
+  draft.sample(82, 10);
+  a.detach();
+  equal(draft.finish().reason, "no-draft");
+  const next = doc.attach("a");
+  const ticket = doc.beginSave();
+  send(next, { kind: "delete", id: x });
+  sync();
+  equal(
+    state.rows.map((r) => r.id),
+    [y],
+  );
+  send(next, undo);
+  sync();
+  equal(
+    state.rows.map((r) => r.id),
+    [x, y],
+  );
+  const late = b.snapshot();
+  ticket.complete(true);
+  sync();
+  equal(state.dirty, false);
+  equal(receive(state, late), state);
+  const duplicate = next.request(move(x, 20));
+  const reply = next.apply(duplicate);
+  reply.selection.push("bogus");
+  equal(next.apply(duplicate).selection, [x]);
+  equal(next.beginDrag(x, state.revision), null);
+  const copy = replay("copy", doc.log(), ids());
+  equal(copy.views.get("a").snapshot().rows, next.snapshot().rows);
+  send(copy.views.get("a"), undo);
+  equal(copy.views.get("a").snapshot().dirty, false);
+  copy.session.close();
+  doc.close();
+});
+
+test("undo beyond the retained history never reports a false clean state", () => {
+  const doc = openDocument("A", ids()),
+    a = doc.attach("a");
+  const id = send(a, create).created;
+  for (let x = 100; x < 302; x++) send(a, move(id, x));
+  for (let i = 0; i < 200; i++) send(a, undo);
+  reject(a, undo, "empty-history");
+  equal(a.snapshot().dirty, true);
+  equal(a.snapshot().rows[0].x, 101);
+  doc.close();
+});
+
+test("unchanged opacity preserves redo, saved state and another view's draft", () => {
+  const doc = openDocument("A", ids());
+  const a = doc.attach("a"),
+    b = doc.attach("b");
+  const id = send(a, create).created;
+  send(a, move(id, 48));
+  send(a, undo);
+  doc.beginSave().complete(true);
+  const draft = b.beginDrag(id);
+  draft.sample(25, 30);
+  const before = a.snapshot();
+  send(a, pick(id, 1));
+  const after = a.snapshot();
+  equal(
+    [after.revision, after.dirty, after.undo, after.redo],
+    [before.revision, false, "Create rectangle", "Move"],
+  );
+  equal(after.rows, before.rows);
+  equal(draft.preview(), move(id, 25, 30));
+  send(a, redo);
+  equal(a.snapshot().rows[0].x, 48);
+  doc.close();
+});
+
+test("replay abandons a pending save without losing the last checkpoint", () => {
+  const doc = openDocument("A", ids()),
+    a = doc.attach("a");
+  const id = send(a, create).created;
+  doc.beginSave().complete(true);
+  send(a, move(id, 32));
+  const pending = doc.beginSave();
+  send(a, move(id, 48));
+  const copy = replay("copy", doc.log(), ids(77));
+  const b = copy.views.get("a");
+  pending.complete(true);
+  equal(b.snapshot().rows[0].x, 48);
+  equal(b.snapshot().dirty, true);
+  send(b, undo);
+  equal(b.snapshot().dirty, true);
+  send(b, undo);
+  equal(b.snapshot().dirty, false);
+  send(b, redo);
+  send(b, redo);
+  equal(copy.session.beginSave().complete(true), true);
+  equal(b.snapshot().dirty, false);
+  equal(b.snapshot().rows[0].x, 48);
+  copy.session.close();
+  doc.close();
+});
+
+test("in-memory replay remaps repeated move objects independently", () => {
+  const doc = openDocument("A", ids()),
+    a = doc.attach("a");
+  const id = send(a, create).created;
+  const shared = move(id, 7);
+  send(a, { kind: "batch", items: [shared, { kind: "batch", items: [move(id, 12), shared] }] });
+  const log = doc.log();
+  for (const journal of [log, JSON.parse(JSON.stringify(log))]) {
+    const copy = replay("copy", journal, ids(77));
+    const b = copy.views.get("a");
+    equal(b.snapshot().rows[0].x, 7);
+    send(b, undo);
+    equal(b.snapshot().rows[0].x, 16);
+    send(b, redo);
+    equal(b.snapshot().rows[0].x, 7);
+    copy.session.close();
+  }
+  equal(log, doc.log());
+  doc.close();
+});
+
+if (passed.length !== 10) throw Error("incomplete session suite");
+if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
+else console.log("Bun", passed);
