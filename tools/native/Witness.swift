@@ -1,0 +1,207 @@
+// Included only in the test app. The host supplies disposable URLs instead of panels.
+import AppKit
+
+extension Board {
+  private var folder: URL {
+    URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)
+  }
+  private var trial: String { ProcessInfo.processInfo.environment["TRIAL"]! }
+
+  func testOpen() {
+    let name = trial == "restart" ? "copy.fig" : "gold-preview.fig"
+    open(folder.appendingPathComponent(name))
+    Task { @MainActor in
+      do {
+        try await settle()
+        if trial == "missing" {
+          print("missing", notice.stringValue)
+          return
+        }
+        record("open")
+        if trial == "restart" {
+          apply(["kind": "select", "ids": ["4242:1"]])
+          try await settle()
+          try type("56", into: xField)
+          window?.makeFirstResponder(self)
+          try await settle()
+          print("numeric", state?.selected?.x ?? -1, state?.dirty == true)
+          history("undo")
+          try await settle()
+          print("checkpoint", state?.selected?.x ?? -1, state?.dirty == false)
+          return
+        }
+        guard let window else { return }
+        if trial == "keyboard" {
+          for _ in 0..<600 where !closed && state?.revision == 0 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          try await settle()
+          print("immediate-undo", shortcut())
+          try await settle()
+          print("removed", state?.rows.count == 1 && state?.dirty == false)
+          history("redo")
+          try await settle()
+          apply(["kind": "select", "ids": ["4242:1"]])
+          try await settle()
+          try type("31", into: xField)
+          xField.currentEditor()?.insertTab(nil)
+          guard yField.currentEditor() != nil else { throw Failure("Tab lost focus") }
+          try type("27", into: yField)
+          try await settle()
+          print("pending-y", yField.currentEditor()?.string == "27")
+          try type("37", into: xField)
+          // Exact presses Save Copy while X is still in the field editor.
+          return
+        }
+        guard trial == "edit" else { return }
+        let second = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 520),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        second.isReleasedWhenClosed = false
+        let other = Board(frame: second.contentView!.bounds)
+        second.contentView = other
+        other.open(folder.appendingPathComponent(name))
+        try await other.settle()
+        other.record("second")
+        for _ in 0..<600 where !closed && state?.revision == 0 {
+          try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        try await settle()
+        record("insert")
+        let focused = window.makeFirstResponder(xField) && xField.currentEditor() != nil
+        print("inspector", focused)
+        window.makeFirstResponder(self)
+        drag(cancel: true)
+        // A failed cancellation would start an asynchronous move on release.
+        try await settle()
+        record("cancel")
+        drag(cancel: false)
+        try await settle()
+        record("move")
+        print("command-z", shortcut())
+        try await settle()
+        record("undo")
+        other.record("isolated")
+        other.dispose()
+        second.close()
+        print("second-disposed", other.closed && other.state == nil)
+      } catch { print("probe failure", error) }
+    }
+  }
+
+  private func type(_ value: String, into field: NSTextField) throws {
+    guard window?.makeFirstResponder(field) == true, let editor = field.currentEditor() else {
+      throw Failure("No field editor")
+    }
+    editor.selectAll(nil)
+    editor.insertText(value)
+  }
+
+  private func shortcut() -> Bool {
+    guard let window else { return false }
+    let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!
+    return window.performKeyEquivalent(with: key)
+  }
+
+  func testSave() {
+    Task { @MainActor in
+      do {
+        if trial == "keyboard" {
+          save(to: folder.appendingPathComponent("draft.txt"))
+          try await settle()
+          print("suffix", state?.dirty == true, notice.stringValue)
+          save(to: folder.appendingPathComponent("typed.fig"))
+          try await settle()
+          print("typed-saved", state?.dirty == false)
+          open(folder.appendingPathComponent("typed.fig"))
+          try await settle()
+          print("typed-reopened", state?.revision == 0, state?.rows.last?.box.origin ?? .zero)
+          return
+        }
+        record("redo")
+        save(to: folder.appendingPathComponent("exists.fig"))
+        try await settle()
+        record("refused")
+        print("refusal", notice.stringValue)
+        save(to: folder.appendingPathComponent("copy.fig"))
+        try await settle()
+        record("saved")
+      } catch { print("probe failure", error) }
+    }
+  }
+
+  private func settle() async throws {
+    while busy { try await Task.sleep(nanoseconds: 10_000_000) }
+    layoutSubtreeIfNeeded()
+  }
+  private func record(_ label: String) {
+    guard let state, let last = state.rows.last else { print("error", notice.stringValue); return }
+    let row: [String: Any] = [
+      "stage": label, "page": state.page, "nodes": String(state.nodes),
+      "revision": String(state.revision), "dirty": String(state.dirty),
+      "children": state.rows.map(\.id).joined(separator: ","), "x": last.x, "y": last.y,
+      "selection": state.selection.joined(separator: ","),
+      "undo": state.undo ?? "", "redo": state.redo ?? "",
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: row, options: .sortedKeys) {
+      print("stage", String(decoding: data, as: UTF8.self))
+    }
+    if let metrics = state.metrics {
+      print("metrics", metrics["width"] ?? 0, metrics["height"] ?? 0)
+    }
+    if label == "open", let raster = state.images.first {
+      try? raster.data.write(to: folder.appendingPathComponent(trial + "-frame.png"))
+    }
+    if state.selected != nil {
+      print("inspector-match", label, xField.doubleValue == last.x && yField.doubleValue == last.y)
+    }
+    if state.selected != nil || label == "open" {
+      let rect = bounds
+      if let rep = bitmapImageRepForCachingDisplay(in: rect) {
+        cacheDisplay(in: rect, to: rep)
+        if label == "saved" || label == "open" {
+          let data = rep.representation(using: .png, properties: [:])
+          try? data?.write(to: folder.appendingPathComponent(trial + "-" + label + ".png"))
+        }
+        print("frame", project(state.rows[0].box), bounds, rep.pixelsWide, rep.pixelsHigh)
+        if trial == "restart" || state.selected != nil {
+          // Compare the reopened fill to its surroundings after AppKit compositing.
+          let box = project(last.box)
+          let ratio = CGFloat(rep.pixelsWide) / bounds.width
+          guard let fill = rep.colorAt(x: Int(box.midX * ratio), y: Int(box.midY * ratio))?.usingColorSpace(.sRGB),
+                fill.blueComponent - fill.redComponent > 0.3 else { return }
+          func blue(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            guard let color = rep.colorAt(x: Int(x * ratio), y: Int(y * ratio))?.usingColorSpace(.sRGB)
+              else { return false }
+            return abs(color.redComponent - fill.redComponent) < 0.02 &&
+              abs(color.greenComponent - fill.greenComponent) < 0.02 &&
+              abs(color.blueComponent - fill.blueComponent) < 0.02
+          }
+          let xs = (-2..<82).filter { blue(box.minX + CGFloat($0) + 0.5, box.midY) }
+          let ys = (-2..<62).filter { blue(box.midX, box.minY + CGFloat($0) + 0.5) }
+          let inset = state.selected == nil ? 0 : 1
+          print("composited", label, xs == Array(inset..<(80-inset)), ys == Array(inset..<(60-inset)))
+        }
+      }
+    }
+  }
+  private func drag(cancel: Bool) {
+    guard let row = state?.selected, let window else { return }
+    func event(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat) -> NSEvent {
+      let box = project(row.box.offsetBy(dx: dx, dy: dy))
+      return NSEvent.mouseEvent(with: type, location: convert(CGPoint(x: box.midX, y: box.midY), to: nil),
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    mouseDown(with: event(.leftMouseDown, 0, 0))
+    mouseDragged(with: event(.leftMouseDragged, 32, -8))
+    if cancel {
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+        isARepeat: false, keyCode: 53)!)
+    }
+    mouseUp(with: event(.leftMouseUp, 32, -8))
+  }
+}

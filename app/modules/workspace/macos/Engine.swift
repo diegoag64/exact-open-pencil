@@ -1,0 +1,128 @@
+import AppKit
+import WebKit
+
+struct Layer: Decodable {
+  let id, name: String
+  let x, y, width, height: CGFloat
+  var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+struct Raster: Decodable {
+  let id: String
+  let dx, dy: CGFloat
+  let data: Data
+}
+
+struct Snapshot: Decodable {
+  let metrics: [String: Int]?
+  let revision, nodes: Int
+  let dirty: Bool
+  let page, pageName: String
+  let selection: [String]
+  let rows: [Layer]
+  let images: [Raster]
+  let undo, redo: String?
+  var selected: Layer? { rows.first { $0.id == selection.first } }
+}
+
+struct Copy: Decodable {
+  let revision: Int
+  let data: Data
+}
+
+struct Failure: LocalizedError {
+  let errorDescription: String?
+  init(_ message: String) { errorDescription = message }
+}
+
+// Only these packaged resources are addressable. No user paths or network bridge.
+private final class Assets: NSObject, WKURLSchemeHandler {
+  static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm",
+                      "InterVariable.ttf", "OpenPencilEmojiMetrics-Regular.ttf",
+                      "NotoNaskhArabic-Regular.ttf"]
+  static let folder = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle")
+  func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+    do {
+      guard let url = task.request.url, url.host == "local" else { throw Failure("Bad origin") }
+      let type: String
+      let data: Data
+      if url.path == "/index.html" {
+        type = "text/html"
+        data = Data("""
+        <!doctype html><meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src pencil: 'wasm-unsafe-eval'; connect-src pencil:; font-src pencil: data:">
+        <script src="start.js"></script>
+        """.utf8)
+      } else if url.path == "/start.js" {
+        type = "text/javascript"
+        data = Data("window.loaded = import('./engine.js')".utf8)
+      } else {
+        let file = url.lastPathComponent
+        guard Self.files.contains(file), url.path == "/" + file else { throw Failure("Bad asset") }
+        type = file.hasSuffix(".wasm") ? "application/wasm" :
+          (file.hasSuffix(".js") ? "text/javascript" : "font/ttf")
+        data = try Data(contentsOf: Self.folder.appendingPathComponent(file))
+      }
+      task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+        headerFields: ["Content-Type": type, "Content-Length": String(data.count)])!)
+      task.didReceive(data)
+      task.didFinish()
+    } catch { task.didFailWithError(error) }
+  }
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+@MainActor final class Engine: NSObject, WKNavigationDelegate {
+  private let web: WKWebView
+  private var ready: CheckedContinuation<Void, Error>?
+
+  override init() {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.setURLSchemeHandler(Assets(), forURLScheme: "pencil")
+    web = WKWebView(frame: .zero, configuration: config)
+    super.init()
+    web.navigationDelegate = self
+  }
+
+  func start() async throws {
+    for file in Assets.files where !FileManager.default.fileExists(
+      atPath: Assets.folder.appendingPathComponent(file).path) {
+      throw Failure("Missing engine resource: " + file)
+    }
+    try await withCheckedThrowingContinuation { continuation in
+      ready = continuation
+      web.load(URLRequest(url: URL(string: "pencil://local/index.html")!))
+    }
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    ready?.resume()
+    ready = nil
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    ready?.resume(throwing: error)
+    ready = nil
+  }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+               withError error: Error) {
+    self.webView(webView, didFail: navigation, withError: error)
+  }
+  func close() {
+    ready?.resume(throwing: CancellationError())
+    ready = nil
+    web.navigationDelegate = nil
+    web.stopLoading()
+  }
+
+  func request<T: Decodable>(_ message: [String: Any]) async throws -> T {
+    let result = try await web.callAsyncJavaScript("""
+      try { await window.loaded; return await window.exchange(message) }
+      catch (error) { return { failure: String(error) } }
+      """, arguments: ["message": message], in: nil, contentWorld: .page)
+    guard let json = result as? String else {
+      throw Failure((result as? [String: String])?["failure"] ?? "Engine unavailable")
+    }
+    return try JSONDecoder().decode(T.self, from: Data(json.utf8))
+  }
+}

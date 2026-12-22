@@ -1,0 +1,33 @@
+# LLP 0104 · Offline macOS exchange
+
+[Native interaction record](interaction.json) · [AppKit board after save](edit-saved.png) · [Web reference](../0103/README.md)
+
+Run `python3 tools/native.py` after [preparing the pinned source](../../tools/parity/README.md) and [installing Chromium](../0101.md). Use Apple Silicon with Xcode, rustup, Bun and Node. Cargo may fetch the locked dependencies and toolchain during preparation. The macOS runtime uses only the app bundle and local files. The subsequent browser comparison uses loopback. The test build is under `.parity/native-test`. Each run prints the capture directories for the native report, PNGs, FIG and web trace. Reserve this directory for one runner at a time.
+
+## Result
+
+Measured over `4f02225` on macOS 27.2 arm64 with Exact `157af20c08833b8efd1b3dde1fe82d6dff16691c`, OpenPencil `e76454ceba1fbba3806c263e2c212b8e3ec929c7`, Bun 1.5.0, Node 26.15.0 and Chromium 159. The deterministic build passed deep strict code signature verification with a local ad hoc signature. It measured 32 MiB on disk. All seven engine files matched their staged bytes. The test engine JS digest was `0a217cf1f8d16e51238c1e9ad8087d1895a66eee6bf3deeb10ab45c695295b05` (SHA-256).
+
+| Check | Observation |
+|---|---|
+| Open | The fixture matched the [reference digest](../reference.json) before and after. The Rust index reported 3,519 records, two pages and first page 0:1 with child 1:3461. Core reported 2,369 graph nodes. The two counters measure different things. |
+| Frame and text | The original 1270 × 760 Core raster and the Chromium canvas agreed on all 965,200 RGBA pixels before AppKit scaling. Core estimated 94 × 20 for “Port witness” at Inter Regular 16 in both Bun and the hosted engine. This is a single layout sample. |
+| Input | The 1540 × 960 window hosted a 2× board. The inspector acquired the AppKit field editor. Cancel preserved (16, 20) and revision 1. A drag committed (48, 12). The window handled Command-Z and restored (16, 20). Exact Redo returned to (48, 12). An independently loaded second AppKit window kept its clean original projection until disposal. |
+| Input regressions | After window Escape and release, the witness waits for pending work before checking revision 1 at (16, 20). In a review build with Escape handling removed, the same check saw revision 2 at (48, 12). Reading immediately after release had masked this failure. Both position fields and horizontal and vertical fill samples agreed with the projection at insert, cancel, move, undo, redo, refused write and save. The selected fill is inset one point by the outline. |
+| Keyboard and file type | A separate launch handled Command-Z immediately after insertion and returned to a clean one-layer page. After Redo and reselection, Tab committed X = 31. Y = 27 survived the pending move. Toolbar Save Copy ended editing X = 37 without Return. The provider rejected draft.txt before writing and stayed dirty. Retry as typed.fig reopened at (37, 27) in the app and independent Bun reader. |
+| Save | An existing destination retained its sentinel bytes and revision 4 stayed dirty. A fresh destination succeeded at the same revision. Ten recorded states agreed with the 19-stage browser run, including the unchanged second window and the failed-write state. |
+| Read back | A fresh app process and Chromium opened the native copy. An independent Bun reader verified the rectangle 4242:1 and 2,370 nodes. Rust saw 3,520 records with children 1:3461 then 4242:1. The copy SHA-256 was `ec0c651f02f8921d41a1a37d09ce29ec0b9e3e54edd1c1ae0ad5044d3e8db4f0`, equal to the 0103 sample. |
+| Restart | The app started with clean history. Horizontal and vertical samples through the reopened fill measured 80 × 60 points after compositing. A numeric edit to X = 56 dirtied the session and Undo restored clean X = 48. Exact reported launch times of 165 ms and 67 ms on edit and restart. These single samples exclude document loading. |
+| Missing resource | A second, re-signed copy without InterVariable.ttf reported the missing resource and opened no document. The primary view retired on all four launches. The second board cleared its session before its window closed. |
+
+## Compatibility decision
+
+Keep this as a temporary hosted engine. Exact owns the toolbar, command dispatch and view lifetime. AppKit owns window input, position fields, file panels, exclusive file creation and composition of PNG layers. A nonpersistent, offscreen WKWebView per document runs the bundled OpenPencil session, FIG reader and writer, Taffy, HarfBuzz and CanvasKit. It has no UI, script message handlers or path access to documents. A custom scheme serves a fixed list of files. WebKit needs a successful HTTP-style response for local WASM fetches. A plain URLResponse yielded status zero and Taffy refused to load. Requests pass through one fixed JS entry point with structured arguments. Binary payloads cross as base64, which increases peak memory. The Rust reader runs separately in the test. The Rust scene graph currently covers variable semantics and bindings. Neither Rust crate takes ownership of edits.
+
+Retire WebKit when a native path reproduces this trace, raster and file checks and the archive tests in 0200. The existing native TypeScript restrictions from [0101](../0101.md) still motivate this boundary. No SDK change was needed.
+
+## Verification limits
+
+- The instrumented signed app substitutes disposable URLs for the open and save panels and fixes insertion IDs. Exact drives the toolbar. AppKit responder calls supply pointer events, field editor input, a window key equivalent and an Escape key event in background mode. The invalid filename goes directly to the write method. Panel filtering itself was checked by source inspection. The second window is a second provider instance, not a second Exact document scene. Hardware events, interactive grants, IME, disposal during in-flight work, process memory reclamation and product multi-window routing remain unverified. No network disconnection or packet capture was performed.
+- This proves the narrow 0103 exchange. Keep test documents separate from user work. Close protection and recovery belong to 0202. Large-file costs, accessibility, GPU use, arbitrary FIG preservation, full display color fidelity and release signing remain open.
+- Exact passed checks for Contract, web and macOS and one hostless startup test. Literal color warnings remain. `exact verify` still reports `verify.incomplete` at the hostless chooser. Source checks passed 18 Rust library tests (`cargo test --locked -p open-pencil-fig --lib`) and the same 44 Bun tests listed in 0103. The earlier parity run's three skips and small-caps LFS block remain outside this exchange.

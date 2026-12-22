@@ -121,6 +121,17 @@ async function drag(cancel) {
 await context.tracing.start({ screenshots: true, snapshots: true });
 try {
   await start();
+  const native = process.argv[6];
+  if (native) {
+    await open(native + "/copy.fig");
+    const copy = await idle(0);
+    assert.equal(copy.children, "1:3461,4242:1");
+    assert.equal(copy.nodes, "2370");
+    assert.deepEqual(await bounds(), [48, 12, 80, 60]);
+    console.log("Native copy reopened in Chromium", copy.children);
+    await page.close();
+    await start();
+  }
   await open(fixture);
   const initial = await idle(0);
   assert.equal(initial.page, "0:1");
@@ -137,6 +148,31 @@ try {
     return dark;
   });
   assert(painted > 10000, "empty frame");
+  if (native) {
+    const png = await readFile(native + "/edit-frame.png");
+    const differences = await canvas().evaluate(async (c, base64) => {
+      const frame = new Image();
+      frame.src = "data:image/png;base64," + base64;
+      await frame.decode();
+      const { width, height } = frame;
+      const ref = document.createElement("canvas");
+      ref.width = width;
+      ref.height = height;
+      const ctx = ref.getContext("2d");
+      ctx.drawImage(frame, 0, 0);
+      const actual = ctx.getImageData(0, 0, width, height).data;
+      const web = c.getContext("2d").getImageData(
+        Math.round((c.width - width) / 2), Math.round((c.height - height) / 2), width, height,
+      ).data;
+      let changed = 0;
+      for (let i = 0; i < web.length; i += 4)
+        if (web[i] !== actual[i] || web[i+1] !== actual[i+1] ||
+            web[i+2] !== actual[i+2] || web[i+3] !== actual[i+3]) changed++;
+      return { width, height, changed };
+    }, png.toString("base64"));
+    console.log("WebKit vs Chromium frame", differences);
+    assert.deepEqual(differences, { width: 1270, height: 760, changed: 0 });
+  }
   log.push({ stage: "open", ...initial, painted });
   await page.screenshot({ path: capture + "/open.png" });
   await open({ name: "unsupported.txt", mimeType: "text/plain", buffer: Buffer.from("untouched") });

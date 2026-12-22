@@ -25,20 +25,28 @@ def build(work, dist, fixed):
                     ["--static-web", "build", ".", "--out", dist]]:
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
-    engine.mkdir()
+    bundle(work, engine, fixed, "fig-worker.mjs", "worker.js")
+    publication_digest(dist)
+
+
+def bundle(work, engine, fixed, entry, output):
+    engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
     (work / "node_modules").symlink_to(SOURCE / "node_modules")
     subprocess.run([
-        work / "node_modules/.bin/esbuild", "engine/fig-worker.mjs", "--bundle",
+        work / "node_modules/.bin/esbuild", "engine/" + entry, "--bundle",
         "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
         "--external:undici", "--alias:unifont=" + str(ROOT / "tools/session/offline.mjs"),
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
-        "--outfile=" + str(engine / "worker.js"), "--log-level=error"
+        "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)
     for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
                   "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
                   "core/assets/OpenPencilEmojiMetrics-Regular.ttf", "core/assets/NotoNaskhArabic-Regular.ttf"]:
         shutil.copy(SOURCE / "packages" / asset, engine)
+
+
+def publication_digest(dist):
     digest = hashlib.sha256()
     for file in sorted(dist.rglob("*")):
         if file.is_file():
@@ -46,18 +54,20 @@ def build(work, dist, fixed):
     print("Publication SHA256", digest.hexdigest(), flush=True)
 
 
-def verify(dist, bun):
+def verify(dist, bun, native=None):
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
     subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture],
+    subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
+                    *([native] if native else [])],
                    check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
                    env={**os.environ, "COPY": str(capture / "copy.fig"),
                         "REFERENCE": str(ROOT / "evidence/reference.json")})
+    return capture
 
 
 if __name__ == "__main__":

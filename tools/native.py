@@ -1,0 +1,158 @@
+"""Package the offline macOS provider and replay the first exchange."""
+import argparse
+import file as web
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
+
+
+def package(work, out, test):
+    app = work / "app"
+    shutil.copytree(ROOT / "app", app)
+    module = app / "modules/workspace/macos"
+    assets = module / "Resources/Engine.bundle"
+    bundle(work, assets, test, "mac-host.mjs", "engine.js")
+    if test:
+        board = module / "Board.swift"
+        board.write_text(board.read_text() + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+        provider = module / "Workspace.swift"
+        provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
+                            .replace("board.saveCopy()", "board.testSave()")
+                            .replace("board.dispose()", 'board.dispose(); print("retired", board.closed)'))
+    for args in [["check", "app.contract"], ["check", "web"], ["check", "macos"], ["test"],
+                 ["build", "macos", "--out", out]]:
+        subprocess.run([CLI, *args], check=True, cwd=app)
+    product = out / "Pencil.app"
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", product], check=True)
+    for asset in assets.iterdir():
+        assert (product / "Contents/Resources/Engine.bundle" / asset.name).read_bytes() == asset.read_bytes()
+    return product
+
+
+def launch(product, folder, trial, script):
+    report = folder / (trial + ".json")
+    result = subprocess.run([product / "Contents/MacOS/Pencil", "--exact-background",
+                             "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
+                             "resize:1540:960;wait:200;press:open;" + script],
+                            cwd=folder, capture_output=True, text=True, timeout=40,
+                            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)})
+    print(result.stderr, result.stdout, flush=True)
+    result.check_returncode()
+    data = json.loads(report.read_text())
+    assert not data["script"]["missed"], data
+    print(trial, data["launch_ms"], data["texts"])
+    assert "retired true" in result.stdout
+    return result.stdout
+
+
+def verify(product, folder, bun):
+    original = folder / "gold-preview.fig"
+    shutil.copy(SOURCE / FIXTURE, original)
+    existing = folder / "exists.fig"
+    existing.write_bytes(b"untouched")
+    edit = launch(product, folder, "edit",
+                  "wait:4000;press:insert;wait:1500;press:redo;wait:500;press:save;wait:3000")
+    assert existing.read_bytes() == b"untouched"
+    check_asset(original, LEDGER["sha256"][FIXTURE])
+    subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
+                   env={**os.environ, "COPY": str(folder / "copy.fig"),
+                        "REFERENCE": str(ROOT / "evidence/reference.json")})
+    restart = launch(product, folder, "restart", "wait:3000")
+
+    keyboard = launch(product, folder, "keyboard",
+                      "wait:2500;press:insert;wait:1300;press:save;wait:2500")
+    for line in ["immediate-undo true", "removed true", "pending-y true",
+                 "suffix true Choose a filename ending in .fig.", "typed-saved true",
+                 "typed-reopened true (37.0, 27.0)"]:
+        assert line in keyboard, line
+    assert not (folder / "draft.txt").exists()
+    expected = json.loads((ROOT / "evidence/reference.json").read_text())
+    expected["actual"].update(x=37, y=27)
+    (folder / "typed.json").write_text(json.dumps(expected))
+    subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
+                   env={**os.environ, "COPY": str(folder / "typed.fig"),
+                        "REFERENCE": str(folder / "typed.json")})
+    for stage in ["insert", "cancel", "move", "undo", "redo", "refused", "saved"]:
+        assert f"inspector-match {stage} true" in edit, stage
+        assert f"composited {stage} true true" in edit, stage
+    for line in ["inspector true", "command-z true", "second-disposed true", "refusal "]:
+        assert line in edit, line
+    for line in ["composited open true true", "numeric 56.0 true", "checkpoint 48.0 true"]:
+        assert line in restart, line
+    for log in [edit, restart]:
+        assert "metrics 94 20" in log
+
+    # Omit one asset only from a separate, re-signed throwaway copy.
+    broken = shutil.copytree(product, folder / "Missing.app", symlinks=True)
+    (broken / "Contents/Resources/Engine.bundle/InterVariable.ttf").unlink()
+    subprocess.run(["codesign", "--force", "--sign", "-", broken], check=True)
+    missing = launch(broken, folder, "missing", "wait:900")
+    assert "missing Missing engine resource: InterVariable.ttf" in missing
+    assert "stage " not in missing
+
+    def stages(log):
+        return [json.loads(line[6:]) for line in log.splitlines() if line.startswith("stage ")]
+
+    rows = stages(edit)
+    reopened, = stages(restart)
+    assert reopened == dict(stage="open", revision="0", page="0:1", nodes="2370", dirty="false",
+                            children="1:3461,4242:1", selection="", x=48, y=12, undo="", redo="")
+    assert [r["stage"] for r in rows] == [
+        "open", "second", "insert", "cancel", "move", "undo", "isolated", "redo", "refused", "saved"]
+    for index in [1, 6]:
+        assert dict(rows[index], stage="open") == rows[0]
+    (folder / "interaction.json").write_text(json.dumps(rows + [dict(reopened, stage="restart")],
+                                                       indent=2) + "\n")
+    shadow(folder)
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        dist = Path(tmp) / "dist"
+        web.build(Path(tmp), dist, True)
+        capture = web.verify(dist, bun, folder)
+        trace = {r["stage"]: r for r in json.loads((capture / "interaction.json").read_text())}
+        for row in rows:
+            label = {"second": "open", "isolated": "open", "refused": "write-failed"}.get(
+                row["stage"], row["stage"])
+            for key, value in row.items():
+                if key == "stage" or (label == "open" and key in ["x", "y"]):
+                    continue
+                assert trace[label][key] == value, (label, key, value, trace[label])
+        print("Matched native and web projections", len(rows), flush=True)
+
+
+def shadow(folder):
+    target = SOURCE / "target/debug"
+    subprocess.run(["cargo", "build", "--locked", "-p", "open-pencil-fig", "--lib"],
+                   cwd=SOURCE, check=True)
+    subprocess.run(["rustc", "--edition=2024", ROOT / "tools/native/reader.rs", "-L",
+                    "dependency=" + str(target / "deps"), "--extern",
+                    "open_pencil_fig=" + str(target / "libopen_pencil_fig.rlib"),
+                    "-o", folder / "reader"], cwd=SOURCE, check=True)
+    lines = subprocess.check_output([folder / "reader", folder / "gold-preview.fig",
+                                     folder / "copy.fig"], text=True).splitlines()
+    print("Rust archive check", lines, flush=True)
+    assert lines == ["3519 2 0:1 1:3461", "3520 2 0:1 1:3461,4242:1"]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
+    out = parser.parse_args().build
+    if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
+        raise SystemExit("Wrong SDK")
+    os.environ["EXACT_ROOT"] = str(SDK)
+    bun = runtime()
+    check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        if out and out.exists():
+            raise SystemExit("Choose a new output folder")
+        target = out.resolve() if out else WORK / "native-test"
+        product = package(Path(tmp), target, not out)
+        if not out:
+            folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
+            print("Capture", folder, flush=True)
+            verify(product, folder, bun)

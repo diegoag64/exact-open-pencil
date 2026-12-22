@@ -34,6 +34,10 @@ Run `sh tools/probe.sh` on macOS. It checks one declared view with a string prop
 
 The [host experiment](../evidence/0101.md) supersedes the Shop-only limits above for web and macOS. Staging explicit browser assets is a local workaround. Native TypeScript rejects nanoevents dynamic indexing. It constructs the typed array but lacks the `WebAssembly` global, so the module constructor is unreachable. Neither finding proves a regression. Retest both on an updated pin before considering an upstream request.
 
+## Follow-up from 0104
+
+The [packaged exchange](../evidence/0104/README.md) runs the existing engine in local WebKit with AppKit input and drawing. Its private resource scheme must return status 200 for Taffy. Packaging assets through the Apple module works. The earlier WebAssembly refusal in native TypeScript remains a separate limitation. Keep the hosted engine temporary until a native implementation matches file and render output. Test physical input, panel grants, foreground menu routing, cancellation during load and WebKit process loss before desktop qualification. No new upstream report follows from this experiment.
+
 ## Upstream triage
 
 No finding yet meets the bar for a new report. Windows has the clearest product impact. A temporary web build can preserve access for Windows users while desktop parity remains open. The Linux CLI result alone cannot establish a missing view API.
