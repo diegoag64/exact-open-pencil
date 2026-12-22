@@ -19,6 +19,10 @@ struct PaneLayout: Decodable {
   let children: [PaneLayout]?
 }
 
+struct PaneCamera: Decodable {
+  let x, y, zoom: CGFloat
+}
+
 struct Snapshot: Decodable {
   let metrics: [String: Int]?
   let revision, nodes: Int
@@ -26,6 +30,7 @@ struct Snapshot: Decodable {
   let page, pageName: String
   let layout: PaneLayout?
   let activePane: Int?
+  let paneCameras: [PaneCamera?]?
   let paneSelections: [[String]]?
   let selection: [String]
   let rows: [Layer]

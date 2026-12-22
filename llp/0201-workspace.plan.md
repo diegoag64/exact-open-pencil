@@ -43,6 +43,8 @@
 
 [Web pane zoom](../evidence/0201.md#web-pane-zoom) covers centered keyboard zoom, presets, Fit page, camera inheritance and selection in a zoomed pane. [Distant layer checks](../evidence/0201.md#web-fit-and-zoom-limits) cover framed siblings and zooming out below 2%. The web split row remains different pending shared menu routing. Wheel, pan, pinch and touch belong to 0203.
 
-Next in step 1, add independent zoom on macOS and pane command routing. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[macOS pane zoom](../evidence/0201.md#macos-pane-zoom) covers AppKit presets, shortcuts, split inheritance, tab return, dragging and fitting distant layers. Both split rows remain different pending the shared menu path.
+
+Next in step 1, route pane actions through shared commands. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.setRecentLimit` (previously `drawing-view.tour`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

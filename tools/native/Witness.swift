@@ -49,6 +49,7 @@ extension Board {
           tour()
           try await settle()
           guard state?.tour == true, state?.pageName == "1 · Hello", state?.nodes == 603,
+                zoomMenus.allSatisfy({ $0.isHidden }),
                 !pictures.isEmpty else { throw Failure("Tour launch " + notice.stringValue) }
           insert()
           chapter(forward: true)
@@ -377,6 +378,86 @@ extension Board {
     try await settle()
     try checkHeaders(nil)
     print("split-roundtrip", panes.isEmpty && state?.selected?.id == layer.id && state?.revision == 3)
+    if down { try await testPaneZoom() }
+  }
+
+  private func testPaneZoom() async throws {
+    func choose(_ index: Int, _ percent: Int) async throws {
+      let control = zoomMenus[index]
+      guard !control.isHidden, let menu = control.menu,
+            let item = menu.items.dropFirst().first(where: { $0.tag == percent }) else {
+        throw Failure("Missing zoom item")
+      }
+      menu.performActionForItem(at: menu.index(of: item))
+      try await settle()
+    }
+    let original = active
+    let redo = state?.redo
+    guard let layer = state?.selected, zoomMenus[0].accessibilityLabel() == "Canvas zoom" else {
+      throw Failure("Missing single camera")
+    }
+    try await choose(0, 100)
+    splitButton.performClick(nil)
+    try await settle()
+    guard panes.map({ $0.scale }) == [1, 1], zoomMenus[1].title == "100%",
+          zoomMenus[1].accessibilityLabel() == "Zoom right view" else { throw Failure("Split camera copy") }
+    let initial = panes[1]
+    let frame = initial.project(state!.rows[0].box)
+    let center = CGPoint(x: initial.bounds.midX, y: initial.bounds.midY)
+    guard shortcut("=", code: 24) else { throw Failure("Zoom key missed") }
+    try await settle()
+    let enlarged = panes[1].project(state!.rows[0].box)
+    print("zoom-center", frame, enlarged, center, zoomMenus[1].title)
+    guard panes.map({ $0.scale }) == [1, 1.25], zoomMenus[1].title == "125%",
+          abs(enlarged.midX - center.x - (frame.midX - center.x) * 1.25) < 0.01,
+          abs(enlarged.midY - center.y - (frame.midY - center.y) * 1.25) < 0.01,
+          enlarged.width == frame.width * 1.25 else { throw Failure("Zoom center or scale") }
+    guard shortcut("-", code: 27) else { throw Failure("Zoom out missed") }
+    try await settle()
+    guard zoomMenus[1].title == "94%" else { throw Failure("Zoom out scale") }
+    try await choose(0, 50)
+    try await choose(1, 200)
+    activate("")
+    try await settle()
+    guard zoomMenus.allSatisfy({ $0.isHidden }) else { throw Failure("Home zoom") }
+    activate(original)
+    try await settle()
+    guard panes.map({ $0.scale }) == [0.5, 2], state?.activePane == 1,
+          state?.paneSelections == [[layer.id], []], state?.revision == 3, state?.redo == redo,
+          let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Parked cameras") }
+    cacheDisplay(in: bounds, to: image)
+    try image.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("zoom.png"))
+    downButton.performClick(nil)
+    try await settle()
+    guard panes.map({ $0.scale }) == [0.5, 2, 2] else { throw Failure("Nested cameras") }
+    try await choose(2, 100)
+    closes[1].performClick(nil)
+    try await settle()
+    guard panes.map({ $0.scale }) == [0.5, 1], state?.activePane == 1 else { throw Failure("Camera promotion") }
+    closes[1].performClick(nil)
+    try await settle()
+    guard scale == 0.5, zoomMenus[0].title == "50%", state?.selected?.id == layer.id else {
+      throw Failure("Surviving camera")
+    }
+    try await choose(0, 0)
+    guard scale == 1, state?.paneCameras == nil, state?.redo == redo else { throw Failure("Fit reset") }
+    try await choose(0, 50)
+    drag(cancel: false)
+    try await settle()
+    guard state?.selected?.x == 48, state?.selected?.y == 12, scale == 0.5 else { throw Failure("Zoomed drag") }
+    try type("80000", into: xField)
+    try await choose(0, 0)
+    guard state?.selected?.x == 80000, scale < minZoom,
+          singlePane.bounds.contains(project(state!.rows[0].box)),
+          singlePane.bounds.contains(project(state!.selected!.box)) else { throw Failure("Distant fit or pending edit") }
+    let fitted = scale
+    guard shortcut("-", code: 27) else { throw Failure("Fit shortcut") }
+    try await settle()
+    guard scale == fitted, state?.paneCameras == nil else { throw Failure("Zoom out enlarged fit") }
+    history("undo")
+    try await settle()
+    guard scale == 1, state?.selected?.x == 48 else { throw Failure("Undo with fit") }
+    print("zoom-roundtrip true")
   }
 
   private func type(_ value: String, into field: NSTextField) throws {
@@ -387,11 +468,11 @@ extension Board {
     editor.insertText(value)
   }
 
-  private func shortcut() -> Bool {
+  private func shortcut(_ character: String = "z", code: UInt16 = 6) -> Bool {
     guard let window else { return false }
     let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-      context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!
+      context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)!
     return window.performKeyEquivalent(with: key)
   }
 

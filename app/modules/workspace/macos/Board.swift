@@ -157,6 +157,8 @@ final class Board: NSView, NSTextFieldDelegate {
   private let downButton = NSButton(title: "Split down", target: nil, action: nil)
   private let headers = (0..<4).map { _ in NSButton(title: "", target: nil, action: nil) }
   private let closes = (0..<4).map { _ in NSButton(title: "×", target: nil, action: nil) }
+  private let zoomMenus = (0..<4).map { _ in NSPopUpButton(frame: .zero, pullsDown: true) }
+  private let minZoom: CGFloat = 0.02
   private struct Divider {
     let id: String
     let down: Bool
@@ -170,6 +172,12 @@ final class Board: NSView, NSTextFieldDelegate {
     let bounds: CGRect
     let origin: CGPoint
     let scale: CGFloat
+
+    func applying(_ camera: PaneCamera?) -> Pane {
+      guard let camera else { return self }
+      let point = CGPoint(x: bounds.midX - camera.x * camera.zoom, y: bounds.midY - camera.y * camera.zoom)
+      return Pane(bounds: bounds, origin: point, scale: camera.zoom)
+    }
 
     func project(_ box: CGRect) -> CGRect {
       CGRect(x: origin.x + box.minX * scale, y: origin.y + box.minY * scale,
@@ -204,6 +212,17 @@ final class Board: NSView, NSTextFieldDelegate {
     for index in headers.indices {
       headers[index].tag = index
       closes[index].tag = index
+      let control = zoomMenus[index]
+      control.isHidden = true
+      control.addItem(withTitle: "")
+      for percent in [0, 50, 100, 200] {
+        let item = NSMenuItem(title: percent == 0 ? "Fit page" : "\(percent)%",
+                              action: #selector(chooseZoom(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = percent
+        control.menu?.addItem(item)
+      }
+      addSubview(control)
     }
     xField.nextKeyView = yField
     setAccessibilityLabel("Drawing")
@@ -218,14 +237,32 @@ final class Board: NSView, NSTextFieldDelegate {
     paneCommand(op, index: button.tag)
   }
 
-  private func paneCommand(_ op: String, index: Int, ids: [String]? = nil) {
+  @objc private func chooseZoom(_ item: NSMenuItem) {
+    guard let index = zoomMenus.firstIndex(where: { $0.menu === item.menu }) else { return }
+    paneCommand("zoomPane", index: index, zoom: item.tag == 0 ? nil : CGFloat(item.tag) / 100)
+  }
+
+  private func paneCommand(_ op: String, index: Int, ids: [String]? = nil, zoom: CGFloat? = nil) {
     guard start == nil, resizing == nil else { return }
     let splitting = op == "splitRight" || op == "splitDown"
     afterInspector { [weak self] in
-      guard let self, let state, !state.tour, let engine,
-            (splitting ? (state.paneSelections?.count ?? 1) < 4 : state.activePane != nil) else { return }
+      guard let self, let state, !state.tour, let engine else { return }
+      if !splitting && !(0..<(state.paneSelections?.count ?? 1)).contains(index) { return }
+      if splitting && (state.paneSelections?.count ?? 1) >= 4 { return }
+      if !splitting && op != "zoomPane" && state.activePane == nil { return }
       var message: [String: Any] = ["op": op, "revision": state.revision, "index": index]
       if let ids { message["ids"] = ids }
+      if op == "zoomPane" {
+        self.layoutSubtreeIfNeeded()
+        let pane = self.panes.isEmpty ? self.singlePane : self.panes[index]
+        if let zoom {
+          message["camera"] = ["x": (pane.bounds.midX - pane.origin.x) / pane.scale,
+                               "y": (pane.bounds.midY - pane.origin.y) / pane.scale,
+                               "zoom": min(256, max(self.minZoom, zoom))]
+        } else {
+          message["camera"] = NSNull()
+        }
+      }
       self.run { [self] in
         let result: Snapshot = try await engine.request(message)
         guard !self.closed else { return }
@@ -236,11 +273,9 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func layoutSplit(_ state: Snapshot, tree: PaneLayout) {
-    let content = state.rows.first.map { first in
-      state.framed ? first.box : state.rows.reduce(first.box) { $0.union($1.box) }
-    }
+    let content = state.rows.reduce(CGRect.null) { $0.union($1.box) }
     func minimumSpan(_ node: PaneLayout, down: Bool) -> CGFloat {
-      guard let children = node.children else { return down ? 86 : 100 }
+      guard let children = node.children else { return down ? 86 : 160 }
       let a = minimumSpan(children[0], down: down)
       let b = minimumSpan(children[1], down: down)
       return node.down == down ? a + 6 + b : max(a, b)
@@ -267,12 +302,16 @@ final class Board: NSView, NSTextFieldDelegate {
       closes[i].setAccessibilityLabel("Close " + side + " view")
       headers[i].title = (state.activePane == i ? "●  " : "") + state.pageName
       headers[i].contentTintColor = state.activePane == i ? .controlAccentColor : .labelColor
-      headers[i].frame = CGRect(x: rect.minX + 4, y: area.minY + 4, width: max(0, rect.width - 44), height: 28)
+      let menu = zoomMenus[i]
+      menu.setAccessibilityLabel("Zoom " + side + " view")
+      let menuWidth = min(94, max(0, rect.width - 68))
+      menu.frame = CGRect(x: rect.maxX - 40 - menuWidth, y: area.minY + 4, width: menuWidth, height: 28)
+      headers[i].frame = CGRect(x: rect.minX + 4, y: area.minY + 4, width: max(0, rect.width - menuWidth - 46), height: 28)
       closes[i].frame = CGRect(x: rect.maxX - 38, y: area.minY + 4, width: 34, height: 28)
-      guard let content else { panes.append(Pane(bounds: rect, origin: rect.origin, scale: 1)); return }
-      let fit = min(1, max(1, rect.width - 48) / content.width, max(1, rect.height - 48) / content.height)
-      let point = CGPoint(x: rect.midX - content.midX * fit, y: rect.midY - content.midY * fit)
-      panes.append(Pane(bounds: rect, origin: point, scale: fit))
+      let fit = content.isEmpty ? 1 : min(1, max(1, rect.width - 48) / content.width, max(1, rect.height - 48) / content.height)
+      let point = content.isEmpty ? rect.origin : CGPoint(x: rect.midX - content.midX * fit, y: rect.midY - content.midY * fit)
+      panes.append(Pane(bounds: rect, origin: point, scale: fit)
+        .applying(state.paneCameras?[i]))
     }
     place(tree, in: singlePane.bounds, path: [])
     ratios = ratios.filter { key, _ in dividers.contains { $0.id == key } }
@@ -298,6 +337,7 @@ final class Board: NSView, NSTextFieldDelegate {
       let active = state?.activePane == index
       header.isHidden = index >= count
       closes[index].isHidden = header.isHidden
+      zoomMenus[index].isHidden = state?.tour != false || index >= max(1, count)
       header.setAccessibilitySelected(active)
       header.setAccessibilityValue(NSNumber(value: active))
     }
@@ -321,12 +361,30 @@ final class Board: NSView, NSTextFieldDelegate {
     xField.frame = CGRect(x: left + 16, y: 58, width: 64, height: 24)
     yLabel.frame = CGRect(x: left + 90, y: 61, width: 16, height: 22)
     yField.frame = CGRect(x: left + 106, y: 58, width: 64, height: 24)
-    splitButton.frame = CGRect(x: left, y: 94, width: 168, height: 30)
-    downButton.frame = CGRect(x: left, y: 128, width: 168, height: 30)
-    notice.frame = CGRect(x: left, y: 166, width: 172, height: 160)
+    if count == 0 {
+      zoomMenus[0].setAccessibilityLabel("Canvas zoom")
+      zoomMenus[0].frame = CGRect(x: left, y: 94, width: 168, height: 28)
+    }
+    let shift: CGFloat = count == 0 ? 34 : 0
+    splitButton.frame = CGRect(x: left, y: 94 + shift, width: 168, height: 30)
+    downButton.frame = CGRect(x: left, y: 128 + shift, width: 168, height: 30)
+    notice.frame = CGRect(x: left, y: 166 + shift, width: 172, height: 160)
+    defer {
+      for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
+        let percent = Int((pane.scale * 100).rounded())
+        let label = percent == 0 ? "<1%" : "\(percent)%"
+        if zoomMenus[index].title != label { zoomMenus[index].title = label }
+      }
+      needsDisplay = true
+    }
     if let state, let tree = state.layout {
       layoutSplit(state, tree: tree)
-      needsDisplay = true
+      return
+    }
+    if let camera = state?.paneCameras?[0] {
+      let pane = singlePane.applying(camera)
+      origin = pane.origin
+      scale = pane.scale
       return
     }
     guard let state, let first = state.rows.first else {
@@ -334,7 +392,7 @@ final class Board: NSView, NSTextFieldDelegate {
       origin = CGPoint(x: 32, y: 32)
       return
     }
-    let frame = state.framed ? first.box : state.rows.reduce(first.box) { $0.union($1.box) }
+    let frame = state.rows.reduce(first.box) { $0.union($1.box) }
     scale = min(1, max(1, left - 48) / frame.width, max(1, bounds.height - 48) / frame.height)
     if !state.framed {
       // Preserve the normal origin until the content would leave the canvas.
@@ -342,10 +400,8 @@ final class Board: NSView, NSTextFieldDelegate {
                        y: max(24 - frame.minY * scale, min(32, bounds.height - 24 - frame.maxY * scale)))
       return
     }
-    scale = max(0.01, scale)
     origin = CGPoint(x: (left - frame.width * scale) / 2 - frame.minX * scale,
                      y: (bounds.height - frame.height * scale) / 2 - frame.minY * scale)
-    needsDisplay = true
   }
 
   private var singlePane: Pane {
@@ -649,6 +705,15 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if window?.firstResponder === self, let state, !state.tour,
+       flags == [.command] || flags == [.command, .shift],
+       let key = event.charactersIgnoringModifiers, ["=", "+", "-"].contains(key) {
+      layoutSubtreeIfNeeded()
+      if key == "-" && scale <= minZoom { return true }
+      paneCommand("zoomPane", index: state.activePane ?? 0, zoom: scale * (key == "-" ? 0.75 : 1.25))
+      return true
+    }
     if window?.firstResponder === self, state?.tour == false, (state?.paneSelections?.count ?? 1) < 4,
        event.keyCode == 42, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift] {
       paneCommand("splitRight", index: 0)
