@@ -406,6 +406,136 @@ async function resizeDuringOpen(revision, geometry) {
   log.push({ stage: "resize-during-open" });
 }
 
+async function paneZoom(revision) {
+  const button = name => page.getByRole("button", { name, exact: true });
+  const menu = name => page.getByRole("combobox", { name, exact: true });
+  const single = menu("Canvas zoom");
+  const left = menu("Zoom left view");
+  const right = menu("Zoom right view");
+  const label = control => control.evaluate(el => el.selectedOptions[0].text);
+  const choose = async (control, value) => {
+    await control.selectOption(value);
+    await idle(revision);
+  };
+  const original = await idle(revision);
+  await choose(single, "1");
+  await button("Split right").click();
+  await right.waitFor();
+  assert.equal(await label(left), "100%");
+  assert.equal(await label(right), "100%");
+  const surface = page.getByLabel("Left view", { exact: true });
+  await button("Activate left view").click();
+  await idle(revision);
+  await surface.press("Control+=");
+  await idle(revision);
+  assert.equal(await label(left), "125%");
+  assert.equal(await label(right), "100%");
+  await surface.press("Control+-");
+  await idle(revision);
+  assert.equal(await label(left), "94%");
+  await choose(left, "2");
+  await choose(right, "0.5");
+  assert.equal(await button("Activate right view").getAttribute("aria-pressed"), "true");
+  assert.equal(await label(left), "200%");
+  assert.equal(await label(right), "50%");
+
+  // The same point 140 CSS pixels right of center hits blue at 200% and empty space at 50%.
+  const pixel = canvas => canvas.evaluate(c => [...c.getContext("2d").getImageData(
+    c.width / 2 + 140 * devicePixelRatio, c.height / 2, 1, 1).data]);
+  assert.deepEqual(await pixel(surface), [0, 0, 255, 255]);
+  assert.equal((await pixel(page.getByLabel("Right view", { exact: true })))[3], 0);
+  const box = await surface.boundingBox();
+  await surface.click({ position: { x: box.width / 2 + 140, y: box.height / 2 } });
+  assert.equal((await idle(revision)).selection, original.children.split(",")[1]);
+  await page.screenshot({ path: capture + "/pane-zoom.png" });
+  await button("Split down").click();
+  const bottom = menu("Zoom left bottom view");
+  assert.equal(await label(bottom), "200%");
+  await choose(bottom, "1");
+  assert.equal(await label(menu("Zoom left top view")), "200%");
+  await button("Close left top view").click();
+  assert.equal(await label(left), "100%");
+  await button("Close left view").click();
+  assert.equal(await label(single), "50%");
+  await click("home");
+  await page.getByTestId("recent-files-home").waitFor();
+  await page.getByTestId(/^tab-/).first().click();
+  assert.equal(await label(single), "50%");
+  await choose(single, "fit");
+  assert.equal(await label(single), "100%");
+  const restored = await idle(revision);
+  for (const key of ["dirty", "undo", "redo"]) assert.equal(restored[key], original[key]);
+  log.push({ stage: "pane-zoom" });
+}
+
+async function distantFit(revision) {
+  await page.getByRole("button", { name: "Split right" }).click();
+  const zoom = page.getByRole("combobox", { name: "Zoom right view" });
+  await zoom.selectOption("1");
+  await idle(revision);
+  await page.locator(".layers button").last().click();
+  await idle(revision);
+  const x = page.getByRole("spinbutton").first();
+  await x.fill("1000");
+  await x.press("Enter");
+  const moved = await idle(revision + 1);
+  await zoom.selectOption("fit");
+  assert.deepEqual(await idle(revision + 1), moved);
+  const right = page.getByLabel("Right view", { exact: true });
+  // The frame spans 0–400 and its sibling spans 1000–1100.
+  const box = await right.boundingBox();
+  const scale = (box.width - 64) / 1100;
+  const pixels = await right.evaluate((canvas, scale) => {
+    const ctx = canvas.getContext("2d");
+    return [200, 1050].map(x => [...ctx.getImageData((32 + x * scale) * devicePixelRatio,
+      canvas.height / 2, 1, 1).data]);
+  }, scale);
+  assert.deepEqual(pixels, [[255, 0, 0, 255], [0, 0, 255, 255]]);
+  await page.screenshot({ path: capture + "/distant-fit.png" });
+  await page.getByRole("button", { name: "Activate left view" }).click();
+  await idle(revision + 1);
+  await right.click({ position: { x: 32 + 1050 * scale, y: box.height / 2 } });
+  assert.equal((await idle(revision + 1)).selection, moved.selection);
+  await click("undo");
+  assert.equal((await idle(revision + 2)).dirty, "false");
+  await page.getByRole("button", { name: "Close right view" }).click();
+  await canvas().waitFor();
+  log.push({ stage: "distant-fit" });
+}
+
+async function wideZoom() {
+  await click("home");
+  await click("home-new-design");
+  await idle(0);
+  await click("insert");
+  await idle(1);
+  await click("insert");
+  await idle(2);
+  const x = page.getByRole("spinbutton").first();
+  await x.fill("40000");
+  await x.press("Enter");
+  await idle(3);
+  await page.getByRole("button", { name: "Split right" }).click();
+  const right = page.getByLabel("Right view", { exact: true });
+  await right.waitFor();
+  const before = await idle(3);
+  const zoom = page.getByRole("combobox", { name: "Zoom right view" });
+  const label = () => zoom.evaluate(el => el.selectedOptions[0].text);
+  assert.equal(await label(), "1%");
+  const image = await right.evaluate(c => c.toDataURL());
+  await right.press("Control+-");
+  assert.deepEqual(await idle(3), before);
+  assert.equal(await label(), "1%");
+  assert.equal(await right.evaluate(c => c.toDataURL()), image);
+  await right.press("Control+=");
+  await idle(3);
+  assert.equal(await label(), "2%");
+  await right.press("Control+-");
+  await idle(3);
+  assert.equal(await label(), "2%");
+  log.push({ stage: "wide-zoom" });
+}
+
 await context.tracing.start({ screenshots: true, snapshots: true });
 try {
   await webkitTour();
@@ -627,7 +757,7 @@ try {
   await click("save");
   await page.getByText("Copy saved · revision 3").waitFor();
   await check("save-on-blur", 3, 56, 12, false);
-  assert.equal(await page.getByRole("option").count(), 2);
+  assert.equal(await page.getByRole("combobox", { name: "Saved copies" }).getByRole("option").count(), 2);
 
   // Hold the transaction open while checking the inspector at the write boundary.
   await page.evaluate(() => {
@@ -770,7 +900,9 @@ try {
   await splitViews(2);
   await splitDown(6);
   await nestedViews(8);
+  await paneZoom(8);
   await resizeDuringOpen(8, geometry);
+  await distantFit(10);
   const buffer = await readFile(geometry);
   async function visibleTab(name) {
     const current = page.getByTestId("document");
@@ -792,6 +924,7 @@ try {
   await idle(1);
   await visibleTab("Unsaved");
   log.push({ stage: "overflowing-tabs" });
+  await wideZoom();
   await page.close();
   await start();
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -898,7 +1031,7 @@ try {
   await start();
   await page.getByTestId("recent-1").waitFor();
   assert.equal(await page.getByTestId("recent-4").count(), 0);
-  assert.equal(await page.getByRole("option").count(), 4);
+  assert.equal(await page.getByRole("combobox", { name: "Saved copies" }).getByRole("option").count(), 4);
   log.push({ stage: "new-reopen-forget" });
   await click("home-new-design");
   await idle(0);
@@ -911,7 +1044,7 @@ try {
   await page.getByTestId("recent-14").waitFor();
   assert.equal(await page.getByTestId(/^recent-\d+$/).count(), 10);
   assert.equal(await page.getByTestId("recent-1").count(), 0);
-  assert.equal(await page.getByRole("option").count(), 14);
+  assert.equal(await page.getByRole("combobox", { name: "Saved copies" }).getByRole("option").count(), 14);
   log.push({ stage: "recent-limit" });
 
   const custom = page.getByTestId("custom-limit");
@@ -1012,7 +1145,7 @@ try {
   await page.reload();
   await page.getByRole("option", { name: "Copy 16", exact: true }).waitFor({ state: "attached" });
   assert.equal(await rows.count(), 0);
-  assert.equal(await page.getByRole("option").count(), 16);
+  assert.equal(await page.getByRole("combobox", { name: "Saved copies" }).getByRole("option").count(), 16);
   log.push({ stage: "recent-settings" });
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);

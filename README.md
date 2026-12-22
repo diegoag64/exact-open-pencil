@@ -20,7 +20,9 @@ The first checkpoint is a file a second editor can read. Open `gold-preview.fig`
 
 Open a local design and choose **Split right** for side-by-side canvases or **Split down** for stacked canvases. These controls are above Layers on web and below the coordinate fields on macOS. With the drawing focused, Cmd/Ctrl + Shift + Backslash splits right. Repeat either command in the active view to open up to four views. The new view starts active with an empty selection. Click a layer in either canvas to activate that view and select the layer in one click. Click the view header to switch without changing its selection. Each view remembers its own selection. Edits, Undo and Save Copy belong to the document.
 
-Drag a divider to resize the views on either side of it. On web you can also focus the divider and use Left/Right for side-by-side views or Up/Down for stacked views. Use **×** to close one view. Closing the active view activates the first remaining view. The toolbar’s **Close** closes the document tab. All canvases currently fit the page automatically.
+Drag a divider to resize the views on either side of it. On web you can also focus the divider and use Left/Right for side-by-side views or Up/Down for stacked views. Use **×** to close one view. Closing the active view activates the first remaining view. The toolbar’s **Close** closes the document tab. macOS canvases fit the page automatically.
+
+On web, choose **50%**, **100%** or **200%** above Layers or in a split view’s header. Choosing a level activates that view and keeps its center in place. With the canvas focused, use Cmd/Ctrl + = or Cmd/Ctrl + − to zoom in or out. **Fit page** returns to automatic sizing and includes every visible top-level layer. On very large pages, automatic sizing can go below 2%. Zoom Out leaves that view unchanged. Splitting copies an explicit zoom into the new view. Each view can then zoom independently.
 
 ## Home and local document tabs
 

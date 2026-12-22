@@ -32,6 +32,21 @@ async function fonts() {
 let archive, graph, session, view, ticket;
 // Views share the document writer and raster cache. Each attachment owns its selection.
 let tree;
+// Until a zoom is chosen the host fits content to its available canvas.
+// Explicit cameras store the world point at the viewport center and an absolute scale.
+const fixedCameras = new WeakSet();
+function setCamera(pane, camera) {
+  if (camera === null) {
+    fixedCameras.delete(pane);
+    return;
+  }
+  const { x, y, zoom } = camera;
+  if (!(zoom >= 0.02 && zoom <= 256)) throw Error("Invalid zoom");
+  const result = pane.apply(pane.request({ kind: "camera", x, y, zoom }));
+  if (result.reason) throw Error(result.reason);
+  fixedCameras.add(pane);
+}
+
 const leaves = node => node.children ? node.children.flatMap(leaves) : [node.pane];
 
 function replacePane(node, pane, replacement) {
@@ -113,7 +128,11 @@ async function projection(index = chapter) {
     const panes = leaves(tree);
     state.layout = layout(tree);
     state.activePane = panes.indexOf(view);
-    state.paneSelections = panes.map(pane => pane === view ? state.selection : pane.snapshot().selection);
+    const snapshots = panes.map(pane => pane === view ? state : pane.snapshot());
+    state.paneSelections = snapshots.map(snapshot => snapshot.selection);
+    state.paneCameras = panes.map((pane, i) => fixedCameras.has(pane) ? snapshots[i].camera : null);
+  } else if (fixedCameras.has(view)) {
+    state.paneCameras = [state.camera];
   }
   if (chapters) {
     state.rows = [chapters[index]];
@@ -174,9 +193,18 @@ export async function dispatch(message) {
     if (tree && leaves(tree).length >= 4) throw Error("Four views already open");
     const id = crypto.randomUUID();
     const second = session.attach(id);
+    if (fixedCameras.has(view)) setCamera(second, view.snapshot().camera);
     const branch = { id, down: message.op === "splitDown", children: [{ pane: view }, { pane: second }] };
     tree = tree ? replacePane(tree, view, branch) : branch;
     view = second;
+    return projection();
+  }
+  if (message.op === "zoomPane") {
+    const panes = tree ? leaves(tree) : [view];
+    const { index, camera } = message;
+    if (!Number.isInteger(index) || !panes[index]) throw Error("Unknown pane");
+    setCamera(panes[index], camera);
+    view = panes[index];
     return projection();
   }
   if (message.op === "focusPane" || message.op === "closePane") {

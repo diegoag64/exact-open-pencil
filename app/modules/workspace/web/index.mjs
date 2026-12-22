@@ -3,6 +3,7 @@ import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 const welcomeKey = "pencil.welcome.v1";
 const recentKey = "pencil.recent";
+const minZoom = 0.02;
 const limitKey = "pencil.recent.limit";
 function parseLimit(value) {
   const count = Number(value);
@@ -26,7 +27,7 @@ class Workspace {
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
-        <aside><header id="page">Pages</header><div class="splits"><button>Split right</button><button>Split down</button></div><h3>Layers</h3><div class="layers"></div></aside>
+        <aside><header id="page">Pages</header><div class="single-zoom"></div><div class="splits"><button>Split right</button><button>Split down</button></div><h3>Layers</h3><div class="layers"></div></aside>
         <main>
           ${["Left", "Right", "Third", "Fourth"].map((side, index) => `
             <section ${index ? "hidden" : ""}>
@@ -44,7 +45,7 @@ class Workspace {
             <label>Y<input type="number" step="any" disabled></label></div>
           <output role="status"></output>
           <h3>Browser copies</h3><small>Save Copy stores a new file in this browser. Download it to keep it outside this site.</small>
-          <select aria-label="Saved copies" hidden></select><a hidden>Download FIG</a>
+          <select class="copies" aria-label="Saved copies" hidden></select><a hidden>Download FIG</a>
           <input type="file" accept=".fig" hidden>
         </aside>
       </div>`;
@@ -53,7 +54,18 @@ class Workspace {
       const activate = section.querySelector(".activate");
       activate.onclick = () => this.command("focusPane", { index });
       section.querySelector(".close-pane").onclick = () => this.command("closePane", { index });
-      return { section, activate, canvas: section.querySelector("canvas") };
+      const zoom = document.createElement("select");
+      zoom.className = "zoom";
+      zoom.add(new Option("", "current"));
+      zoom.options[0].hidden = zoom.options[0].disabled = true;
+      zoom.add(new Option("Fit page", "fit"));
+      for (const level of [0.5, 1, 2]) zoom.add(new Option(level * 100 + "%", level));
+      zoom.onchange = () => {
+        const level = zoom.value === "fit" ? null : Number(zoom.value);
+        zoom.value = "current";
+        this.command("zoomPane", { index, level });
+      };
+      return { section, activate, zoom, canvas: section.querySelector("canvas") };
     });
     this.find(".splits button:first-child").onclick = () => this.command("splitRight");
     this.find(".splits button:last-child").onclick = () => this.command("splitDown");
@@ -86,7 +98,7 @@ class Workspace {
         });
       };
     });
-    this.find("select").onchange = () =>
+    this.find(".copies").onchange = () =>
       this.link().catch(() => this.notice("Cannot read copy", true));
     this.refreshShelf = (event) => {
       if (!event?.key || event.key === recentKey || event.key === limitKey)
@@ -149,7 +161,7 @@ class Workspace {
       return;
     }
     // A toolbar click can blur a number input and start a move before the click fires.
-    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "splitRight", "splitDown", "focusPane", "closePane"].includes(name)) {
+    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -199,11 +211,21 @@ class Workspace {
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
       return;
     }
-    if (["splitRight", "splitDown", "focusPane", "closePane"].includes(name)) {
+    if (["splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
+      const zooming = name === "zoomPane";
       const splitting = name === "splitRight" || name === "splitDown";
-      if (splitting ? this.state.paneSelections?.length >= 4 : !this.state.paneSelections) return;
+      if (!zooming && (splitting ? this.state.paneSelections?.length >= 4 : !this.state.paneSelections)) return;
+      const request = { op: name, index: args.index, ids: args.ids, revision: this.state.revision };
+      if (zooming) {
+        const pane = this.panes[args.index];
+        request.camera = args.level === null ? null : {
+          x: (pane.canvas.clientWidth / 2 - pane.left) / pane.scale,
+          y: (pane.canvas.clientHeight / 2 - pane.top) / pane.scale,
+          zoom: Math.max(minZoom, Math.min(256, args.level)),
+        };
+      }
       const id = this.active;
-      return void this.apply(null, { op: name, index: args.index, ids: args.ids, revision: this.state.revision }).then(() => {
+      return void this.apply(null, request).then(() => {
         if (!this.closed && this.active === id) this.activeCanvas().focus();
       });
     }
@@ -340,7 +362,7 @@ class Workspace {
   }
   async shelf(key, action) {
     const request = this.shelfRequest = Symbol();
-    const select = this.find("select");
+    const select = this.find(".copies");
     const list = (await keys()).reverse();
     let order;
     try { order = JSON.parse(localStorage.getItem(recentKey)); } catch {}
@@ -372,7 +394,7 @@ class Workspace {
     if (list.length) await this.link();
   }
   async link() {
-    const select = this.find("select"),
+    const select = this.find(".copies"),
       link = this.find("a");
     link.hidden = true;
     const key = select.value;
@@ -441,6 +463,7 @@ class Workspace {
   layoutPanes() {
     const count = this.state.paneSelections?.length ?? 1;
     this.find(".splits").hidden = count >= 4 || this.state.tour;
+    this.find(".single-zoom").hidden = count !== 1 || this.state.tour;
     const tab = this.tabs.get(this.active);
     const key = JSON.stringify(this.state.layout);
     if (this.layoutTab !== this.active || this.layoutKey !== key) {
@@ -454,13 +477,16 @@ class Workspace {
       const build = (node, path) => {
         const side = path.join(" ");
         if (!node?.children) {
-          const { section, activate, canvas } = this.panes[index++];
+          const { section, activate, canvas, zoom } = this.panes[index++];
+          zoom.setAttribute("aria-label", side ? "Zoom " + side + " view" : "Canvas zoom");
+          if (side) activate.after(zoom);
+          else this.find(".single-zoom").append(zoom);
           section.hidden = false;
           section.querySelector(".pane-bar").hidden = count === 1;
           activate.setAttribute("aria-label", "Activate " + side + " view");
           section.querySelector(".close-pane").setAttribute("aria-label", "Close " + side + " view");
           canvas.setAttribute("aria-label", side ? side[0].toUpperCase() + side.slice(1) + " view" : "Drawing");
-          return { element: section, width: 100, height: 86 };
+          return { element: section, width: 160, height: 86 };
         }
         const pair = document.createElement("div");
         pair.className = node.down ? "pair stacked" : "pair";
@@ -534,28 +560,36 @@ class Workspace {
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     const { framed, rows } = this.state;
-    if (!rows.length || !width || !height) return;
-    let { x, y, width: w, height: h } = rows[0];
-    if (!framed) {
-      for (const row of rows) {
-        const right = Math.max(x + w, row.x + row.width);
-        const bottom = Math.max(y + h, row.y + row.height);
-        x = Math.min(x, row.x);
-        y = Math.min(y, row.y);
-        w = right - x;
-        h = bottom - y;
-      }
+    if (!width || !height) return;
+    let { x, y, width: w, height: h } = rows[0] ?? { x: 0, y: 0, width: 1, height: 1 };
+    // Top-level boxes include siblings outside the frame, not its raster overflow.
+    for (const row of rows) {
+      const right = Math.max(x + w, row.x + row.width);
+      const bottom = Math.max(y + h, row.y + row.height);
+      x = Math.min(x, row.x);
+      y = Math.min(y, row.y);
+      w = right - x;
+      h = bottom - y;
     }
     if (this.state.tour) {
       x -= 80; y -= 80; w += 160; h += 160;
     }
     const fit = Math.min(1, Math.max(1, width - 64) / w, Math.max(1, height - 80) / h);
-    const scale = pane.scale = framed ? Math.max(0.01, fit) : fit;
+    const camera = this.state.paneCameras?.[index];
+    const scale = pane.scale = camera?.zoom ?? (this.state.tour ? Math.max(0.01, fit) : fit);
+    const percent = Math.round(scale * 100);
+    const label = percent ? percent + "%" : "<1%";
+    const current = pane.zoom.options[0];
+    if (current.text !== label) current.text = label;
+    pane.zoom.value = "current";
     // Keep the usual origin for small edits and shift only enough to reveal distant layers.
-    const left = pane.left = framed ? Math.round((width - w * scale) / 2) - x * scale :
-      Math.max(32 - x * scale, Math.min(32, width - 32 - (x + w) * scale));
-    const top = pane.top = framed ? Math.round((height - h * scale) / 2) - y * scale :
-      Math.max(40 - y * scale, Math.min(40, height - 40 - (y + h) * scale));
+    const offset = (size, start, span, margin, center) => {
+      if (camera) return size / 2 - center * scale;
+      if (framed) return Math.round((size - span * scale) / 2) - start * scale;
+      return Math.max(margin - start * scale, Math.min(margin, size - margin - (start + span) * scale));
+    };
+    const left = pane.left = offset(width, x, w, 32, camera?.x);
+    const top = pane.top = offset(height, y, h, 40, camera?.y);
     ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
     for (const row of this.state.rows) {
       const { x, y } = this.drag?.id === row.id ? this.drag : row;
@@ -622,6 +656,12 @@ class Workspace {
     c.onpointercancel = c.onlostpointercapture = cancel;
     c.onkeydown = (e) => {
       if (e.key === "Escape") cancel();
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !this.state?.tour && ["=", "+", "-"].includes(e.key)) {
+        e.preventDefault();
+        // Automatic fit can be smaller than the manual zoom floor.
+        if (e.key === "-" && pane.scale <= minZoom) return;
+        this.command("zoomPane", { index, level: pane.scale * (e.key === "-" ? 0.75 : 1.25) });
+      }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "Backslash" && !this.state?.tour) {
         e.preventDefault();
         this.command("splitRight");

@@ -11,7 +11,7 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 .pair.stacked {grid-template-columns:minmax(0,1fr);grid-template-rows:var(--tracks)}
 .stacked > .divider {cursor:row-resize}
 section {overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
-.pair > section {min-width:100px;min-height:86px}
+.pair > section {min-width:160px;min-height:86px}
 section canvas {flex:1;min-height:0}
 .divider {cursor:col-resize;touch-action:none;background:#c9cfdb}
 .divider:hover,.divider:focus-visible {background:#285df6}
@@ -20,6 +20,9 @@ section canvas {flex:1;min-height:0}
 .pane-bar .activate {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .pane-bar .close-pane {font-size:18px;line-height:20px}
 .current .pane-bar {background:#e3edff;color:#144cc5;border-color:#285df6}
+.zoom {font-variant-numeric:tabular-nums;cursor:pointer}
+.single-zoom {margin-bottom:8px}
+.pane-bar .zoom {width:78px;flex:none;padding:4px;background:transparent;font-size:12px}
 .splits {display:grid;gap:6px}
 .splits button {width:100%;color:#144cc5;text-align:center;font-weight:600}
 canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px }
