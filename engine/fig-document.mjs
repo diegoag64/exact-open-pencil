@@ -30,6 +30,8 @@ async function fonts() {
 }
 
 let archive, graph, session, view, ticket;
+// Views share the document writer and raster cache. Each attachment owns its selection.
+let panes;
 const rendered = new Set();
 
 // Headless rendering can allocate its own graph. Give only user insertions
@@ -94,6 +96,10 @@ let chapters;
 let chapter = 0;
 async function projection(index = chapter) {
   const state = view.snapshot();
+  if (panes) {
+    state.activePane = panes.indexOf(view);
+    state.paneSelections = panes.map(pane => pane === view ? state.selection : pane.snapshot().selection);
+  }
   if (chapters) {
     state.rows = [chapters[index]];
     state.dirty = false;
@@ -149,6 +155,31 @@ export async function dispatch(message) {
   }
   if (ticket) throw Error("Save in progress");
   if (message.revision !== view.snapshot().revision) throw Error("Revision changed");
+  if (message.op === "splitRight") {
+    if (panes) throw Error("Already split");
+    const right = session.attach(crypto.randomUUID());
+    panes = [view, right];
+    view = right;
+    return projection();
+  }
+  if (message.op === "focusPane" || message.op === "closePane") {
+    const { index } = message;
+    if (!panes || (index !== 0 && index !== 1)) throw Error("Unknown pane");
+    if (message.op === "closePane") {
+      panes[index].detach();
+      view = panes[1 - index];
+      panes = undefined;
+    } else {
+      const target = panes[index];
+      // Header and keyboard focus preserve selection. A canvas click also selects.
+      if (message.ids !== undefined) {
+        const result = target.apply(target.request({ kind: "select", ids: message.ids }));
+        if (result.reason) throw Error(result.reason);
+      }
+      view = target;
+    }
+    return projection();
+  }
   if (message.op === "save") {
     ticket = session.beginSave();
     try {

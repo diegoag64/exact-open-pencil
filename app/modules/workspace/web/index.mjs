@@ -26,9 +26,17 @@ class Workspace {
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
-        <aside><header id="page">Pages</header><h3>Layers</h3><div class="layers"></div></aside>
+        <aside><header id="page">Pages</header><button class="split">Split right</button><h3>Layers</h3><div class="layers"></div></aside>
         <main>
-          <canvas aria-label="Drawing" tabindex="0"></canvas>
+          ${["Left", "Right"].map((side, index) => `
+            ${index ? '<div class="divider" role="separator" aria-label="Resize views" aria-orientation="vertical" tabindex="0" aria-valuemin="20" aria-valuemax="80" hidden></div>' : ""}
+            <section ${index ? "hidden" : ""}>
+              <div class="pane-bar" hidden>
+                <button class="activate" aria-label="Activate ${side.toLowerCase()} view"></button>
+                <button class="close-pane" aria-label="Close ${side.toLowerCase()} view">×</button>
+              </div>
+              <canvas aria-label="${index ? "Right view" : "Drawing"}" tabindex="0"></canvas>
+            </section>`).join("")}
         </main>
         <aside>
           <header>Inspector</header><strong id="name">No selection</strong>
@@ -42,7 +50,14 @@ class Workspace {
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
-    this.canvas = this.find("canvas");
+    this.panes = [...root.querySelectorAll("section")].map((section, index) => {
+      const activate = section.querySelector(".activate");
+      activate.onclick = () => this.command("focusPane", { index });
+      section.querySelector(".close-pane").onclick = () => this.command("closePane", { index });
+      return { section, activate, canvas: section.querySelector("canvas") };
+    });
+    this.find(".split").onclick = () => this.command("splitRight");
+    this.bindDivider();
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
     this.images = new Map();
@@ -87,7 +102,7 @@ class Workspace {
       }
     };
     window.addEventListener("beforeunload", this.beforeUnload);
-    this.bindInput();
+    this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
     queueMicrotask(() => {
       if (this.closed) return;
       const demo = /^\/demo\/?$/.test(location.pathname);
@@ -97,7 +112,7 @@ class Workspace {
       if (demo) this.command("tour");
     });
     this.observer = new ResizeObserver(() => this.paint());
-    this.observer.observe(this.canvas);
+    for (const { canvas } of this.panes) this.observer.observe(canvas);
   }
   setProps() {}
   notice(message, error = false) {
@@ -135,11 +150,11 @@ class Workspace {
       return;
     }
     // A toolbar click can blur a number input and start a move before the click fires.
-    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab"].includes(name)) {
+    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "splitRight", "focusPane", "closePane"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
-    if (this.busy || this.drag || this.closed) return;
+    if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "newTab") {
       const id = crypto.randomUUID();
       this.tabs.set(id, { picker: true });
@@ -184,6 +199,14 @@ class Workspace {
       if (name === "nextChapter" || name === "previousChapter")
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
       return;
+    }
+    if (["splitRight", "focusPane", "closePane"].includes(name)) {
+      if ((name === "splitRight") === !!this.state.paneSelections) return;
+      const id = this.active;
+      if (name === "splitRight") this.setRatio(50);
+      return void this.apply(null, { op: name, index: args.index, ids: args.ids, revision: this.state.revision }).then(() => {
+        if (!this.closed && this.active === id) this.activeCanvas().focus();
+      });
     }
     if (name === "saveCopy") return void this.run(() => this.save());
     if (name === "rectangle") {
@@ -246,12 +269,12 @@ class Workspace {
       this.images = tab.images;
       if (tab.saved !== undefined) this.host.dataset.saved = tab.saved;
       this.update(tab.state);
-      requestAnimationFrame(() => { if (!this.closed && this.active === id) this.canvas.focus(); });
+      requestAnimationFrame(() => { if (!this.closed && this.active === id) this.activeCanvas().focus(); });
     } else {
       this.worker = this.state = this.filename = undefined;
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
-      this.canvas.width = this.canvas.width;
+      for (const { canvas } of this.panes) canvas.width = canvas.width;
       this.find("#page").textContent = "Pages";
       this.find(".layers").replaceChildren();
       this.notice("");
@@ -381,6 +404,7 @@ class Workspace {
     this.events.emit("status", this.filename + (state.tour ? "  ·  " + pageName : dirty ? "  •  Unsaved" : "  ·  Saved"));
     this.find(".shell").classList.toggle("tour", state.tour);
     this.find("#page").textContent = pageName;
+    this.layoutPanes();
     this.find(".layers").classList.toggle("framed", state.framed);
     this.find(".layers").replaceChildren(
       ...rows.map((row) => {
@@ -412,10 +436,58 @@ class Workspace {
       field.value = row ? (index ? row.y : row.x) : "";
     });
   }
+  activeCanvas() {
+    return this.panes[this.state.activePane ?? 0].canvas;
+  }
+  layoutPanes() {
+    const split = !!this.state.paneSelections;
+    this.find(".split").hidden = split || this.state.tour;
+    this.find("main").classList.toggle("paired", split);
+    this.find(".divider").hidden = !split;
+    this.setRatio(this.tabs.get(this.active).ratio ?? 50);
+    this.panes.forEach(({ section, activate, canvas }, index) => {
+      const active = index === (this.state.activePane ?? 0);
+      section.hidden = !split && index === 1;
+      section.querySelector(".pane-bar").hidden = !split;
+      section.classList.toggle("current", active);
+      activate.setAttribute("aria-pressed", active);
+      activate.textContent = split ? this.state.pageName : "";
+      canvas.setAttribute("aria-label", index ? "Right view" : split ? "Left view" : "Drawing");
+    });
+  }
+  setRatio(value) {
+    const ratio = Math.max(20, Math.min(80, Math.round(value)));
+    this.tabs.get(this.active).ratio = ratio;
+    this.find(".divider").setAttribute("aria-valuenow", ratio);
+    this.find("main").style.setProperty("--left", ratio + "%");
+  }
+  bindDivider() {
+    const divider = this.find(".divider");
+    divider.onpointerdown = e => {
+      if (e.button !== 0 || this.drag || this.resizing || !this.state?.paneSelections) return;
+      divider.setPointerCapture(e.pointerId);
+      this.resizing = e.pointerId;
+    };
+    divider.onpointermove = e => {
+      if (this.resizing !== e.pointerId || !this.state?.paneSelections) return;
+      const rect = this.find("main").getBoundingClientRect();
+      if (rect.width) this.setRatio(100 * (e.clientX - rect.left) / rect.width);
+    };
+    divider.onlostpointercapture = () => { this.resizing = null; };
+    divider.onkeydown = e => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      this.setRatio(this.tabs.get(this.active).ratio + (e.key === "ArrowLeft" ? -5 : 5));
+    };
+  }
   paint() {
     if (!this.state) return;
-    const canvas = this.canvas,
-      ctx = canvas.getContext("2d");
+    this.paintPane(this.panes[0], 0);
+    if (this.state.paneSelections) this.paintPane(this.panes[1], 1);
+  }
+  paintPane(pane, index) {
+    const { canvas } = pane;
+    const ctx = canvas.getContext("2d");
     const width = canvas.clientWidth,
       height = canvas.clientHeight,
       ratio = devicePixelRatio;
@@ -438,33 +510,46 @@ class Workspace {
       x -= 80; y -= 80; w += 160; h += 160;
     }
     const fit = Math.min(1, Math.max(1, width - 64) / w, Math.max(1, height - 80) / h);
-    const scale = this.scale = framed ? Math.max(0.01, fit) : fit;
+    const scale = pane.scale = framed ? Math.max(0.01, fit) : fit;
     // Keep the usual origin for small edits and shift only enough to reveal distant layers.
-    const left = this.left = framed ? Math.round((width - w * scale) / 2) - x * scale :
+    const left = pane.left = framed ? Math.round((width - w * scale) / 2) - x * scale :
       Math.max(32 - x * scale, Math.min(32, width - 32 - (x + w) * scale));
-    const top = this.top = framed ? Math.round((height - h * scale) / 2) - y * scale :
+    const top = pane.top = framed ? Math.round((height - h * scale) / 2) - y * scale :
       Math.max(40 - y * scale, Math.min(40, height - 40 - (y + h) * scale));
     ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
     for (const row of this.state.rows) {
       const { x, y } = this.drag?.id === row.id ? this.drag : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
       ctx.drawImage(bitmap, x + dx, y + dy);
-      if (row === this.selected()) {
+      if ((this.state.paneSelections?.[index] ?? this.state.selection).includes(row.id)) {
         ctx.lineWidth = 2 / scale;
         ctx.strokeStyle = "#285df6";
         ctx.strokeRect(x, y, row.width, row.height);
       }
     }
   }
-  bindInput() {
-    const c = this.canvas;
+  bindInput(c, index) {
+    const pane = this.panes[index];
+    c.onfocus = () => {
+      if (this.state?.paneSelections && index !== this.state.activePane)
+        this.command("focusPane", { index });
+    };
     c.onpointerdown = (e) => {
-      if (this.busy || !this.state || this.state.tour || this.drag || e.button !== 0) return;
-      const x = (e.offsetX - this.left) / this.scale,
-        y = (e.offsetY - this.top) / this.scale;
+      if (!this.state || this.state.tour || this.drag || this.resizing || e.button !== 0) return;
+      const x = (e.offsetX - pane.left) / pane.scale,
+        y = (e.offsetY - pane.top) / pane.scale;
       const hit = [...this.state.rows]
         .reverse()
         .find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+      if (this.state.paneSelections && index !== this.state.activePane) {
+        // Blur first so a pending coordinate change queues activation behind the move.
+        // Retain the hit from the frame the user clicked, even if the move changes it.
+        e.preventDefault();
+        this.fields.find(field => field.matches(":focus"))?.blur();
+        this.command("focusPane", { index, ids: hit ? [hit.id] : [] });
+        return;
+      }
+      if (this.busy) return;
       c.focus();
       if (!hit || hit !== this.selected() || (this.state.framed && hit === this.state.rows[0])) {
         this.apply({ kind: "select", ids: hit ? [hit.id] : [] });
@@ -476,8 +561,8 @@ class Workspace {
     c.onpointermove = (e) => {
       if (this.drag?.pointer !== e.pointerId) return;
       const row = this.selected();
-      this.drag.x = row.x + Math.round((e.clientX - this.drag.startX) / this.scale);
-      this.drag.y = row.y + Math.round((e.clientY - this.drag.startY) / this.scale);
+      this.drag.x = row.x + Math.round((e.clientX - this.drag.startX) / pane.scale);
+      this.drag.y = row.y + Math.round((e.clientY - this.drag.startY) / pane.scale);
       this.paint();
     };
     c.onpointerup = (e) => {
@@ -497,6 +582,10 @@ class Workspace {
     c.onpointercancel = c.onlostpointercapture = cancel;
     c.onkeydown = (e) => {
       if (e.key === "Escape") cancel();
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "Backslash" && !this.state?.tour) {
+        e.preventDefault();
+        this.command("splitRight");
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
         this.command(e.shiftKey ? "redo" : "undo");

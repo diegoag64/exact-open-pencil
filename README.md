@@ -16,6 +16,12 @@ Ship a local-first editor on web and desktop. Files, recovery and local librarie
 
 The first checkpoint is a file a second editor can read. Open `gold-preview.fig`, add a rectangle, move it, undo, redo, save a copy and reopen in both editors. The [measured reference](evidence/reference.json) includes the expected layer and all 19 format adapter capabilities.
 
+## Two canvas views on web
+
+Open a local design and choose **Split right** above Layers, or focus the drawing and press Cmd/Ctrl + Shift + Backslash. The right view starts with an empty selection. Click a layer in either canvas to activate that view and select the layer in one click. Click the view header to switch without changing its selection. Each view remembers its own selection. Edits, Undo and Save Copy belong to the document.
+
+Drag the divider or focus it and press Left or Right. Use **×** in a view header to return to one view. The toolbar’s **Close** closes the document tab. Both canvases currently fit the page automatically.
+
 ## Home and local document tabs
 
 Use **+** to open a New tab with search focused. Home and each New tab remember separate searches while open. Search by visible file name or detail. Creating a design replaces the active New tab.

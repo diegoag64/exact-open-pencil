@@ -6,6 +6,18 @@ aside { min-width:0;padding:18px 14px;overflow:auto }
 header { font-weight:650; margin:0 0 12px }
 h3 {font-size:11px;font-weight:650;letter-spacing:1px;text-transform:uppercase;color:#637089;margin:24px 0 9px}
 main { min-width:0;min-height:0;background-color:#e9ebef;background-image:radial-gradient(#cdd1d8 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
+main {display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+main.paired {grid-template-columns:var(--left) 6px minmax(0,1fr)}
+section {min-width:0;min-height:0;display:flex;flex-direction:column}
+section canvas {flex:1;min-height:0}
+.divider {cursor:col-resize;touch-action:none;background:#c9cfdb}
+.divider:hover,.divider:focus-visible {background:#285df6}
+.pane-bar {display:flex;align-items:center;padding:4px 8px;gap:4px;background:#fafbfc;border-bottom:2px solid #c9cfdb}
+.pane-bar button {background:transparent;padding:4px 8px}
+.pane-bar .activate {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.pane-bar .close-pane {font-size:18px;line-height:20px}
+.current .pane-bar {background:#e3edff;color:#144cc5;border-color:#285df6}
+button.split {width:100%;color:#144cc5;text-align:center;font-weight:600}
 canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px }
 .shell.tour {grid-template-columns:minmax(0,1fr)}
 .tour aside {display:none}

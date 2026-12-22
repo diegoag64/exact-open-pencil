@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `tools/file.py`, `engine/fig-document.mjs`, `engine/mac-host.mjs`, `app/app.contract`, `app/modules/workspace/`, `tools/file/web.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `evidence/0201.md`
-**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `src/components/home/HomeWorkspace.vue`, `src/components/home/search/HomeSearchActions.vue`, `src/app/recent-files`, `src/components/settings/general/GeneralSettingsPanel.vue`, `src/components/ui/input/PresetNumberField.vue`, `tests/app/settings/preferences/store.test.ts`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
+**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `src/app/editor/panes`, `tests/app/editor/panes.test.ts`, `tests/e2e/canvas/split-views.spec.ts`, `src/components/home/HomeWorkspace.vue`, `src/components/home/search/HomeSearchActions.vue`, `src/app/recent-files`, `src/components/settings/general/GeneralSettingsPanel.vue`, `src/components/ui/input/PresetNumberField.vue`, `tests/app/settings/preferences/store.test.ts`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
 **Related:** LLP 0103
 
 ## Properties
@@ -33,6 +33,8 @@
 
 [Recent-file settings](../evidence/0201.md#recent-file-settings) cover the local preference on Home and New tabs. [Done and preset selection](../evidence/0201.md#done-and-preset-selection) cover saving a draft on close and identifying the selected preset without color. The general settings shortcut and the remaining panels are open.
 
-Next in step 1, implement split views. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[First web split](../evidence/0201.md#first-web-split) covers two side-by-side canvases sharing one document with independent selections, resizing and close. [Canvas activation checks](../evidence/0201.md#canvas-activation) cover pending coordinate edits and first-click selection. The source supports four panes and independent cameras. The overall property stays unmeasured.
+
+Next in step 1, connect two macOS views to the same document attachments. Continue with split down, nested layouts, independent cameras and pane command routing. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.setRecentLimit` (previously `drawing-view.tour`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

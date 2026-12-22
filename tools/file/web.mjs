@@ -184,6 +184,94 @@ async function webkitTour() {
   }
 }
 
+async function splitViews(revision) {
+  const button = name => page.getByRole("button", { name, exact: true });
+  const left = page.getByLabel("Left view", { exact: true });
+  const right = page.getByLabel("Right view", { exact: true });
+  const x = page.getByRole("spinbutton").first();
+  const layers = page.locator(".layers button");
+  await layers.first().click();
+  const original = await idle(revision);
+  assert(await x.isDisabled());
+  await button("Split right").click();
+  await right.waitFor();
+  const split = await idle(revision);
+  assert.equal(split.selection, "");
+  assert.equal(split.dirty, original.dirty);
+  assert.equal(await button("Activate right view").getAttribute("aria-pressed"), "true");
+  assert(await x.isDisabled());
+  await layers.nth(1).click();
+  const other = await idle(revision);
+  assert(other.selection && other.selection !== original.selection);
+  assert.equal(await x.inputValue(), "200");
+  const divider = page.getByRole("separator", { name: "Resize views" });
+  const rect = await divider.boundingBox();
+  const before = await left.boundingBox();
+  await page.mouse.move(rect.x + 2, rect.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 82, rect.y + 100);
+  await page.mouse.up();
+  assert((await left.boundingBox()).width > before.width + 60);
+  await divider.press("ArrowLeft");
+  const ratio = await divider.getAttribute("aria-valuenow");
+  await page.screenshot({ path: capture + "/split.png" });
+  await x.fill("144");
+  await button("Activate left view").click();
+  assert.equal((await idle(revision + 1)).selection, original.selection);
+  assert(await x.isDisabled());
+  await click("home");
+  await page.getByTestId("recent-files-home").waitFor();
+  await page.getByTestId(/^tab-/).first().click();
+  await left.waitFor();
+  assert.equal(await divider.getAttribute("aria-valuenow"), ratio);
+  await button("Activate right view").click();
+  assert.equal((await idle(revision + 1)).selection, other.selection);
+  assert.equal(await x.inputValue(), "144");
+  await button("Activate left view").click();
+  await idle(revision + 1);
+  await click("undo");
+  const undone = await idle(revision + 2);
+  assert.equal(undone.dirty, original.dirty);
+  await button("Close left view").click();
+  await canvas().waitFor();
+  assert.equal((await idle(revision + 2)).selection, other.selection);
+  assert.equal(await x.inputValue(), "200");
+  await canvas().press("Control+Shift+Backslash");
+  await right.waitFor();
+  assert.equal((await idle(revision + 2)).selection, "");
+  // The geometry frame is 400 × 300, centered and fitted to each pane.
+  async function point(surface, x, y) {
+    const { width, height } = await surface.boundingBox();
+    const scale = Math.min(1, (width - 64) / 400, (height - 80) / 300);
+    await surface.click({ position: {
+      x: width / 2 + (x - 200) * scale, y: height / 2 + (y - 150) * scale,
+    } });
+  }
+  await point(left, 50, 50);
+  assert.equal((await idle(revision + 2)).selection, original.selection);
+  await point(right, 225, 150);
+  assert.equal((await idle(revision + 2)).selection, other.selection);
+  assert.equal(await x.inputValue(), "200");
+  await x.fill("144");
+  await point(left, 225, 150);
+  const clicked = await idle(revision + 3);
+  assert.equal(clicked.selection, other.selection);
+  assert.equal(clicked.dirty, "true");
+  assert.equal(await x.inputValue(), "144");
+  assert.equal(await button("Activate left view").getAttribute("aria-pressed"), "true");
+  await page.screenshot({ path: capture + "/split-click.png" });
+  await right.click({ position: { x: 8, y: 8 } });
+  assert.equal((await idle(revision + 3)).selection, "");
+  await click("undo");
+  assert.equal((await idle(revision + 4)).dirty, original.dirty);
+  await button("Close right view").click();
+  await canvas().waitFor();
+  assert.equal((await idle(revision + 4)).selection, other.selection);
+  assert.equal(await x.inputValue(), "200");
+  assert(await divider.isHidden());
+  log.push({ stage: "split-right", ratio });
+}
+
 await context.tracing.start({ screenshots: true, snapshots: true });
 try {
   await webkitTour();
@@ -316,6 +404,18 @@ try {
   }
   log.push({ stage: "open", ...initial, painted });
   await page.screenshot({ path: capture + "/open.png" });
+  await page.getByRole("button", { name: "Split right" }).click();
+  await page.getByLabel("Right view", { exact: true }).waitFor();
+  assert.deepEqual(await idle(0), initial);
+  for (const side of ["Left", "Right"]) {
+    const surface = page.getByLabel(side + " view", { exact: true });
+    assert(await surface.evaluate(c => c.width > 300 && c.getContext("2d")
+      .getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0)), side);
+  }
+  await page.screenshot({ path: capture + "/split-fig.png" });
+  await page.getByRole("button", { name: "Close right view" }).click();
+  await canvas().waitFor();
+  assert.deepEqual(await idle(0), initial);
   await open({ name: "unsupported.txt", mimeType: "text/plain", buffer: Buffer.from("untouched") });
   await page.getByText(/Unsupported file/).waitFor();
   assert.deepEqual(await idle(0), initial);
@@ -533,6 +633,7 @@ try {
   log.push({ stage: "first-undo", ...reverted });
 
   await page.setViewportSize({ width: 1280, height: 900 });
+  await splitViews(2);
   const buffer = await readFile(geometry);
   async function visibleTab(name) {
     const current = page.getByTestId("document");
