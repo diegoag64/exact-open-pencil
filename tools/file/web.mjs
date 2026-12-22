@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve, extname } from "node:path";
+
+const [source, dist, fixture, capture] = process.argv.slice(2);
+const { chromium } = await import(source + "/node_modules/@playwright/test/index.mjs");
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, "http://localhost").pathname;
+  const file = resolve(dist, "." + (path === "/" ? "/index.html" : path));
+  try {
+    if (!file.startsWith(dist + "/")) throw Error("outside site");
+    const bytes = await readFile(file);
+    const mime = {
+      ".html": "text/html",
+      ".mjs": "text/javascript",
+      ".js": "text/javascript",
+      ".wasm": "application/wasm",
+      ".ttf": "font/ttf",
+    }[extname(file)];
+    res.writeHead(200, { "Content-Type": mime }).end(bytes);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const origin = "http://127.0.0.1:" + server.address().port;
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: 1800, height: 960 } });
+const external = [],
+  errors = [];
+await context.route("**/*", (route) => {
+  const url = new URL(route.request().url());
+  if (url.origin === origin) return route.continue();
+  external.push(url.href);
+  return route.abort();
+});
+let page;
+async function start() {
+  page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on("console", (m) => console.log(m.text().slice(0, 200)));
+  page.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.error(e.message);
+  });
+  await page.goto(origin);
+}
+async function open(file) {
+  const waiting = page.waitForEvent("filechooser");
+  await page.getByTestId("open").click();
+  await (await waiting).setFiles(file);
+}
+const board = () => page.locator("[data-page]");
+const canvas = () => page.getByLabel("Drawing");
+const click = (id) => page.getByTestId(id).click();
+const log = [];
+async function idle(revision) {
+  await page.locator('[data-revision="' + revision + '"][aria-busy="false"]').waitFor();
+  return board().evaluate((el) => ({ ...el.dataset }));
+}
+async function bounds() {
+  return canvas().evaluate((c) => {
+    // The 1270 × 760 reference frame is centered at 100% in this viewport.
+    const left = Math.round((c.width - 1270) / 2),
+      top = Math.round((c.height - 760) / 2);
+    const pixels = c.getContext("2d").getImageData(left, top, 160, 100).data;
+    let x0 = 160,
+      y0 = 100,
+      x1 = -1,
+      y1 = -1;
+    for (let y = 0; y < 100; y++)
+      for (let x = 0; x < 160; x++) {
+        const i = (y * 160 + x) * 4;
+        if (
+          Math.abs(pixels[i] - 64) > 1 ||
+          Math.abs(pixels[i + 1] - 128) > 1 ||
+          Math.abs(pixels[i + 2] - 191) > 1 ||
+          pixels[i + 3] !== 255
+        )
+          continue;
+        x0 = Math.min(x, x0);
+        x1 = Math.max(x, x1);
+        y0 = Math.min(y, y0);
+        y1 = Math.max(y, y1);
+      }
+    return [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
+  });
+}
+async function check(stage, revision, x, y, dirty = true) {
+  const state = await idle(revision);
+  assert.equal(state.dirty, String(dirty));
+  assert((await page.getByTestId("document").innerText()).endsWith(dirty ? "Unsaved" : "Saved"));
+  assert.equal(state.page, "0:1");
+  assert.equal(state.selection, "4242:1");
+  assert.equal(state.children, "1:3461,4242:1");
+  assert.equal(state.nodes, "2370");
+  assert.deepEqual(
+    await page.getByRole("spinbutton").evaluateAll((inputs) => inputs.map((i) => i.valueAsNumber)),
+    [x, y],
+  );
+  const pixels = await bounds();
+  // The two-pixel selection stroke covers the outer pixel on every edge.
+  assert.deepEqual(pixels, [x + 1, y + 1, 78, 58]);
+  log.push({ stage, ...state, x, y, pixels });
+  return state;
+}
+async function drag(cancel) {
+  const { x, y, width, height } = await canvas().boundingBox();
+  const left = x + Math.round((width - 1270) / 2),
+    top = y + Math.round((height - 760) / 2);
+  await page.mouse.move(left + 36, top + 40);
+  await page.mouse.down();
+  await page.mouse.move(left + 68, top + 32, { steps: 12 });
+  assert.deepEqual(await bounds(), [49, 13, 78, 58]);
+  if (cancel) await page.keyboard.press("Escape");
+  await page.mouse.up();
+}
+await context.tracing.start({ screenshots: true, snapshots: true });
+try {
+  await start();
+  await open(fixture);
+  const initial = await idle(0);
+  assert.equal(initial.page, "0:1");
+  assert.equal(initial.children, "1:3461");
+  assert.equal(initial.nodes, "2369");
+  assert.equal(initial.dirty, "false");
+  assert.equal(initial.undo + initial.redo, "");
+  await page.getByText("Page 1", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Preview Thumbnail" }).waitFor();
+  const painted = await canvas().evaluate((c) => {
+    const image = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let dark = 0;
+    for (let i = 0; i < image.length; i += 4) if (image[i] < 80 && image[i + 3] === 255) dark++;
+    return dark;
+  });
+  assert(painted > 10000, "empty frame");
+  log.push({ stage: "open", ...initial, painted });
+  await page.screenshot({ path: capture + "/open.png" });
+  await open({ name: "unsupported.txt", mimeType: "text/plain", buffer: Buffer.from("untouched") });
+  await page.getByText(/Unsupported file/).waitFor();
+  assert.deepEqual(await idle(0), initial);
+  await open({
+    name: "broken.fig",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("bad"),
+  });
+  await page.getByText(/Could not open FIG/).waitFor();
+  assert.deepEqual(await idle(0), initial);
+  await click("insert");
+  const created = await check("insert", 1, 16, 20);
+  assert.equal(created.undo, "Create rectangle");
+  await drag(true);
+  assert.equal((await check("cancel", 1, 16, 20)).undo, created.undo);
+  await drag(false);
+  assert.equal((await check("move", 2, 48, 12)).undo, "Move");
+  await click("undo");
+  const undone = await check("undo", 3, 16, 20);
+  assert.equal(undone.undo, created.undo);
+  assert.equal(undone.redo, "Move");
+  await click("redo");
+  await check("redo", 4, 48, 12);
+  // Abort the actual next local write transaction after serialization.
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      IDBObjectStore.prototype.add = add;
+      const request = add.apply(this, args);
+      this.transaction.abort();
+      return request;
+    };
+  });
+  await click("save");
+  await page.getByText(/Write cancelled/).waitFor();
+  await check("write-failed", 4, 48, 12);
+  assert.equal(await page.getByRole("link", { name: "Download FIG" }).count(), 0);
+  await click("save");
+  await page.getByText("Copy saved · revision 4").waitFor();
+  assert.equal((await check("saved", 4, 48, 12, false)).saved, "4");
+  await page.screenshot({ path: capture + "/settled.png" });
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download FIG" }).click();
+  const copy = await download;
+  assert.equal(copy.suggestedFilename(), "gold-preview copy.fig");
+  await copy.saveAs(capture + "/copy.fig");
+  await page.close();
+  await start();
+  await page.getByRole("link", { name: "Download FIG" }).waitFor();
+  await open(capture + "/copy.fig");
+  const reopened = await idle(0);
+  assert.equal(reopened.children, "1:3461,4242:1");
+  assert.equal(reopened.undo + reopened.redo, "");
+  assert.deepEqual(await bounds(), [48, 12, 80, 60]);
+  await page.getByRole("button", { name: "Port witness" }).click();
+  await check("reopened", 0, 48, 12, false);
+  await page.getByLabel("X", { exact: true }).fill("51");
+  await page.getByLabel("X", { exact: true }).press("Enter");
+  await check("numeric", 1, 51, 12);
+  await click("undo");
+  await check("numeric-undo", 2, 48, 12, false);
+  await page.getByLabel("X", { exact: true }).fill("56");
+  await click("save");
+  await page.getByText("Copy saved · revision 3").waitFor();
+  await check("save-on-blur", 3, 56, 12, false);
+  assert.equal(await page.getByRole("option").count(), 2);
+
+  // Hold the transaction open while checking the inspector at the write boundary.
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      IDBObjectStore.prototype.add = add;
+      const request = add.apply(this, args);
+      window.writing = true;
+      const hold = () => {
+        if (window.writing) this.get(0).onsuccess = hold;
+      };
+      hold();
+      return request;
+    };
+  });
+  await click("save");
+  await page.waitForFunction(() => window.writing);
+  const fields = page.getByRole("spinbutton");
+  assert.deepEqual(await fields.evaluateAll((list) => list.map((i) => i.disabled)), [true, true]);
+  await page.evaluate(() => { window.writing = false; });
+  await check("write-locked", 3, 56, 12, false);
+  assert.deepEqual(await fields.evaluateAll((list) => list.map((i) => i.disabled)), [false, false]);
+
+  // Delay one worker reply so the Undo click definitely arrives during the blur move.
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message) {
+      Worker.prototype.postMessage = send;
+      window.resumeMove = () => send.call(this, message);
+    };
+  });
+  await fields.first().fill("72");
+  await click("undo");
+  await page.evaluate(() => window.resumeMove());
+  await check("undo-on-blur", 5, 56, 12, false);
+  await click("redo");
+  await check("redo-after-blur", 6, 72, 12);
+
+  // Use actual keyboard focus. Locator.press would refocus a dropped field.
+  await fields.first().fill("48");
+  await page.keyboard.press("Tab");
+  await idle(7);
+  assert(await fields.last().evaluate((field) => field.matches(":focus")));
+  await page.keyboard.type("27");
+  await page.keyboard.press("Shift+Tab");
+  await check("tab-between-fields", 8, 48, 27);
+  for (let revision = 9; revision <= 13; revision++) {
+    assert(await fields.first().evaluate((field) => field.matches(":focus")));
+    await page.keyboard.press("ArrowUp");
+    await idle(revision);
+  }
+  const dirty = await check("keyboard-increments", 13, 53, 27);
+
+  // Selection must precede confirmation. Declining preserves the dirty document.
+  const geometry = capture + "/geometry.fig";
+  async function replace(accept) {
+    const chooser = page.waitForEvent("filechooser");
+    await click("open");
+    const picked = await chooser;
+    const dialog = page.waitForEvent("dialog");
+    const change = picked.setFiles(geometry);
+    const prompt = await dialog;
+    assert.equal(prompt.type(), "confirm");
+    if (accept) {
+      await new Promise((resolve) => setTimeout(resolve, 7000));
+      await prompt.accept();
+    } else await prompt.dismiss();
+    await change;
+  }
+  await replace(false);
+  assert.deepEqual(await idle(13), dirty);
+  await replace(true);
+  const loaded = await idle(0);
+  assert.equal(loaded.dirty, "false");
+  log.push({ stage: "slow-confirm", ...loaded });
+  const fills = await canvas().evaluate((c) => {
+    const left = Math.round((c.width - 400) / 2);
+    const top = Math.round((c.height - 300) / 2);
+    const data = c.getContext("2d").getImageData(left, top, 500, 320).data;
+    return [0, 1, 2].map((channel) => {
+      let x0 = 500, y0 = 320, x1 = -1, y1 = -1;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + channel] < 250 || data[i + 3] < 250) continue;
+        const x = (i / 4) % 500, y = Math.floor(i / 2000);
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+      }
+      return [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
+    });
+  });
+  assert.deepEqual(fills, [[0, 0, 400, 300], [100, 20, 400, 40], [200, 100, 100, 100]]);
+  log.push({ stage: "overflow-and-stroke", fills });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(external, []);
+  console.log("Passed", log.map((s) => s.stage).join(", "));
+} finally {
+  await writeFile(capture + "/interaction.json", JSON.stringify(log, null, 2));
+  if (page && !page.isClosed()) {
+    console.log(
+      await page.locator("output").allTextContents(),
+      await board().evaluateAll((els) => els.map((e) => ({ ...e.dataset }))),
+    );
+    await page.screenshot({ path: capture + "/last.png" });
+  }
+  await context.tracing.stop({ path: capture + "/trace.zip" });
+  await browser.close();
+  server.close();
+}

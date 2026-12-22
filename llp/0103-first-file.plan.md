@@ -1,7 +1,8 @@
 # LLP 0103: Open, edit and exchange a real FIG on web
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Complete
+**Governs:** `app/`, `engine/fig-document.mjs`, `engine/fig-worker.mjs`, `tools/file.py`, `tools/file/`, `evidence/0103/`
 **Source:** `packages/core/src/io/registry.ts`, `packages/core/src/io/formats/fig/read.ts`, `packages/core/src/io/formats/fig/export/index.ts`, `tests/e2e/editor/create-shapes.spec.ts`, `tests/e2e/keyboard/history.spec.ts`, `tests/fixtures/gold-preview.fig`
 **Related:** LLP 0101, LLP 0102
 
@@ -9,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0103/first-file` | An Exact-driven create, move, undo, redo and Save Copy survives an independent OpenPencil read. (Step 3) | — | unmeasured |
+| `0103/first-file` | An Exact-driven create, move, undo, redo and Save Copy survives an independent OpenPencil read. (Step 3) | `python3 tools/file.py` | holds |
 
 ## Implementation
 
@@ -33,4 +34,10 @@ The existing frame `1:3461` (Preview Thumbnail) starts at (0,0). Drawing directl
 | Failed save | Error visible, original digest unchanged, retry available |
 | Save Copy | New artifact, original unchanged, separate source process reads the expected projection |
 
+The browser regression checks also cover a held write, Undo during an inspector commit, keyboard focus across consecutive position edits, delayed confirmation after file selection and rendered fill bounds with overflow and an outside stroke. Use the pinned writer to generate the geometry fixture in the capture directory.
+
 The direct graph script in `tools/reference.mjs` proves the file projection only. Drive the target through real controls. Reserve the fixed ID generator for test builds and isolate the first created ID from startup allocations.
+
+## Proof
+
+[Web exchange results](../evidence/0103/README.md) include the interaction record, settled view, independent read and known verification gaps. Reuse the same projection on macOS in 0104. Keep general archive preservation in 0200.

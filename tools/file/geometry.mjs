@@ -1,0 +1,21 @@
+// Produce a real archive in the prepared source with two distinct kinds of overflow.
+import { figFormat } from "@open-pencil/core/io";
+import { SceneGraph } from "@open-pencil/scene-graph";
+
+const graph = new SceneGraph();
+const page = graph.getPages()[0];
+const solid = (r, g, b) => ({
+  type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true,
+});
+const frame = graph.createNode("FRAME", page.id, {
+  width: 400, height: 300, clipsContent: false, fills: [solid(1, 0, 0)],
+});
+graph.createNode("RECTANGLE", frame.id, {
+  x: 100, y: 20, width: 700, height: 40, fills: [solid(0, 1, 0)],
+});
+graph.createNode("RECTANGLE", page.id, {
+  x: 200, y: 100, width: 100, height: 100, fills: [solid(0, 0, 1)],
+  strokes: [{ ...solid(0, 0, 0), weight: 20, align: "OUTSIDE" }],
+});
+const { data } = await figFormat.writeDocument(graph);
+await Bun.write(process.env.GEOMETRY, data);

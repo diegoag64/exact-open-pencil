@@ -1,0 +1,8 @@
+module:
+  view drawing-view:
+    event status(value: string)
+    command choose() once
+    command rectangle() once
+    command undo() once
+    command redo() once
+    command saveCopy() once

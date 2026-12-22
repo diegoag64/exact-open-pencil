@@ -1,0 +1,50 @@
+use drawing-view from "local/workspace"
+
+style Tool:
+  appearance="none"
+  display="flex"
+  align-items="center"
+  height=32
+  padding-left=12
+  padding-right=12
+  border-radius=7
+  border-width=0
+  background-color="#303744"
+  color="#ffffff"
+  font-weight=600
+  font-size=13
+  cursor="pointer"
+
+style Primary = Tool with:
+  background-color="#285df6"
+
+component App:
+  state title = "No document"
+  action update(value: string):
+    title = value
+  action chooseFile():
+    drawing-view.choose(target="board")
+  action insert():
+    drawing-view.rectangle(target="board")
+  action back():
+    drawing-view.undo(target="board")
+  action forward():
+    drawing-view.redo(target="board")
+  action save():
+    drawing-view.saveCopy(target="board")
+  view:
+    column:
+      row(height=58, align-items="center", background-color="#171b24", color="#ffffff", padding-left=18, padding-right=18, gap=10):
+        text("Pencil", font-size=18, font-weight=700, letter-spacing=-0.5, margin-right=10)
+        button(style=[Tool], press=chooseFile, testId="open"):
+          text "Open FIG"
+        text(title, testId="document", flex=1, min-width=0, white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=13, color="#ced3dd")
+        button(style=[Tool], press=insert, testId="insert"):
+          text "+ Rectangle"
+        button(style=[Tool], press=back, testId="undo"):
+          text "Undo"
+        button(style=[Tool], press=forward, testId="redo"):
+          text "Redo"
+        button(style=[Primary], press=save, testId="save"):
+          text "Save Copy"
+      drawing-view(id="board", status=update, width="100%", height="calc(100vh - 58px)")

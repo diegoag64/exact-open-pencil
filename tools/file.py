@@ -1,0 +1,79 @@
+"""Build the Exact web workspace or verify the first FIG exchange."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
+from run import ROOT, SOURCE, WORK, LEDGER, check_asset, runtime
+
+PIN = "157af20c08833b8efd1b3dde1fe82d6dff16691c"
+SDK = Path(os.environ.get("EXACT_ROOT", Path.home() / ".exact/sdk" / PIN)).resolve()
+CLI = SDK / "target/release/exact"
+FIXTURE = "tests/fixtures/gold-preview.fig"
+
+
+def build(work, dist, fixed):
+    app = shutil.copytree(ROOT / "app", work / "app")
+    if dist.exists():
+        sys.exit("Choose a new output directory")
+    for command in [["check", "app.contract"], ["check", "web"], ["test"],
+                    ["--static-web", "build", ".", "--out", dist]]:
+        subprocess.run([CLI, *command], cwd=app, check=True)
+    engine = dist / "engine"
+    engine.mkdir()
+    shutil.copytree(ROOT / "engine", work / "engine")
+    (work / "node_modules").symlink_to(SOURCE / "node_modules")
+    subprocess.run([
+        work / "node_modules/.bin/esbuild", "engine/fig-worker.mjs", "--bundle",
+        "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
+        "--external:undici", "--alias:unifont=" + str(ROOT / "tools/session/offline.mjs"),
+        "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
+        "--outfile=" + str(engine / "worker.js"), "--log-level=error"
+    ], cwd=work, check=True)
+    for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
+                  "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
+                  "core/assets/OpenPencilEmojiMetrics-Regular.ttf", "core/assets/NotoNaskhArabic-Regular.ttf"]:
+        shutil.copy(SOURCE / "packages" / asset, engine)
+    digest = hashlib.sha256()
+    for file in sorted(dist.rglob("*")):
+        if file.is_file():
+            digest.update(str(file.relative_to(dist)).encode() + b"\0" + file.read_bytes())
+    print("Publication SHA256", digest.hexdigest(), flush=True)
+
+
+def verify(dist, bun):
+    check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
+    print("Capture", capture, flush=True)
+    subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
+    subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture],
+                   check=True)
+    check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
+                   env={**os.environ, "COPY": str(capture / "copy.fig"),
+                        "REFERENCE": str(ROOT / "evidence/reference.json")})
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser()
+    args.add_argument("--build", type=Path, help="publish a normal build into a new directory")
+    out = args.parse_args().build
+    if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
+        sys.exit("Wrong SDK")
+    os.environ["EXACT_ROOT"] = str(SDK)
+    bun = runtime()
+    print("Exact", PIN, "OpenPencil", LEDGER["source"], "test IDs", not out, flush=True)
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        work = Path(tmp)
+        dist = out.resolve() if out else work / "dist"
+        build(work, dist, not out)
+        if out:
+            print(dist)
+        else:
+            verify(dist, bun)

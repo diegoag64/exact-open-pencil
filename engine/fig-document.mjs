@@ -1,0 +1,143 @@
+import { figFormat, pngFormat } from "@open-pencil/core/io";
+import { exportBounds } from "@open-pencil/core/io/formats/raster";
+import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
+import { fontManager } from "@open-pencil/core/text";
+
+import { bindDocument } from "./session.mjs";
+
+const asset = (file) => new URL(file, self.location).href;
+setCanvasKitLocator(asset);
+fontManager.setOnlineFontProviders({
+  google: false,
+  fontsource: false,
+  bunny: false,
+  fontshare: false,
+});
+
+async function fonts() {
+  for (const [family, file] of [
+    ["Inter", "InterVariable.ttf"],
+    ["OpenPencil Emoji Metrics", "OpenPencilEmojiMetrics-Regular.ttf"],
+    ["Noto Naskh Arabic", "NotoNaskhArabic-Regular.ttf"],
+  ]) {
+    const response = await fetch(asset(file));
+    if (!response.ok) throw Error("Cannot load " + file);
+    await fontManager.markLoaded(family, "Regular", await response.arrayBuffer());
+  }
+}
+
+let graph, session, view, ticket;
+const rendered = new Set();
+
+// Headless rendering can allocate its own graph. Give only user insertions
+// deterministic IDs in the test bundle, independent of renderer startup.
+let nextId = 1;
+function insertRectangle(editor, page, { name, x, y, width, height }) {
+  let id;
+  if (FIXED_TEST_IDS) {
+    do {
+      id = "4242:" + nextId++;
+    } while (graph.isEntityIdTaken(id));
+  }
+  return editor.recordEdit(
+    { label: "Create rectangle", selection: "keep" },
+    () =>
+      graph.createNode(
+        "RECTANGLE",
+        page,
+        {
+          name,
+          x,
+          y,
+          width,
+          height,
+          fills: [
+            { type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true },
+          ],
+        },
+        id,
+      ).id,
+  );
+}
+
+async function open({ name, data }) {
+  if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
+  ({ graph } = await figFormat.readDocument({ name, data }));
+  const [page] = graph.getPages();
+  const layers = page && graph.getChildren(page.id);
+  if (
+    !layers?.length ||
+    layers[0].type !== "FRAME" ||
+    layers.some(
+      (n, i) =>
+        (i && n.type !== "RECTANGLE") ||
+        n.rotation ||
+        !n.visible ||
+        !(n.width > 0 && n.height > 0) ||
+        n.width > 4096 ||
+        n.height > 4096,
+    )
+  ) {
+    throw Error("This version supports a first-page frame with top-level rectangles");
+  }
+  await fonts();
+  session = bindDocument(crypto.randomUUID(), graph, insertRectangle);
+  view = session.attach("canvas");
+}
+
+// Each supported top-level layer has fixed contents. Only placement changes.
+// Keep its Core raster in the view across selection, moves and history replay.
+async function projection() {
+  const state = view.snapshot();
+  const images = [];
+  for (const row of state.rows) {
+    if (rendered.has(row.id)) continue;
+    const { data } = await pngFormat.exportContent(
+      { graph, target: { scope: "node", nodeId: row.id } },
+      { scale: 1 },
+    );
+    // Scale 1 preserves the raster's pixel dimensions, including overflow.
+    const bounds = exportBounds(graph, [row.id]);
+    if (!bounds) throw Error("Layer has no render bounds");
+    images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y });
+  }
+  for (const image of images) rendered.add(image.id);
+  return { ...state, images, pageName: graph.getNode(state.page).name, nodes: graph.nodes.size };
+}
+
+export async function dispatch(message) {
+  if (message.op === "open") {
+    await open(message);
+    return projection();
+  }
+  if (message.op === "ack") {
+    if (!ticket || ticket.revision !== message.revision)
+      throw Error("Invalid save acknowledgement");
+    ticket.complete(message.written);
+    ticket = null;
+    return projection();
+  }
+  if (ticket) throw Error("Save in progress");
+  if (message.revision !== view.snapshot().revision) throw Error("Revision changed");
+  if (message.op === "save") {
+    ticket = session.beginSave();
+    try {
+      const { data } = await figFormat.writeDocument(graph);
+      return { data, revision: ticket.revision };
+    } catch (error) {
+      ticket.complete(false);
+      ticket = null;
+      throw error;
+    }
+  }
+  const { intent } = message;
+  if (
+    !["create", "move", "select", "undo", "redo"].includes(intent.kind) ||
+    (intent.kind === "move" && graph.getNode(intent.id)?.type !== "RECTANGLE")
+  ) {
+    throw Error("Unsupported action");
+  }
+  const result = view.apply(view.request(intent, message.requestId, message.revision));
+  if (result.reason) throw Error(result.reason);
+  return projection();
+}

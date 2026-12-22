@@ -1,6 +1,6 @@
 # OpenPencil on Exact
 
-This repository contains the port audit, executable reference checks and implementation plans. The editor is still to be built.
+This repository contains the port audit, executable reference checks and implementation plans. The first web workspace can edit a rectangle in a supported FIG and save a local copy.
 
 **Start with [the LLP map](llp/0000-port.explainer.md).** For the reasoning read [the source audit](llp/0001-audit.research.md), [the proposed architecture](llp/0002-architecture.rfc.md) and [Exact host findings](llp/0004-hosts.research.md). [Verification](llp/0003-parity.spec.md) defines what counts as done.
 
@@ -16,13 +16,24 @@ Ship a local-first editor on web and desktop. Files, recovery and local librarie
 
 The first checkpoint is a file a second editor can read. Open `gold-preview.fig`, add a rectangle, move it, undo, redo, save a copy and reopen in both editors. The [measured reference](evidence/reference.json) includes the expected layer and all 19 format adapter capabilities.
 
+## Run the first web workspace
+
+After [reference setup](tools/parity/README.md) and [Chromium setup](evidence/0101.md), run `python3 tools/file.py` to verify the exchange in a disposable browser. To use the app locally, build into a new directory and serve it on loopback.
+
+```sh
+python3 tools/file.py --build .parity/pencil
+python3 -m http.server 8080 --bind 127.0.0.1 --directory .parity/pencil
+```
+
+Open [the workspace](http://127.0.0.1:8080/), choose **Open FIG** and select `.parity/source/tests/fixtures/gold-preview.fig`. Use **+ Rectangle**, drag the selected rectangle or edit X and Y. **Save Copy** creates a new browser-local copy. Use **Download FIG** to keep the file independently of site storage. This early version supports the [first-frame workflow](evidence/0103/README.md). Use test files.
+
 ## Replay the first file cases
 
 [LLP 0100](llp/0100-baseline.plan.md) has a working headless reference runner. Follow [setup](tools/parity/README.md) once, then run `python3 tools/parity/run.py verify`. Use the same scenario files to compare future Exact adapters.
 
 ## Verify document sessions
 
-After reference preparation and [Chromium setup](evidence/0101.md), run `python3 tools/session.py`. [LLP 0102](evidence/0102.md) compares the shared document engine with OpenPencil in Bun and a browser worker. The Exact workspace and first real file exchange are next.
+After reference preparation and [Chromium setup](evidence/0101.md), run `python3 tools/session.py`. [LLP 0102](evidence/0102.md) compares the shared document engine with OpenPencil in Bun and a browser worker. The [web file exchange](evidence/0103/README.md) exercises the Exact workspace.
 
 ## Run the audit checks
 

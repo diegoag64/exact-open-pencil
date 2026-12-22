@@ -1,0 +1,9 @@
+test "the workspace opens without a document or network request":
+  at "/"
+  expect text "document" == "No document"
+  expect text "open" == "Open FIG"
+  expect text "insert" == "+ Rectangle"
+  expect text "undo" == "Undo"
+  expect text "redo" == "Redo"
+  expect text "save" == "Save Copy"
+  expect no requests

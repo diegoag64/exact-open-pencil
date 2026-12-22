@@ -13,12 +13,15 @@ function row({ id, parentId, name, x, y, width, height, opacity }) {
   return { id, parentId, name, x, y, width, height, opacity };
 }
 
-// The first slice accepts new, single-page rectangle documents. A test may
-// supply an isolated GUID generator without changing the process-wide session.
+// New documents can use an isolated GUID generator in a test.
 export function openDocument(doc, generateId) {
+  return bindDocument(doc, new SceneGraph(generateId));
+}
+
+// Adopt the reader's graph directly so the writer retains its original archive.
+export function bindDocument(doc, graph, insertRectangle) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
-  let graph = new SceneGraph(generateId);
   let editor = createEditor({ graph });
   const page = editor.state.currentPageId;
   let history = editor.undo;
@@ -150,15 +153,9 @@ export function openDocument(doc, generateId) {
         editor.select(intent.ids);
         break;
       case "create":
-        created = editor.createShape(
-          "RECTANGLE",
-          x,
-          y,
-          intent.width,
-          intent.height,
-          page,
-          intent.name,
-        );
+        created = insertRectangle
+          ? insertRectangle(editor, page, intent)
+          : editor.createShape("RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
         editor.select([created]);
         break;
       case "delete":
