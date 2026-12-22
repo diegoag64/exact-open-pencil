@@ -8,7 +8,21 @@ final class Board: NSView, NSTextFieldDelegate {
 
   var recents: ((String) -> Void)?
   private let recentStore = UserDefaults.standard
-  private let recentLimit = 10
+  var limitChanged: ((String) -> Void)?
+  private let limitKey = "pencil.recent.limit"
+  private var recentLimit = 10
+  private func parseLimit(_ value: String) -> Int? {
+    guard let number = Double(value), let count = Int(exactly: number), (1...1000).contains(count) else { return nil }
+    return count
+  }
+  func setRecentLimit(_ value: String) {
+    guard let count = parseLimit(value) else { limitChanged?("invalid"); return }
+    recentLimit = count
+    recentStore.set(String(count), forKey: limitKey)
+    limitChanged?(String(count))
+    publishRecents()
+  }
+
   private let recentKey = "pencil.recent.paths"
   private var recentFiles = [(token: String, path: String)]()
   private var started = false
@@ -17,9 +31,11 @@ final class Board: NSView, NSTextFieldDelegate {
   func startRecents() {
     guard !started else { return }
     started = true
-    recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(recentLimit).map { (UUID().uuidString, $0) }
+    recentLimit = parseLimit(recentStore.string(forKey: limitKey) ?? "") ?? 10
+    recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed else { return }
+      limitChanged?(String(recentLimit))
       publishRecents()
       if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
     }
@@ -34,11 +50,12 @@ final class Board: NSView, NSTextFieldDelegate {
     func clean(_ text: String) -> String {
       text.replacingOccurrences(of: "|", with: "¦").components(separatedBy: .newlines).joined(separator: " ")
     }
-    let urls = recentFiles.map { URL(fileURLWithPath: $0.path) }
-    return recentFiles.map { item in
+    let visible = recentFiles.prefix(recentLimit)
+    let groups = Dictionary(grouping: visible.map { URL(fileURLWithPath: $0.path) }) { clean($0.lastPathComponent) }
+    return visible.map { item in
       let url = URL(fileURLWithPath: item.path)
       let label = clean(url.lastPathComponent)
-      let peers = urls.filter { clean($0.lastPathComponent) == label && $0.path != item.path }
+      let peers = (groups[label] ?? []).filter { $0.path != item.path }
       var detail = "On this Mac"
       if !peers.isEmpty {
         // Reveal only enough of the parent path to distinguish matching names.
@@ -65,7 +82,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func forget(_ token: String) {
-    recentFiles.removeAll { $0.token == token }
+    recentFiles = recentFiles.prefix(recentLimit).filter { $0.token != token }
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
   }

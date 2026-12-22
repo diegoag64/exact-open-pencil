@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `tools/file.py`, `engine/fig-document.mjs`, `engine/mac-host.mjs`, `app/app.contract`, `app/modules/workspace/`, `tools/file/web.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `evidence/0201.md`
-**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `src/components/home/HomeWorkspace.vue`, `src/components/home/search/HomeSearchActions.vue`, `src/app/recent-files/workspace.ts`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
+**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `src/components/home/HomeWorkspace.vue`, `src/components/home/search/HomeSearchActions.vue`, `src/app/recent-files`, `src/components/settings/general/GeneralSettingsPanel.vue`, `src/components/ui/input/PresetNumberField.vue`, `tests/app/settings/preferences/store.test.ts`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
 **Related:** LLP 0103
 
 ## Properties
@@ -23,7 +23,7 @@
 
 ## Proof
 
-[Local tab and command evidence](../evidence/0201.md) covers the first part of step 1. Home starts a blank design, opens local files and lists recent entries. The browser tracks saved copies across windows and macOS distinguishes matching names by folder. Both hosts show up to ten recent files and keep distant rectangles in view on unframed pages. Home and local FIG tabs share the Exact toolbar. The providers retain each document’s engine, history and selection. The browser checks active-tab visibility during overflow. Both host tests exercise toolbar Undo during the first coordinate edit. Step 3 and the overall property remain unmeasured.
+[Local tab and command evidence](../evidence/0201.md) covers the first part of step 1. Home starts a blank design, opens local files and lists recent entries. The browser tracks saved copies across windows and macOS distinguishes matching names by folder. Both hosts default to ten recent files and keep distant rectangles in view on unframed pages. Home and local FIG tabs share the Exact toolbar. The providers retain each document’s engine, history and selection. The browser checks active-tab visibility during overflow. Both host tests exercise toolbar Undo during the first coordinate edit. Step 3 and the overall property remain unmeasured.
 
 [Offline tour evidence](../evidence/0201.md#offline-tour) covers the local eight-chapter preview on both hosts and direct web launch. [Narrow web checks](../evidence/0201.md#narrow-web-tour) cover both sides of the 900 px breakpoint and returning to the editor. [Direct WebKit launch](../evidence/0201.md#direct-webkit-launch) covers the nested entry and return to editing. Full tour editing, continuous navigation and theme following remain open.
 
@@ -31,6 +31,8 @@
 
 [Searchable New tabs](../evidence/0201.md#searchable-new-tabs) cover separate searches, focus and creating a local design in place. Full path matching, inactive tab close controls and responsive search remain open.
 
-Next in step 1, implement recent-file settings. Add split views, the shared command registry, Forma styling, settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[Recent-file settings](../evidence/0201.md#recent-file-settings) cover the local preference on Home and New tabs. [Done and preset selection](../evidence/0201.md#done-and-preset-selection) cover saving a draft on close and identifying the selected preset without color. The general settings shortcut and the remaining panels are open.
 
-On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.tour` (previously `drawing-view.activate`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
+Next in step 1, implement split views. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+
+On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.setRecentLimit` (previously `drawing-view.tour`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

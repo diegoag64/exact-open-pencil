@@ -20,7 +20,9 @@ The first checkpoint is a file a second editor can read. Open `gold-preview.fig`
 
 Use **+** to open a New tab with search focused. Home and each New tab remember separate searches while open. Search by visible file name or detail. Creating a design replaces the active New tab.
 
-Choose **New design** to start with an empty page. Add a rectangle and use **Save Copy** to keep it. Home shows up to 10 recent browser copies or local Mac files. **Remove** hides an entry and keeps the file. Web copies live in this browser until site data is cleared. Download important work separately.
+Choose **New design** to start with an empty page. Add a rectangle and use **Save Copy** to keep it. Home shows up to 10 recent browser copies or local Mac files by default. **Remove** hides an entry and keeps the file. Web copies live in this browser until site data is cleared. Download important work separately.
+
+Open **Settings** on Home or a New tab to change the number of recent files. Choose 10, 25, 50 or 100, or enter a whole number from 1 to 1000 and press **Apply** to keep editing or **Done** to save and close. Presets take effect immediately. A checkmark identifies the current preset. **Reset to 10** restores the default. Raising the limit can reveal hidden entries until you save, reopen or remove a recent file. Changing the list never deletes the files.
 
 **Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. Use **Save Copy** before closing to keep changes. See [workspace progress](evidence/0201.md) for current limits.
 

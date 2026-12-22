@@ -59,6 +59,36 @@ component App:
   action welcomeTour():
     startingTour = true
     drawing-view.tour(target="board")
+  state limit = "10"
+  state draftLimit = "10"
+  state limitError = ""
+  state closeAfterLimit = false
+  action receiveLimit(value: string):
+    if value == "invalid":
+      limitError = "Enter a whole number from 1 to 1000."
+    elif value == "unavailable":
+      limitError = "Could not save this setting on this device."
+    else:
+      limit = value
+      draftLimit = value
+      limitError = ""
+      if closeAfterLimit:
+        close("settings")
+    closeAfterLimit = false
+  action editLimit(value: string):
+    draftLimit = value
+    limitError = ""
+  action setLimit(value: string):
+    drawing-view.setRecentLimit(target="board", value=value.trim())
+  action showSettings():
+    editLimit(limit)
+    showModal("settings")
+  action doneSettings():
+    if draftLimit == limit:
+      close("settings")
+    else:
+      closeAfterLimit = true
+      setLimit(draftLimit)
   state recentList: string[] = []
   action listRecent(value: string):
     recentList = value.split("\n").filter(line => line != "")
@@ -137,6 +167,31 @@ component App:
     drawing-view.saveCopy(target="board")
   view:
     column:
+      dialog(id="settings", testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="#ffffff"):
+        column(padding=26, gap=16, box-sizing="border-box", height="100%", width="100%"):
+          text("General settings", role="heading", font-weight=700, font-size=24, color="#182238")
+          column(gap=6):
+            text("Number of recent files", font-size=16, font-weight=600, color="#182238")
+            text(`Showing up to ${limit} files on Home and New tabs.`, font-size=14, color="#52617b")
+          row(gap=8):
+            for count in ["10", "25", "50", "100"] key=count:
+              button(style=[Tool], flex=1, justify-content="center", height=36, background-color=(limit == count ? "#285df6" : "#e9efff"), color=(limit == count ? "#ffffff" : "#2452cf"), aria-label=count, aria-pressed=(limit == count), press=setLimit(count), testId=`limit-${count}`):
+                text(limit == count ? `✓  ${count}` : count)
+          row(gap=10, align-items="center"):
+            text("Custom", color="#182238", font-size=14)
+            input(testId="custom-limit", aria-label="Number of recent files", value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="#d3dae7", border-radius=8, color="#182238", font-size=15)
+            button(style=[Tool], height=38, press=setLimit(draftLimit), testId="apply-limit"):
+              text("Apply")
+          column(flex=1):
+            if limitError != "":
+              text(limitError, role="alert", testId="limit-error", font-size=14, color="#a12d30")
+            else:
+              text("Choose a whole number from 1 to 1000.", font-size=14, color="#52617b")
+          row(gap=10, justify-content="flex-end"):
+            button(style=[Tool], background-color="#e9efff", color="#2452cf", height=40, press=setLimit("10"), testId="reset-limit"):
+              text("Reset to 10")
+            button(style=[Primary], height=40, press=doneSettings, testId="app-settings-done"):
+              text("Done")
       // Keep the open modal mounted when the tour replaces Home.
       dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=finishWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="#ffffff"):
         column(padding=26, gap=18, box-sizing="border-box", height="100%", width="100%"):
@@ -195,7 +250,9 @@ component App:
           column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
             row(align-items="center", gap=10):
               box(width=18, height=18, border-radius=5, background-color="#285df6")
-              text("Pencil", font-size=21, font-weight=700, color="#182238")
+              text("Pencil", flex=1, font-size=21, font-weight=700, color="#182238")
+              button(style=[Card], height=38, press=showSettings, testId="settings-open"):
+                text("Settings", font-size=14, font-weight=600, color="#2452cf")
             row(background-color="#192c55", border-radius=18, padding=32, align-items="center", gap=28):
               column(flex=1, gap=10):
                 text(picking ? "New tab" : "Local workspace", font-weight=700, font-size=32, color="#ffffff")
@@ -228,4 +285,4 @@ component App:
                     text(part(entry, 2), color="#52617b", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="#52617b")
-      drawing-view(picker=pick, welcome=welcome, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

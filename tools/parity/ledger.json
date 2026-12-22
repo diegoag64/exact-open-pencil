@@ -39,6 +39,18 @@
       "result": "different"
     },
     {
+      "id": "workspace.recent-limit",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/app/recent-files.spec.ts::the recent files limit in General settings updates the list and persists",
+      "owner": "0201",
+      "expected": "With 12 entries, show 10 by default and all 12 after setting 25, retaining 25 across reload.",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "evidence": "evidence/0201.md",
+      "target": "python3 tools/file.py",
+      "result": "matched"
+    },
+    {
       "id": "workspace.dirty-tab",
       "host": "web",
       "mode": "browser",

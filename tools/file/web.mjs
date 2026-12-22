@@ -675,6 +675,107 @@ try {
   assert.equal(await page.getByTestId("recent-1").count(), 0);
   assert.equal(await page.getByRole("option").count(), 14);
   log.push({ stage: "recent-limit" });
+
+  const custom = page.getByTestId("custom-limit");
+  const rows = page.getByTestId(/^recent-\d+$/);
+  const setting = async count => {
+    await page.getByText(`Showing up to ${count} files on Home and New tabs.`).waitFor();
+    assert.equal(await custom.inputValue(), String(count));
+    for (const preset of [10, 25, 50, 100]) {
+      const button = page.getByTestId("limit-" + preset);
+      const selected = Number(count) === preset;
+      assert.equal((await button.innerText()).includes("✓"), selected);
+      assert.equal(await button.getAttribute("aria-pressed"), String(selected));
+    }
+  };
+  await click("settings-open");
+  await setting(10);
+  await click("limit-25");
+  await setting(25);
+  await click("app-settings-done");
+  await click("home-new-design");
+  await idle(0);
+  for (const copy of [15, 16]) {
+    await click("save");
+    await page.getByRole("option", { name: "Copy " + copy, exact: true }).waitFor({ state: "attached" });
+    await idle(0);
+  }
+  await click("close");
+  await page.getByTestId("recent-16").waitFor();
+  assert.equal(await rows.count(), 12);
+  const peer = await context.newPage();
+  await peer.goto(origin);
+  await peer.getByTestId("recent-5").waitFor();
+  await click("settings-open");
+  await click("reset-limit");
+  await setting(10);
+  await peer.getByTestId("recent-5").waitFor({ state: "detached" });
+  await click("app-settings-done");
+  await page.reload();
+  await page.getByTestId("recent-16").waitFor();
+  assert.equal(await rows.count(), 10);
+  await click("settings-open");
+  await click("limit-25");
+  await setting(25);
+  await page.screenshot({ path: capture + "/settings.png" });
+  await click("app-settings-done");
+  await page.getByTestId("recent-5").waitFor();
+  await peer.getByTestId("recent-5").waitFor();
+  await peer.close();
+  await page.reload();
+  await page.getByTestId("recent-5").waitFor();
+  assert.equal(await rows.count(), 12);
+  await click("settings-open");
+  await setting(25);
+  for (const value of ["", "0", "2.5", "1001"]) {
+    await custom.fill(value);
+    await click("apply-limit");
+    await page.getByTestId("limit-error").waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("pencil.recent.limit")), "25");
+  }
+  await click("app-settings-done");
+  await page.getByTestId("limit-error").waitFor();
+  assert.equal(await custom.inputValue(), "1001");
+  await custom.fill("37");
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === "pencil.recent.limit") {
+        Storage.prototype.setItem = write;
+        throw new DOMException("Storage full", "QuotaExceededError");
+      }
+      return write.call(this, key, value);
+    };
+  });
+  await click("app-settings-done");
+  await page.getByText("Could not save this setting on this device.").waitFor();
+  assert.equal(await custom.inputValue(), "37");
+  assert.equal(await page.evaluate(() => localStorage.getItem("pencil.recent.limit")), "25");
+  await click("app-settings-done");
+  await page.getByTestId("settings").waitFor({ state: "hidden" });
+  await page.reload();
+  await page.getByTestId("recent-5").waitFor();
+  await click("settings-open");
+  await setting(37);
+  for (const value of ["1000", "1"]) {
+    await custom.fill(value);
+    await click("apply-limit");
+    await setting(value);
+  }
+  await click("app-settings-done");
+  await page.getByTestId("recent-15").waitFor({ state: "detached" });
+  assert.equal(await rows.count(), 1);
+  await click("forget-16");
+  await page.getByTestId("recent-16").waitFor({ state: "detached" });
+  await click("settings-open");
+  await click("reset-limit");
+  await setting(10);
+  await click("app-settings-done");
+  await page.reload();
+  await page.getByRole("option", { name: "Copy 16", exact: true }).waitFor({ state: "attached" });
+  assert.equal(await rows.count(), 0);
+  assert.equal(await page.getByRole("option").count(), 16);
+  log.push({ stage: "recent-settings" });
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log("Passed", log.map((s) => s.stage).join(", "));

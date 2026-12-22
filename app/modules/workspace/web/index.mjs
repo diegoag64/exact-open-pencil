@@ -3,7 +3,15 @@ import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 const welcomeKey = "pencil.welcome.v1";
 const recentKey = "pencil.recent";
-const recentLimit = 10;
+const limitKey = "pencil.recent.limit";
+function parseLimit(value) {
+  const count = Number(value);
+  return Number.isInteger(count) && count >= 1 && count <= 1000 ? count : null;
+}
+function readLimit() {
+  try { return parseLimit(localStorage.getItem(limitKey)) ?? 10; }
+  catch { return 10; }
+}
 
 class Workspace {
   constructor({ element, events }) {
@@ -67,7 +75,7 @@ class Workspace {
     this.find("select").onchange = () =>
       this.link().catch(() => this.notice("Cannot read copy", true));
     this.refreshShelf = (event) => {
-      if (!event?.key || event.key === recentKey)
+      if (!event?.key || event.key === recentKey || event.key === limitKey)
         this.shelf().catch(() => this.notice("Browser storage unavailable", true));
     };
     window.addEventListener("storage", this.refreshShelf);
@@ -141,6 +149,15 @@ class Workspace {
     if (name === "closeTab") return this.closeTab();
     if (name === "tour") return void this.run(() => this.open(null, undefined, true));
     if (name === "newDesign") return void this.run(() => this.open(null));
+    if (name === "setRecentLimit") {
+      const count = parseLimit(args.value);
+      if (!count) return this.events.emit("recentLimit", "invalid");
+      try { localStorage.setItem(limitKey, String(count)); }
+      catch { return this.events.emit("recentLimit", "unavailable"); }
+      this.displayedLimit = count;
+      this.events.emit("recentLimit", String(count));
+      return this.refreshShelf();
+    }
     if (name === "forget") {
       return void this.changeRecent(Number(args.token), "forget")
         .catch(() => this.notice("Cannot update recent files", true));
@@ -307,6 +324,7 @@ class Workspace {
     try { order = JSON.parse(localStorage.getItem(recentKey)); } catch {}
     const available = new Set(list);
     const saved = Array.isArray(order) ? order.filter(id => available.has(id)) : list;
+    const recentLimit = readLimit();
     const recent = [...new Set(saved)].slice(0, recentLimit);
     if (action) {
       const index = recent.indexOf(key);
@@ -318,6 +336,10 @@ class Workspace {
     }
     const items = await Promise.all(recent.map(async key => ({ key, name: (await getCopy(key))?.name })));
     if (this.closed || this.shelfRequest !== request) return;
+    if (this.displayedLimit !== recentLimit) {
+      this.displayedLimit = recentLimit;
+      this.events.emit("recentLimit", String(recentLimit));
+    }
     this.recent = items.filter(item => item.name);
     this.events.emit("recents", this.recent.map(({ key, name }) =>
       key + "|" + name.replace(/[|\r\n]/g, " ") + "|Browser copy " + key).join("\n"));

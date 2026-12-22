@@ -7,6 +7,9 @@ private final class TestRecents {
   }
   func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: marker.path) }
   func set(_ value: Bool, forKey key: String) { try? Data(key.utf8).write(to: marker) }
+  private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
+  func string(forKey key: String) -> String? { try? String(contentsOf: preference, encoding: .utf8) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? { paths }
   func set(_ value: [String], forKey key: String) { paths = value }
@@ -131,6 +134,18 @@ extension Board {
           guard recentFiles.count == 10, recentFiles.last?.path.hasSuffix("/test-2.fig") == true else {
             throw Failure("Incorrect recent limit")
           }
+          setRecentLimit("25")
+          for index in 12...13 { remember(folder.appendingPathComponent("test-\(index).fig")) }
+          setRecentLimit("10")
+          guard recentRows().count == 10 else { throw Failure("Limit not applied") }
+          setRecentLimit("25")
+          guard recentRows().count == 12 else { throw Failure("Hidden rows lost") }
+          setRecentLimit("1")
+          setRecentLimit("1001")
+          guard recentRows().count == 1 else { throw Failure("Invalid limit accepted") }
+          forget(recentFiles[0].token)
+          setRecentLimit("10")
+          guard recentRows().isEmpty else { throw Failure("Hidden rows returned after removal") }
           print("tabs-isolated", state?.dirty == false && state?.rows.count == 1 && state?.redo != nil)
           return
         }

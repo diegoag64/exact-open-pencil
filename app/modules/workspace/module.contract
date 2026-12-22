@@ -21,4 +21,6 @@ module:
     command forget(token: string) once
     event welcome(value: string)
     command finishWelcome() once
+    event recentLimit(value: string)
+    command setRecentLimit(value: string) once
     event recents(value: string)

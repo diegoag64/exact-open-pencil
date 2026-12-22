@@ -13,6 +13,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   override func update(_ props: Props) {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
+    board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.startRecents()
     board.picker = { [weak self] id in try? self?.emitPicker(id) }
     board.selected = { [weak self] id in try? self?.emitSelected(id) }
@@ -34,6 +35,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .newTab: board.newTab()
       case .newDesign: board.newDesign()
       case .reopen(let token): board.reopen(token)
+      case .setRecentLimit(let value): board.setRecentLimit(value)
       case .forget(let token): board.forget(token)
       case .choose: board.choose()
       case .rectangle: board.insert()
