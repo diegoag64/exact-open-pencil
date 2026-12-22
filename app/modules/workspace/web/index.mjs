@@ -27,7 +27,7 @@ class Workspace {
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
-        <aside><header id="page">Pages</header><div class="single-zoom"></div><div class="splits"><button>Split right</button><button>Split down</button></div><h3>Layers</h3><div class="layers"></div></aside>
+        <aside><header id="page">Pages</header><div class="single-zoom"></div><h3>Layers</h3><div class="layers"></div></aside>
         <main>
           ${["Left", "Right", "Third", "Fourth"].map((side, index) => `
             <section ${index ? "hidden" : ""}>
@@ -67,8 +67,6 @@ class Workspace {
       };
       return { section, activate, zoom, canvas: section.querySelector("canvas") };
     });
-    this.find(".splits button:first-child").onclick = () => this.command("splitRight");
-    this.find(".splits button:last-child").onclick = () => this.command("splitDown");
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
     this.images = new Map();
@@ -462,7 +460,7 @@ class Workspace {
   }
   layoutPanes() {
     const count = this.state.paneSelections?.length ?? 1;
-    this.find(".splits").hidden = count >= 4 || this.state.tour;
+    this.events.emit("canSplit", count < 4 && !this.state.tour);
     this.find(".single-zoom").hidden = count !== 1 || this.state.tour;
     const tab = this.tabs.get(this.active);
     const key = JSON.stringify(this.state.layout);

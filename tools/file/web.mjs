@@ -124,6 +124,7 @@ async function checkDemoWelcome(tab, engine) {
   const dialog = tab.getByTestId("welcome");
   await dialog.waitFor();
   await tab.getByTestId("tour-next").waitFor();
+  assert.equal(await tab.getByTestId("view-menu").count(), 0);
   // Let the canvas request focus after the first chapter replaces Home.
   await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   await tab.screenshot({ path: capture + "/" + engine + "-demo-welcome.png" });
@@ -184,6 +185,13 @@ async function webkitTour() {
   }
 }
 
+async function splitFromView(direction) {
+  await click("view-menu");
+  const item = page.getByRole("menuitem", { name: "Split " + direction, exact: true });
+  await item.click();
+  await page.getByTestId("view-actions").waitFor({ state: "hidden" });
+}
+
 async function splitViews(revision) {
   const button = name => page.getByRole("button", { name, exact: true });
   const left = page.getByLabel("Left view", { exact: true });
@@ -193,7 +201,7 @@ async function splitViews(revision) {
   await layers.first().click();
   const original = await idle(revision);
   assert(await x.isDisabled());
-  await button("Split right").click();
+  await splitFromView("right");
   await right.waitFor();
   const split = await idle(revision);
   assert.equal(split.selection, "");
@@ -280,7 +288,11 @@ async function splitDown(revision) {
   const x = page.getByRole("spinbutton").first();
   const original = await idle(revision);
   assert.equal(await x.inputValue(), "200");
-  await button("Split down").click();
+  await page.getByTestId("view-menu").press("Enter");
+  await page.getByTestId("split-right").waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert(await page.getByTestId("split-down").evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Enter");
   await bottom.waitFor();
   assert.equal((await idle(revision)).selection, "");
   assert.equal(await button("Activate bottom view").getAttribute("aria-pressed"), "true");
@@ -325,18 +337,21 @@ async function nestedViews(revision) {
   const button = name => page.getByRole("button", { name, exact: true });
   const divider = name => page.getByRole("separator", { name, exact: true });
   const original = await idle(revision);
-  await button("Split right").click();
+  await splitFromView("right");
   await button("Activate right view").waitFor();
-  await button("Split down").click();
+  await splitFromView("down");
   await button("Activate right bottom view").waitFor();
   const right = divider("Resize right views");
   await right.press("ArrowDown");
   await button("Activate left view").click();
   assert.equal((await idle(revision)).selection, original.selection);
-  await button("Split down").click();
+  await splitFromView("down");
   await button("Activate left bottom view").waitFor();
   assert.equal((await idle(revision)).selection, "");
-  await button("Split right").waitFor({ state: "hidden" });
+  await click("view-menu");
+  for (const id of ["split-right", "split-down"]) assert(await page.getByTestId(id).isDisabled());
+  await page.keyboard.press("Escape");
+  await page.getByTestId("view-actions").waitFor({ state: "hidden" });
   await page.getByLabel("Left bottom view", { exact: true }).press("Control+Shift+Backslash");
   assert.equal(await page.getByRole("separator").count(), 3);
   assert.equal(await divider("Resize left views").getAttribute("aria-valuenow"), "50");
@@ -359,7 +374,7 @@ async function nestedViews(revision) {
 }
 
 async function resizeDuringOpen(revision, geometry) {
-  await page.getByRole("button", { name: "Split right" }).click();
+  await splitFromView("right");
   const divider = page.getByRole("separator", { name: "Resize views" });
   await divider.waitFor();
   await click("insert");
@@ -419,7 +434,7 @@ async function paneZoom(revision) {
   };
   const original = await idle(revision);
   await choose(single, "1");
-  await button("Split right").click();
+  await splitFromView("right");
   await right.waitFor();
   assert.equal(await label(left), "100%");
   assert.equal(await label(right), "100%");
@@ -448,7 +463,7 @@ async function paneZoom(revision) {
   await surface.click({ position: { x: box.width / 2 + 140, y: box.height / 2 } });
   assert.equal((await idle(revision)).selection, original.children.split(",")[1]);
   await page.screenshot({ path: capture + "/pane-zoom.png" });
-  await button("Split down").click();
+  await splitFromView("down");
   const bottom = menu("Zoom left bottom view");
   assert.equal(await label(bottom), "200%");
   await choose(bottom, "1");
@@ -469,7 +484,7 @@ async function paneZoom(revision) {
 }
 
 async function distantFit(revision) {
-  await page.getByRole("button", { name: "Split right" }).click();
+  await splitFromView("right");
   const zoom = page.getByRole("combobox", { name: "Zoom right view" });
   await zoom.selectOption("1");
   await idle(revision);
@@ -515,7 +530,7 @@ async function wideZoom() {
   await x.fill("40000");
   await x.press("Enter");
   await idle(3);
-  await page.getByRole("button", { name: "Split right" }).click();
+  await splitFromView("right");
   const right = page.getByLabel("Right view", { exact: true });
   await right.waitFor();
   const before = await idle(3);
@@ -668,7 +683,7 @@ try {
   }
   log.push({ stage: "open", ...initial, painted });
   await page.screenshot({ path: capture + "/open.png" });
-  await page.getByRole("button", { name: "Split right" }).click();
+  await splitFromView("right");
   await page.getByLabel("Right view", { exact: true }).waitFor();
   assert.deepEqual(await idle(0), initial);
   for (const side of ["Left", "Right"]) {
@@ -677,6 +692,13 @@ try {
       .getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0)), side);
   }
   await page.screenshot({ path: capture + "/split-fig.png" });
+  await click("view-menu");
+  await page.getByRole("menuitem", { name: "Split right" }).waitFor();
+  await page.screenshot({ path: capture + "/view-menu.png" });
+  await page.keyboard.press("Escape");
+  await page.getByTestId("view-actions").waitFor({ state: "hidden" });
+  await page.locator('[data-testid="view-menu"]:focus').waitFor();
+  assert.deepEqual(await idle(0), initial);
   await page.getByRole("button", { name: "Close right view" }).click();
   await canvas().waitFor();
   assert.deepEqual(await idle(0), initial);
@@ -949,6 +971,7 @@ try {
   await page.getByText("Copy saved · revision 2").waitFor();
   await click("close");
   await page.getByTestId("recent-4").waitFor();
+  assert.equal(await page.getByTestId("view-menu").count(), 0);
   await page.screenshot({ path: capture + "/home.png" });
   const search = page.getByRole("searchbox", { name: "Search files…" });
   await search.fill("missing");
@@ -966,6 +989,7 @@ try {
   assert.equal(await search.inputValue(), "");
   const pickerTabs = page.getByTestId(/^tab-/);
   assert.equal(await pickerTabs.count(), 2);
+  assert.equal(await page.getByTestId("view-menu").count(), 0);
   await pickerTabs.first().click();
   assert.equal(await search.inputValue(), "  GoLD  ");
   await open({ name: "broken.fig", mimeType: "application/octet-stream", buffer: Buffer.from("bad") });

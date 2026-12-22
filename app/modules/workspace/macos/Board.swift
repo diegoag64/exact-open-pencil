@@ -123,6 +123,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   var selected: ((String) -> Void)?
   var removed: ((String) -> Void)?
+  var canSplit: ((Bool) -> Void)?
   var historyState: ((String) -> Void)?
   private struct Document {
     let engine: Engine
@@ -153,8 +154,6 @@ final class Board: NSView, NSTextFieldDelegate {
   private let xField = NSTextField()
   private let yField = NSTextField()
   private let notice = NSTextField(wrappingLabelWithString: "")
-  private let splitButton = NSButton(title: "Split right", target: nil, action: nil)
-  private let downButton = NSButton(title: "Split down", target: nil, action: nil)
   private let headers = (0..<4).map { _ in NSButton(title: "", target: nil, action: nil) }
   private let closes = (0..<4).map { _ in NSButton(title: "×", target: nil, action: nil) }
   private let zoomMenus = (0..<4).map { _ in NSPopUpButton(frame: .zero, pullsDown: true) }
@@ -203,7 +202,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     title.lineBreakMode = .byTruncatingTail
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
-    for button in [splitButton, downButton] + headers + closes {
+    for button in headers + closes {
       button.target = self
       button.action = #selector(paneButton(_:))
       button.isHidden = true
@@ -230,10 +229,7 @@ final class Board: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { nil }
 
   @objc private func paneButton(_ button: NSButton) {
-    let op: String
-    if button === splitButton { op = "splitRight" }
-    else if button === downButton { op = "splitDown" }
-    else { op = button === closes[button.tag] ? "closePane" : "focusPane" }
+    let op = button === closes[button.tag] ? "closePane" : "focusPane"
     paneCommand(op, index: button.tag)
   }
 
@@ -331,8 +327,6 @@ final class Board: NSView, NSTextFieldDelegate {
     panes.removeAll()
     dividers.removeAll()
     let count = state?.paneSelections?.count ?? 0
-    splitButton.isHidden = state?.tour != false || count >= 4
-    downButton.isHidden = splitButton.isHidden
     for (index, header) in headers.enumerated() {
       let active = state?.activePane == index
       header.isHidden = index >= count
@@ -366,9 +360,7 @@ final class Board: NSView, NSTextFieldDelegate {
       zoomMenus[0].frame = CGRect(x: left, y: 94, width: 168, height: 28)
     }
     let shift: CGFloat = count == 0 ? 34 : 0
-    splitButton.frame = CGRect(x: left, y: 94 + shift, width: 168, height: 30)
-    downButton.frame = CGRect(x: left, y: 128 + shift, width: 168, height: 30)
-    notice.frame = CGRect(x: left, y: 166 + shift, width: 172, height: 160)
+    notice.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 160)
     defer {
       for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
         let percent = Int((pane.scale * 100).rounded())
@@ -486,7 +478,12 @@ final class Board: NSView, NSTextFieldDelegate {
                   (next.redo != nil ? "redo" : "none"))
   }
 
+  func split(down: Bool) {
+    paneCommand(down ? "splitDown" : "splitRight", index: 0)
+  }
+
   private func present(_ next: Snapshot) {
+    canSplit?(!next.tour && (next.paneSelections?.count ?? 1) < 4)
     publishHistory(next)
     needsLayout = true
     needsDisplay = true
@@ -716,7 +713,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if window?.firstResponder === self, state?.tour == false, (state?.paneSelections?.count ?? 1) < 4,
        event.keyCode == 42, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift] {
-      paneCommand("splitRight", index: 0)
+      split(down: false)
       return true
     }
     guard window?.firstResponder === self, event.charactersIgnoringModifiers?.lowercased() == "z",

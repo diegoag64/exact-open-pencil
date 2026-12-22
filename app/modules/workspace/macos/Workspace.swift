@@ -18,6 +18,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.picker = { [weak self] id in try? self?.emitPicker(id) }
     board.selected = { [weak self] id in try? self?.emitSelected(id) }
     board.removed = { [weak self] id in try? self?.emitRemoved(id) }
+    board.canSplit = { [weak self] value in try? self?.emitCanSplit(value) }
     board.historyState = { [weak self] value in try? self?.emitHistory(value) }
     board.status = { [weak self] text in try? self?.emitStatus(text) }
   }
@@ -38,6 +39,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .setRecentLimit(let value): board.setRecentLimit(value)
       case .forget(let token): board.forget(token)
       case .choose: board.choose()
+      case .splitRight: board.split(down: false)
+      case .splitDown: board.split(down: true)
       case .rectangle: board.insert()
       case .undo: board.history("undo")
       case .redo: board.history("redo")

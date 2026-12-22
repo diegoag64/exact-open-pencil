@@ -2,6 +2,9 @@ module:
   view drawing-view:
     event status(value: string)
     command choose() once
+    event canSplit(value: bool)
+    command splitRight() once
+    command splitDown() once
     command rectangle() once
     command undo() once
     command redo() once

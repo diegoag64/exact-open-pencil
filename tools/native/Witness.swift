@@ -40,6 +40,20 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "menu" {
+          for _ in 0..<800 {
+            if state?.paneSelections?.count == 4 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          try await settle()
+          print("menu-layout", panes.count, dividers.map { $0.down }, state?.activePane ?? -1, state?.revision ?? -1)
+          guard panes.count == 4, dividers.map({ $0.down }) == [false, true, false],
+                state?.activePane == 3, state?.revision == 0, state?.dirty == false else {
+            throw Failure("View menu split sequence")
+          }
+          print("menu-roundtrip true")
+          return
+        }
         if trial == "split" || trial == "down" { try await testSplit(down: trial == "down"); return }
         if trial == "tour" {
           let original = active
@@ -265,9 +279,8 @@ extension Board {
     let original = active
     insert()
     try await settle()
-    let control = down ? downButton : splitButton
-    guard let layer = state?.selected, !control.isHidden else { throw Failure("Missing split control") }
-    control.performClick(nil)
+    guard let layer = state?.selected else { throw Failure("Missing split layer") }
+    split(down: down)
     try await settle()
     guard panes.count == 2, state?.activePane == 1, state?.paneSelections == [[layer.id], []],
           state?.revision == 1 else { throw Failure("Split inherited selection") }
@@ -325,20 +338,19 @@ extension Board {
     guard panes.isEmpty, state?.activePane == nil, state?.selected?.id == layer.id,
           state?.selected?.x == 16, state?.redo != nil else { throw Failure("Lost surviving right view") }
     try checkHeaders(nil)
-    splitButton.performClick(nil)
+    split(down: false)
     try await settle()
     guard state?.layout?.down == false, state?.activePane == 1, state?.selection.isEmpty == true else { throw Failure("Cannot split again") }
     try checkHeaders(1)
     if down {
       // Split the right side, then the left. The original selection stays in the first leaf.
-      downButton.performClick(nil)
+      split(down: true)
       try await settle()
       headers[0].performClick(nil)
       try await settle()
-      downButton.performClick(nil)
+      split(down: true)
       try await settle()
       guard panes.count == 4, dividers.count == 3, state?.activePane == 1,
-            splitButton.isHidden, downButton.isHidden,
             state?.paneSelections == [[layer.id], [], [], []],
             headers[3].accessibilityLabel() == "Activate right bottom view" else { throw Failure("Nested split") }
       try checkHeaders(1)
@@ -397,7 +409,7 @@ extension Board {
       throw Failure("Missing single camera")
     }
     try await choose(0, 100)
-    splitButton.performClick(nil)
+    split(down: false)
     try await settle()
     guard panes.map({ $0.scale }) == [1, 1], zoomMenus[1].title == "100%",
           zoomMenus[1].accessibilityLabel() == "Zoom right view" else { throw Failure("Split camera copy") }
@@ -427,7 +439,7 @@ extension Board {
           let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Parked cameras") }
     cacheDisplay(in: bounds, to: image)
     try image.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("zoom.png"))
-    downButton.performClick(nil)
+    split(down: true)
     try await settle()
     guard panes.map({ $0.scale }) == [0.5, 2, 2] else { throw Failure("Nested cameras") }
     try await choose(2, 100)

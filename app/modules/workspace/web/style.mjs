@@ -23,8 +23,6 @@ section canvas {flex:1;min-height:0}
 .zoom {font-variant-numeric:tabular-nums;cursor:pointer}
 .single-zoom {margin-bottom:8px}
 .pane-bar .zoom {width:78px;flex:none;padding:4px;background:transparent;font-size:12px}
-.splits {display:grid;gap:6px}
-.splits button {width:100%;color:#144cc5;text-align:center;font-weight:600}
 canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px }
 .shell.tour {grid-template-columns:minmax(0,1fr)}
 .tour aside {display:none}

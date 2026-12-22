@@ -157,6 +157,21 @@ component App:
     scrollIntoView(`tab-${active}`, block="nearest", inline="nearest")
   action chooseFile():
     drawing-view.choose(target="board")
+  state splitEnabled = false
+  action updateSplit(value: bool):
+    splitEnabled = value
+  action moveInView(other: string, key: string):
+    if key == "Escape":
+      hidePopover("view-actions")
+      focus("view-menu")
+      preventDefault()
+    elif key == "ArrowUp" || key == "ArrowDown":
+      focus(other)
+      preventDefault()
+  action splitRight():
+    drawing-view.splitRight(target="board")
+  action splitDown():
+    drawing-view.splitDown(target="board")
   action insert():
     drawing-view.rectangle(target="board")
   action back():
@@ -237,6 +252,14 @@ component App:
           button(style=[Primary], press=nextChapter, testId="tour-next"):
             text "Next chapter"
         else:
+          if !browsing:
+            button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
+              text "View"
+            column(id="view-actions", testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=6, gap=2, border-width=0, border-radius=10, background-color="#303744", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-right", autofocus=true, keydown=moveInView("split-down"), press=splitRight, testId="split-right", popovertarget="view-actions", popovertargetaction="hide"):
+                text "Split right"
+              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-down", keydown=moveInView("split-right"), press=splitDown, testId="split-down", popovertarget="view-actions", popovertargetaction="hide"):
+                text "Split down"
           button(style=[Tool], press=insert, disabled=browsing, testId="insert"):
             text "+ Rectangle"
           button(style=[Tool], press=back, disabled=(historyState != "undo" && historyState != "both"), testId="undo"):
@@ -285,4 +308,4 @@ component App:
                     text(part(entry, 2), color="#52617b", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="#52617b")
-      drawing-view(picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(canSplit=updateSplit, picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
