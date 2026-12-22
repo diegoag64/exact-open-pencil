@@ -17,4 +17,6 @@ module:
     command newDesign() once
     command reopen(token: string) once
     command forget(token: string) once
+    event welcome(value: string)
+    command finishWelcome() once
     event recents(value: string)

@@ -36,9 +36,10 @@ def package(work, out, test):
 
 def launch(product, folder, trial, script):
     report = folder / (trial + ".json")
+    opening = "" if trial.startswith("welcome") else "press:open;"
     result = subprocess.run([product / "Contents/MacOS/Pencil", "--exact-background",
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
-                             "resize:1540:960;wait:200;press:open;" + script],
+                             "resize:1540:960;wait:200;" + opening + script],
                             cwd=folder, capture_output=True, text=True, timeout=40,
                             env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)})
     print(result.stderr, result.stdout, flush=True)
@@ -55,6 +56,20 @@ def verify(product, folder, bun):
     shutil.copy(SOURCE / FIXTURE, original)
     existing = folder / "exists.fig"
     existing.write_bytes(b"untouched")
+    marker = folder / "welcome.done"
+    launch(product, folder, "welcome", "press:welcome-skip;wait:500;press:home-new-design;wait:2800")
+    first = json.loads((folder / "welcome.json").read_text())
+    assert first["dialogs_presented"] == 1 and first["dialogs_open"] == 0
+    assert any("Untitled.fig" in text for text in first["texts"])
+    assert marker.read_text() == "pencil.welcome.v1"
+    launch(product, folder, "welcome-return", "wait:400")
+    assert json.loads((folder / "welcome-return.json").read_text())["dialogs_presented"] == 0
+    marker.unlink()
+    launch(product, folder, "welcome-tour", "press:welcome-tour;wait:4500;press:tour-next;wait:2000")
+    assert marker.exists()
+    guided = json.loads((folder / "welcome-tour.json").read_text())
+    assert guided["dialogs_presented"] == 1 and guided["dialogs_open"] == 0
+    assert any("2 · Slots" in text for text in guided["texts"])
     tour = launch(product, folder, "tour", "wait:12000")
     assert "tour-isolated true" in tour
     edit = launch(product, folder, "edit",

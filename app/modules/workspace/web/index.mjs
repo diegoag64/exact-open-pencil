@@ -1,6 +1,7 @@
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
+const welcomeKey = "pencil.welcome.v1";
 const recentKey = "pencil.recent";
 const recentLimit = 10;
 
@@ -79,9 +80,14 @@ class Workspace {
     };
     window.addEventListener("beforeunload", this.beforeUnload);
     this.bindInput();
-    if (/^\/demo\/?$/.test(location.pathname)) {
-      queueMicrotask(() => this.command("tour"));
-    }
+    queueMicrotask(() => {
+      if (this.closed) return;
+      const demo = /^\/demo\/?$/.test(location.pathname);
+      let done = false;
+      try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
+      if (!done) this.events.emit("welcome", demo ? "demo" : "home");
+      if (demo) this.command("tour");
+    });
     this.observer = new ResizeObserver(() => this.paint());
     this.observer.observe(this.canvas);
   }
@@ -116,6 +122,10 @@ class Workspace {
     if (followUp && !this.closed) this.command(...followUp);
   }
   command(name, args = {}) {
+    if (name === "finishWelcome") {
+      try { localStorage.setItem(welcomeKey, "done"); } catch {}
+      return;
+    }
     // A toolbar click can blur a number input and start a move before the click fires.
     if (this.editing && ["saveCopy", "undo", "activate", "closeTab"].includes(name)) {
       this.afterEdit ??= [name, args];
@@ -170,10 +180,11 @@ class Workspace {
   async open(file, sourceKey, tour = false) {
     if (file && !file.name.toLowerCase().endsWith(".fig"))
       throw Error("Unsupported file. Choose a .fig document.");
-    const next = (this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
-      type: "module",
-    }));
+    let next;
     try {
+      next = this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
+        type: "module",
+      });
       const filename = tour ? "Demo.fig" : file ? file.name : (++this.untitled === 1 ? "Untitled.fig" : "Untitled " + this.untitled + ".fig");
       const state = await this.ask(next, tour ? { op: "tour" } : file ? {
         op: "open",
@@ -189,7 +200,8 @@ class Workspace {
       this.tabs.set(id, { worker: next, filename, sourceKey, images, state });
       this.activate(id);
     } catch (error) {
-      next.terminate();
+      next?.terminate();
+      if (tour && !this.closed) this.events.emit("welcome", "failed");
       throw Error("Could not open FIG. " + error.message);
     } finally {
       this.loading = null;

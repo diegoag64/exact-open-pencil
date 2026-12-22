@@ -2,6 +2,11 @@
 import AppKit
 
 private final class TestRecents {
+  private var marker: URL {
+    URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!).appendingPathComponent("welcome.done")
+  }
+  func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: marker.path) }
+  func set(_ value: Bool, forKey key: String) { try? Data(key.utf8).write(to: marker) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? { paths }
   func set(_ value: [String], forKey key: String) { paths = value }
@@ -23,6 +28,14 @@ extension Board {
           print("missing", notice.stringValue)
           return
         }
+        // Engine completion can precede Exact resizing the Home footer to the editor.
+        // The probe window is 1540 × 960 with a 58-point toolbar.
+        for _ in 0..<100 {
+          if bounds.height == 902 { break }
+          try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
+        layoutSubtreeIfNeeded()
         record("open")
         if trial == "tour" {
           let original = active

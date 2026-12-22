@@ -2,6 +2,10 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class Board: NSView, NSTextFieldDelegate {
+  var welcome: ((String) -> Void)?
+  private let welcomeKey = "pencil.welcome.v1"
+  func finishWelcome() { recentStore.set(true, forKey: welcomeKey) }
+
   var recents: ((String) -> Void)?
   private let recentStore = UserDefaults.standard
   private let recentLimit = 10
@@ -14,7 +18,11 @@ final class Board: NSView, NSTextFieldDelegate {
     guard !started else { return }
     started = true
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(recentLimit).map { (UUID().uuidString, $0) }
-    DispatchQueue.main.async { [weak self] in self?.publishRecents() }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !closed else { return }
+      publishRecents()
+      if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
+    }
   }
 
   private func publishRecents() {
@@ -345,7 +353,10 @@ final class Board: NSView, NSTextFieldDelegate {
       let next = Engine()
       pending = next
       defer {
-        if next !== engine { next.close() }
+        if next !== engine {
+          next.close()
+          if tour && !closed { welcome?("failed") }
+        }
         pending = nil
       }
       try await next.start()

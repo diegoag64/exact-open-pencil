@@ -22,6 +22,10 @@ Choose **New design** to start with an empty page. Add a rectangle and use **Sav
 
 **Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. Use **Save Copy** before closing to keep changes. See [workspace progress](evidence/0201.md) for current limits.
 
+## First launch
+
+Choose **Start designing** to go straight to Home or **Take the tour** for an offline introduction. Pressing Escape also dismisses the welcome. The app remembers that choice on this device. Opening the demo link first shows **Continue** while the tour loads. No account, credentials or provider setup is required.
+
 ## Offline demo
 
 Choose **Take the tour** on Home or open [the demo](http://127.0.0.1:8080/demo/) on the local web server. **Next chapter** and **Previous** cycle through eight chapters. The port shows a read-only preview of the bundled OpenPencil design. The interactive instructions inside the artwork refer to features of the original editor. Close the tab to return to your work.

@@ -3,6 +3,18 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.welcome",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/settings/ai-setup-first-run.spec.ts::a fresh install offers guided AI setup once and remembers skipping it",
+      "owner": "0201",
+      "expected": "Introduce the editor once, remember dismissal and offer guided AI setup.",
+      "fixture": "public/demo.fig",
+      "evidence": "evidence/0201.md",
+      "target": "python3 tools/file.py",
+      "result": "different"
+    },
+    {
       "id": "workspace.tour",
       "host": "web",
       "mode": "browser",

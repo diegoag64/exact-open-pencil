@@ -36,6 +36,27 @@ fn part(entry: string, index: number) -> string = match entry.split("|").at(inde
 type Tab = { id: string, label: string }
 
 component App:
+  state welcomeMode = ""
+  state startingTour = false
+  action welcome(value: string):
+    if value == "failed":
+      if startingTour:
+        startingTour = false
+        welcomeMode = "retry"
+    else:
+      welcomeMode = value
+      showModal("welcome")
+  action finishWelcome():
+    if welcomeMode != "":
+      welcomeMode = ""
+      startingTour = false
+      drawing-view.finishWelcome(target="board")
+  action dismissWelcome():
+    finishWelcome()
+    close("welcome")
+  action welcomeTour():
+    startingTour = true
+    drawing-view.tour(target="board")
   state recentList: string[] = []
   action listRecent(value: string):
     recentList = value.split("\n").filter(line => line != "")
@@ -66,6 +87,8 @@ component App:
     tabs = tabs.filter(t => t.id != value)
   action historyChanged(value: string):
     historyState = value
+    if startingTour && value == "tour":
+      dismissWelcome()
   action activateTab(id: string):
     drawing-view.activate(target="board", key=id)
   action closeActive():
@@ -87,6 +110,29 @@ component App:
     drawing-view.saveCopy(target="board")
   view:
     column:
+      // Keep the open modal mounted when the tour replaces Home.
+      dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=finishWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="#ffffff"):
+        column(padding=26, gap=18, box-sizing="border-box", height="100%", width="100%"):
+          row(align-items="center", gap=10):
+            box(width=26, height=26, border-radius=8, background-color="#285df6")
+            text("OpenPencil", font-weight=700, color="#192c55", font-size=17)
+          column(gap=10):
+            text("Welcome to OpenPencil", role="heading", font-weight=700, font-size=26, color="#182238")
+            if welcomeMode == "demo":
+              text("Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.", color="#455574", font-size=15)
+            else:
+              text("Start a new design or open a FIG on this device. Save a copy to keep your changes.", color="#455574", font-size=15)
+          column(flex=1, justify-content="center"):
+            if welcomeMode == "retry":
+              text("The tour couldn’t open. Try again or start designing.", role="alert", testId="welcome-error", color="#a12d30", font-size=14)
+            elif welcomeMode != "demo":
+              text("The eight-chapter tour works offline.", color="#52617b", font-size=14)
+          row(gap=10, justify-content="flex-end"):
+            if welcomeMode != "demo":
+              button(style=[Tool], background-color="#e9efff", color="#2452cf", height=42, press=welcomeTour, disabled=startingTour, testId="welcome-tour"):
+                text(startingTour ? "Opening…" : "Take the tour")
+            button(style=[Primary], height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
+              text(welcomeMode == "demo" ? "Continue" : "Start designing")
       row(height=58, align-items="center", background-color="#171b24", color="#ffffff", padding-left=18, padding-right=18, gap=10):
         button(style=[Tool], press=activateTab(""), testId="home", aria-pressed=(active == "")):
           text "Home"
@@ -146,4 +192,4 @@ component App:
                     text(part(entry, 2), color="#52617b", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="#52617b")
-      drawing-view(recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(active == "" ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(welcome=welcome, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(active == "" ? "56px" : "calc(100vh - 58px)"))

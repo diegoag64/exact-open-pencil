@@ -120,6 +120,32 @@ async function drag(cancel) {
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
 }
+async function checkDemoWelcome(tab, engine) {
+  const dialog = tab.getByTestId("welcome");
+  await dialog.waitFor();
+  await tab.getByTestId("tour-next").waitFor();
+  // Let the canvas request focus after the first chapter replaces Home.
+  await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await tab.screenshot({ path: capture + "/" + engine + "-demo-welcome.png" });
+  assert.equal(await tab.getByTestId("welcome-tour").count(), 0);
+  assert.ok(await dialog.evaluate(el => el.matches(":modal")), engine + " welcome lost modality");
+  assert.ok(await tab.getByTestId("welcome-skip").evaluate(el => el === document.activeElement));
+  await tab.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await tab.waitForFunction(() => localStorage.getItem("pencil.welcome.v1") === "done");
+  await tab.reload();
+  await tab.getByTestId("tour-next").waitFor();
+  assert.equal(await dialog.isVisible(), false);
+
+  // Also retain the original fast Continue path on a fresh launch.
+  await tab.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
+  await tab.reload();
+  await tab.getByTestId("welcome-skip").click();
+  await dialog.waitFor({ state: "hidden" });
+  await tab.getByTestId("tour-next").waitFor();
+  assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.welcome.v1")), "done");
+}
+
 async function webkitTour() {
   if (!existsSync(webkit.executablePath())) {
     console.log("Skipped WebKit tour (install with playwright install webkit)");
@@ -137,7 +163,7 @@ async function webkitTour() {
     ]);
     assert.equal(response.url(), origin + "/exact-modules.mjs");
     assert.equal(response.status(), 200);
-    await tab.getByTestId("tour-next").waitFor();
+    await checkDemoWelcome(tab, "webkit");
     assert.match(await tab.getByTestId("document").innerText(), /1 · Hello/);
     assert.equal((await tab.getByLabel("Drawing").boundingBox()).width, 900);
     await tab.screenshot({ path: capture + "/webkit-tour.png" });
@@ -157,7 +183,35 @@ try {
   await webkitTour();
   await start();
   await page.setViewportSize({ width: 1280, height: 900 });
+  const welcome = page.getByTestId("welcome");
+  await welcome.waitFor();
+  assert.ok(await page.getByTestId("welcome-skip").evaluate(el => el === document.activeElement));
+  await page.screenshot({ path: capture + "/welcome.png" });
+  await click("welcome-skip");
+  await welcome.waitFor({ state: "hidden" });
+  await page.reload();
+  await page.getByTestId("home-new-design").waitFor();
+  assert.equal(await welcome.isVisible(), false);
+  await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
+  await page.reload();
+  await welcome.waitFor();
+  await page.keyboard.press("Escape");
+  await welcome.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => localStorage.getItem("pencil.welcome.v1") === "done");
+  await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
+  await page.reload();
+  await page.route("**/engine/worker.js", route => route.abort(), { times: 1 });
+  await click("welcome-tour");
+  await page.getByTestId("welcome-error").waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("pencil.welcome.v1")), null);
+  await click("welcome-tour");
+  await welcome.waitFor({ state: "hidden" });
+  await page.getByTestId("tour-next").waitFor();
+  await page.waitForFunction(() => localStorage.getItem("pencil.welcome.v1") === "done");
+  await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
   await page.goto(origin + "/demo/");
+  await checkDemoWelcome(page, "chromium");
+  log.push({ stage: "first-run" });
   await page.getByTestId("tour-next").waitFor();
   assert.equal((await idle(0)).nodes, "603");
   assert.match(await page.getByTestId("document").innerText(), /Demo.fig.*1 · Hello/);

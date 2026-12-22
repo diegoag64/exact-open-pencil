@@ -11,6 +11,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   private let board = Board()
   override var view: NSView { board }
   override func update(_ props: Props) {
+    board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
     board.startRecents()
     board.selected = { [weak self] id in try? self?.emitSelected(id) }
@@ -19,9 +20,11 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.status = { [weak self] text in try? self?.emitStatus(text) }
   }
   override func perform(_ command: Command) throws {
+    if case .finishWelcome = command { board.finishWelcome(); return }
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
+      case .finishWelcome: break
       case .activate(let key): board.activate(key)
       case .closeTab: board.closeTab()
       case .tour: board.tour()
