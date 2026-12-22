@@ -22,6 +22,8 @@ Open a local design and choose **View → Split right** for side-by-side canvase
 
 Drag a divider to resize the views on either side of it. On web you can also focus the divider and use Left/Right for side-by-side views or Up/Down for stacked views. Use **×** to close one view. Closing the active view activates the first remaining view. The toolbar’s **Close** closes the document tab.
 
+Choose **Commands** in a local design to search the six View actions. On the web, press Cmd+K or Ctrl+K anywhere in the design. Type part of a command name, use the arrow keys to highlight a result and press Enter to run it. Escape closes the palette. Disabled results stay visible.
+
 Use **View** to zoom the active canvas to 100%, fit the page, zoom in or zoom out. At four panes you can still zoom while both split commands are disabled.
 
 Choose **50%**, **100%** or **200%** in a split view’s header. With one canvas, the zoom menu is above Layers on web and below the coordinate fields on macOS. Choosing a level activates that view and keeps its center in place. With the canvas focused, press Cmd and the equals or minus key to zoom in or out on macOS. Use Ctrl on other web platforms. **Fit page** returns to automatic sizing and includes every visible top-level layer. On very large pages, automatic sizing can go below 2%. Zoom Out leaves that view unchanged. Splitting copies an explicit zoom into the new view. Each view can then zoom independently.

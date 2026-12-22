@@ -196,6 +196,59 @@ component App:
         drawing-view.splitRight(target="board")
       elif id == "split-down":
         drawing-view.splitDown(target="board")
+  state paletteQuery = ""
+  state paletteIndex = 0
+  state paletteOpen = false
+  derive commandNeedle = paletteQuery.trim().toLowerCase()
+  derive results = viewCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
+  derive choices = results.filter(item => item.enabled).map(item => item.id)
+  derive highlighted = match choices.at(paletteIndex) { case some(id) => id, case none => "" }
+  action searchCommands(value: string):
+    paletteQuery = value
+    paletteIndex = 0
+  state returnToCommands = false
+  action openCommands(fromButton: bool):
+    if viewAvailable && !paletteOpen:
+      returnToCommands = fromButton
+      searchCommands("")
+      paletteOpen = true
+      showModal("palette")
+      focus("command-search")
+  action shortcut(fromMenu: bool, key: string, event: KeyboardEvent):
+    if viewAvailable && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
+      preventDefault()
+      // A hidden popover item cannot regain focus when the palette closes.
+      if fromMenu:
+        stopPropagation()
+        hidePopover("view-actions")
+      openCommands(fromMenu)
+  action cancelCommands():
+    preventDefault()
+    dismissCommands()
+  action dismissCommands():
+    paletteOpen = false
+    close("palette")
+    if returnToCommands:
+      focus("commands")
+  action chooseCommand(id: string):
+    if paletteOpen && choices.includes(id):
+      paletteOpen = false
+      close("palette")
+      runView(id)
+  action navigateCommands(key: string, event: KeyboardEvent):
+    if !event.isComposing:
+      if key == "Escape":
+        preventDefault()
+        dismissCommands()
+      elif key == "Enter":
+        preventDefault()
+        chooseCommand(highlighted)
+      elif key == "ArrowUp" || key == "ArrowDown":
+        preventDefault()
+        if choices.length > 0:
+          let next = (paletteIndex + (key == "ArrowUp" ? choices.length - 1 : 1)) % choices.length
+          paletteIndex = next
+          scrollIntoView(match choices.at(next) { case some(id) => `choice-${id}`, case none => "command-search" }, block="nearest")
   action insert():
     drawing-view.rectangle(target="board")
   action back():
@@ -205,7 +258,23 @@ component App:
   action save():
     drawing-view.saveCopy(target="board")
   view:
-    column:
+    column(keydown=shortcut(false)):
+      dialog(id="palette", testId="palette", aria-label="Command palette", cancel=cancelCommands, width=520, max-width="92vw", height=408, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="#ffffff"):
+        column(width="100%", height="100%", box-sizing="border-box", padding=16, gap=10):
+          row(align-items="center", gap=10):
+            input(id="command-search", testId="command-search", type="search", aria-label="Search commands", aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder="Search commands…", value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=12, border-radius=9, border-width=1, border-style="solid", border-color="#cbd5e7", color="#182238", font-size=16)
+            button(style=[Tool], testId="palette-close", aria-label="Close command palette", press=dismissCommands, background-color="#eff3fb", color="#344361"):
+              text "Close"
+          column(flex=1, min-height=0, overflow="auto", gap=4):
+            if results.length == 0:
+              text("No commands found", role="status", testId="palette-empty", padding=16, color="#52617b", font-size=15)
+            else:
+              text("View", font-size=13, font-weight=600, color="#52617b", padding-left=12)
+              column(id="palette-list", role="listbox", aria-label="View commands", gap=4):
+                for item in results key=item.id:
+                  button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "#e9efff" : "#ffffff"), color=(!item.enabled ? "#8590a6" : highlighted == item.id ? "#194bca" : "#182238"), font-size=15):
+                    text(item.label)
+          text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="#52617b", font-size=13, padding-left=12)
       dialog(id="settings", testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="#ffffff"):
         column(padding=26, gap=16, box-sizing="border-box", height="100%", width="100%"):
           text("General settings", role="heading", font-weight=700, font-size=24, color="#182238")
@@ -277,9 +346,11 @@ component App:
             text "Next chapter"
         else:
           if viewAvailable:
+            button(style=[Tool], id="commands", testId="commands", aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
+              text "Commands"
             button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
               text "View"
-            column(id="view-actions", testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=6, gap=2, border-width=0, border-radius=10, background-color="#303744", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+            column(id="view-actions", keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=6, gap=2, border-width=0, border-radius=10, background-color="#303744", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
               for item, index in viewCommands key=item.id:
                 button(style=[Tool], width=160, role="menuitem", color=(item.enabled ? "#ffffff" : "#a6adba"), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runView(item.id), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                   text(item.label)

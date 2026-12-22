@@ -40,6 +40,19 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "palette" {
+          for _ in 0..<800 {
+            if state?.paneSelections?.count == 2 && state?.paneCameras?.last??.zoom == 1 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          try await settle()
+          print("palette-layout", panes.map { $0.scale }, dividers.map { $0.down })
+          guard panes.count == 2, dividers.map({ $0.down }) == [true],
+                panes[0].scale < 1, panes[1].scale == 1, state?.activePane == 1,
+                state?.revision == 0, state?.dirty == false else { throw Failure("Command palette") }
+          print("palette-roundtrip true")
+          return
+        }
         if trial == "menu" {
           for _ in 0..<800 {
             if state?.paneSelections?.count == 4 && state?.paneCameras?.last??.zoom == 0.9375 { break }

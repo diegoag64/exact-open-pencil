@@ -125,6 +125,7 @@ async function checkDemoWelcome(tab, engine) {
   await dialog.waitFor();
   await tab.getByTestId("tour-next").waitFor();
   assert.equal(await tab.getByTestId("view-menu").count(), 0);
+  assert.equal(await tab.getByTestId("commands").count(), 0);
   // Let the canvas request focus after the first chapter replaces Home.
   await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   await tab.screenshot({ path: capture + "/" + engine + "-demo-welcome.png" });
@@ -183,6 +184,80 @@ async function webkitTour() {
   } finally {
     await engine.close();
   }
+}
+
+async function paletteShortcut(chord, opener) {
+  const search = page.getByTestId("command-search");
+  await page.keyboard.press(chord);
+  await search.waitFor();
+  assert(await search.evaluate(el => el.matches(":focus")));
+  await search.press("Escape");
+  await search.waitFor({ state: "hidden" });
+  if (opener) await page.locator(`[data-testid="${opener}"]:focus`).waitFor();
+}
+
+async function paletteAfterClicks() {
+  await paletteShortcut("Meta+k");
+  await page.locator(".layers button").first().click();
+  await idle(1);
+  await paletteShortcut("Control+k");
+  await page.locator("aside").last().locator("header").click();
+  await paletteShortcut("Meta+k");
+  await click("view-menu");
+  await page.keyboard.press("ArrowDown");
+  await page.locator('[data-testid="zoom-fit"]:focus').waitFor();
+  await paletteShortcut("Control+k", "commands");
+  await paletteShortcut("Meta+k", "commands");
+  await click("view-menu");
+  await page.keyboard.press("Meta+k");
+  await page.getByTestId("command-search").waitFor();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  await page.locator('[data-testid="commands"]:focus').waitFor();
+  assert.equal((await idle(1)).dirty, "true");
+}
+
+async function commandPalette() {
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const search = palette.getByRole("searchbox", { name: "Search commands" });
+  const options = palette.getByRole("option");
+  await canvas().focus();
+  await page.keyboard.press("Control+k");
+  await search.waitFor();
+  assert(await search.evaluate(el => el === document.activeElement));
+  assert.equal(await options.count(), 6);
+  await search.fill("  ZoOm ");
+  assert.deepEqual(await options.allTextContents(), ["Zoom to 100%", "Zoom to Fit", "Zoom In", "Zoom Out"]);
+  await search.press("ArrowUp");
+  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-out");
+  await search.fill("missing");
+  await search.press("Enter");
+  await page.getByTestId("palette-empty").waitFor();
+  await search.press("Escape");
+  await palette.waitFor({ state: "hidden" });
+  assert(await canvas().evaluate(el => el.matches(":focus")));
+  await click("commands");
+  assert.equal(await search.inputValue(), "");
+  await click("palette-close");
+  await page.locator('[data-testid="commands"]:focus').waitFor();
+  await click("commands");
+  await search.fill("split");
+  await search.press("ArrowDown");
+  assert.equal(await palette.getByRole("option", { selected: true }).textContent(), "Split down");
+  await page.screenshot({ path: capture + "/palette.png" });
+  await search.press("Enter");
+  await page.getByLabel("Bottom view", { exact: true }).waitFor();
+  await idle(0);
+  await click("commands");
+  await click("palette-zoom-100");
+  await idle(0);
+  const zoom = side => page.getByLabel("Zoom " + side + " view", { exact: true }).evaluate(el => el.selectedOptions[0].text);
+  assert.equal(await zoom("bottom"), "100%");
+  assert.notEqual(await zoom("top"), "100%");
+  await page.getByRole("button", { name: "Close bottom view" }).click();
+  await canvas().waitFor();
+  await idle(0);
+  log.push({ stage: "command-palette" });
 }
 
 async function checkViewMenu(canSplit) {
@@ -369,6 +444,14 @@ async function nestedViews(revision) {
   await splitFromView("down");
   await button("Activate left bottom view").waitFor();
   assert.equal((await idle(revision)).selection, "");
+  await click("commands");
+  const search = page.getByTestId("command-search");
+  await search.fill("split");
+  for (const side of ["right", "down"]) assert(await page.getByTestId("palette-split-" + side).isDisabled());
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  assert(await search.isVisible());
+  await search.press("Escape");
   await checkViewMenu(false);
   await page.screenshot({ path: capture + "/view-at-cap.png" });
   await page.keyboard.press("Escape");
@@ -653,6 +736,7 @@ try {
   await idle(0);
   await click("insert");
   await idle(1);
+  await paletteAfterClicks();
   await click("home");
   await click("home-tour");
   await idle(0);
@@ -663,6 +747,8 @@ try {
   assert.equal(await page.locator("aside:visible").count(), 2);
   await click("undo");
   await idle(2);
+  assert(await page.getByTestId("undo").isDisabled());
+  await paletteShortcut("Control+k");
   await page.close();
   log.push({ stage: "offline-tour" });
   await start();
@@ -720,6 +806,8 @@ try {
   }
   log.push({ stage: "open", ...initial, painted });
   await page.screenshot({ path: capture + "/open.png" });
+  await commandPalette();
+  assert.deepEqual(await idle(0), initial);
   await splitFromView("right");
   await page.getByLabel("Right view", { exact: true }).waitFor();
   assert.deepEqual(await idle(0), initial);
@@ -1018,6 +1106,7 @@ try {
   await click("close");
   await page.getByTestId("recent-4").waitFor();
   assert.equal(await page.getByTestId("view-menu").count(), 0);
+  assert.equal(await page.getByTestId("commands").count(), 0);
   await page.screenshot({ path: capture + "/home.png" });
   const search = page.getByRole("searchbox", { name: "Search files…" });
   await search.fill("missing");
@@ -1036,6 +1125,7 @@ try {
   const pickerTabs = page.getByTestId(/^tab-/);
   assert.equal(await pickerTabs.count(), 2);
   assert.equal(await page.getByTestId("view-menu").count(), 0);
+  assert.equal(await page.getByTestId("commands").count(), 0);
   await pickerTabs.first().click();
   assert.equal(await search.inputValue(), "  GoLD  ");
   await open({ name: "broken.fig", mimeType: "application/octet-stream", buffer: Buffer.from("bad") });

@@ -1,1 +1,1 @@
-{"name":"Pencil","app":{"id":"dev.exact.openpencil","name":"Pencil"},"packages":["local/workspace"]}
+{"name":"Pencil","app":{"id":"dev.exact.openpencil","name":"Pencil"},"web_mounted_references":true,"web_shortcuts":{"in_editors":["Control+k","Meta+k"]},"packages":["local/workspace"]}

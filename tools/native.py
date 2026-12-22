@@ -85,6 +85,15 @@ def verify(product, folder, bun):
     assert not any("✓" in t for t in custom["texts"])
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
+    launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
+           "wait:300;key:\x1b:53;wait:500")
+    dismissed = json.loads((folder / "palette-close.json").read_text())
+    print("palette-dismiss", dismissed["dialogs_open"], dismissed["focused_test_id"], flush=True)
+    assert dismissed["dialogs_open"] == 0 and dismissed["focused_test_id"] == "commands"
+    palette = launch(product, folder, "palette", "wait:2500;press:commands;wait:400;type:command-search:split;"
+                     "wait:300;key:\uf701:125;wait:150;key:\r:36;wait:650;press:commands;wait:400;"
+                     "press:palette-zoom-100;wait:1500")
+    assert "palette-roundtrip true" in palette
     menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
                   "wait:450;press:view-menu;wait:250;press:zoom-fit;"
                   "wait:450;press:view-menu;wait:250;press:split-right;"
