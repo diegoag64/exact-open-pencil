@@ -63,6 +63,18 @@
       "result": "different"
     },
     {
+      "id": "workspace.split-macos",
+      "host": "macos",
+      "mode": "native",
+      "selector": "tests/e2e/canvas/split-views.spec.ts::splits, resizes, activates, and closes independent canvas views",
+      "owner": "0201",
+      "expected": "Split right, activate and resize both views, zoom independently and close one view without closing the document.",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "evidence": "evidence/0201.md",
+      "target": "python3 tools/native.py",
+      "result": "different"
+    },
+    {
       "id": "workspace.dirty-tab",
       "host": "web",
       "mode": "browser",

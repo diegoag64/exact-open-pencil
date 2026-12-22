@@ -18,6 +18,8 @@ struct Snapshot: Decodable {
   let revision, nodes: Int
   let dirty, framed, tour: Bool
   let page, pageName: String
+  let activePane: Int?
+  let paneSelections: [[String]]?
   let selection: [String]
   let rows: [Layer]
   let images: [Raster]

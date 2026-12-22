@@ -128,6 +128,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let engine: Engine
     let filename: String
     let state: Snapshot
+    let ratio: CGFloat
     let pictures: [String: (NSImage, CGPoint)]
   }
   private var tabs = [String: Document]()
@@ -152,6 +153,23 @@ final class Board: NSView, NSTextFieldDelegate {
   private let xField = NSTextField()
   private let yField = NSTextField()
   private let notice = NSTextField(wrappingLabelWithString: "")
+  private let splitButton = NSButton(title: "Split right", target: nil, action: nil)
+  private let headers = (0...1).map { _ in NSButton(title: "", target: nil, action: nil) }
+  private let closes = (0...1).map { _ in NSButton(title: "×", target: nil, action: nil) }
+  private var ratio: CGFloat = 0.5
+  private var resizing = false
+  private var divider = CGRect.zero
+  private struct Pane {
+    let bounds: CGRect
+    let origin: CGPoint
+    let scale: CGFloat
+
+    func project(_ box: CGRect) -> CGRect {
+      CGRect(x: origin.x + box.minX * scale, y: origin.y + box.minY * scale,
+             width: box.width * scale, height: box.height * scale)
+    }
+  }
+  private var panes = [Pane]()
   private var scale: CGFloat = 1
   private var origin = CGPoint.zero
 
@@ -170,13 +188,89 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     title.lineBreakMode = .byTruncatingTail
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
+    for button in [splitButton] + headers + closes {
+      button.target = self
+      button.action = #selector(paneButton(_:))
+      button.isHidden = true
+      addSubview(button)
+    }
+    for index in 0...1 {
+      let side = index == 0 ? "left" : "right"
+      headers[index].tag = index
+      headers[index].setAccessibilityLabel("Activate " + side + " view")
+      closes[index].tag = index
+      closes[index].setAccessibilityLabel("Close " + side + " view")
+    }
     xField.nextKeyView = yField
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
 
+  @objc private func paneButton(_ button: NSButton) {
+    let op = button === splitButton ? "splitRight" : button === closes[button.tag] ? "closePane" : "focusPane"
+    paneCommand(op, index: button.tag)
+  }
+
+  private func paneCommand(_ op: String, index: Int, ids: [String]? = nil) {
+    guard start == nil, !resizing else { return }
+    afterInspector { [weak self] in
+      guard let self, let state, !state.tour, let engine,
+            (op == "splitRight") == (state.activePane == nil) else { return }
+      var message: [String: Any] = ["op": op, "revision": state.revision, "index": index]
+      if let ids { message["ids"] = ids }
+      self.run { [self] in
+        let result: Snapshot = try await engine.request(message)
+        guard !self.closed else { return }
+        if op == "splitRight" { self.ratio = 0.5 }
+        try self.show(result)
+        self.window?.makeFirstResponder(self)
+      }
+    }
+  }
+
+  private func layoutSplit(_ state: Snapshot) {
+    let width = max(0, bounds.width - 206)
+    let cut = (width * ratio).rounded()
+    divider = CGRect(x: cut, y: 0, width: 6, height: bounds.height)
+    let content = state.rows.first.map { first in
+      state.framed ? first.box : state.rows.reduce(first.box) { $0.union($1.box) }
+    }
+    panes = (0...1).map { i in
+      let rect = CGRect(x: i == 0 ? 0 : cut + 6, y: 38, width: i == 0 ? cut : width - cut,
+                        height: max(0, bounds.height - 38))
+      headers[i].title = (state.activePane == i ? "●  " : "") + state.pageName
+      headers[i].contentTintColor = state.activePane == i ? .controlAccentColor : .labelColor
+      headers[i].frame = CGRect(x: rect.minX + 4, y: 4, width: max(0, rect.width - 44), height: 28)
+      closes[i].frame = CGRect(x: rect.maxX - 38, y: 4, width: 34, height: 28)
+      guard let content else { return Pane(bounds: rect, origin: rect.origin, scale: 1) }
+      let fit = min(1, max(1, rect.width - 48) / content.width, max(1, rect.height - 48) / content.height)
+      let point = CGPoint(x: rect.midX - content.midX * fit, y: rect.midY - content.midY * fit)
+      return Pane(bounds: rect, origin: point, scale: fit)
+    }
+    let current = panes[state.activePane ?? 0]
+    scale = current.scale
+    origin = current.origin
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    if state?.activePane != nil { addCursorRect(divider, cursor: .resizeLeftRight) }
+  }
+
   override func layout() {
     super.layout()
+    defer { window?.invalidateCursorRects(for: self) }
+    panes.removeAll()
+    divider = .zero
+    splitButton.isHidden = state?.tour != false || state?.activePane != nil
+    for (index, header) in headers.enumerated() {
+      let active = state?.activePane == index
+      header.isHidden = state?.activePane == nil
+      closes[index].isHidden = header.isHidden
+      header.setAccessibilitySelected(active)
+      header.setAccessibilityValue(NSNumber(value: active))
+    }
+    if state?.activePane == nil { resizing = false }
     for item in [title, xLabel, yLabel, xField, yField] { item.isHidden = state == nil }
     if state == nil {
       notice.frame = CGRect(x: 20, y: 12, width: max(0, bounds.width - 40), height: 34)
@@ -196,7 +290,13 @@ final class Board: NSView, NSTextFieldDelegate {
     xField.frame = CGRect(x: left + 16, y: 58, width: 64, height: 24)
     yLabel.frame = CGRect(x: left + 90, y: 61, width: 16, height: 22)
     yField.frame = CGRect(x: left + 106, y: 58, width: 64, height: 24)
-    notice.frame = CGRect(x: left, y: 100, width: 172, height: 160)
+    splitButton.frame = CGRect(x: left, y: 94, width: 168, height: 30)
+    notice.frame = CGRect(x: left, y: 136, width: 172, height: 160)
+    if let state, state.activePane != nil {
+      layoutSplit(state)
+      needsDisplay = true
+      return
+    }
     guard let state, let first = state.rows.first else {
       scale = 1
       origin = CGPoint(x: 32, y: 32)
@@ -216,32 +316,43 @@ final class Board: NSView, NSTextFieldDelegate {
     needsDisplay = true
   }
 
-  func project(_ box: CGRect) -> CGRect {
-    CGRect(x: origin.x + box.minX * scale, y: origin.y + box.minY * scale,
-           width: box.width * scale, height: box.height * scale)
+  private var singlePane: Pane {
+    let width = state?.tour == true ? bounds.width : max(0, bounds.width - 200)
+    return Pane(bounds: CGRect(x: 0, y: 0, width: width, height: bounds.height), origin: origin, scale: scale)
   }
+  func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
+
   override func draw(_ dirtyRect: NSRect) {
     NSColor.windowBackgroundColor.setFill()
     bounds.fill()
     guard let state else { return }
-    NSGraphicsContext.saveGraphicsState()
-    NSBezierPath(rect: CGRect(x: 0, y: 0, width: state.tour ? bounds.width : max(0, bounds.width - 200), height: bounds.height)).addClip()
-    for row in state.rows {
-      guard let (image, offset) = pictures[row.id] else { continue }
-      let selected = state.selection.contains(row.id)
-      let box = selected ? preview ?? row.box : row.box
-      let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y),
-                          size: image.size)
-      image.draw(in: project(raster), from: .zero, operation: .sourceOver, fraction: 1,
-                 respectFlipped: true, hints: nil)
-      if selected {
-        NSColor.controlAccentColor.setStroke()
-        let border = NSBezierPath(rect: project(box))
-        border.lineWidth = 2
-        border.stroke()
-      }
+    if !panes.isEmpty {
+      NSColor.separatorColor.setFill()
+      divider.fill()
+      NSColor.controlAccentColor.setFill()
+      let active = panes[state.activePane ?? 0].bounds
+      CGRect(x: active.minX, y: 36, width: active.width, height: 2).fill()
     }
-    NSGraphicsContext.restoreGraphicsState()
+    let moving = preview == nil ? nil : state.selected?.id
+    for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
+      NSGraphicsContext.saveGraphicsState()
+      NSBezierPath(rect: pane.bounds).addClip()
+      let selection = state.paneSelections?[index] ?? state.selection
+      for row in state.rows {
+        guard let (image, offset) = pictures[row.id] else { continue }
+        let box = row.id == moving ? preview ?? row.box : row.box
+        let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
+        image.draw(in: pane.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
+                   respectFlipped: true, hints: nil)
+        if selection.contains(row.id) {
+          NSColor.controlAccentColor.setStroke()
+          let border = NSBezierPath(rect: pane.project(box))
+          border.lineWidth = 2
+          border.stroke()
+        }
+      }
+      NSGraphicsContext.restoreGraphicsState()
+    }
   }
 
   private func inspect() {
@@ -323,7 +434,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func park() {
     if let state, let engine {
-      tabs[active] = Document(engine: engine, filename: filename, state: state, pictures: pictures)
+      tabs[active] = Document(engine: engine, filename: filename, state: state, ratio: ratio, pictures: pictures)
     }
   }
 
@@ -333,6 +444,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let tab = tabs.removeValue(forKey: id)
     active = id
     engine = tab?.engine
+    ratio = tab?.ratio ?? 0.5
     state = tab?.state
     pictures = tab?.pictures ?? [:]
     filename = tab?.filename ?? ""
@@ -504,17 +616,34 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if window?.firstResponder === self, state?.tour == false, state?.activePane == nil,
+       event.keyCode == 42, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift] {
+      paneCommand("splitRight", index: 0)
+      return true
+    }
     guard window?.firstResponder === self, event.charactersIgnoringModifiers?.lowercased() == "z",
           event.modifierFlags.contains(.command) else { return super.performKeyEquivalent(with: event) }
     history(event.modifierFlags.contains(.shift) ? "redo" : "undo")
     return true
   }
   override func mouseDown(with event: NSEvent) {
-    guard !busy, let state, !state.tour else { return }
+    guard let state, !state.tour, !busy || editingPosition else { return }
+    layoutSubtreeIfNeeded()
     let p = convert(event.locationInWindow, from: nil)
+    if divider.contains(p) {
+      resizing = true
+      window?.makeFirstResponder(self)
+      return
+    }
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
+    let hit = state.rows.reversed().first { surfaces[index].project($0.box).contains(p) }
+    if let current = state.activePane, index != current {
+      paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
+      return
+    }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    let hit = state.rows.reversed().first { project($0.box).contains(p) }
     if let hit, hit.id == state.selected?.id, (!state.framed || hit.id != state.rows.first?.id) {
       start = p
     } else {
@@ -522,6 +651,12 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    if resizing {
+      let x = convert(event.locationInWindow, from: nil).x
+      ratio = min(0.8, max(0.2, (x - 3) / max(1, bounds.width - 206)))
+      needsLayout = true
+      return
+    }
     guard let start, let row = state?.selected else { return }
     let p = convert(event.locationInWindow, from: nil)
     preview = row.box.offsetBy(dx: ((p.x - start.x) / scale).rounded(),
@@ -530,11 +665,13 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   override func mouseUp(with event: NSEvent) {
     mouseDragged(with: event)
+    if resizing { resizing = false; return }
     guard let box = preview, let row = state?.selected else { return }
     cancelOperation(nil)
     if row.box != box { apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY]) }
   }
   override func cancelOperation(_ sender: Any?) {
+    resizing = false
     preview = nil
     start = nil
     needsDisplay = true

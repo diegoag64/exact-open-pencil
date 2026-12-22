@@ -40,6 +40,7 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "split" { try await testSplit(); return }
         if trial == "tour" {
           let original = active
           insert()
@@ -229,6 +230,101 @@ extension Board {
         print("second-disposed", other.closed && other.state == nil)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func testSplit() async throws {
+    guard let window else { throw Failure("Missing split window") }
+    func fire(_ type: NSEvent.EventType, _ point: CGPoint) {
+      let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      switch type {
+      case .leftMouseDown: mouseDown(with: event)
+      case .leftMouseDragged: mouseDragged(with: event)
+      default: mouseUp(with: event)
+      }
+    }
+    func clickPane(_ index: Int, _ box: CGRect) {
+      let rect = panes[index].project(box)
+      let p = CGPoint(x: rect.midX, y: rect.midY)
+      fire(.leftMouseDown, p)
+      fire(.leftMouseUp, p)
+    }
+    func checkHeaders(_ active: Int?) throws {
+      for (index, button) in headers.enumerated() {
+        let selected = button.isAccessibilitySelected()
+        let value = (button.accessibilityValue() as? NSNumber)?.boolValue
+        guard button.isHidden == (active == nil), selected == (active == index),
+              value == (active == index) else {
+          throw Failure("Pane header \(index) active=\(String(describing: active)) selected=\(selected) value=\(String(describing: value))")
+        }
+      }
+      print("accessible-pane", active.map(String.init) ?? "none")
+    }
+    let original = active
+    insert()
+    try await settle()
+    guard let layer = state?.selected, !splitButton.isHidden else { throw Failure("Missing split control") }
+    splitButton.performClick(nil)
+    try await settle()
+    guard panes.count == 2, state?.activePane == 1, state?.paneSelections == [[layer.id], []],
+          state?.revision == 1 else { throw Failure("Split inherited selection") }
+    try checkHeaders(1)
+    let first = CGPoint(x: divider.midX, y: 150)
+    let last = CGPoint(x: first.x + 90, y: 150)
+    guard let content = window.contentView, let parent = content.superview,
+          content.hitTest(parent.convert(convert(first, to: nil), from: nil)) === self else { throw Failure("Divider hit another view") }
+    fire(.leftMouseDown, first)
+    fire(.leftMouseDragged, last)
+    fire(.leftMouseUp, last)
+    try await settle()
+    guard divider.midX > first.x + 85 else { throw Failure("Divider did not move") }
+    let resized = divider.midX
+    clickPane(1, layer.box)
+    try await settle()
+    guard state?.selected?.id == layer.id else { throw Failure("Right hit failed") }
+    try type("144", into: xField)
+    clickPane(0, state!.rows[0].box)
+    try await settle()
+    guard state?.activePane == 0, state?.selected?.id == state?.rows.first?.id,
+          state?.revision == 2, state?.rows.last?.x == 144 else { throw Failure("Lost pending move or canvas hit") }
+    try checkHeaders(0)
+    activate("")
+    try await settle()
+    activate(original)
+    try await settle()
+    guard panes.count == 2, divider.midX == resized else { throw Failure("Lost split on return") }
+    try checkHeaders(0)
+    headers[1].performClick(nil)
+    try await settle()
+    guard state?.activePane == 1, xField.doubleValue == 144 else { throw Failure("Lost right selection") }
+    try checkHeaders(1)
+    guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("No split capture") }
+    cacheDisplay(in: bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("split.png"))
+    for pane in panes {
+      let rect = pane.project(state!.rows.last!.box)
+      let scale = CGFloat(rep.pixelsWide) / bounds.width
+      guard let fill = rep.colorAt(x: Int(rect.midX * scale), y: Int(rect.midY * scale))?.usingColorSpace(.sRGB),
+            fill.blueComponent - fill.redComponent > 0.3 else { throw Failure("Missing split rectangle") }
+    }
+    headers[0].performClick(nil)
+    try await settle()
+    history("undo")
+    try await settle()
+    closes[0].performClick(nil)
+    try await settle()
+    guard panes.isEmpty, state?.activePane == nil, state?.selected?.id == layer.id,
+          state?.selected?.x == 16, state?.redo != nil else { throw Failure("Lost surviving right view") }
+    try checkHeaders(nil)
+    splitButton.performClick(nil)
+    try await settle()
+    guard state?.activePane == 1, state?.selection.isEmpty == true else { throw Failure("Cannot split again") }
+    try checkHeaders(1)
+    closes[1].performClick(nil)
+    try await settle()
+    try checkHeaders(nil)
+    print("split-roundtrip", panes.isEmpty && state?.selected?.id == layer.id && state?.revision == 3)
   }
 
   private func type(_ value: String, into field: NSTextField) throws {

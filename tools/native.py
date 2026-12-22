@@ -85,6 +85,8 @@ def verify(product, folder, bun):
     assert not any("✓" in t for t in custom["texts"])
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
+    split = launch(product, folder, "split", "wait:8000")
+    assert "split-roundtrip true" in split and (folder / "split.png").is_file()
     marker.unlink()
     launch(product, folder, "welcome-tour", "press:welcome-tour;wait:4500;press:tour-next;wait:2000")
     assert marker.exists()
