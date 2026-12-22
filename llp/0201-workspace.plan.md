@@ -47,6 +47,8 @@
 
 [Shared View menu](../evidence/0201.md#shared-view-menu) covers the two split commands and their availability on both hosts. The menu replaces the split controls in each provider. The split rows remain different because new views in automatic mode still fit their own region and zoom menus activate on selection.
 
-Next in step 1, route zoom commands to the active pane from View. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[View zoom commands](../evidence/0201.md#view-zoom-commands) cover 100%, Fit, In and Out for the active pane on both hosts. Fit uses the existing automatic page sizing. Selection and frame targeting, source viewport insets and additional shortcut aliases remain open.
+
+Next in step 1, start the shared command registry with the existing View actions and their availability. Add Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.setRecentLimit` (previously `drawing-view.tour`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

@@ -185,11 +185,14 @@ async function webkitTour() {
   }
 }
 
-async function splitFromView(direction) {
+async function viewAction(name) {
   await click("view-menu");
-  const item = page.getByRole("menuitem", { name: "Split " + direction, exact: true });
-  await item.click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
   await page.getByTestId("view-actions").waitFor({ state: "hidden" });
+}
+
+async function splitFromView(direction) {
+  await viewAction("Split " + direction);
 }
 
 async function splitViews(revision) {
@@ -289,8 +292,8 @@ async function splitDown(revision) {
   const original = await idle(revision);
   assert.equal(await x.inputValue(), "200");
   await page.getByTestId("view-menu").press("Enter");
-  await page.getByTestId("split-right").waitFor();
-  await page.keyboard.press("ArrowDown");
+  await page.locator('[data-testid="zoom-100"]:focus').waitFor();
+  await page.keyboard.press("ArrowUp");
   assert(await page.getByTestId("split-down").evaluate(el => el === document.activeElement));
   await page.keyboard.press("Enter");
   await bottom.waitFor();
@@ -350,6 +353,10 @@ async function nestedViews(revision) {
   assert.equal((await idle(revision)).selection, "");
   await click("view-menu");
   for (const id of ["split-right", "split-down"]) assert(await page.getByTestId(id).isDisabled());
+  await page.keyboard.press("ArrowUp");
+  await page.locator('[data-testid="zoom-out"]:focus').waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.locator('[data-testid="zoom-100"]:focus').waitFor();
   await page.keyboard.press("Escape");
   await page.getByTestId("view-actions").waitFor({ state: "hidden" });
   await page.getByLabel("Left bottom view", { exact: true }).press("Control+Shift+Backslash");
@@ -433,7 +440,9 @@ async function paneZoom(revision) {
     await idle(revision);
   };
   const original = await idle(revision);
-  await choose(single, "1");
+  await viewAction("Zoom to 100%");
+  await idle(revision);
+  assert.equal(await label(single), "100%");
   await splitFromView("right");
   await right.waitFor();
   assert.equal(await label(left), "100%");
@@ -454,6 +463,17 @@ async function paneZoom(revision) {
   assert.equal(await label(left), "200%");
   assert.equal(await label(right), "50%");
 
+  await choose(right, "fit");
+  const fitted = await label(right);
+  await choose(right, "0.5");
+  for (const [name, expected] of [["Zoom to 100%", "100%"], ["Zoom In", "125%"],
+                                  ["Zoom Out", "94%"], ["Zoom to Fit", fitted]]) {
+    await viewAction(name);
+    await idle(revision);
+    assert.equal(await label(left), "200%");
+    assert.equal(await label(right), expected);
+  }
+  await choose(right, "0.5");
   // The same point 140 CSS pixels right of center hits blue at 200% and empty space at 50%.
   const pixel = canvas => canvas.evaluate(c => [...c.getContext("2d").getImageData(
     c.width / 2 + 140 * devicePixelRatio, c.height / 2, 1, 1).data]);
@@ -692,13 +712,22 @@ try {
       .getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0)), side);
   }
   await page.screenshot({ path: capture + "/split-fig.png" });
+  const zoomLabel = side => page.getByLabel("Zoom " + side + " view", { exact: true }).evaluate(el => el.selectedOptions[0].text);
+  const fit = await zoomLabel("right");
+  assert.notEqual(fit, "100%");
+  await viewAction("Zoom to 100%");
+  await idle(0);
+  assert.equal(await zoomLabel("right"), "100%");
+  assert.equal(await zoomLabel("left"), fit);
   await click("view-menu");
   await page.getByRole("menuitem", { name: "Split right" }).waitFor();
   await page.screenshot({ path: capture + "/view-menu.png" });
   await page.keyboard.press("Escape");
   await page.getByTestId("view-actions").waitFor({ state: "hidden" });
   await page.locator('[data-testid="view-menu"]:focus').waitFor();
+  await viewAction("Zoom to Fit");
   assert.deepEqual(await idle(0), initial);
+  assert.equal(await zoomLabel("right"), fit);
   await page.getByRole("button", { name: "Close right view" }).click();
   await canvas().waitFor();
   assert.deepEqual(await idle(0), initial);

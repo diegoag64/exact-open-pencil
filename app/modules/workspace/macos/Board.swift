@@ -233,6 +233,16 @@ final class Board: NSView, NSTextFieldDelegate {
     paneCommand(op, index: button.tag)
   }
 
+  func zoomActive(to level: CGFloat?) {
+    paneCommand("zoomPane", index: state?.activePane ?? 0, zoom: level)
+  }
+
+  func stepZoom(out: Bool) {
+    layoutSubtreeIfNeeded()
+    if out && scale <= minZoom { return }
+    zoomActive(to: scale * (out ? 0.75 : 1.25))
+  }
+
   @objc private func chooseZoom(_ item: NSMenuItem) {
     guard let index = zoomMenus.firstIndex(where: { $0.menu === item.menu }) else { return }
     paneCommand("zoomPane", index: index, zoom: item.tag == 0 ? nil : CGFloat(item.tag) / 100)
@@ -706,9 +716,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if window?.firstResponder === self, let state, !state.tour,
        flags == [.command] || flags == [.command, .shift],
        let key = event.charactersIgnoringModifiers, ["=", "+", "-"].contains(key) {
-      layoutSubtreeIfNeeded()
-      if key == "-" && scale <= minZoom { return true }
-      paneCommand("zoomPane", index: state.activePane ?? 0, zoom: scale * (key == "-" ? 0.75 : 1.25))
+      stepZoom(out: key == "-")
       return true
     }
     if window?.firstResponder === self, state?.tour == false, (state?.paneSelections?.count ?? 1) < 4,

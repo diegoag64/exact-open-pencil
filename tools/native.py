@@ -85,9 +85,14 @@ def verify(product, folder, bun):
     assert not any("✓" in t for t in custom["texts"])
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
-    menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:split-right;"
+    menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-fit;"
+                  "wait:450;press:view-menu;wait:250;press:split-right;"
                   "wait:450;press:view-menu;wait:250;press:split-down;"
-                  "wait:450;press:view-menu;wait:250;press:split-right;wait:1200")
+                  "wait:450;press:view-menu;wait:250;press:split-right;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-100;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-in;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-out;wait:1200")
     assert "menu-roundtrip true" in menu
     for direction in ["split", "down"]:
         split = launch(product, folder, direction, "wait:8000")

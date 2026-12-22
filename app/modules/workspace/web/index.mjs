@@ -153,10 +153,21 @@ class Workspace {
     }
     if (followUp && !this.closed) this.command(...followUp);
   }
+  stepZoom(index, out) {
+    const { scale } = this.panes[index];
+    // Automatic fit can be smaller than the manual zoom floor.
+    if (out && scale <= minZoom) return;
+    this.command("zoomPane", { index, level: scale * (out ? 0.75 : 1.25) });
+  }
   command(name, args = {}) {
     if (name === "finishWelcome") {
       try { localStorage.setItem(welcomeKey, "done"); } catch {}
       return;
+    }
+    if (["zoom100", "zoomFit", "zoomIn", "zoomOut"].includes(name) && this.state && !this.state.tour) {
+      const index = this.state.activePane ?? 0;
+      if (name === "zoomIn" || name === "zoomOut") return this.stepZoom(index, name === "zoomOut");
+      return this.command("zoomPane", { index, level: name === "zoomFit" ? null : 1 });
     }
     // A toolbar click can blur a number input and start a move before the click fires.
     if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
@@ -656,9 +667,7 @@ class Workspace {
       if (e.key === "Escape") cancel();
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !this.state?.tour && ["=", "+", "-"].includes(e.key)) {
         e.preventDefault();
-        // Automatic fit can be smaller than the manual zoom floor.
-        if (e.key === "-" && pane.scale <= minZoom) return;
-        this.command("zoomPane", { index, level: pane.scale * (e.key === "-" ? 0.75 : 1.25) });
+        this.stepZoom(index, e.key === "-");
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "Backslash" && !this.state?.tour) {
         e.preventDefault();

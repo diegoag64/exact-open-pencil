@@ -3,6 +3,10 @@ module:
     event status(value: string)
     command choose() once
     event canSplit(value: bool)
+    command zoom100() once
+    command zoomFit() once
+    command zoomIn() once
+    command zoomOut() once
     command splitRight() once
     command splitDown() once
     command rectangle() once

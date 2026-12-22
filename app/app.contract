@@ -160,14 +160,22 @@ component App:
   state splitEnabled = false
   action updateSplit(value: bool):
     splitEnabled = value
-  action moveInView(other: string, key: string):
+  action moveInView(previous: string, following: string, key: string):
     if key == "Escape":
       hidePopover("view-actions")
       focus("view-menu")
       preventDefault()
     elif key == "ArrowUp" || key == "ArrowDown":
-      focus(other)
+      focus(key == "ArrowUp" ? previous : following)
       preventDefault()
+  action zoom100():
+    drawing-view.zoom100(target="board")
+  action zoomFit():
+    drawing-view.zoomFit(target="board")
+  action zoomIn():
+    drawing-view.zoomIn(target="board")
+  action zoomOut():
+    drawing-view.zoomOut(target="board")
   action splitRight():
     drawing-view.splitRight(target="board")
   action splitDown():
@@ -256,9 +264,17 @@ component App:
             button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
               text "View"
             column(id="view-actions", testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=6, gap=2, border-width=0, border-radius=10, background-color="#303744", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
-              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-right", autofocus=true, keydown=moveInView("split-down"), press=splitRight, testId="split-right", popovertarget="view-actions", popovertargetaction="hide"):
+              button(style=[Tool], width=160, role="menuitem", color="#ffffff", autofocus=true, id="zoom-100", keydown=moveInView((splitEnabled ? "split-down" : "zoom-out"), "zoom-fit"), press=zoom100, testId="zoom-100", popovertarget="view-actions", popovertargetaction="hide"):
+                text "Zoom to 100%"
+              button(style=[Tool], width=160, role="menuitem", color="#ffffff", id="zoom-fit", keydown=moveInView("zoom-100", "zoom-in"), press=zoomFit, testId="zoom-fit", popovertarget="view-actions", popovertargetaction="hide"):
+                text "Zoom to Fit"
+              button(style=[Tool], width=160, role="menuitem", color="#ffffff", id="zoom-in", keydown=moveInView("zoom-fit", "zoom-out"), press=zoomIn, testId="zoom-in", popovertarget="view-actions", popovertargetaction="hide"):
+                text "Zoom In"
+              button(style=[Tool], width=160, role="menuitem", color="#ffffff", id="zoom-out", keydown=moveInView("zoom-in", (splitEnabled ? "split-right" : "zoom-100")), press=zoomOut, testId="zoom-out", popovertarget="view-actions", popovertargetaction="hide"):
+                text "Zoom Out"
+              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-right", keydown=moveInView("zoom-out", "split-down"), press=splitRight, testId="split-right", popovertarget="view-actions", popovertargetaction="hide"):
                 text "Split right"
-              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-down", keydown=moveInView("split-right"), press=splitDown, testId="split-down", popovertarget="view-actions", popovertargetaction="hide"):
+              button(style=[Tool], width=160, role="menuitem", color=(splitEnabled ? "#ffffff" : "#a6adba"), disabled=(!splitEnabled), id="split-down", keydown=moveInView("split-right", "zoom-100"), press=splitDown, testId="split-down", popovertarget="view-actions", popovertargetaction="hide"):
                 text "Split down"
           button(style=[Tool], press=insert, disabled=browsing, testId="insert"):
             text "+ Rectangle"

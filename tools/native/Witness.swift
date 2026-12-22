@@ -42,7 +42,7 @@ extension Board {
         record("open")
         if trial == "menu" {
           for _ in 0..<800 {
-            if state?.paneSelections?.count == 4 { break }
+            if state?.paneSelections?.count == 4 && state?.paneCameras?.last??.zoom == 0.9375 { break }
             try await Task.sleep(nanoseconds: 10_000_000)
           }
           try await settle()
@@ -51,6 +51,9 @@ extension Board {
                 state?.activePane == 3, state?.revision == 0, state?.dirty == false else {
             throw Failure("View menu split sequence")
           }
+          print("menu-zoom", panes.map { $0.scale })
+          guard panes[3].scale == 0.9375, let cameras = state?.paneCameras,
+                cameras.prefix(3).allSatisfy({ $0 == nil }) else { throw Failure("View menu zoom") }
           print("menu-roundtrip true")
           return
         }
