@@ -1,21 +1,25 @@
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
+const recentKey = "pencil.recent";
+const recentLimit = 10;
+
 class Workspace {
   constructor({ element, events }) {
     this.events = events;
     this.tabs = new Map();
     this.active = "";
+    this.untitled = 0;
+    this.recent = [];
     this.host = document.createElement("div");
     this.host.style.height = "100%";
     element.append(this.host);
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
-      <div class="shell">
+      <div class="shell home">
         <aside><header id="page">Pages</header><h3>Layers</h3><div class="layers"></div></aside>
         <main>
           <canvas aria-label="Drawing" tabindex="0"></canvas>
-          <div class="empty"><strong>Open a FIG to start</strong>Choose a local file with Open FIG.</div>
         </main>
         <aside>
           <header>Inspector</header><strong id="name">No selection</strong>
@@ -61,7 +65,12 @@ class Workspace {
     });
     this.find("select").onchange = () =>
       this.link().catch(() => this.notice("Cannot read copy", true));
-    this.shelf().catch(() => this.notice("Browser storage unavailable", true));
+    this.refreshShelf = (event) => {
+      if (!event?.key || event.key === recentKey)
+        this.shelf().catch(() => this.notice("Browser storage unavailable", true));
+    };
+    window.addEventListener("storage", this.refreshShelf);
+    this.refreshShelf();
     this.beforeUnload = (event) => {
       if (this.editing || [...this.tabs.values()].some(tab => tab.state.dirty)) {
         event.preventDefault();
@@ -112,6 +121,24 @@ class Workspace {
     if (this.busy || this.drag || this.closed) return;
     if (name === "activate") return this.activate(args.key);
     if (name === "closeTab") return this.closeTab();
+    if (name === "newDesign") return void this.run(() => this.open(null));
+    if (name === "forget") {
+      return void this.changeRecent(Number(args.token), "forget")
+        .catch(() => this.notice("Cannot update recent files", true));
+    }
+    if (name === "reopen") return void this.run(async () => {
+      const key = Number(args.token);
+      if (!this.recent.some(item => item.key === key)) return;
+      const existing = [...this.tabs].find(([, tab]) => tab.sourceKey === key);
+      if (existing) this.activate(existing[0]);
+      else {
+        const file = await getCopy(key);
+        if (!file) throw Error("This browser copy is unavailable.");
+        if (this.closed) return;
+        await this.open(file, key);
+      }
+      await this.changeRecent(key, "promote");
+    });
     if (name === "choose") {
       this.file.click();
       return;
@@ -131,25 +158,26 @@ class Workspace {
       worker.postMessage(message);
     });
   }
-  async open(file) {
-    if (!file.name.toLowerCase().endsWith(".fig"))
+  async open(file, sourceKey) {
+    if (file && !file.name.toLowerCase().endsWith(".fig"))
       throw Error("Unsupported file. Choose a .fig document.");
     const next = (this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
       type: "module",
     }));
     try {
-      const state = await this.ask(next, {
+      const filename = file ? file.name : (++this.untitled === 1 ? "Untitled.fig" : "Untitled " + this.untitled + ".fig");
+      const state = await this.ask(next, file ? {
         op: "open",
         name: file.name,
         data: await file.arrayBuffer(),
-      });
+      } : { op: "new" });
       const images = await this.decode(state);
       if (this.closed) {
         for (const { bitmap } of images.values()) bitmap.close();
         return;
       }
       const id = crypto.randomUUID();
-      this.tabs.set(id, { worker: next, filename: file.name, images, state });
+      this.tabs.set(id, { worker: next, filename, sourceKey, images, state });
       this.activate(id);
     } catch (error) {
       next.terminate();
@@ -162,6 +190,7 @@ class Workspace {
     const tab = this.tabs.get(id);
     if (id !== "" && !tab) return;
     this.active = id;
+    this.find(".shell").classList.toggle("home", !tab);
     this.events.emit("selected", id);
     delete this.host.dataset.saved;
     if (tab) {
@@ -170,7 +199,7 @@ class Workspace {
       this.images = tab.images;
       if (tab.saved !== undefined) this.host.dataset.saved = tab.saved;
       this.update(tab.state);
-      this.canvas.focus();
+      requestAnimationFrame(() => { if (!this.closed && this.active === id) this.canvas.focus(); });
     } else {
       this.worker = this.state = this.filename = undefined;
       this.images = new Map();
@@ -178,7 +207,6 @@ class Workspace {
       this.canvas.width = this.canvas.width;
       this.find("#page").textContent = "Pages";
       this.find(".layers").replaceChildren();
-      this.find(".empty").hidden = false;
       this.notice("");
     }
     this.inspect();
@@ -231,17 +259,42 @@ class Workspace {
         );
     }
     if (this.closed) return;
-    await this.shelf(key);
+    await this.changeRecent(key, "save");
     this.notice("Copy saved · revision " + revision);
     this.tabs.get(this.active).saved = revision;
     this.host.dataset.saved = revision;
   }
-  async shelf(preferred) {
+  changeRecent(key, action) {
+    // Serialize read-modify-write across windows. Passive refreshes never publish stale orders.
+    const update = () => this.shelf(key, action);
+    return navigator.locks ? navigator.locks.request(recentKey, update) : update();
+  }
+  async shelf(key, action) {
+    const request = this.shelfRequest = Symbol();
     const select = this.find("select");
     const list = (await keys()).reverse();
+    let order;
+    try { order = JSON.parse(localStorage.getItem(recentKey)); } catch {}
+    const available = new Set(list);
+    const saved = Array.isArray(order) ? order.filter(id => available.has(id)) : list;
+    const recent = [...new Set(saved)].slice(0, recentLimit);
+    if (action) {
+      const index = recent.indexOf(key);
+      if (index >= 0) recent.splice(index, 1);
+      if (action === "save" || (action === "promote" && index >= 0)) recent.unshift(key);
+      recent.length = Math.min(recent.length, recentLimit);
+      try { localStorage.setItem(recentKey, JSON.stringify(recent)); }
+      catch { /* Copies remain downloadable when local storage is unavailable. */ }
+    }
+    const items = await Promise.all(recent.map(async key => ({ key, name: (await getCopy(key))?.name })));
+    if (this.closed || this.shelfRequest !== request) return;
+    this.recent = items.filter(item => item.name);
+    this.events.emit("recents", this.recent.map(({ key, name }) =>
+      key + "|" + name.replace(/[|\r\n]/g, " ") + "|Browser copy " + key).join("\n"));
+    const preferred = action === "save" ? key : Number(select.value);
     select.replaceChildren(...list.map((k) => new Option("Copy " + k, k)));
     select.hidden = !list.length;
-    if (preferred) select.value = preferred;
+    if (available.has(preferred)) select.value = preferred;
     if (list.length) await this.link();
   }
   async link() {
@@ -275,7 +328,7 @@ class Workspace {
     });
     this.events.emit("status", this.filename + (dirty ? "  •  Unsaved" : "  ·  Saved"));
     this.find("#page").textContent = pageName;
-    this.find(".empty").hidden = true;
+    this.find(".layers").classList.toggle("framed", state.framed);
     this.find(".layers").replaceChildren(
       ...rows.map((row) => {
         const button = document.createElement("button");
@@ -302,7 +355,7 @@ class Workspace {
     const row = this.selected();
     this.find("#name").textContent = row?.name || "No selection";
     this.fields.forEach((field, index) => {
-      field.disabled = (this.busy && !this.editing) || !row || row === this.state.rows[0];
+      field.disabled = (this.busy && !this.editing) || !row || (this.state.framed && row === this.state.rows[0]);
       field.value = row ? (index ? row.y : row.x) : "";
     });
   }
@@ -315,13 +368,26 @@ class Workspace {
       ratio = devicePixelRatio;
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
-    const [frame] = this.state.rows;
-    const scale = (this.scale = Math.max(
-      0.01,
-      Math.min(1, (width - 64) / frame.width, (height - 80) / frame.height),
-    ));
-    const left = (this.left = Math.round((width - frame.width * scale) / 2) - frame.x * scale);
-    const top = (this.top = Math.round((height - frame.height * scale) / 2) - frame.y * scale);
+    const { framed, rows } = this.state;
+    if (!rows.length || !width || !height) return;
+    let { x, y, width: w, height: h } = rows[0];
+    if (!framed) {
+      for (const row of rows) {
+        const right = Math.max(x + w, row.x + row.width);
+        const bottom = Math.max(y + h, row.y + row.height);
+        x = Math.min(x, row.x);
+        y = Math.min(y, row.y);
+        w = right - x;
+        h = bottom - y;
+      }
+    }
+    const fit = Math.min(1, Math.max(1, width - 64) / w, Math.max(1, height - 80) / h);
+    const scale = this.scale = framed ? Math.max(0.01, fit) : fit;
+    // Keep the usual origin for small edits and shift only enough to reveal distant layers.
+    const left = this.left = framed ? Math.round((width - w * scale) / 2) - x * scale :
+      Math.max(32 - x * scale, Math.min(32, width - 32 - (x + w) * scale));
+    const top = this.top = framed ? Math.round((height - h * scale) / 2) - y * scale :
+      Math.max(40 - y * scale, Math.min(40, height - 40 - (y + h) * scale));
     ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
     for (const row of this.state.rows) {
       const { x, y } = this.drag?.id === row.id ? this.drag : row;
@@ -344,7 +410,7 @@ class Workspace {
         .reverse()
         .find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
       c.focus();
-      if (!hit || hit !== this.selected() || hit === this.state.rows[0]) {
+      if (!hit || hit !== this.selected() || (this.state.framed && hit === this.state.rows[0])) {
         this.apply({ kind: "select", ids: hit ? [hit.id] : [] });
         return;
       }
@@ -388,6 +454,7 @@ class Workspace {
   }
   destroy() {
     this.closed = true;
+    window.removeEventListener("storage", this.refreshShelf);
     window.removeEventListener("beforeunload", this.beforeUnload);
     this.observer.disconnect();
     for (const tab of this.tabs.values()) this.release(tab);

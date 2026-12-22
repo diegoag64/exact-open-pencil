@@ -1,5 +1,6 @@
 import { openArchive } from "./archive.mjs";
-import { pngFormat } from "@open-pencil/core/io";
+import { createDocumentGraph } from "@open-pencil/core";
+import { figFormat, pngFormat } from "@open-pencil/core/io";
 import { exportBounds } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { fontManager } from "@open-pencil/core/text";
@@ -63,16 +64,15 @@ function insertRectangle(editor, page, { name, x, y, width, height }) {
 
 async function open({ name, data }) {
   if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
-  archive = await openArchive(data);
-  graph = archive.graph;
+  archive = data === undefined ? null : await openArchive(data);
+  graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   const layers = page && graph.getChildren(page.id);
   if (
-    !layers?.length ||
-    layers[0].type !== "FRAME" ||
+    !layers ||
     layers.some(
       (n, i) =>
-        (i && n.type !== "RECTANGLE") ||
+        (n.type !== "RECTANGLE" && (i !== 0 || n.type !== "FRAME")) ||
         n.rotation ||
         !n.visible ||
         !(n.width > 0 && n.height > 0) ||
@@ -83,7 +83,7 @@ async function open({ name, data }) {
     throw Error("This version supports a first-page frame with top-level rectangles");
   }
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive.repaired);
+  session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
   view = session.attach("canvas");
 }
 
@@ -104,12 +104,14 @@ async function projection() {
     images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y });
   }
   for (const image of images) rendered.add(image.id);
-  return { ...state, images, pageName: graph.getNode(state.page).name, nodes: graph.nodes.size };
+  const framed = graph.getChildren(state.page)[0]?.type === "FRAME";
+  return { ...state, framed, images, pageName: graph.getNode(state.page).name, nodes: graph.nodes.size };
 }
 
 export async function dispatch(message) {
-  if (message.op === "open") {
-    await open(message);
+  if (message.op === "open" || message.op === "new") {
+    if (message.op === "open" && !message.data) throw Error("Missing FIG data");
+    await open(message.op === "new" ? { name: "Untitled.fig" } : message);
     return projection();
   }
   if (message.op === "ack") {
@@ -124,7 +126,7 @@ export async function dispatch(message) {
   if (message.op === "save") {
     ticket = session.beginSave();
     try {
-      const { data } = await archive.save();
+      const { data } = await (archive ? archive.save() : figFormat.writeDocument(graph));
       return { data, revision: ticket.revision };
     } catch (error) {
       ticket.complete(false);

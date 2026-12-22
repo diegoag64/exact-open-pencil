@@ -1,6 +1,12 @@
 // Included only in the test app. The host supplies disposable URLs instead of panels.
 import AppKit
 
+private final class TestRecents {
+  private var paths: [String] = []
+  func stringArray(forKey key: String) -> [String]? { paths }
+  func set(_ value: [String], forKey key: String) { paths = value }
+}
+
 extension Board {
   private var folder: URL {
     URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)
@@ -18,6 +24,37 @@ extension Board {
           return
         }
         record("open")
+        if trial == "home" {
+          let original = active
+          let recent = recentFiles[0].token
+          activate("")
+          newDesign()
+          try await settle()
+          guard state?.rows.isEmpty == true, state?.dirty == false else { throw Failure("Blank design") }
+          insert()
+          try await settle()
+          guard let row = state?.selected else { throw Failure("Missing rectangle") }
+          apply(["kind": "move", "id": row.id, "x": 3000, "y": 63])
+          try await settle()
+          save(to: folder.appendingPathComponent("new.fig"))
+          try await settle()
+          guard state?.dirty == false, recentFiles.count == 2 else { throw Failure("New save " + notice.stringValue) }
+          let copy = recentFiles[0].token
+          closeTab()
+          activate("")
+          reopen(copy)
+          try await settle()
+          guard let first = state?.rows.first, first.x == 3000,
+                bounds.contains(project(first.box)),
+                project(first.box).maxX <= bounds.width - 200 else { throw Failure("Recent did not reopen") }
+          reopen(recent)
+          guard active == original, recentFiles[0].token == recent else { throw Failure("Recent duplicated") }
+          forget(copy)
+          reopen(copy)
+          print("home-roundtrip", active == original && recentFiles.count == 1 &&
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.fig").path))
+          return
+        }
         if trial == "tabs" {
           let original = active
           insert()
@@ -39,6 +76,14 @@ extension Board {
           guard active == original, tabs.isEmpty else { throw Failure("Stale tab") }
           history("undo")
           try await settle()
+          let labels = recentRows().map { $0.split(separator: "|").last }
+          guard labels.count == 2, labels[0] != labels[1], labels.contains("other") else {
+            throw Failure("Ambiguous recent names")
+          }
+          for index in 1...11 { remember(folder.appendingPathComponent("test-\(index).fig")) }
+          guard recentFiles.count == 10, recentFiles.last?.path.hasSuffix("/test-2.fig") == true else {
+            throw Failure("Incorrect recent limit")
+          }
           print("tabs-isolated", state?.dirty == false && state?.rows.count == 1 && state?.redo != nil)
           return
         }

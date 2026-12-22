@@ -16,7 +16,9 @@ Ship a local-first editor on web and desktop. Files, recovery and local librarie
 
 The first checkpoint is a file a second editor can read. Open `gold-preview.fig`, add a rectangle, move it, undo, redo, save a copy and reopen in both editors. The [measured reference](evidence/reference.json) includes the expected layer and all 19 format adapter capabilities.
 
-## Local document tabs
+## Home and local document tabs
+
+Choose **New design** to start with an empty page. Add a rectangle and use **Save Copy** to keep it. Home shows up to 10 recent browser copies or local Mac files. **Remove** hides an entry and keeps the file. Web copies live in this browser until site data is cleared. Download important work separately.
 
 **Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. Use **Save Copy** before closing to keep changes. See [workspace progress](evidence/0201.md) for current limits.
 

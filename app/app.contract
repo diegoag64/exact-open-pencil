@@ -18,9 +18,33 @@ style Tool:
 style Primary = Tool with:
   background-color="#285df6"
 
+style Card:
+  appearance="none"
+  display="flex"
+  align-items="center"
+  border-width=0
+  border-radius=12
+  padding-left=20
+  padding-right=20
+  height=68
+  background-color="#ffffff"
+  color="#182238"
+  cursor="pointer"
+
+fn part(entry: string, index: number) -> string = match entry.split("|").at(index) { case some(value) => value, case none => "" }
+
 type Tab = { id: string, label: string }
 
 component App:
+  state recentList: string[] = []
+  action listRecent(value: string):
+    recentList = value.split("\n").filter(line => line != "")
+  action newDesign():
+    drawing-view.newDesign(target="board")
+  action reopen(token: string):
+    drawing-view.reopen(target="board", token=token)
+  action forget(token: string):
+    drawing-view.forget(target="board", token=token)
   state tabs: Tab[] = []
   state active = ""
   state historyState = "none"
@@ -78,4 +102,32 @@ component App:
           text "Redo"
         button(style=[Primary], press=save, disabled=(active == ""), testId="save"):
           text "Save Copy"
-      drawing-view(id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height="calc(100vh - 58px)")
+      if active == "":
+        column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="#f2f4f8", align-items="center"):
+          column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
+            row(align-items="center", gap=10):
+              box(width=18, height=18, border-radius=5, background-color="#285df6")
+              text("Pencil", font-size=21, font-weight=700, color="#182238")
+            row(background-color="#192c55", border-radius=18, padding=32, align-items="center", gap=28):
+              column(flex=1, gap=10):
+                text("Local workspace", font-weight=700, font-size=32, color="#ffffff")
+                text("Start a blank design or open a FIG from this device.", font-size=15, color="#c5d5f6")
+              button(style=[Card], height=46, press=newDesign, testId="home-new-design"):
+                text("+  New design", font-size=15, font-weight=650)
+              button(style=[Card], height=46, background-color="#314978", press=chooseFile, testId="home-open"):
+                text("Open file", font-size=15, font-weight=600, color="#ffffff")
+            text("Recent files", font-size=20, font-weight=650, color="#182238", margin-top=10)
+            if recentList.length == 0:
+              column(background-color="#ffffff", border-radius=12, padding=32, gap=8):
+                text("No recent files", font-size=16, font-weight=600, color="#182238")
+                text("Save a local copy to find it here.", font-size=14, color="#54637c")
+            column(gap=8):
+              for entry in recentList key=entry:
+                row(align-items="center", background-color="#ffffff", border-radius=12):
+                  button(style=[Card], flex=1, min-width=0, gap=16, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
+                    text("FIG", font-size=11, font-weight=700, color="#2452cf", background-color="#e9efff", padding=9, border-radius=6)
+                    text(part(entry, 1), text-align="left", flex=1, min-width=0, white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=15, font-weight=600)
+                    text(part(entry, 2), color="#52617b", font-size=13)
+                  button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
+                    text("Remove", font-size=13, color="#52617b")
+      drawing-view(recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(active == "" ? "56px" : "calc(100vh - 58px)"))

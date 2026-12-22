@@ -7,8 +7,12 @@ header { font-weight:650; margin:0 0 12px }
 h3 {font-size:11px;font-weight:650;letter-spacing:1px;text-transform:uppercase;color:#637089;margin:24px 0 9px}
 main { min-width:0;min-height:0;background-color:#e9ebef;background-image:radial-gradient(#cdd1d8 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
 canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px }
-.empty { position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none;color:#536178 }
-.empty strong {color:#202634;font-size:21px;margin-bottom:6px}
+.home {display:block;background:#f2f4f8}
+.home main,.home aside:first-child,.home aside > :is(header,strong,h3,small,.fields){display:none}
+.home aside {display:flex;height:100%;align-items:center;gap:16px;padding:0 6%;justify-content:flex-end}
+.home output {flex:1}
+.home select {width:auto;max-width:35%}
+.home a {white-space:nowrap}
 button,input,select {font:inherit;color:inherit;background:#f2f4f7;border:0;border-radius:6px;padding:8px;min-width:0;max-width:100%}
 button {cursor:pointer;text-align:left}
 button:hover {background:#e9eef8}
@@ -16,7 +20,7 @@ button:disabled {cursor:default;color:#7b8495}
 .layers button {display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:white}
 .layers button[aria-pressed=true]{background:#e3edff;color:#144cc5}
 .layers button::before {content:"□";margin-right:8px}
-.layers button:first-child::before {content:"#"}
+.layers.framed button:first-child::before {content:"#"}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
 small,label,output {color:#637089;font-size:12px}

@@ -11,3 +11,7 @@ module:
     event history(value: string)
     command activate(key: string) once
     command closeTab() once
+    command newDesign() once
+    command reopen(token: string) once
+    command forget(token: string) once
+    event recents(value: string)

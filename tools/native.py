@@ -19,7 +19,7 @@ def package(work, out, test):
     bundle(work, assets, test, "mac-host.mjs", "engine.js")
     if test:
         board = module / "Board.swift"
-        board.write_text(board.read_text() + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+        board.write_text(board.read_text().replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.saveCopy()", "board.testSave()")
@@ -68,6 +68,9 @@ def verify(product, folder, bun):
     shutil.copy(original, folder / "other/gold-preview.fig")
     tabs = launch(product, folder, "tabs", "wait:7000")
     assert "tabs-isolated true" in tabs
+
+    home = launch(product, folder, "home", "wait:11000")
+    assert "home-roundtrip true" in home
 
     first = launch(product, folder, "firstUndo", "wait:3500;press:undo;wait:2000")
     assert "first-undo true" in first

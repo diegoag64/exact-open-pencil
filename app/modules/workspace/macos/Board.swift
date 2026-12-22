@@ -2,6 +2,76 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class Board: NSView, NSTextFieldDelegate {
+  var recents: ((String) -> Void)?
+  private let recentStore = UserDefaults.standard
+  private let recentLimit = 10
+  private let recentKey = "pencil.recent.paths"
+  private var recentFiles = [(token: String, path: String)]()
+  private var started = false
+  private var untitled = 0
+
+  func startRecents() {
+    guard !started else { return }
+    started = true
+    recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(recentLimit).map { (UUID().uuidString, $0) }
+    DispatchQueue.main.async { [weak self] in self?.publishRecents() }
+  }
+
+  private func publishRecents() {
+    guard !closed else { return }
+    recents?(recentRows().joined(separator: "\n"))
+  }
+
+  private func recentRows() -> [String] {
+    func clean(_ text: String) -> String {
+      text.replacingOccurrences(of: "|", with: "¦").components(separatedBy: .newlines).joined(separator: " ")
+    }
+    let urls = recentFiles.map { URL(fileURLWithPath: $0.path) }
+    return recentFiles.map { item in
+      let url = URL(fileURLWithPath: item.path)
+      let label = clean(url.lastPathComponent)
+      let peers = urls.filter { clean($0.lastPathComponent) == label && $0.path != item.path }
+      var detail = "On this Mac"
+      if !peers.isEmpty {
+        // Reveal only enough of the parent path to distinguish matching names.
+        let parts = url.deletingLastPathComponent().pathComponents
+        for count in 1...max(1, parts.count) {
+          detail = clean(NSString.path(withComponents: Array(parts.suffix(count))))
+          if !peers.contains(where: {
+            clean(NSString.path(withComponents: Array($0.deletingLastPathComponent().pathComponents.suffix(count)))) == detail
+          }) { break }
+        }
+      }
+      return item.token + "|" + label + "|" + detail
+    }
+  }
+
+  private func remember(_ url: URL) {
+    let path = url.standardizedFileURL.path
+    let token = recentFiles.first { $0.path == path }?.token ?? UUID().uuidString
+    recentFiles.removeAll { $0.path == path }
+    recentFiles.insert((token, path), at: 0)
+    recentFiles = Array(recentFiles.prefix(recentLimit))
+    recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
+    publishRecents()
+  }
+
+  func forget(_ token: String) {
+    recentFiles.removeAll { $0.token == token }
+    recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
+    publishRecents()
+  }
+
+  func reopen(_ token: String) {
+    guard let item = recentFiles.first(where: { $0.token == token }) else { return }
+    open(URL(fileURLWithPath: item.path))
+  }
+
+  func newDesign() {
+    untitled += 1
+    load(nil, name: untitled == 1 ? "Untitled.fig" : "Untitled \(untitled).fig")
+  }
+
   var status: ((String) -> Void)?
   var selected: ((String) -> Void)?
   var removed: ((String) -> Void)?
@@ -59,6 +129,11 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
+    for item in [title, xLabel, yLabel, xField, yField] { item.isHidden = state == nil }
+    if state == nil {
+      notice.frame = CGRect(x: 20, y: 12, width: max(0, bounds.width - 40), height: 34)
+      return
+    }
     let left = bounds.width - 186
     title.frame = CGRect(x: left, y: 20, width: 176, height: 24)
     xLabel.frame = CGRect(x: left, y: 61, width: 16, height: 22)
@@ -66,10 +141,22 @@ final class Board: NSView, NSTextFieldDelegate {
     yLabel.frame = CGRect(x: left + 90, y: 61, width: 16, height: 22)
     yField.frame = CGRect(x: left + 106, y: 58, width: 64, height: 24)
     notice.frame = CGRect(x: left, y: 100, width: 172, height: 160)
-    guard let frame = state?.rows.first else { return }
-    scale = max(0.01, min(1, (left - 48) / frame.width, (bounds.height - 48) / frame.height))
-    origin = CGPoint(x: (left - frame.width * scale) / 2 - frame.x * scale,
-                     y: (bounds.height - frame.height * scale) / 2 - frame.y * scale)
+    guard let state, let first = state.rows.first else {
+      scale = 1
+      origin = CGPoint(x: 32, y: 32)
+      return
+    }
+    let frame = state.framed ? first.box : state.rows.reduce(first.box) { $0.union($1.box) }
+    scale = min(1, max(1, left - 48) / frame.width, max(1, bounds.height - 48) / frame.height)
+    if !state.framed {
+      // Preserve the normal origin until the content would leave the canvas.
+      origin = CGPoint(x: max(16 - frame.minX * scale, min(32, left - 32 - frame.maxX * scale)),
+                       y: max(24 - frame.minY * scale, min(32, bounds.height - 24 - frame.maxY * scale)))
+      return
+    }
+    scale = max(0.01, scale)
+    origin = CGPoint(x: (left - frame.width * scale) / 2 - frame.minX * scale,
+                     y: (bounds.height - frame.height * scale) / 2 - frame.minY * scale)
     needsDisplay = true
   }
 
@@ -105,7 +192,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let row = state?.selected
     title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     for (field, value) in [(xField, row?.x), (yField, row?.y)] {
-      field.isEnabled = !busy && row?.id != state?.rows.first?.id && row != nil
+      field.isEnabled = !busy && (state?.framed != true || row?.id != state?.rows.first?.id) && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
@@ -191,7 +278,7 @@ final class Board: NSView, NSTextFieldDelegate {
     filename = tab?.filename ?? ""
     selected?(id)
     if let state { present(state) }
-    else { notice.stringValue = ""; needsDisplay = true }
+    else { notice.stringValue = ""; needsLayout = true; needsDisplay = true }
     inspect()
     window?.makeFirstResponder(self)
   }
@@ -225,8 +312,12 @@ final class Board: NSView, NSTextFieldDelegate {
     let path = url.standardizedFileURL
     if let existing = paths.first(where: { $0.value == path }) {
       activate(existing.key)
+      remember(path)
       return
     }
+    load(path, name: url.lastPathComponent)
+  }
+  private func load(_ path: URL?, name: String) {
     run { [self] in
       let next = Engine()
       pending = next
@@ -236,16 +327,18 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       try await next.start()
       guard !closed else { return }
-      let bytes = try Data(contentsOf: url)
-      let snapshot: Snapshot = try await next.request(["op": "open", "name": url.lastPathComponent,
-                                                       "data": bytes.base64EncodedString()])
+      var message: [String: Any] = ["op": "new"]
+      if let path {
+        message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
+      }
+      let snapshot: Snapshot = try await next.request(message)
       guard !closed else { return }
       park()
       let previous = filename
-      filename = url.lastPathComponent
+      filename = name
       do { try show(snapshot, replacing: true) }
       catch { tabs.removeValue(forKey: active); filename = previous; throw error }
-      paths[active] = path
+      if let path { paths[active] = path; remember(path) }
       engine = next
     }
   }
@@ -291,6 +384,7 @@ final class Board: NSView, NSTextFieldDelegate {
       guard !closed else { return }
       try show(ack)
       if let failure { throw failure }
+      remember(url)
     }
   }
   private func submit(_ intent: [String: Any]) async throws {
@@ -355,7 +449,7 @@ final class Board: NSView, NSTextFieldDelegate {
     window?.makeFirstResponder(self)
     guard !busy else { return }
     let hit = state.rows.reversed().first { project($0.box).contains(p) }
-    if let hit, hit.id == state.selected?.id, hit.id != state.rows.first?.id {
+    if let hit, hit.id == state.selected?.id, (!state.framed || hit.id != state.rows.first?.id) {
       start = p
     } else {
       apply(["kind": "select", "ids": hit.map { [$0.id] } ?? []])

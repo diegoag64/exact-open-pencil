@@ -3,6 +3,18 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.home",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/app/recent-files.spec.ts::opens to the recent-files home and starts a new document",
+      "owner": "0201",
+      "expected": "Pin Home, open an untitled design beside it and focus search in a separate New tab.",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "evidence": "evidence/0201.md",
+      "target": "python3 tools/file.py",
+      "result": "different"
+    },
+    {
       "id": "workspace.dirty-tab",
       "host": "web",
       "mode": "browser",

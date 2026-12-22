@@ -7,3 +7,4 @@ Read [the design map](llp/0000-port.explainer.md) and run `python3 tools/record.
 - When blocked, record the failing command, host, observed result and next discriminating test in the plan. Continue independent work. For SDK questions follow [host triage](llp/0004-hosts.research.md) before suggesting an issue. Filing or sending reports requires authorization.
 - Update the plan and its evidence with the implementation. Follow [LLP conventions](llp/AGENTS.md). Run the relevant checks and the record checker. Report remaining skips and host limits.
 - Use `$exact-review` for every targeted review and recheck.
+- When possible, include a visual of the implemented change in the final response. Prefer a capture from a verified run.

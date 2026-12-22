@@ -1,6 +1,11 @@
 // One private WebKit context per document. Only the AppKit host initiates requests.
+import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
+import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { dispatch } from "./fig-document.mjs";
+
+// The private WebKit engine has no worker URL. Run Core’s compressor in this context.
+setFigCanvasCompressor(buildFigCanvas);
 
 function encode(data) {
   const bytes = new Uint8Array(data);
