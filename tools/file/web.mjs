@@ -272,6 +272,55 @@ async function splitViews(revision) {
   log.push({ stage: "split-right", ratio });
 }
 
+async function splitDown(revision) {
+  const button = name => page.getByRole("button", { name, exact: true });
+  const top = page.getByLabel("Top view", { exact: true });
+  const bottom = page.getByLabel("Bottom view", { exact: true });
+  const divider = page.getByRole("separator", { name: "Resize views" });
+  const x = page.getByRole("spinbutton").first();
+  const original = await idle(revision);
+  assert.equal(await x.inputValue(), "200");
+  await button("Split down").click();
+  await bottom.waitFor();
+  assert.equal((await idle(revision)).selection, "");
+  assert.equal(await button("Activate bottom view").getAttribute("aria-pressed"), "true");
+  assert.equal(await divider.getAttribute("aria-orientation"), "horizontal");
+  const first = await top.boundingBox();
+  const second = await bottom.boundingBox();
+  assert(first.height > 100 && second.height > 100 && first.y + first.height < second.y);
+  assert.equal(first.width, second.width);
+  const bar = await divider.boundingBox();
+  await page.mouse.move(bar.x + 80, bar.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + 80, bar.y + 83);
+  await page.mouse.up();
+  assert((await top.boundingBox()).height > first.height + 60);
+  const resized = Number(await divider.getAttribute("aria-valuenow"));
+  await divider.press("ArrowUp");
+  assert.equal(Number(await divider.getAttribute("aria-valuenow")), resized - 5);
+  await click("home");
+  await page.getByTestId("recent-files-home").waitFor();
+  await page.getByTestId(/^tab-/).first().click();
+  await bottom.waitFor();
+  assert.equal(Number(await divider.getAttribute("aria-valuenow")), resized - 5);
+  await button("Activate top view").click();
+  assert.equal((await idle(revision)).selection, original.selection);
+  await x.fill("144");
+  const box = await bottom.boundingBox();
+  await bottom.click({ position: { x: box.width / 2 - 60, y: box.height / 2 } });
+  const changed = await idle(revision + 1);
+  assert.equal(changed.selection, changed.children.split(",")[0]);
+  assert.equal(await button("Activate bottom view").getAttribute("aria-pressed"), "true");
+  await page.screenshot({ path: capture + "/down.png" });
+  await click("undo");
+  assert.equal((await idle(revision + 2)).dirty, original.dirty);
+  await button("Close bottom view").click();
+  await canvas().waitFor();
+  assert.equal((await idle(revision + 2)).selection, original.selection);
+  assert.equal(await x.inputValue(), "200");
+  log.push({ stage: "split-down", resized });
+}
+
 await context.tracing.start({ screenshots: true, snapshots: true });
 try {
   await webkitTour();
@@ -634,6 +683,7 @@ try {
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await splitViews(2);
+  await splitDown(6);
   const buffer = await readFile(geometry);
   async function visibleTab(name) {
     const current = page.getByTestId("document");

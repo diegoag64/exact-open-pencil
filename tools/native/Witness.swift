@@ -40,7 +40,7 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
-        if trial == "split" { try await testSplit(); return }
+        if trial == "split" || trial == "down" { try await testSplit(down: trial == "down"); return }
         if trial == "tour" {
           let original = active
           insert()
@@ -232,7 +232,7 @@ extension Board {
     }
   }
 
-  private func testSplit() async throws {
+  private func testSplit(down: Bool) async throws {
     guard let window else { throw Failure("Missing split window") }
     func fire(_ type: NSEvent.EventType, _ point: CGPoint) {
       let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
@@ -264,22 +264,28 @@ extension Board {
     let original = active
     insert()
     try await settle()
-    guard let layer = state?.selected, !splitButton.isHidden else { throw Failure("Missing split control") }
-    splitButton.performClick(nil)
+    let control = down ? downButton : splitButton
+    guard let layer = state?.selected, !control.isHidden else { throw Failure("Missing split control") }
+    control.performClick(nil)
     try await settle()
     guard panes.count == 2, state?.activePane == 1, state?.paneSelections == [[layer.id], []],
           state?.revision == 1 else { throw Failure("Split inherited selection") }
     try checkHeaders(1)
-    let first = CGPoint(x: divider.midX, y: 150)
-    let last = CGPoint(x: first.x + 90, y: 150)
+    let side = down ? "bottom" : "right"
+    guard headers[1].accessibilityLabel() == "Activate " + side + " view",
+          closes[1].accessibilityLabel() == "Close " + side + " view",
+          down ? panes[1].bounds.minY > panes[0].bounds.maxY : panes[1].bounds.minX > panes[0].bounds.maxX
+    else { throw Failure("Incorrect pane direction") }
+    let first = CGPoint(x: divider.midX, y: divider.midY)
+    let last = CGPoint(x: first.x + (down ? 0 : 90), y: first.y + (down ? 90 : 0))
     guard let content = window.contentView, let parent = content.superview,
           content.hitTest(parent.convert(convert(first, to: nil), from: nil)) === self else { throw Failure("Divider hit another view") }
     fire(.leftMouseDown, first)
     fire(.leftMouseDragged, last)
     fire(.leftMouseUp, last)
     try await settle()
-    guard divider.midX > first.x + 85 else { throw Failure("Divider did not move") }
-    let resized = divider.midX
+    guard (down ? divider.midY - first.y : divider.midX - first.x) > 85 else { throw Failure("Divider did not move") }
+    let resized = divider
     clickPane(1, layer.box)
     try await settle()
     guard state?.selected?.id == layer.id else { throw Failure("Right hit failed") }
@@ -293,7 +299,7 @@ extension Board {
     try await settle()
     activate(original)
     try await settle()
-    guard panes.count == 2, divider.midX == resized else { throw Failure("Lost split on return") }
+    guard panes.count == 2, divider == resized else { throw Failure("Lost split on return") }
     try checkHeaders(0)
     headers[1].performClick(nil)
     try await settle()
@@ -301,7 +307,7 @@ extension Board {
     try checkHeaders(1)
     guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("No split capture") }
     cacheDisplay(in: bounds, to: rep)
-    try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("split.png"))
+    try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(trial + ".png"))
     for pane in panes {
       let rect = pane.project(state!.rows.last!.box)
       let scale = CGFloat(rep.pixelsWide) / bounds.width
@@ -319,7 +325,7 @@ extension Board {
     try checkHeaders(nil)
     splitButton.performClick(nil)
     try await settle()
-    guard state?.activePane == 1, state?.selection.isEmpty == true else { throw Failure("Cannot split again") }
+    guard state?.splitDown == false, state?.activePane == 1, state?.selection.isEmpty == true else { throw Failure("Cannot split again") }
     try checkHeaders(1)
     closes[1].performClick(nil)
     try await settle()

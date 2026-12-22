@@ -31,7 +31,7 @@ async function fonts() {
 
 let archive, graph, session, view, ticket;
 // Views share the document writer and raster cache. Each attachment owns its selection.
-let panes;
+let panes, splitDown;
 const rendered = new Set();
 
 // Headless rendering can allocate its own graph. Give only user insertions
@@ -97,6 +97,7 @@ let chapter = 0;
 async function projection(index = chapter) {
   const state = view.snapshot();
   if (panes) {
+    state.splitDown = splitDown;
     state.activePane = panes.indexOf(view);
     state.paneSelections = panes.map(pane => pane === view ? state.selection : pane.snapshot().selection);
   }
@@ -155,11 +156,12 @@ export async function dispatch(message) {
   }
   if (ticket) throw Error("Save in progress");
   if (message.revision !== view.snapshot().revision) throw Error("Revision changed");
-  if (message.op === "splitRight") {
+  if (message.op === "splitRight" || message.op === "splitDown") {
     if (panes) throw Error("Already split");
-    const right = session.attach(crypto.randomUUID());
-    panes = [view, right];
-    view = right;
+    const second = session.attach(crypto.randomUUID());
+    panes = [view, second];
+    splitDown = message.op === "splitDown";
+    view = second;
     return projection();
   }
   if (message.op === "focusPane" || message.op === "closePane") {

@@ -154,6 +154,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private let yField = NSTextField()
   private let notice = NSTextField(wrappingLabelWithString: "")
   private let splitButton = NSButton(title: "Split right", target: nil, action: nil)
+  private let downButton = NSButton(title: "Split down", target: nil, action: nil)
   private let headers = (0...1).map { _ in NSButton(title: "", target: nil, action: nil) }
   private let closes = (0...1).map { _ in NSButton(title: "×", target: nil, action: nil) }
   private var ratio: CGFloat = 0.5
@@ -188,18 +189,15 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     title.lineBreakMode = .byTruncatingTail
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
-    for button in [splitButton] + headers + closes {
+    for button in [splitButton, downButton] + headers + closes {
       button.target = self
       button.action = #selector(paneButton(_:))
       button.isHidden = true
       addSubview(button)
     }
     for index in 0...1 {
-      let side = index == 0 ? "left" : "right"
       headers[index].tag = index
-      headers[index].setAccessibilityLabel("Activate " + side + " view")
       closes[index].tag = index
-      closes[index].setAccessibilityLabel("Close " + side + " view")
     }
     xField.nextKeyView = yField
     setAccessibilityLabel("Drawing")
@@ -207,21 +205,25 @@ final class Board: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { nil }
 
   @objc private func paneButton(_ button: NSButton) {
-    let op = button === splitButton ? "splitRight" : button === closes[button.tag] ? "closePane" : "focusPane"
+    let op: String
+    if button === splitButton { op = "splitRight" }
+    else if button === downButton { op = "splitDown" }
+    else { op = button === closes[button.tag] ? "closePane" : "focusPane" }
     paneCommand(op, index: button.tag)
   }
 
   private func paneCommand(_ op: String, index: Int, ids: [String]? = nil) {
     guard start == nil, !resizing else { return }
+    let splitting = op == "splitRight" || op == "splitDown"
     afterInspector { [weak self] in
       guard let self, let state, !state.tour, let engine,
-            (op == "splitRight") == (state.activePane == nil) else { return }
+            splitting == (state.activePane == nil) else { return }
       var message: [String: Any] = ["op": op, "revision": state.revision, "index": index]
       if let ids { message["ids"] = ids }
       self.run { [self] in
         let result: Snapshot = try await engine.request(message)
         guard !self.closed else { return }
-        if op == "splitRight" { self.ratio = 0.5 }
+        if splitting { self.ratio = 0.5 }
         try self.show(result)
         self.window?.makeFirstResponder(self)
       }
@@ -229,19 +231,26 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func layoutSplit(_ state: Snapshot) {
-    let width = max(0, bounds.width - 206)
-    let cut = (width * ratio).rounded()
-    divider = CGRect(x: cut, y: 0, width: 6, height: bounds.height)
+    let down = state.splitDown == true
+    let area = CGRect(x: 0, y: 0, width: max(0, bounds.width - 200), height: bounds.height)
+    let edge: CGRectEdge = down ? .minYEdge : .minXEdge
+    let span = down ? area.height : area.width
+    let (first, rest) = area.divided(atDistance: (max(0, span - 6) * ratio).rounded(), from: edge)
+    let (bar, second) = rest.divided(atDistance: 6, from: edge)
+    divider = bar
     let content = state.rows.first.map { first in
       state.framed ? first.box : state.rows.reduce(first.box) { $0.union($1.box) }
     }
     panes = (0...1).map { i in
-      let rect = CGRect(x: i == 0 ? 0 : cut + 6, y: 38, width: i == 0 ? cut : width - cut,
-                        height: max(0, bounds.height - 38))
+      let area = i == 0 ? first : second
+      let rect = area.divided(atDistance: 38, from: .minYEdge).remainder
+      let side = down ? (i == 0 ? "top" : "bottom") : (i == 0 ? "left" : "right")
+      headers[i].setAccessibilityLabel("Activate " + side + " view")
+      closes[i].setAccessibilityLabel("Close " + side + " view")
       headers[i].title = (state.activePane == i ? "●  " : "") + state.pageName
       headers[i].contentTintColor = state.activePane == i ? .controlAccentColor : .labelColor
-      headers[i].frame = CGRect(x: rect.minX + 4, y: 4, width: max(0, rect.width - 44), height: 28)
-      closes[i].frame = CGRect(x: rect.maxX - 38, y: 4, width: 34, height: 28)
+      headers[i].frame = CGRect(x: rect.minX + 4, y: area.minY + 4, width: max(0, rect.width - 44), height: 28)
+      closes[i].frame = CGRect(x: rect.maxX - 38, y: area.minY + 4, width: 34, height: 28)
       guard let content else { return Pane(bounds: rect, origin: rect.origin, scale: 1) }
       let fit = min(1, max(1, rect.width - 48) / content.width, max(1, rect.height - 48) / content.height)
       let point = CGPoint(x: rect.midX - content.midX * fit, y: rect.midY - content.midY * fit)
@@ -254,7 +263,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    if state?.activePane != nil { addCursorRect(divider, cursor: .resizeLeftRight) }
+    if state?.activePane != nil { addCursorRect(divider, cursor: state?.splitDown == true ? .resizeUpDown : .resizeLeftRight) }
   }
 
   override func layout() {
@@ -263,6 +272,7 @@ final class Board: NSView, NSTextFieldDelegate {
     panes.removeAll()
     divider = .zero
     splitButton.isHidden = state?.tour != false || state?.activePane != nil
+    downButton.isHidden = splitButton.isHidden
     for (index, header) in headers.enumerated() {
       let active = state?.activePane == index
       header.isHidden = state?.activePane == nil
@@ -291,7 +301,8 @@ final class Board: NSView, NSTextFieldDelegate {
     yLabel.frame = CGRect(x: left + 90, y: 61, width: 16, height: 22)
     yField.frame = CGRect(x: left + 106, y: 58, width: 64, height: 24)
     splitButton.frame = CGRect(x: left, y: 94, width: 168, height: 30)
-    notice.frame = CGRect(x: left, y: 136, width: 172, height: 160)
+    downButton.frame = CGRect(x: left, y: 128, width: 168, height: 30)
+    notice.frame = CGRect(x: left, y: 166, width: 172, height: 160)
     if let state, state.activePane != nil {
       layoutSplit(state)
       needsDisplay = true
@@ -331,7 +342,7 @@ final class Board: NSView, NSTextFieldDelegate {
       divider.fill()
       NSColor.controlAccentColor.setFill()
       let active = panes[state.activePane ?? 0].bounds
-      CGRect(x: active.minX, y: 36, width: active.width, height: 2).fill()
+      CGRect(x: active.minX, y: active.minY - 2, width: active.width, height: 2).fill()
     }
     let moving = preview == nil ? nil : state.selected?.id
     for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
@@ -652,8 +663,11 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   override func mouseDragged(with event: NSEvent) {
     if resizing {
-      let x = convert(event.locationInWindow, from: nil).x
-      ratio = min(0.8, max(0.2, (x - 3) / max(1, bounds.width - 206)))
+      let point = convert(event.locationInWindow, from: nil)
+      let down = state?.splitDown == true
+      let distance = down ? point.y : point.x
+      let span = down ? bounds.height : bounds.width - 200
+      ratio = min(0.8, max(0.2, (distance - 3) / max(1, span - 6)))
       needsLayout = true
       return
     }

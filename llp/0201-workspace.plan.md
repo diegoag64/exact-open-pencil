@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `tools/file.py`, `engine/fig-document.mjs`, `engine/mac-host.mjs`, `app/app.contract`, `app/modules/workspace/`, `tools/file/web.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `evidence/0201.md`
-**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `src/app/editor/panes`, `tests/app/editor/panes.test.ts`, `tests/e2e/canvas/split-views.spec.ts`, `src/components/home/HomeWorkspace.vue`, `src/components/home/search/HomeSearchActions.vue`, `src/app/recent-files`, `src/components/settings/general/GeneralSettingsPanel.vue`, `src/components/ui/input/PresetNumberField.vue`, `tests/app/settings/preferences/store.test.ts`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
+**Source:** `src/app/ai/models/settings/onboarding/dialog.ts`, `src/components/settings/ai-setup/AISetupDialog.vue`, `tests/e2e/settings/ai-setup-first-run.spec.ts`, `src/app/demo`, `public/demo.fig`, `tests/app/demo`, `tests/e2e/canvas/demo-workspace.spec.ts`, `src/App.vue`, `src/views/WorkspaceView.vue`, `src/app/tabs`, `src/app/editor/panes`, `src/app/shell/menu/actions/editor.ts`, `src/components/canvas/CanvasPaneHeader.vue`, `tests/app/editor/panes.test.ts`, `tests/e2e/canvas/split-views.spec.ts`, `src/components/home/HomeWorkspace.vue`, `src/components/home/search/HomeSearchActions.vue`, `src/app/recent-files`, `src/components/settings/general/GeneralSettingsPanel.vue`, `src/components/ui/input/PresetNumberField.vue`, `tests/app/settings/preferences/store.test.ts`, `packages/theme`, `packages/vue/src/editor/commands`, `packages/vue/src/i18n/locale.ts`, `tests/e2e/app`, `tests/e2e/keyboard`
 **Related:** LLP 0103
 
 ## Properties
@@ -37,6 +37,8 @@
 
 [First macOS split](../evidence/0201.md#first-macos-split) covers the same two document attachments in AppKit. [Header checks](../evidence/0201.md#active-pane-accessibility) verify native accessibility selection and value. In a background launch on macOS arm64, the initial `python3 tools/native.py` split probe sent synthetic events through NSWindow and the divider did not move. Window hit testing and direct mouse handler checks passed. Verify a physical drag in a foreground window before claiming end-to-end pointer routing.
 
-Next in step 1, add split down, then nested layouts, independent cameras and pane command routing. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[Split down](../evidence/0201.md#split-down) covers two stacked canvases on web and macOS with per-tab direction and size. Both split rows remain different pending independent zoom and shared menus.
+
+Next in step 1, add nested layouts, independent cameras and pane command routing. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.setRecentLimit` (previously `drawing-view.tour`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

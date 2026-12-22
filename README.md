@@ -18,9 +18,9 @@ The first checkpoint is a file a second editor can read. Open `gold-preview.fig`
 
 ## Two canvas views on web and macOS
 
-Open a local design and choose **Split right** above Layers on web or below the coordinate fields on macOS. You can also focus the drawing and press Cmd/Ctrl + Shift + Backslash. The right view starts with an empty selection. Click a layer in either canvas to activate that view and select the layer in one click. Click the view header to switch without changing its selection. Each view remembers its own selection. Edits, Undo and Save Copy belong to the document.
+Open a local design and choose **Split right** for side-by-side canvases or **Split down** for stacked canvases. These controls are above Layers on web and below the coordinate fields on macOS. With the drawing focused, Cmd/Ctrl + Shift + Backslash splits right. The new view starts active with an empty selection. Click a layer in either canvas to activate that view and select the layer in one click. Click the view header to switch without changing its selection. Each view remembers its own selection. Edits, Undo and Save Copy belong to the document.
 
-Drag the divider to resize the views. On web you can also focus the divider and press Left or Right. Use **×** in a view header to return to one view. The toolbar’s **Close** closes the document tab. Both canvases currently fit the page automatically.
+Drag the divider to resize the views. On web you can also focus the divider and use Left/Right for side-by-side views or Up/Down for stacked views. Use **×** in a view header to return to one view. The toolbar’s **Close** closes the document tab. Both canvases currently fit the page automatically.
 
 ## Home and local document tabs
 

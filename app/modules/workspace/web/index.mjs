@@ -26,7 +26,7 @@ class Workspace {
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
-        <aside><header id="page">Pages</header><button class="split">Split right</button><h3>Layers</h3><div class="layers"></div></aside>
+        <aside><header id="page">Pages</header><div class="splits"><button>Split right</button><button>Split down</button></div><h3>Layers</h3><div class="layers"></div></aside>
         <main>
           ${["Left", "Right"].map((side, index) => `
             ${index ? '<div class="divider" role="separator" aria-label="Resize views" aria-orientation="vertical" tabindex="0" aria-valuemin="20" aria-valuemax="80" hidden></div>' : ""}
@@ -56,7 +56,8 @@ class Workspace {
       section.querySelector(".close-pane").onclick = () => this.command("closePane", { index });
       return { section, activate, canvas: section.querySelector("canvas") };
     });
-    this.find(".split").onclick = () => this.command("splitRight");
+    this.find(".splits button:first-child").onclick = () => this.command("splitRight");
+    this.find(".splits button:last-child").onclick = () => this.command("splitDown");
     this.bindDivider();
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
@@ -150,7 +151,7 @@ class Workspace {
       return;
     }
     // A toolbar click can blur a number input and start a move before the click fires.
-    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "splitRight", "focusPane", "closePane"].includes(name)) {
+    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "splitRight", "splitDown", "focusPane", "closePane"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -200,10 +201,11 @@ class Workspace {
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
       return;
     }
-    if (["splitRight", "focusPane", "closePane"].includes(name)) {
-      if ((name === "splitRight") === !!this.state.paneSelections) return;
+    if (["splitRight", "splitDown", "focusPane", "closePane"].includes(name)) {
+      const splitting = name === "splitRight" || name === "splitDown";
+      if (splitting === !!this.state.paneSelections) return;
       const id = this.active;
-      if (name === "splitRight") this.setRatio(50);
+      if (splitting) this.setRatio(50);
       return void this.apply(null, { op: name, index: args.index, ids: args.ids, revision: this.state.revision }).then(() => {
         if (!this.closed && this.active === id) this.activeCanvas().focus();
       });
@@ -441,9 +443,12 @@ class Workspace {
   }
   layoutPanes() {
     const split = !!this.state.paneSelections;
-    this.find(".split").hidden = split || this.state.tour;
+    const down = !!this.state.splitDown;
+    this.find(".splits").hidden = split || this.state.tour;
     this.find("main").classList.toggle("paired", split);
+    this.find("main").classList.toggle("stacked", down);
     this.find(".divider").hidden = !split;
+    this.find(".divider").setAttribute("aria-orientation", down ? "horizontal" : "vertical");
     this.setRatio(this.tabs.get(this.active).ratio ?? 50);
     this.panes.forEach(({ section, activate, canvas }, index) => {
       const active = index === (this.state.activePane ?? 0);
@@ -452,14 +457,17 @@ class Workspace {
       section.classList.toggle("current", active);
       activate.setAttribute("aria-pressed", active);
       activate.textContent = split ? this.state.pageName : "";
-      canvas.setAttribute("aria-label", index ? "Right view" : split ? "Left view" : "Drawing");
+      const side = (down ? ["Top", "Bottom"] : ["Left", "Right"])[index];
+      activate.setAttribute("aria-label", "Activate " + side.toLowerCase() + " view");
+      section.querySelector(".close-pane").setAttribute("aria-label", "Close " + side.toLowerCase() + " view");
+      canvas.setAttribute("aria-label", split || index ? side + " view" : "Drawing");
     });
   }
   setRatio(value) {
     const ratio = Math.max(20, Math.min(80, Math.round(value)));
     this.tabs.get(this.active).ratio = ratio;
     this.find(".divider").setAttribute("aria-valuenow", ratio);
-    this.find("main").style.setProperty("--left", ratio + "%");
+    this.find("main").style.setProperty("--tracks", ratio + "fr 6px " + (100 - ratio) + "fr");
   }
   bindDivider() {
     const divider = this.find(".divider");
@@ -471,13 +479,16 @@ class Workspace {
     divider.onpointermove = e => {
       if (this.resizing !== e.pointerId || !this.state?.paneSelections) return;
       const rect = this.find("main").getBoundingClientRect();
-      if (rect.width) this.setRatio(100 * (e.clientX - rect.left) / rect.width);
+      const distance = this.state.splitDown ? e.clientY - rect.top : e.clientX - rect.left;
+      const span = this.state.splitDown ? rect.height : rect.width;
+      if (span > 6) this.setRatio(100 * (distance - 3) / (span - 6));
     };
     divider.onlostpointercapture = () => { this.resizing = null; };
     divider.onkeydown = e => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const [less, more] = this.state.splitDown ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+      if (e.key !== less && e.key !== more) return;
       e.preventDefault();
-      this.setRatio(this.tabs.get(this.active).ratio + (e.key === "ArrowLeft" ? -5 : 5));
+      this.setRatio(this.tabs.get(this.active).ratio + (e.key === less ? -5 : 5));
     };
   }
   paint() {
