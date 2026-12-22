@@ -306,28 +306,53 @@ try {
   }
   const dirty = await check("keyboard-increments", 13, 53, 27);
 
-  // Selection must precede confirmation. Declining preserves the dirty document.
+  // A second document must not replace the dirty first one.
   const geometry = capture + "/geometry.fig";
-  async function replace(accept) {
-    const chooser = page.waitForEvent("filechooser");
-    await click("open");
-    const picked = await chooser;
+  await fields.first().focus();
+  await page.keyboard.press("Control+z");
+  assert.deepEqual(await idle(13), dirty);
+  await fields.first().fill("53");
+  await open(geometry);
+  const loaded = await idle(0);
+  assert.equal(loaded.dirty, "false");
+  assert(await page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }))));
+  assert.equal(await page.getByTestId("undo").isDisabled(), true);
+  assert.equal(await page.getByTestId("redo").isDisabled(), true);
+  const tab = name => page.getByRole("button", { name: new RegExp(name) });
+  await tab("copy.fig").click();
+  assert.deepEqual(await idle(13), dirty);
+  assert.equal(await page.getByTestId("undo").isEnabled(), true);
+  await click("home");
+  await page.getByText("Open a FIG to start").waitFor();
+  for (const id of ["insert", "undo", "redo", "save", "close"])
+    assert(await page.getByTestId(id).isDisabled(), id);
+  await tab("copy.fig").focus();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await idle(13), dirty);
+  await canvas().focus();
+  await page.keyboard.press("Control+z");
+  await idle(14);
+  await page.keyboard.press("Control+Shift+z");
+  const restored = await idle(15);
+  assert.equal(restored.children, dirty.children);
+  async function discard(accept) {
     const dialog = page.waitForEvent("dialog");
-    const change = picked.setFiles(geometry);
+    const clickDone = click("close");
     const prompt = await dialog;
     assert.equal(prompt.type(), "confirm");
     if (accept) {
       await new Promise((resolve) => setTimeout(resolve, 7000));
       await prompt.accept();
     } else await prompt.dismiss();
-    await change;
+    await clickDone;
   }
-  await replace(false);
-  assert.deepEqual(await idle(13), dirty);
-  await replace(true);
-  const loaded = await idle(0);
-  assert.equal(loaded.dirty, "false");
-  log.push({ stage: "slow-confirm", ...loaded });
+  await discard(false);
+  assert.deepEqual(await idle(15), restored);
+  await discard(true);
+  assert.deepEqual(await idle(0), loaded);
+  assert.equal(await tab("copy.fig").count(), 0);
+  assert(await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))));
+  log.push({ stage: "tabs-home-history-close", ...loaded });
   const fills = await canvas().evaluate((c) => {
     const left = Math.round((c.width - 400) / 2);
     const top = Math.round((c.height - 300) / 2);
@@ -347,6 +372,47 @@ try {
   });
   assert.deepEqual(fills, [[0, 0, 400, 300], [100, 20, 400, 40], [200, 100, 100, 100]]);
   log.push({ stage: "overflow-and-stroke", fills });
+  await page.locator(".layers button").last().click();
+  await idle(0);
+  const x = fields.first();
+  await x.waitFor();
+  assert.equal(await x.inputValue(), "200");
+  const undo = page.getByTestId("undo");
+  assert(await undo.isDisabled());
+  await x.fill("333");
+  await x.fill("200");
+  assert(await undo.isDisabled());
+  await x.fill("333");
+  await undo.click();
+  const reverted = await idle(2);
+  assert.equal(reverted.dirty, "false");
+  assert.equal(await x.inputValue(), "200");
+  assert(await undo.isDisabled());
+  assert(await page.getByTestId("redo").isEnabled());
+  log.push({ stage: "first-undo", ...reverted });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const buffer = await readFile(geometry);
+  async function visibleTab(name) {
+    const current = page.getByTestId("document");
+    await current.filter({ hasText: name }).waitFor();
+    // No locator action here should scroll the target on the user's behalf.
+    assert(await current.evaluate(label => {
+      const button = label.closest("button");
+      const strip = button.parentElement.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      return box.left >= strip.left - 1 && box.right <= strip.right + 1;
+    }), name);
+  }
+  for (let n = 1; n <= 5; n++) {
+    const name = "Design system " + n + ".fig";
+    await open({ name, mimeType: "application/octet-stream", buffer });
+    await visibleTab(name);
+  }
+  await click("insert");
+  await idle(1);
+  await visibleTab("Unsaved");
+  log.push({ stage: "overflowing-tabs" });
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log("Passed", log.map((s) => s.stage).join(", "));

@@ -18,10 +18,33 @@ style Tool:
 style Primary = Tool with:
   background-color="#285df6"
 
+type Tab = { id: string, label: string }
+
 component App:
+  state tabs: Tab[] = []
+  state active = ""
+  state historyState = "none"
+  action selectTab(value: string):
+    active = value
+    historyState = "none"
+    if value == "":
+      title = "No document"
+    else:
+      if !tabs.map(t => t.id).includes(value):
+        tabs = tabs.concat([Tab(id=value, label="Opening")])
+  action removeTab(value: string):
+    tabs = tabs.filter(t => t.id != value)
+  action historyChanged(value: string):
+    historyState = value
+  action activateTab(id: string):
+    drawing-view.activate(target="board", key=id)
+  action closeActive():
+    drawing-view.closeTab(target="board")
   state title = "No document"
   action update(value: string):
     title = value
+    tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=value) : t)
+    scrollIntoView(`tab-${active}`, block="nearest", inline="nearest")
   action chooseFile():
     drawing-view.choose(target="board")
   action insert():
@@ -35,16 +58,24 @@ component App:
   view:
     column:
       row(height=58, align-items="center", background-color="#171b24", color="#ffffff", padding-left=18, padding-right=18, gap=10):
-        text("Pencil", font-size=18, font-weight=700, letter-spacing=-0.5, margin-right=10)
+        button(style=[Tool], press=activateTab(""), testId="home", aria-pressed=(active == "")):
+          text "Home"
         button(style=[Tool], press=chooseFile, testId="open"):
           text "Open FIG"
-        text(title, testId="document", flex=1, min-width=0, white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=13, color="#ced3dd")
-        button(style=[Tool], press=insert, testId="insert"):
+        row(flex=1, min-width=0, gap=6, align-items="center", overflow="auto"):
+          if active == "":
+            text(title, testId="document", font-size=13, color="#ced3dd")
+          for tab in tabs key=tab.id:
+            button(style=[Tool], press=activateTab(tab.id), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "#285df6" : "#303744")):
+              text(tab.label, testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
+        button(style=[Tool], press=closeActive, disabled=(active == ""), testId="close"):
+          text "Close"
+        button(style=[Tool], press=insert, disabled=(active == ""), testId="insert"):
           text "+ Rectangle"
-        button(style=[Tool], press=back, testId="undo"):
+        button(style=[Tool], press=back, disabled=(historyState != "undo" && historyState != "both"), testId="undo"):
           text "Undo"
-        button(style=[Tool], press=forward, testId="redo"):
+        button(style=[Tool], press=forward, disabled=(historyState != "redo" && historyState != "both"), testId="redo"):
           text "Redo"
-        button(style=[Primary], press=save, testId="save"):
+        button(style=[Primary], press=save, disabled=(active == ""), testId="save"):
           text "Save Copy"
-      drawing-view(id="board", status=update, width="100%", height="calc(100vh - 58px)")
+      drawing-view(id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height="calc(100vh - 58px)")

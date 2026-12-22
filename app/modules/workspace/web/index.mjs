@@ -4,6 +4,8 @@ import { storeCopy, getCopy, keys } from "./copies.mjs";
 class Workspace {
   constructor({ element, events }) {
     this.events = events;
+    this.tabs = new Map();
+    this.active = "";
     this.host = document.createElement("div");
     this.host.style.height = "100%";
     element.append(this.host);
@@ -35,10 +37,16 @@ class Workspace {
       const file = this.file.files[0];
       this.file.value = "";
       if (!file || this.busy) return;
-      if (this.state?.dirty && !confirm("Discard unsaved edits if the next file opens?")) return;
       this.run(() => this.open(file));
     };
     this.fields.forEach((field, index) => {
+      // The first edit has no history until blur. Keep Undo clickable
+      // while that move is pending so the click can queue behind it.
+      field.oninput = () => {
+        const row = this.selected();
+        const value = field.valueAsNumber;
+        this.publishHistory(row && Number.isFinite(value) && value !== (index ? row.y : row.x));
+      };
       field.onchange = () => {
         const row = this.selected();
         if (!row || !Number.isFinite(field.valueAsNumber) || this.busy) return this.inspect();
@@ -55,7 +63,7 @@ class Workspace {
       this.link().catch(() => this.notice("Cannot read copy", true));
     this.shelf().catch(() => this.notice("Browser storage unavailable", true));
     this.beforeUnload = (event) => {
-      if (this.state?.dirty || this.editing) {
+      if (this.editing || [...this.tabs.values()].some(tab => tab.state.dirty)) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -93,15 +101,17 @@ class Workspace {
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
     }
-    if (followUp && !this.closed) this.command(followUp);
+    if (followUp && !this.closed) this.command(...followUp);
   }
-  command(name) {
+  command(name, args = {}) {
     // A toolbar click can blur a number input and start a move before the click fires.
-    if (this.editing && (name === "saveCopy" || name === "undo")) {
-      this.afterEdit ??= name;
+    if (this.editing && ["saveCopy", "undo", "activate", "closeTab"].includes(name)) {
+      this.afterEdit ??= [name, args];
       return;
     }
-    if (this.busy || this.drag) return;
+    if (this.busy || this.drag || this.closed) return;
+    if (name === "activate") return this.activate(args.key);
+    if (name === "closeTab") return this.closeTab();
     if (name === "choose") {
       this.file.click();
       return;
@@ -138,19 +148,50 @@ class Workspace {
         for (const { bitmap } of images.values()) bitmap.close();
         return;
       }
-      this.worker?.terminate();
-      this.release();
-      this.worker = next;
-      delete this.host.dataset.saved;
-      this.filename = file.name;
-      this.images = images;
-      this.update(state);
+      const id = crypto.randomUUID();
+      this.tabs.set(id, { worker: next, filename: file.name, images, state });
+      this.activate(id);
     } catch (error) {
       next.terminate();
       throw Error("Could not open FIG. " + error.message);
     } finally {
       this.loading = null;
     }
+  }
+  activate(id) {
+    const tab = this.tabs.get(id);
+    if (id !== "" && !tab) return;
+    this.active = id;
+    this.events.emit("selected", id);
+    delete this.host.dataset.saved;
+    if (tab) {
+      this.worker = tab.worker;
+      this.filename = tab.filename;
+      this.images = tab.images;
+      if (tab.saved !== undefined) this.host.dataset.saved = tab.saved;
+      this.update(tab.state);
+      this.canvas.focus();
+    } else {
+      this.worker = this.state = this.filename = undefined;
+      this.images = new Map();
+      for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
+      this.canvas.width = this.canvas.width;
+      this.find("#page").textContent = "Pages";
+      this.find(".layers").replaceChildren();
+      this.find(".empty").hidden = false;
+      this.notice("");
+    }
+    this.inspect();
+  }
+  closeTab() {
+    const id = this.active;
+    if (!id || (this.state.dirty && !confirm("Discard unsaved edits to " + this.filename + "?"))) return;
+    const keys = [...this.tabs.keys()];
+    const index = keys.indexOf(id);
+    this.release(this.tabs.get(id));
+    this.tabs.delete(id);
+    this.events.emit("removed", id);
+    this.activate(keys[index + 1] ?? keys[index - 1] ?? "");
   }
   async decode(state) {
     const images = new Map();
@@ -192,6 +233,7 @@ class Workspace {
     if (this.closed) return;
     await this.shelf(key);
     this.notice("Copy saved · revision " + revision);
+    this.tabs.get(this.active).saved = revision;
     this.host.dataset.saved = revision;
   }
   async shelf(preferred) {
@@ -217,6 +259,7 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
+    this.tabs.get(this.active).state = state;
     this.state = state;
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
@@ -249,7 +292,13 @@ class Workspace {
   selected() {
     return this.state?.rows.find((row) => row.id === this.state.selection[0]);
   }
+  publishHistory(draft = false) {
+    if (!this.state || this.closed) return;
+    const { undo, redo } = this.state;
+    this.events.emit("history", draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none"));
+  }
   inspect() {
+    this.publishHistory();
     const row = this.selected();
     this.find("#name").textContent = row?.name || "No selection";
     this.fields.forEach((field, index) => {
@@ -326,19 +375,24 @@ class Workspace {
     c.onpointercancel = c.onlostpointercapture = cancel;
     c.onkeydown = (e) => {
       if (e.key === "Escape") cancel();
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        this.command(e.shiftKey ? "redo" : "undo");
+      }
     };
   }
-  release() {
-    for (const { bitmap } of this.images.values()) bitmap.close();
-    this.images.clear();
+  release(tab) {
+    tab.worker.terminate();
+    for (const { bitmap } of tab.images.values()) bitmap.close();
+    tab.images.clear();
   }
   destroy() {
     this.closed = true;
     window.removeEventListener("beforeunload", this.beforeUnload);
     this.observer.disconnect();
-    this.worker?.terminate();
+    for (const tab of this.tabs.values()) this.release(tab);
+    this.tabs.clear();
     this.loading?.terminate();
-    this.release();
     if (this.url) URL.revokeObjectURL(this.url);
     this.host.remove();
   }

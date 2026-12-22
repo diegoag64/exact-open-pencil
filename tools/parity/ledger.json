@@ -3,6 +3,30 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.dirty-tab",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/app/unsaved-changes.spec.ts::Don’t Save closes the document",
+      "owner": "0201",
+      "expected": "Cancel keeps edits. Discard closes only the active document.",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "evidence": "evidence/0201.md",
+      "target": "python3 tools/file.py",
+      "result": "different"
+    },
+    {
+      "id": "workspace.same-path",
+      "host": "macos",
+      "mode": "native",
+      "selector": "tests/app/tabs/open/file/dedup.test.ts::activates the existing tab when the same path is opened again",
+      "owner": "0201",
+      "expected": "Reuse the path and keep same-named files in different folders separate.",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "evidence": "evidence/0201.md",
+      "target": "python3 tools/native.py",
+      "result": "matched"
+    },
+    {
       "id": "file.edit-copy",
       "host": "headless",
       "mode": "replay",

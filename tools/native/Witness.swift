@@ -8,7 +8,7 @@ extension Board {
   private var trial: String { ProcessInfo.processInfo.environment["TRIAL"]! }
 
   func testOpen() {
-    let name = trial == "restart" ? "copy.fig" : "gold-preview.fig"
+    let name = ["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig"
     open(folder.appendingPathComponent(name))
     Task { @MainActor in
       do {
@@ -18,6 +18,42 @@ extension Board {
           return
         }
         record("open")
+        if trial == "tabs" {
+          let original = active
+          insert()
+          try await settle()
+          open(folder.appendingPathComponent("other/gold-preview.fig"))
+          try await settle()
+          let duplicate = active
+          guard duplicate != original, state?.dirty == false, state?.undo == nil else {
+            throw Failure("Duplicate name reused a session")
+          }
+          activate("")
+          guard state == nil, engine == nil else { throw Failure("Home still owns a document") }
+          open(folder.appendingPathComponent("gold-preview.fig"))
+          try await settle()
+          guard state?.dirty == true, state?.rows.count == 2 else { throw Failure("Missing edit") }
+          activate(duplicate)
+          closeTab()
+          activate(duplicate)
+          guard active == original, tabs.isEmpty else { throw Failure("Stale tab") }
+          history("undo")
+          try await settle()
+          print("tabs-isolated", state?.dirty == false && state?.rows.count == 1 && state?.redo != nil)
+          return
+        }
+        if trial == "firstUndo" {
+          apply(["kind": "select", "ids": ["4242:1"]])
+          try await settle()
+          try type("333", into: xField)
+          // Leave the field focused until the host presses the toolbar button.
+          for _ in 0..<700 where state?.revision != 2 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          try await settle()
+          print("first-undo", state?.selected?.x == 48 && state?.dirty == false && state?.redo != nil)
+          return
+        }
         if trial == "restart" {
           apply(["kind": "select", "ids": ["4242:1"]])
           try await settle()

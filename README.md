@@ -16,6 +16,10 @@ Ship a local-first editor on web and desktop. Files, recovery and local librarie
 
 The first checkpoint is a file a second editor can read. Open `gold-preview.fig`, add a rectangle, move it, undo, redo, save a copy and reopen in both editors. The [measured reference](evidence/reference.json) includes the expected layer and all 19 format adapter capabilities.
 
+## Local document tabs
+
+**Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. Use **Save Copy** before closing to keep changes. See [workspace progress](evidence/0201.md) for current limits.
+
 ## Run the first web workspace
 
 After [reference setup](tools/parity/README.md) and [Chromium setup](evidence/0101.md), run `python3 tools/file.py` to verify the exchange in a disposable browser. To use the app locally, build into a new directory and serve it on loopback.

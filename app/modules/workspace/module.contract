@@ -6,3 +6,8 @@ module:
     command undo() once
     command redo() once
     command saveCopy() once
+    event selected(value: string)
+    event removed(value: string)
+    event history(value: string)
+    command activate(key: string) once
+    command closeTab() once

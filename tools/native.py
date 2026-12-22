@@ -64,6 +64,14 @@ def verify(product, folder, bun):
                         "REFERENCE": str(ROOT / "evidence/reference.json")})
     restart = launch(product, folder, "restart", "wait:3000")
 
+    (folder / "other").mkdir()
+    shutil.copy(original, folder / "other/gold-preview.fig")
+    tabs = launch(product, folder, "tabs", "wait:7000")
+    assert "tabs-isolated true" in tabs
+
+    first = launch(product, folder, "firstUndo", "wait:3500;press:undo;wait:2000")
+    assert "first-undo true" in first
+
     keyboard = launch(product, folder, "keyboard",
                       "wait:2500;press:insert;wait:1300;press:save;wait:2500")
     for line in ["immediate-undo true", "removed true", "pending-y true",

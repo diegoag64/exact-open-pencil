@@ -1,8 +1,21 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class Board: NSView {
+final class Board: NSView, NSTextFieldDelegate {
   var status: ((String) -> Void)?
+  var selected: ((String) -> Void)?
+  var removed: ((String) -> Void)?
+  var historyState: ((String) -> Void)?
+  private struct Document {
+    let engine: Engine
+    let filename: String
+    let state: Snapshot
+    let pictures: [String: (NSImage, CGPoint)]
+  }
+  private var tabs = [String: Document]()
+  private var order = [String]()
+  private var paths = [String: URL]()
+  private var active = ""
   private var engine: Engine?
   private var pending: Engine?
   private var filename = ""
@@ -32,6 +45,7 @@ final class Board: NSView {
       field.placeholderString = label
       field.setAccessibilityLabel(label)
       field.cell?.sendsActionOnEndEditing = true
+      field.delegate = self
       field.target = self
       field.action = #selector(position(_:))
       field.isEnabled = false
@@ -102,8 +116,33 @@ final class Board: NSView {
       guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
       cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
     }
+    if replacing {
+      active = UUID().uuidString
+      order.append(active)
+      selected?(active)
+    }
     pictures = cache
     state = next
+    present(next)
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
+    if let value = Double(field.stringValue), value.isFinite,
+       value != (field === xField ? row.x : row.y) {
+      historyState?("undo")
+    } else {
+      publishHistory(state)
+    }
+  }
+
+  private func publishHistory(_ next: Snapshot) {
+    historyState?(next.undo != nil ? (next.redo != nil ? "both" : "undo") :
+                  (next.redo != nil ? "redo" : "none"))
+  }
+
+  private func present(_ next: Snapshot) {
+    publishHistory(next)
     needsLayout = true
     needsDisplay = true
     notice.stringValue = "\(next.pageName) · Revision \(next.revision) · \(next.nodes) nodes"
@@ -128,10 +167,49 @@ final class Board: NSView {
       editingPosition = false
       afterPosition = nil
       if !closed {
+        if let state { publishHistory(state) }
         inspect()
         followUp?()
       }
     }
+  }
+
+  private func park() {
+    if let state, let engine {
+      tabs[active] = Document(engine: engine, filename: filename, state: state, pictures: pictures)
+    }
+  }
+
+  func activate(_ id: String) {
+    guard !busy, !closed, start == nil, active != id, id.isEmpty || tabs[id] != nil else { return }
+    park()
+    let tab = tabs.removeValue(forKey: id)
+    active = id
+    engine = tab?.engine
+    state = tab?.state
+    pictures = tab?.pictures ?? [:]
+    filename = tab?.filename ?? ""
+    selected?(id)
+    if let state { present(state) }
+    else { notice.stringValue = ""; needsDisplay = true }
+    inspect()
+    window?.makeFirstResponder(self)
+  }
+
+  func closeTab() {
+    guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
+    if state?.dirty == true {
+      let prompt = NSAlert()
+      prompt.messageText = "Discard unsaved edits to " + filename + "?"
+      prompt.addButton(withTitle: "Cancel")
+      prompt.addButton(withTitle: "Discard")
+      guard prompt.runModal() == .alertSecondButtonReturn else { return }
+    }
+    let id = order.remove(at: index)
+    paths.removeValue(forKey: id)
+    removed?(id)
+    activate(order.isEmpty ? "" : order[min(index, order.count - 1)])
+    tabs.removeValue(forKey: id)?.engine.close()
   }
 
   func choose() {
@@ -140,17 +218,15 @@ final class Board: NSView {
     panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
     panel.beginSheetModal(for: window) { [weak self] result in
       guard let self, result == .OK, let url = panel.url else { return }
-      if self.state?.dirty == true {
-        let prompt = NSAlert()
-        prompt.messageText = "Discard edits if the new file opens?"
-        prompt.addButton(withTitle: "Cancel")
-        prompt.addButton(withTitle: "Discard")
-        guard prompt.runModal() == .alertSecondButtonReturn else { return }
-      }
       self.open(url)
     }
   }
   func open(_ url: URL) {
+    let path = url.standardizedFileURL
+    if let existing = paths.first(where: { $0.value == path }) {
+      activate(existing.key)
+      return
+    }
     run { [self] in
       let next = Engine()
       pending = next
@@ -164,11 +240,12 @@ final class Board: NSView {
       let snapshot: Snapshot = try await next.request(["op": "open", "name": url.lastPathComponent,
                                                        "data": bytes.base64EncodedString()])
       guard !closed else { return }
+      park()
       let previous = filename
       filename = url.lastPathComponent
       do { try show(snapshot, replacing: true) }
-      catch { filename = previous; throw error }
-      engine?.close()
+      catch { tabs.removeValue(forKey: active); filename = previous; throw error }
+      paths[active] = path
       engine = next
     }
   }
@@ -305,6 +382,10 @@ final class Board: NSView {
   func dispose() {
     closed = true
     afterPosition = nil
+    for tab in tabs.values { tab.engine.close() }
+    tabs.removeAll()
+    paths.removeAll()
+    order.removeAll()
     pending?.close()
     engine?.close()
     engine = nil

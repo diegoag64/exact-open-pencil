@@ -11,12 +11,17 @@ private final class Drawing: LocalWorkspace_DrawingView {
   private let board = Board()
   override var view: NSView { board }
   override func update(_ props: Props) {
+    board.selected = { [weak self] id in try? self?.emitSelected(id) }
+    board.removed = { [weak self] id in try? self?.emitRemoved(id) }
+    board.historyState = { [weak self] value in try? self?.emitHistory(value) }
     board.status = { [weak self] text in try? self?.emitStatus(text) }
   }
   override func perform(_ command: Command) throws {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
+      case .activate(let key): board.activate(key)
+      case .closeTab: board.closeTab()
       case .choose: board.choose()
       case .rectangle: board.insert()
       case .undo: board.history("undo")
