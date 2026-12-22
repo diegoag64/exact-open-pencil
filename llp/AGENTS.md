@@ -1,0 +1,9 @@
+# The port design record
+
+Follow the Exact SDK's `llp/AGENTS.md` header and property format. Use one numbered file per decision or plan, `NNNN[.NNN…]-slug.type.md`. Keep IDs, property slugs and step numbers stable. Add one link in [0000](0000-port.explainer.md) per document. Our numbers are local. Link external designs by pinned URL and use labels like “Exact design 1233” so the CLI does not resolve the number locally.
+
+Start each plan with Type, Status, Source and Related. Source paths use backticks relative to OpenPencil. Related lists prerequisite plan IDs. Keep the dependency graph acyclic. Add a Governs header with backticked repository paths when the first corresponding files land. Omit nonexistent paths. Run `exact governs <path>` for ownership when the SDK can read the record.
+
+Plan statuses are Planned, Active, Blocked, Deferred and Complete. Deferred plans remain indexed with their future prerequisites. They stay outside the initial release dependency graph and work queue. Use Blocked for required work awaiting a fix. When the user brings a deferred feature back into scope, update its status, map, release dependencies and parity rows together. State the blocker or next open step in the body on interruption. Split broad work into decimal child plans as needed and make the parent depend on its children before claiming completion. Child plans depend on earlier work, never their parent.
+
+Properties come first after the header. Each property links an observable rule to one executable check in backticks. Use — and `unmeasured` until a check exists. A failing result is `fails`. Only a passing check for the entire claim earns `holds`. Link the evidence under a Proof heading when reporting results. Keep original failures and decisions reproducible. Reopen affected claims when the SDK, reference or a dependency changes.

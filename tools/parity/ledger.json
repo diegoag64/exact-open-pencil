@@ -1,0 +1,87 @@
+{
+  "source": "e76454ceba1fbba3806c263e2c212b8e3ec929c7",
+  "bun": "1.5.0",
+  "tests": [
+    {
+      "id": "file.edit-copy",
+      "host": "headless",
+      "mode": "replay",
+      "selector": "tools/reference.mjs",
+      "owner": "0103",
+      "expected": "Page order, moved layer, exported pixels and FIG members survive readback",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "evidence": "evidence/reference.json",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "file.schema-rename",
+      "host": "headless",
+      "mode": "replay",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/exhaustive.test.ts::edited export re-encodes the document without loading unloaded visible pages",
+      "owner": "0200",
+      "expected": "Renamed page persists. Source byte equality assertion fails on deliberate schema widening.",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "evidence": "evidence/README.md",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "pointer.cancel",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/gesture-cancel.spec.ts::a move the host cancels mid-drag goes back and leaves no new step",
+      "owner": "0203",
+      "expected": "Restore position with zero new history steps",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "history.interleave",
+      "host": "headless",
+      "mode": "unit",
+      "selector": "packages/core/tests/editor/history/interleaving.test.ts::each undo step reverts only its own writer, in any interleaving",
+      "owner": "0102",
+      "expected": "Revert only the current writer's changes",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.end-caps",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/arrow-caps-visual.spec.ts::arrow stroke caps",
+      "owner": "0208",
+      "expected": "Cap shape and direction match at both endpoints",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "text.small-caps",
+      "host": "headless",
+      "mode": "unit",
+      "selector": "packages/core/tests/canvas/text/small-caps.test.ts::draw lower case in the font's small capitals",
+      "owner": "0206",
+      "fixture": "tests/fixtures/fonts/SmallCapsTest.ttf",
+      "expected": "Small caps use the font's substituted glyphs",
+      "target": null,
+      "result": "unmeasured"
+    }
+  ],
+  "sha256": {
+    "packages/canvaskit/dist/canvaskit.js": "7f9deaf9b724f7cd466a7a36dcf028aa770f80c678fed52add4701c784b60a9d",
+    "packages/canvaskit/dist/canvaskit.wasm": "a5f65e62f5d065131d2e22b07639005c0371af5024c22cb9ec67f2c6803b2467",
+    "packages/taffy/dist/taffy.js": "0a49d76c6796901fda2de4b77f23a4fbd5d0adaa9549c7721fc62e0da9278d8f",
+    "packages/taffy/dist/taffy.wasm": "dc3fdc9c9694529637214324ae8448cdafb0d1473314642fd1e54711df5b552b",
+    "bun.lock": "420f6b3b6600d73131e121a979b08a09907d7d3ce7153e905e602dfef834ff9d",
+    "package.json": "f2c7081053987d783e39d0a3d79cc79de04f8af5ab036f4275df4e0b08464650",
+    "packages/core/assets/CaveatVariable.woff2": "0b3b5d4337d086f42612fe6c470bf3b62e0aa0ace9f97ad279bd2ec71cc3d9ac",
+    "packages/core/assets/OpenPencilEmojiMetrics-Regular.ttf": "cc2da572f02b8a2031f6627b7b28f348447bd2dd9c060a65b76742db5759b356",
+    "packages/core/assets/InterVariable-Italic.ttf": "d6f1f6a172d9e588438db9f986fd5cfad7b30f644374080a8a9d4d91e344586f",
+    "packages/core/assets/InterVariable.ttf": "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
+    "packages/core/assets/NotoNaskhArabic-Regular.ttf": "c34fdbd98af4dbc45ca192a23d2eeb77032add83086f5fe32957d23b3f36b221",
+    "packages/core/assets/Inter-SemiBold.ttf": "e7a1aaf7eda9f2fad4131725fa556265ec75ca7b2d756260173a040363e8d4f7",
+    "tests/fixtures/gold-preview.fig": "8e54efe5f1e11a1bf3cce669a4de8e3fa42047f4325472da2d8cd3b152c2da33",
+    "tests/fixtures/fonts/SmallCapsTest.ttf": "3c9520ac601adc16852aae5d4e4cfee3d073862b9a56498ca83935a73f6f492c"
+  }
+}

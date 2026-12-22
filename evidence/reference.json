@@ -1,0 +1,126 @@
+{
+  "sha256": "8e54efe5f1e11a1bf3cce669a4de8e3fa42047f4325472da2d8cd3b152c2da33",
+  "before": {
+    "page": "0:1",
+    "children": [
+      "1:3461"
+    ],
+    "nodes": 2369
+  },
+  "actual": {
+    "id": "4242:1",
+    "type": "RECTANGLE",
+    "parentId": "0:1",
+    "name": "Port witness",
+    "x": 48,
+    "y": 12,
+    "width": 80,
+    "height": 60
+  },
+  "reopenedNodes": 2370,
+  "schema": {
+    "beforeBytes": 25036,
+    "editedBytes": 32060
+  },
+  "formats": {
+    "fig": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection",
+      "readDocument",
+      "writeDocument"
+    ],
+    "pen": [
+      "readDocument"
+    ],
+    "sketch": [
+      "readDocument"
+    ],
+    "drawio": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection",
+      "readDocument",
+      "writeDocument"
+    ],
+    "mermaid": [
+      "readDocument"
+    ],
+    "design-md": [
+      "exportNode",
+      "exportSelection",
+      "readDocument"
+    ],
+    "md": [
+      "exportNode",
+      "exportSelection",
+      "readDocument"
+    ],
+    "spec": [
+      "exportNode",
+      "exportSelection"
+    ],
+    "png": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ],
+    "jpg": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ],
+    "webp": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ],
+    "svg": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ],
+    "pdf": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ],
+    "lottie": [
+      "exportNode",
+      "exportSelection"
+    ],
+    "dotlottie": [
+      "exportNode",
+      "exportSelection"
+    ],
+    "pptx": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ],
+    "jsx": [
+      "exportNode",
+      "exportSelection"
+    ],
+    "tailwind-jsx": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ],
+    "html": [
+      "exportDocument",
+      "exportNode",
+      "exportPage",
+      "exportSelection"
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+# OpenPencil on Exact
+
+This repository contains the port audit, executable reference checks and implementation plans. The editor is still to be built.
+
+**Start with [the LLP map](llp/0000-port.explainer.md).** For the reasoning read [the source audit](llp/0001-audit.research.md), [the proposed architecture](llp/0002-architecture.rfc.md) and [Exact host findings](llp/0004-hosts.research.md). [Verification](llp/0003-parity.spec.md) defines what counts as done.
+
+Build the first working path on web and test its native boundary on macOS immediately. Let Exact own the workspace, commands, panels and app lifecycle. Put the document and drawing loop behind one app-owned view. Reuse the OpenPencil engine where it runs, and require independent proof for every replacement. A static shell, an embedded copy of the complete app or an import-only demo would leave the main risks unresolved.
+
+## Initial scope
+
+Ship a local-first editor on web and desktop. Files, recovery and local libraries work without an account or network. Keep standalone embeds, local CLI/MCP, direct AI providers and account-free peer collaboration in scope. Network features are optional.
+
+[Cloud and bucket storage](llp/0403-cloud.plan.md) are deferred. The initial release has no sign-in, hosted workspaces, server sync, Cloud sharing or remote storage setup. [The integration boundary](llp/0002-architecture.rfc.md#d5-keep-cloud-optional) explains how to add them later.
+
+## First checkpoint
+
+The first checkpoint is a file a second editor can read. Open `gold-preview.fig`, add a rectangle, move it, undo, redo, save a copy and reopen in both editors. The [measured reference](evidence/reference.json) includes the expected layer and all 19 format adapter capabilities.
+
+## Replay the first file cases
+
+[LLP 0100](llp/0100-baseline.plan.md) has a working headless reference runner. Follow [setup](tools/parity/README.md) once, then run `python3 tools/parity/run.py verify`. Use the same scenario files to compare future Exact adapters.
+
+## Run the audit checks
+
+From the repo root, run these separately. Python 3.9+, Git and a POSIX shell are enough for the record and fixture checks.
+
+```sh
+python3 tools/record.py
+python3 tools/record.py --source ../open-pencil
+sh tools/probe.sh
+```
+
+The first checks document structure and prints ready work. The second also checks the source revision, paths and census. The probe uses the built SDK under `~/.exact/sdk` or `EXACT_ROOT`. It checks a disposable widget and known refusals. For the OpenPencil build, tests and fixture recovery see [the reproduction steps](evidence/README.md).

@@ -1,0 +1,21 @@
+# LLP 0104: Prove the same edit on macOS
+
+**Type:** Plan
+**Status:** Planned
+**Source:** `packages/fig/crate/src/lib.rs`, `packages/scene-graph/crate/src/lib.rs`, `packages/fig/tests/crate`, `desktop/src/files`, `tests/e2e/native/fs-scope.spec.ts`
+**Related:** LLP 0103
+
+## Properties
+
+| Id | Statement | Check | Status |
+|---|---|---|---|
+| `0104/native-engine` | A packaged macOS app completes the web witness offline and identifies every remaining compatibility dependency. (Step 3) | — | unmeasured |
+
+## Implementation
+
+1. Use the 0101 findings to select the smallest macOS engine path. First run the FIG reader and inspect the fixture page. Test resource packaging, text metrics, one command and a real save through the same protocol. Record which libraries provide each capability.
+2. Run the complete web witness in a signed local build with no dev server. Where a provider cannot execute the TS stack, compare native replacements in shadow mode and gate promotion on file and rendering equality. Keep a hosted fallback separately labelled.
+
+## Verification
+
+3. Open the copy in both editors. Check two windows, focus transfer to the inspector, command-Z routing, offline restart, missing resource handling and disposal. Measure the same trace as web on the same machine. Record native-only gaps in 0004.

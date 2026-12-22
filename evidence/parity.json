@@ -1,0 +1,130 @@
+{
+  "file.edit-copy": {
+    "archive": {
+      "canvas.fig": "608a77e316b06c2be4b75d1078d7e6db498220085c3267d6a3b0efe971ee8f29",
+      "images/7144faecd8c938585cc947f0a0a86def0b6dff89": "c60410e50bde86d0a7b9a047056989f7022edba0d832e8d50dbd159e41be3b14",
+      "images/8ed07098f0abc76242758eac53344225a5fe353f": "112a83d2986cb24729f0b412888d20b31c0460176b5826684508f9785f882512",
+      "images/9e895674527ca64507546ae2003aee0e846c8c2a": "86d61031cb0092cb440cf6da99cab6c074120861775ed8b9a71036f8fefc287c",
+      "meta.json": "c36285acaf91165b0e64d20f78a57e93a80bb930bce773f13546128c841d0e00",
+      "thumbnail.png": "cdb30873bdf16770bfea1fe86e44db7476e504c2dca1542b0660b20f47f523a7"
+    },
+    "graph": {
+      "before": {
+        "children": [
+          "1:3461"
+        ],
+        "name": "Page 1",
+        "nodes": 2369,
+        "page": "0:1",
+        "schemaBytes": 25036
+      },
+      "created": {
+        "children": [
+          "1:3461",
+          "4242:1"
+        ],
+        "layer": {
+          "height": 60,
+          "id": "4242:1",
+          "name": "Port witness",
+          "parentId": "0:1",
+          "type": "RECTANGLE",
+          "width": 80,
+          "x": 16,
+          "y": 20
+        },
+        "name": "Page 1",
+        "nodes": 2370,
+        "page": "0:1",
+        "schemaBytes": 25036
+      },
+      "moved": {
+        "children": [
+          "1:3461",
+          "4242:1"
+        ],
+        "layer": {
+          "height": 60,
+          "id": "4242:1",
+          "name": "Port witness",
+          "parentId": "0:1",
+          "type": "RECTANGLE",
+          "width": 80,
+          "x": 48,
+          "y": 12
+        },
+        "name": "Page 1",
+        "nodes": 2370,
+        "page": "0:1",
+        "schemaBytes": 25036
+      },
+      "reopened": {
+        "children": [
+          "1:3461",
+          "4242:1"
+        ],
+        "layer": {
+          "height": 60,
+          "id": "4242:1",
+          "name": "Port witness",
+          "parentId": "0:1",
+          "type": "RECTANGLE",
+          "width": 80,
+          "x": 48,
+          "y": 12
+        },
+        "name": "Page 1",
+        "nodes": 2370,
+        "page": "0:1",
+        "schemaBytes": 32060
+      }
+    },
+    "provenance": {
+      "bun": "1.5.0",
+      "case": "file.edit-copy",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "sha256": "8e54efe5f1e11a1bf3cce669a4de8e3fa42047f4325472da2d8cd3b152c2da33",
+      "source": "e76454ceba1fbba3806c263e2c212b8e3ec929c7",
+      "trace": "e7f5897f340ec8d0547b99e161fe0fbcb7c029b371aa3b115eb595e13800657e"
+    },
+    "rgba": "849bd6aaf5f195965d1608dbe12fa36ca0ecf6e7a8e06a55dfc31601604c7d6c"
+  },
+  "file.schema-rename": {
+    "archive": {
+      "canvas.fig": "818f83790392816f996fc8e790ad21dd319c0fa43a1911888aac7b69ed55e548",
+      "images/7144faecd8c938585cc947f0a0a86def0b6dff89": "c60410e50bde86d0a7b9a047056989f7022edba0d832e8d50dbd159e41be3b14",
+      "images/8ed07098f0abc76242758eac53344225a5fe353f": "112a83d2986cb24729f0b412888d20b31c0460176b5826684508f9785f882512",
+      "images/9e895674527ca64507546ae2003aee0e846c8c2a": "86d61031cb0092cb440cf6da99cab6c074120861775ed8b9a71036f8fefc287c",
+      "meta.json": "c36285acaf91165b0e64d20f78a57e93a80bb930bce773f13546128c841d0e00",
+      "thumbnail.png": "cdb30873bdf16770bfea1fe86e44db7476e504c2dca1542b0660b20f47f523a7"
+    },
+    "graph": {
+      "before": {
+        "children": [
+          "1:3461"
+        ],
+        "name": "Page 1",
+        "nodes": 2369,
+        "page": "0:1",
+        "schemaBytes": 25036
+      },
+      "reopened": {
+        "children": [
+          "1:3461"
+        ],
+        "name": "Page 1 (edited)",
+        "nodes": 2369,
+        "page": "0:1",
+        "schemaBytes": 32060
+      }
+    },
+    "provenance": {
+      "bun": "1.5.0",
+      "case": "file.schema-rename",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "sha256": "8e54efe5f1e11a1bf3cce669a4de8e3fa42047f4325472da2d8cd3b152c2da33",
+      "source": "e76454ceba1fbba3806c263e2c212b8e3ec929c7",
+      "trace": "af6928421e017e425380c2739a0cabfd2cfe86b55c94b54b3fc35e9e2a8cd08e"
+    }
+  }
+}

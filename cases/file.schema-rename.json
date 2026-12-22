@@ -1,0 +1,10 @@
+{
+  "session": 4242,
+  "steps": [
+    {"op":"open","file":"tests/fixtures/gold-preview.fig"},
+    {"op":"snapshot","name":"before"},
+    {"op":"action","kind":"rename","name":"Page 1 (edited)"},
+    {"op":"export","format":"fig"},
+    {"op":"snapshot","name":"reopened"}
+  ]
+}
