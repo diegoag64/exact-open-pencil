@@ -19,6 +19,12 @@ Use Exact Contract for the app and Forma for chrome tokens, menus, dialogs, sett
 
 A whole Tauri or Vue app inside Exact would bypass the new interaction model. A Rust rewrite before a comparison harness would trade a working behavioural reference for simultaneous changes to every subsystem. A shape-by-shape Contract prototype is useful as a performance control only.
 
+### Result from 0101
+
+Use a local widget with staged sibling assets for the first web file. Keep input previews and CanvasKit on the view side. Put Taffy and SceneGraph in a worker. Replace the experiment’s per-view worker with document ownership in 0102 and verify undo before sharing a graph. Test full Core, font shaping and distribution without the staging proxy in 0103.
+
+On macOS retain AppKit for input and test a local canvas-only hosted engine first in 0104. The [comparison](../evidence/0101.md) shows working view commands, a graph import refusal and an absent `WebAssembly` global in native TypeScript. Validate actual input routing and engine teardown before choosing between the hosted and native paths. Keep file authority in the shell.
+
 ## D3. Own each transition once
 
 | Owner | Durable or transient state | Boundary |

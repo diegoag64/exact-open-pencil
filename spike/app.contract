@@ -1,0 +1,27 @@
+use drawing-view from "local/board"
+
+component App:
+  resource sample = rectangleX() as shape number
+  state selection = "none"
+  state visible = true
+  action selectLayer(value: string):
+    selection = value
+  action zoomIn():
+    drawing-view.zoom(target="primary")
+  action toggle():
+    visible = !visible
+  view:
+    column:
+      row:
+        button(press=zoomIn, testId="zoom"):
+          text "Zoom"
+        button(press=toggle, testId="toggle"):
+          text "Toggle tab"
+      text selection
+      if failed(sample):
+        text "Probe failed"
+      if !pending(sample) && !failed(sample):
+        text sample
+      drawing-view(id="primary", documentId="A", pane="primary", selected=selectLayer, width="100%", height=190)
+      if visible:
+        drawing-view(id="secondary", documentId="B", pane="secondary", selected=selectLayer, width="100%", height=190)

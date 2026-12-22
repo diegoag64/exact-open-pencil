@@ -30,6 +30,10 @@ Run `sh tools/probe.sh` on macOS. It checks one declared view with a string prop
 | Desktop app services · unverified as a set | [Exact design 1253.001](https://github.com/expo/exact/blob/157af20c08833b8efd1b3dde1fe82d6dff16691c/llp/1253.001-macos-appkit-admission-menus-and-multiwindow-ownership.rfc.md) and `host/macos/swift/` cover menus, shortcut focus and windows. `modules/AUTHORING.md` covers private storage. Private storage alone cannot prove user-selected file replacement, watcher or recovery semantics. | Exercise a focused text field, dirty tab close, external overwrite, relaunch with revoked access and two presenter windows. Try app-owned providers before escalating. |
 | Text, color and collaboration · unverified | Shaping a field differs from editing rotated attributed runs. Wide-gamut surfaces, socket backpressure, voice permissions and long-lived workers depend on the engine and host selected. | Test a P3 blend and PNG readback, Korean composition at 200% zoom, two peers reconnecting under queued edits and device permission denial as independent probes. |
 
+## Follow-up from 0101
+
+The [host experiment](../evidence/0101.md) supersedes the Shop-only limits above for web and macOS. Staging explicit browser assets is a local workaround. Native TypeScript rejects nanoevents dynamic indexing. It constructs the typed array but lacks the `WebAssembly` global, so the module constructor is unreachable. Neither finding proves a regression. Retest both on an updated pin before considering an upstream request.
+
 ## Upstream triage
 
 No finding yet meets the bar for a new report. Windows has the clearest product impact. A temporary web build can preserve access for Windows users while desktop parity remains open. The Linux CLI result alone cannot establish a missing view API.

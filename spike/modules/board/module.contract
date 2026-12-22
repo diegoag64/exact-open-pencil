@@ -1,0 +1,6 @@
+module:
+  view drawing-view:
+    prop documentId: string
+    prop pane: string
+    event selected(value: string)
+    command zoom() once
