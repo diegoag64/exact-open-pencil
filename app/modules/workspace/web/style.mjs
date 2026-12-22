@@ -6,11 +6,12 @@ aside { min-width:0;padding:18px 14px;overflow:auto }
 header { font-weight:650; margin:0 0 12px }
 h3 {font-size:11px;font-weight:650;letter-spacing:1px;text-transform:uppercase;color:#637089;margin:24px 0 9px}
 main { min-width:0;min-height:0;background-color:#e9ebef;background-image:radial-gradient(#cdd1d8 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
-main {display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
-main.paired {grid-template-columns:var(--tracks)}
-main.stacked {grid-template-columns:minmax(0,1fr);grid-template-rows:var(--tracks)}
-.stacked .divider {cursor:row-resize}
-section {min-width:0;min-height:0;display:flex;flex-direction:column}
+main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+.pair {display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--tracks)}
+.pair.stacked {grid-template-columns:minmax(0,1fr);grid-template-rows:var(--tracks)}
+.stacked > .divider {cursor:row-resize}
+section {overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
+.pair > section {min-width:100px;min-height:86px}
 section canvas {flex:1;min-height:0}
 .divider {cursor:col-resize;touch-action:none;background:#c9cfdb}
 .divider:hover,.divider:focus-visible {background:#285df6}

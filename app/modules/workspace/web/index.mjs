@@ -28,8 +28,7 @@ class Workspace {
       <div class="shell home">
         <aside><header id="page">Pages</header><div class="splits"><button>Split right</button><button>Split down</button></div><h3>Layers</h3><div class="layers"></div></aside>
         <main>
-          ${["Left", "Right"].map((side, index) => `
-            ${index ? '<div class="divider" role="separator" aria-label="Resize views" aria-orientation="vertical" tabindex="0" aria-valuemin="20" aria-valuemax="80" hidden></div>' : ""}
+          ${["Left", "Right", "Third", "Fourth"].map((side, index) => `
             <section ${index ? "hidden" : ""}>
               <div class="pane-bar" hidden>
                 <button class="activate" aria-label="Activate ${side.toLowerCase()} view"></button>
@@ -58,7 +57,6 @@ class Workspace {
     });
     this.find(".splits button:first-child").onclick = () => this.command("splitRight");
     this.find(".splits button:last-child").onclick = () => this.command("splitDown");
-    this.bindDivider();
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
     this.images = new Map();
@@ -203,9 +201,8 @@ class Workspace {
     }
     if (["splitRight", "splitDown", "focusPane", "closePane"].includes(name)) {
       const splitting = name === "splitRight" || name === "splitDown";
-      if (splitting === !!this.state.paneSelections) return;
+      if (splitting ? this.state.paneSelections?.length >= 4 : !this.state.paneSelections) return;
       const id = this.active;
-      if (splitting) this.setRatio(50);
       return void this.apply(null, { op: name, index: args.index, ids: args.ids, revision: this.state.revision }).then(() => {
         if (!this.closed && this.active === id) this.activeCanvas().focus();
       });
@@ -442,59 +439,91 @@ class Workspace {
     return this.panes[this.state.activePane ?? 0].canvas;
   }
   layoutPanes() {
-    const split = !!this.state.paneSelections;
-    const down = !!this.state.splitDown;
-    this.find(".splits").hidden = split || this.state.tour;
-    this.find("main").classList.toggle("paired", split);
-    this.find("main").classList.toggle("stacked", down);
-    this.find(".divider").hidden = !split;
-    this.find(".divider").setAttribute("aria-orientation", down ? "horizontal" : "vertical");
-    this.setRatio(this.tabs.get(this.active).ratio ?? 50);
-    this.panes.forEach(({ section, activate, canvas }, index) => {
+    const count = this.state.paneSelections?.length ?? 1;
+    this.find(".splits").hidden = count >= 4 || this.state.tour;
+    const tab = this.tabs.get(this.active);
+    const key = JSON.stringify(this.state.layout);
+    if (this.layoutTab !== this.active || this.layoutKey !== key) {
+      this.layoutTab = this.active;
+      this.layoutKey = key;
+      // A detached divider may never receive lostpointercapture.
+      this.resizing = null;
+      const saved = tab.ratios;
+      const ratios = tab.ratios = new Map();
+      let index = 0;
+      const build = (node, path) => {
+        const side = path.join(" ");
+        if (!node?.children) {
+          const { section, activate, canvas } = this.panes[index++];
+          section.hidden = false;
+          section.querySelector(".pane-bar").hidden = count === 1;
+          activate.setAttribute("aria-label", "Activate " + side + " view");
+          section.querySelector(".close-pane").setAttribute("aria-label", "Close " + side + " view");
+          canvas.setAttribute("aria-label", side ? side[0].toUpperCase() + side.slice(1) + " view" : "Drawing");
+          return { element: section, width: 100, height: 86 };
+        }
+        const pair = document.createElement("div");
+        pair.className = node.down ? "pair stacked" : "pair";
+        const divider = document.createElement("div");
+        divider.className = "divider";
+        divider.tabIndex = 0;
+        divider.setAttribute("role", "separator");
+        divider.setAttribute("aria-label", side ? "Resize " + side + " views" : "Resize views");
+        divider.setAttribute("aria-orientation", node.down ? "horizontal" : "vertical");
+        divider.setAttribute("aria-valuemin", 20);
+        divider.setAttribute("aria-valuemax", 80);
+        this.bindDivider(pair, divider, node, ratios, saved?.get(node.id) ?? 50);
+        const sides = node.down ? ["top", "bottom"] : ["left", "right"];
+        const [a, b] = node.children.map((child, i) => build(child, [...path, sides[i]]));
+        pair.append(a.element, divider, b.element);
+        // Reserve room for every header, including in repeated same-axis splits.
+        const width = node.down ? Math.max(a.width, b.width) : a.width + 6 + b.width;
+        const height = node.down ? a.height + 6 + b.height : Math.max(a.height, b.height);
+        pair.style.minWidth = width + "px";
+        pair.style.minHeight = height + "px";
+        return { element: pair, width, height };
+      };
+      this.find("main").replaceChildren(build(this.state.layout, []).element);
+    }
+    this.panes.slice(0, count).forEach(({ section, activate }, index) => {
       const active = index === (this.state.activePane ?? 0);
-      section.hidden = !split && index === 1;
-      section.querySelector(".pane-bar").hidden = !split;
       section.classList.toggle("current", active);
       activate.setAttribute("aria-pressed", active);
-      activate.textContent = split ? this.state.pageName : "";
-      const side = (down ? ["Top", "Bottom"] : ["Left", "Right"])[index];
-      activate.setAttribute("aria-label", "Activate " + side.toLowerCase() + " view");
-      section.querySelector(".close-pane").setAttribute("aria-label", "Close " + side.toLowerCase() + " view");
-      canvas.setAttribute("aria-label", split || index ? side + " view" : "Drawing");
+      activate.textContent = count > 1 ? this.state.pageName : "";
     });
   }
-  setRatio(value) {
-    const ratio = Math.max(20, Math.min(80, Math.round(value)));
-    this.tabs.get(this.active).ratio = ratio;
-    this.find(".divider").setAttribute("aria-valuenow", ratio);
-    this.find("main").style.setProperty("--tracks", ratio + "fr 6px " + (100 - ratio) + "fr");
-  }
-  bindDivider() {
-    const divider = this.find(".divider");
+  bindDivider(pair, divider, { id, down }, ratios, initial) {
+    const setRatio = value => {
+      const ratio = Math.max(20, Math.min(80, Math.round(value)));
+      ratios.set(id, ratio);
+      divider.setAttribute("aria-valuenow", ratio);
+      pair.style.setProperty("--tracks", ratio + "fr 6px " + (100 - ratio) + "fr");
+    };
+    setRatio(initial);
     divider.onpointerdown = e => {
-      if (e.button !== 0 || this.drag || this.resizing || !this.state?.paneSelections) return;
+      if (e.button !== 0 || this.busy || this.drag || this.resizing || !this.state?.paneSelections) return;
       divider.setPointerCapture(e.pointerId);
       this.resizing = e.pointerId;
     };
     divider.onpointermove = e => {
       if (this.resizing !== e.pointerId || !this.state?.paneSelections) return;
-      const rect = this.find("main").getBoundingClientRect();
-      const distance = this.state.splitDown ? e.clientY - rect.top : e.clientX - rect.left;
-      const span = this.state.splitDown ? rect.height : rect.width;
-      if (span > 6) this.setRatio(100 * (distance - 3) / (span - 6));
+      const rect = pair.getBoundingClientRect();
+      const distance = down ? e.clientY - rect.top : e.clientX - rect.left;
+      const span = down ? rect.height : rect.width;
+      if (span > 6) setRatio(100 * (distance - 3) / (span - 6));
     };
     divider.onlostpointercapture = () => { this.resizing = null; };
     divider.onkeydown = e => {
-      const [less, more] = this.state.splitDown ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+      const [less, more] = down ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
       if (e.key !== less && e.key !== more) return;
       e.preventDefault();
-      this.setRatio(this.tabs.get(this.active).ratio + (e.key === less ? -5 : 5));
+      setRatio(ratios.get(id) + (e.key === less ? -5 : 5));
     };
   }
   paint() {
     if (!this.state) return;
-    this.paintPane(this.panes[0], 0);
-    if (this.state.paneSelections) this.paintPane(this.panes[1], 1);
+    const count = this.state.paneSelections?.length ?? 1;
+    for (let i = 0; i < count; i++) this.paintPane(this.panes[i], i);
   }
   paintPane(pane, index) {
     const { canvas } = pane;

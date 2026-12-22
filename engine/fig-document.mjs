@@ -31,7 +31,20 @@ async function fonts() {
 
 let archive, graph, session, view, ticket;
 // Views share the document writer and raster cache. Each attachment owns its selection.
-let panes, splitDown;
+let tree;
+const leaves = node => node.children ? node.children.flatMap(leaves) : [node.pane];
+
+function replacePane(node, pane, replacement) {
+  if (!node.children) return node.pane === pane ? replacement : node;
+  const children = node.children.map(child => replacePane(child, pane, replacement)).filter(Boolean);
+  return children.length === 1 ? children[0] : { ...node, children };
+}
+
+// Only send layout and ordered selections to hosts, never attachment handles.
+function layout(node) {
+  if (!node.children) return {};
+  return { id: node.id, down: node.down, children: node.children.map(layout) };
+}
 const rendered = new Set();
 
 // Headless rendering can allocate its own graph. Give only user insertions
@@ -96,8 +109,9 @@ let chapters;
 let chapter = 0;
 async function projection(index = chapter) {
   const state = view.snapshot();
-  if (panes) {
-    state.splitDown = splitDown;
+  if (tree) {
+    const panes = leaves(tree);
+    state.layout = layout(tree);
     state.activePane = panes.indexOf(view);
     state.paneSelections = panes.map(pane => pane === view ? state.selection : pane.snapshot().selection);
   }
@@ -157,20 +171,24 @@ export async function dispatch(message) {
   if (ticket) throw Error("Save in progress");
   if (message.revision !== view.snapshot().revision) throw Error("Revision changed");
   if (message.op === "splitRight" || message.op === "splitDown") {
-    if (panes) throw Error("Already split");
-    const second = session.attach(crypto.randomUUID());
-    panes = [view, second];
-    splitDown = message.op === "splitDown";
+    if (tree && leaves(tree).length >= 4) throw Error("Four views already open");
+    const id = crypto.randomUUID();
+    const second = session.attach(id);
+    const branch = { id, down: message.op === "splitDown", children: [{ pane: view }, { pane: second }] };
+    tree = tree ? replacePane(tree, view, branch) : branch;
     view = second;
     return projection();
   }
   if (message.op === "focusPane" || message.op === "closePane") {
     const { index } = message;
-    if (!panes || (index !== 0 && index !== 1)) throw Error("Unknown pane");
+    const panes = tree ? leaves(tree) : [];
+    if (!Number.isInteger(index) || !panes[index]) throw Error("Unknown pane");
     if (message.op === "closePane") {
-      panes[index].detach();
-      view = panes[1 - index];
-      panes = undefined;
+      const removed = panes[index];
+      const remaining = replacePane(tree, removed, null);
+      removed.detach();
+      if (view === removed) view = leaves(remaining)[0];
+      tree = remaining.children ? remaining : undefined;
     } else {
       const target = panes[index];
       // Header and keyboard focus preserve selection. A canvas click also selects.

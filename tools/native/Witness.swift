@@ -254,7 +254,7 @@ extension Board {
       for (index, button) in headers.enumerated() {
         let selected = button.isAccessibilitySelected()
         let value = (button.accessibilityValue() as? NSNumber)?.boolValue
-        guard button.isHidden == (active == nil), selected == (active == index),
+        guard button.isHidden == (index >= panes.count), selected == (active == index),
               value == (active == index) else {
           throw Failure("Pane header \(index) active=\(String(describing: active)) selected=\(selected) value=\(String(describing: value))")
         }
@@ -276,6 +276,7 @@ extension Board {
           closes[1].accessibilityLabel() == "Close " + side + " view",
           down ? panes[1].bounds.minY > panes[0].bounds.maxY : panes[1].bounds.minX > panes[0].bounds.maxX
     else { throw Failure("Incorrect pane direction") }
+    var divider: CGRect { dividers[0].bar }
     let first = CGPoint(x: divider.midX, y: divider.midY)
     let last = CGPoint(x: first.x + (down ? 0 : 90), y: first.y + (down ? 90 : 0))
     guard let content = window.contentView, let parent = content.superview,
@@ -325,8 +326,53 @@ extension Board {
     try checkHeaders(nil)
     splitButton.performClick(nil)
     try await settle()
-    guard state?.splitDown == false, state?.activePane == 1, state?.selection.isEmpty == true else { throw Failure("Cannot split again") }
+    guard state?.layout?.down == false, state?.activePane == 1, state?.selection.isEmpty == true else { throw Failure("Cannot split again") }
     try checkHeaders(1)
+    if down {
+      // Split the right side, then the left. The original selection stays in the first leaf.
+      downButton.performClick(nil)
+      try await settle()
+      headers[0].performClick(nil)
+      try await settle()
+      downButton.performClick(nil)
+      try await settle()
+      guard panes.count == 4, dividers.count == 3, state?.activePane == 1,
+            splitButton.isHidden, downButton.isHidden,
+            state?.paneSelections == [[layer.id], [], [], []],
+            headers[3].accessibilityLabel() == "Activate right bottom view" else { throw Failure("Nested split") }
+      try checkHeaders(1)
+      let bar = dividers[2].bar
+      let point = CGPoint(x: bar.midX, y: bar.midY)
+      fire(.leftMouseDown, point)
+      fire(.leftMouseDragged, CGPoint(x: point.x, y: point.y + 60))
+      fire(.leftMouseUp, CGPoint(x: point.x, y: point.y + 60))
+      try await settle()
+      guard dividers[2].bar.midY > point.y + 55, dividers[1].bar.midY == point.y else { throw Failure("Nested resize") }
+      let frames = panes.map { $0.bounds }
+      activate("")
+      try await settle()
+      activate(original)
+      try await settle()
+      guard panes.map({ $0.bounds }) == frames else { throw Failure("Lost nested layout") }
+      clickPane(3, layer.box)
+      try await settle()
+      try checkHeaders(3)
+      guard state?.selected?.id == layer.id else { throw Failure("Fourth pane hit") }
+      guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("No nested capture") }
+      cacheDisplay(in: bounds, to: image)
+      try image.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("nested.png"))
+      closes[1].performClick(nil)
+      try await settle()
+      try checkHeaders(2)
+      guard panes.count == 3, dividers[1].bar.midY > point.y + 55, state?.selected?.id == layer.id else {
+        throw Failure("Inactive close changed active view")
+      }
+      closes[2].performClick(nil)
+      try await settle()
+      try checkHeaders(0)
+      guard panes.count == 2, state?.selected?.id == layer.id else { throw Failure("Active close lost first view") }
+      print("nested-roundtrip true")
+    }
     closes[1].performClick(nil)
     try await settle()
     try checkHeaders(nil)

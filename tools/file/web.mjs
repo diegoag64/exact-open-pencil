@@ -321,6 +321,91 @@ async function splitDown(revision) {
   log.push({ stage: "split-down", resized });
 }
 
+async function nestedViews(revision) {
+  const button = name => page.getByRole("button", { name, exact: true });
+  const divider = name => page.getByRole("separator", { name, exact: true });
+  const original = await idle(revision);
+  await button("Split right").click();
+  await button("Activate right view").waitFor();
+  await button("Split down").click();
+  await button("Activate right bottom view").waitFor();
+  const right = divider("Resize right views");
+  await right.press("ArrowDown");
+  await button("Activate left view").click();
+  assert.equal((await idle(revision)).selection, original.selection);
+  await button("Split down").click();
+  await button("Activate left bottom view").waitFor();
+  assert.equal((await idle(revision)).selection, "");
+  await button("Split right").waitFor({ state: "hidden" });
+  await page.getByLabel("Left bottom view", { exact: true }).press("Control+Shift+Backslash");
+  assert.equal(await page.getByRole("separator").count(), 3);
+  assert.equal(await divider("Resize left views").getAttribute("aria-valuenow"), "50");
+  await click("home");
+  await page.getByTestId("recent-files-home").waitFor();
+  await page.getByTestId(/^tab-/).first().click();
+  assert.equal(await right.getAttribute("aria-valuenow"), "55");
+  await page.screenshot({ path: capture + "/nested.png" });
+  await button("Close left bottom view").click();
+  await button("Activate left view").waitFor();
+  assert.equal(await right.getAttribute("aria-valuenow"), "55");
+  await button("Activate right bottom view").click();
+  await idle(revision);
+  await button("Close right top view").click();
+  assert.equal(await button("Activate right view").getAttribute("aria-pressed"), "true");
+  await button("Close right view").click();
+  await canvas().waitFor();
+  assert.equal((await idle(revision)).dirty, original.dirty);
+  log.push({ stage: "nested-views" });
+}
+
+async function resizeDuringOpen(revision, geometry) {
+  await page.getByRole("button", { name: "Split right" }).click();
+  const divider = page.getByRole("separator", { name: "Resize views" });
+  await divider.waitFor();
+  await click("insert");
+  const edited = await idle(revision + 1);
+  assert.equal(edited.dirty, "true");
+
+  // Hold this one read until the pointer is down, regardless of file size or host speed.
+  await page.locator('input[type="file"]').evaluate(input => {
+    input.addEventListener("change", () => {
+      const file = input.files[0];
+      const read = file.arrayBuffer.bind(file);
+      file.arrayBuffer = async () => {
+        await new Promise(resolve => window.addEventListener("resume-read", resolve, { once: true }));
+        return read();
+      };
+    }, { capture: true, once: true });
+  });
+  await open(geometry);
+  await page.locator('[data-page][aria-busy="true"]').waitFor();
+  const bar = await divider.boundingBox();
+  await page.mouse.move(bar.x + 3, bar.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + 60, bar.y + 80);
+  await page.evaluate(() => window.dispatchEvent(new Event("resume-read")));
+  await idle(0);
+  await page.mouse.up();
+
+  await click("home");
+  await page.getByTestId("recent-files-home").waitFor();
+  await page.getByTestId(/^tab-/).first().click();
+  const restored = await idle(revision + 1);
+  assert.equal(restored.selection, edited.selection);
+  assert.equal(restored.dirty, "true");
+  assert.equal(await divider.getAttribute("aria-valuenow"), "50");
+  await page.screenshot({ path: capture + "/restored-split.png" });
+  await click("undo");
+  assert.equal((await idle(revision + 2)).dirty, "false");
+  await page.getByRole("button", { name: "Close right view" }).click();
+  await canvas().waitFor();
+  await page.getByTestId(/^tab-/).last().click();
+  await idle(0);
+  await click("close");
+  await idle(revision + 2);
+  log.push({ stage: "resize-during-open" });
+}
+
 await context.tracing.start({ screenshots: true, snapshots: true });
 try {
   await webkitTour();
@@ -684,6 +769,8 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   await splitViews(2);
   await splitDown(6);
+  await nestedViews(8);
+  await resizeDuringOpen(8, geometry);
   const buffer = await readFile(geometry);
   async function visibleTab(name) {
     const current = page.getByTestId("document");

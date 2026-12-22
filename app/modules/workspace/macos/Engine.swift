@@ -13,12 +13,18 @@ struct Raster: Decodable {
   let data: Data
 }
 
+struct PaneLayout: Decodable {
+  let id: String?
+  let down: Bool?
+  let children: [PaneLayout]?
+}
+
 struct Snapshot: Decodable {
   let metrics: [String: Int]?
   let revision, nodes: Int
   let dirty, framed, tour: Bool
   let page, pageName: String
-  let splitDown: Bool?
+  let layout: PaneLayout?
   let activePane: Int?
   let paneSelections: [[String]]?
   let selection: [String]

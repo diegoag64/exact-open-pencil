@@ -39,6 +39,8 @@
 
 [Split down](../evidence/0201.md#split-down) covers two stacked canvases on web and macOS with per-tab direction and size. Both split rows remain different pending independent zoom and shared menus.
 
-Next in step 1, add nested layouts, independent cameras and pane command routing. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
+[Nested views](../evidence/0201.md#nested-views) covers splitting the active pane up to four views, resizing individual branches and closing active or inactive views on both hosts. [Loading checks](../evidence/0201.md#divider-drag-during-file-open) cover returning to an unsaved browser tab after attempting to resize during file open. Each canvas still fits its page automatically.
+
+Next in step 1, add independent cameras and pane command routing. Add the shared command registry, Forma styling, remaining settings, help and a Save / Discard / Cancel dialog. Continue with step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.setRecentLimit` (previously `drawing-view.tour`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

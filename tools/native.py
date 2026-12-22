@@ -88,6 +88,7 @@ def verify(product, folder, bun):
     for direction in ["split", "down"]:
         split = launch(product, folder, direction, "wait:8000")
         assert "split-roundtrip true" in split and (folder / (direction + ".png")).is_file()
+    assert "nested-roundtrip true" in split and (folder / "nested.png").is_file()
     marker.unlink()
     launch(product, folder, "welcome-tour", "press:welcome-tour;wait:4500;press:tour-next;wait:2000")
     assert marker.exists()
