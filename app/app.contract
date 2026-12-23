@@ -239,6 +239,8 @@ component App:
     Shortcut(label="Redo (alternate)", keys="Cmd + Y"),
     Shortcut(label="Zoom In", keys="Cmd + ="),
     Shortcut(label="Zoom Out", keys="Cmd + −"),
+    Shortcut(label="Zoom to 100%", keys="Cmd + 0"),
+    Shortcut(label="Zoom to Fit", keys="Shift + 1"),
     Shortcut(label="Split right", keys="Cmd + Shift + Backslash")
   ]
   derive paletteShortcuts = [

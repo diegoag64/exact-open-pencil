@@ -30,7 +30,7 @@ Search for **keyboard**, **help**, **hotkeys** or **keys** and choose **Keyboard
 
 Use **View** to zoom the active canvas to 100%, fit the page, zoom in or zoom out. At four panes you can still zoom while both split commands are disabled.
 
-Choose **50%**, **100%** or **200%** in a split view’s header. With one canvas, the zoom menu is above Layers on web and below the coordinate fields on macOS. Choosing a level activates that view and keeps its center in place. With the canvas focused, press Cmd and the equals or minus key to zoom in or out on macOS. Use Ctrl on other web platforms. **Fit page** returns to automatic sizing and includes every visible top-level layer. On very large pages, automatic sizing can go below 2%. Zoom Out leaves that view unchanged. Splitting copies an explicit zoom into the new view. Each view can then zoom independently.
+Choose **50%**, **100%** or **200%** in a split view’s header. With one canvas, the zoom menu is above Layers on web and below the coordinate fields on macOS. Choosing a level activates that view and keeps its center in place. With the canvas focused, press Cmd and the equals or minus key to zoom in or out on macOS. Shift+= and minus also work. Cmd+0 or Shift+0 sets 100%. Shift+1 or Cmd+1 returns to Fit page. Use Ctrl in place of Cmd on other web platforms. **Fit page** returns to automatic sizing and includes every visible top-level layer. On very large pages, automatic sizing can go below 2%. Zoom Out leaves that view unchanged. Splitting copies an explicit zoom into the new view. Each view can then zoom independently.
 
 ## Home and local document tabs
 

@@ -57,6 +57,11 @@ def launch(product, folder, trial, script, appearance=None):
     return result.stdout
 
 
+def verify_view_keys(product, folder):
+    result = launch(product, folder, "view-keys", "wait:5500", "dark")
+    assert "view-keys true" in result
+
+
 def verify_history_keys(product, folder):
     result = launch(product, folder, "history-keys", "wait:5000", "dark")
     assert "history-keys true" in result
@@ -74,7 +79,7 @@ def verify_shortcuts(product, folder):
         heading = labels.index("Command palette")
         assert labels.index("Canvas focused") < labels.index("Cmd + Y") < labels.index("Split right") < heading
         assert labels[heading + 1] == "Open commands (web)"
-        for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + Shift + Backslash", "Esc"]:
+        for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
             assert text in report["texts"], text
     launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
     closed = json.loads((folder / "shortcuts-return.json").read_text())
@@ -220,6 +225,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
+    verify_view_keys(product, folder)
     verify_history_keys(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"

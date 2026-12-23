@@ -684,17 +684,23 @@ class Workspace {
     c.onpointercancel = c.onlostpointercapture = cancel;
     c.onkeydown = (e) => {
       if (e.key === "Escape") cancel();
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !this.state?.tour && ["=", "+", "-"].includes(e.key)) {
+      if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      // Use the digit row even on layouts where Shift prints a symbol.
+      if (mod !== e.shiftKey && (e.code === "Digit0" || e.code === "Digit1")) {
         e.preventDefault();
-        this.stepZoom(index, e.key === "-");
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "Backslash" && !this.state?.tour) {
+        this.command("zoomPane", { index, level: e.code === "Digit0" ? 1 : null });
+      } else if ((mod || e.shiftKey) && (key === "=" || key === "+" || (e.shiftKey && e.code === "Equal"))) {
+        e.preventDefault();
+        this.stepZoom(index, false);
+      } else if (!e.shiftKey && key === "-") {
+        e.preventDefault();
+        this.stepZoom(index, true);
+      } else if (mod && e.shiftKey && e.code === "Backslash") {
         e.preventDefault();
         this.command("splitRight");
-      }
-      if (e.defaultPrevented || e.isComposing || e.metaKey === e.ctrlKey || e.altKey || !this.state || this.state.tour) return;
-      const key = e.key.toLowerCase();
-      if (key === "z" || (key === "y" && !e.shiftKey)) {
+      } else if (mod && (key === "z" || (key === "y" && !e.shiftKey))) {
         e.preventDefault();
         this.command(key === "y" || e.shiftKey ? "redo" : "undo");
       }

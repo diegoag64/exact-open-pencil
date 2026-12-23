@@ -237,6 +237,50 @@ async function checkDemoWelcome(tab, engine) {
   assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.welcome.v1")), "done");
 }
 
+async function viewKeys(tab, engine) {
+  const ready = () => tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+  const zoom = name => tab.getByRole("combobox", { name, exact: true });
+  const label = control => control.evaluate(el => el.selectedOptions[0].text);
+  const field = tab.getByRole("spinbutton").first();
+  const single = zoom("Canvas zoom");
+  const drawing = tab.getByLabel("Drawing");
+  await single.selectOption("0.5");
+  await ready();
+  for (const key of ["Control+0", "Shift+1", "Control+Shift+Backslash"]) await field.press(key);
+  await ready();
+  assert(await field.evaluate(el => el.matches(":focus")));
+  assert.equal(await label(single), "50%");
+  // Shift+1 can type a digit into the field. Restore X before blur commits it.
+  await field.fill("16");
+  for (const key of ["Control+Meta+Equal", "Alt+Control+0", "Control+Meta+Shift+Backslash"]) await drawing.press(key);
+  await ready();
+  assert.equal(await label(single), "50%");
+  await drawing.press("Control+0");
+  await ready();
+  assert.equal(await label(single), "100%");
+  await drawing.press("Control+Shift+Backslash");
+  const left = zoom("Zoom left view");
+  const right = zoom("Zoom right view");
+  await right.waitFor();
+  await ready();
+  await tab.keyboard.press("Shift+Equal");
+  await ready();
+  assert.equal(await label(right), "125%");
+  await tab.getByRole("button", { name: "Activate left view" }).click();
+  await ready();
+  for (const [key, expected] of [["Minus", "75%"], ["Shift+0", "100%"], ["Meta+Equal", "125%"],
+    ["Shift+1", "100%"], ["Control+-", "75%"], ["Meta+1", "100%"]]) {
+    await tab.keyboard.press(key);
+    await ready();
+    assert.equal(await label(left), expected, key);
+    assert.equal(await label(right), "125%");
+  }
+  await tab.screenshot({ path: capture + "/" + engine + "-view-keys.png" });
+  await tab.getByRole("button", { name: "Close right view" }).click();
+  await single.waitFor();
+  await ready();
+}
+
 // Start with one unsaved insertion. A picker must not inherit its history.
 async function historyKeys(tab, engine) {
   const drawing = tab.getByLabel("Drawing");
@@ -318,6 +362,7 @@ async function webkitTour() {
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
     await tab.getByTestId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await viewKeys(tab, "webkit");
     await historyKeys(tab, "webkit");
     await tab.getByTestId("close").click();
     await unsavedTheme(tab, "webkit");
@@ -654,7 +699,7 @@ async function keyboardHelp() {
   await dialog.waitFor();
   await page.locator('[data-testid="shortcuts-done"]:focus').waitFor();
   const list = page.getByTestId("shortcut-list");
-  for (const key of ["Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
+  for (const key of ["Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
     assert(await list.getByText(key, { exact: true }).isVisible(), key);
   await page.screenshot({ path: capture + "/shortcuts.png" });
   await page.keyboard.press("Control+k");
@@ -1179,6 +1224,8 @@ try {
   await historyTab.getByTestId("home-new-design").click();
   await historyTab.getByTestId("insert").click();
   await historyTab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+  await viewKeys(historyTab, "chromium");
+  log.push({ stage: "view-keys" });
   await historyKeys(historyTab, "chromium");
   await historyTab.close();
   log.push({ stage: "history-keys" });

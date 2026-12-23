@@ -239,6 +239,37 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial == "view-keys" {
+          insert()
+          try await settle()
+          try type("16", into: xField)
+          _ = shortcut("0", code: 29)
+          _ = shortcut("|", code: 42, flags: [.command, .shift])
+          try await settle()
+          guard xField.currentEditor() != nil, state?.paneCameras == nil, panes.isEmpty else {
+            throw Failure("Field routed a view command")
+          }
+          window.makeFirstResponder(self)
+          try await settle()
+          guard shortcut("0", code: 29) else { throw Failure("Zoom 100 shortcut") }
+          try await settle()
+          guard shortcut("|", code: 42, flags: [.command, .shift]) else { throw Failure("Split shortcut") }
+          try await settle()
+          guard panes.map({ $0.scale }) == [1, 1], state?.activePane == 1 else { throw Failure("Shortcut split") }
+          _ = shortcut("=", code: 24)
+          try await settle()
+          paneCommand("focusPane", index: 0)
+          try await settle()
+          _ = shortcut("-", code: 27)
+          try await settle()
+          guard panes.map({ $0.scale }) == [0.75, 1.25], shortcut("1", code: 18) else { throw Failure("Pane targeting") }
+          try await settle()
+          guard state?.paneCameras?[0] == nil, panes[1].scale == 1.25 else { throw Failure("Fit targeting") }
+          _ = shortcut(")", code: 29, flags: .shift)
+          try await settle()
+          print("view-keys", panes.map({ $0.scale }) == [1, 1.25] && state?.revision == 1)
+          return
+        }
         if trial == "history-keys" {
           let original = active
           insert()

@@ -77,7 +77,9 @@
 
 [History shortcuts](../evidence/0201.md#history-shortcuts) covers canvas Undo, both Redo shortcuts and text-field exclusions across tab switches.
 
-Next in step 2, check zoom and split shortcut routing between text fields and the active pane, including after a pane switch. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[View shortcuts](../evidence/0201.md#view-shortcuts) covers step zoom, 100%, Fit page and Split right on the focused canvas.
+
+Next in step 2, check command palette focus return after running a View command, including after a pane switch. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, the background script `press:view-menu;wait:350;key:<Escape>:53;wait:400` returned an empty `focused_test_id` on both the previous and updated signed builds. Check the foreground first responder after Escape before claiming native focus return.
 

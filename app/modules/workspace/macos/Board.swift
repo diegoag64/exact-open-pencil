@@ -754,26 +754,37 @@ final class Board: NSView, NSTextFieldDelegate {
       }
     }
   }
+  // AppKit sends plain keys to keyDown and command chords to performKeyEquivalent.
+  private func viewShortcut(_ event: NSEvent) -> Bool {
+    guard window?.firstResponder === self, let state, !state.tour else { return false }
+    let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    let key = event.charactersIgnoringModifiers
+    if flags == [.command, .shift], event.keyCode == 42, (state.paneSelections?.count ?? 1) < 4 {
+      split(down: false)
+    } else if (flags == [.command] || flags == [.shift]), event.keyCode == 29 || event.keyCode == 18 {
+      // The digit row can produce symbols on non-US layouts.
+      zoomActive(to: event.keyCode == 29 ? 1 : nil)
+    } else if (flags == [.command] || flags == [.command, .shift] || flags == [.shift]),
+              key == "=" || key == "+" || (flags.contains(.shift) && event.keyCode == 24) {
+      stepZoom(out: false)
+    } else if (flags.isEmpty || flags == [.command]), key == "-" {
+      stepZoom(out: true)
+    } else {
+      return false
+    }
+    return true
+  }
+
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
-    } else {
+    } else if !viewShortcut(event) {
       super.keyDown(with: event)
     }
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if viewShortcut(event) { return true }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-    if window?.firstResponder === self, let state, !state.tour,
-       flags == [.command] || flags == [.command, .shift],
-       let key = event.charactersIgnoringModifiers, ["=", "+", "-"].contains(key) {
-      stepZoom(out: key == "-")
-      return true
-    }
-    if window?.firstResponder === self, state?.tour == false, (state?.paneSelections?.count ?? 1) < 4,
-       event.keyCode == 42, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift] {
-      split(down: false)
-      return true
-    }
     guard window?.firstResponder === self, state?.tour == false,
           let key = event.charactersIgnoringModifiers?.lowercased(),
           (key == "z" && (flags == [.command] || flags == [.command, .shift])) ||
