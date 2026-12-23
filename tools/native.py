@@ -426,6 +426,22 @@ def verify_recent_theme(product, folder):
     (folder / "language.txt").unlink()
 
 
+def verify_menu_keys(product, folder):
+    forward = "key:\uf703:124;wait:450;"
+    back = "key:\uf702:123;wait:450;"
+    start = "wait:2600;press:file-menu;wait:500;"
+    for name, script, focus in [
+        ("empty", start + forward, "edit-actions"),
+        ("view", start + forward * 2, "zoom-100"),
+        ("help", start + forward * 4, "help-shortcuts"),
+        ("edit", "wait:2600;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
+    ]:
+        trial = "menu-keys-" + name
+        launch(product, folder, trial, script + "wait:100", "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1 and report["focused_test_id"] == focus, trial
+
+
 def verify_tour_command(product, folder):
     for name, command in [
         ("menu", "press:help-menu;wait:500;press:open-tour"),
@@ -1248,6 +1264,7 @@ def verify(product, folder, bun):
     verify_palette_focus(product, folder)
     verify_palette_history(product, folder)
     verify_view_menu(product, folder)
+    verify_menu_keys(product, folder)
     verify_tour_command(product, folder)
     verify_help_menu(product, folder)
     verify_file_menu(product, folder)

@@ -560,7 +560,18 @@ component App:
     hidePopover(`${menu}-actions`)
     focus(`${menu}-menu`)
     scrollIntoView(`${menu}-menu`, block="nearest", inline="nearest")
-  action moveInMenu(menu: string, id: string, key: string):
+  action acrossMenus(menu: string, key: string, event: KeyboardEvent):
+    if (key == "ArrowLeft" || key == "ArrowRight") && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey:
+      preventDefault()
+      let previous = (key == "ArrowLeft") != mirrored
+      let index = menus.map(item => item.id).indexOf(menu) + (previous ? -1 : 1)
+      if index >= 0 && index < menus.length:
+        let target = match menus.at(index) { case some(item) => item.id, case none => menu }
+        hidePopover(`${menu}-actions`)
+        scrollIntoView(`${target}-menu`, block="nearest", inline="center")
+        showPopover(`${target}-actions`, source=`${target}-menu`)
+  action moveInMenu(menu: string, id: string, key: string, event: KeyboardEvent):
+    guardActivationRepeat(key, event)
     let enabled = menu == "help" ? enabledHelp : menu == "file" ? enabledFiles : menu == "edit" ? enabledEdits : enabledViews
     if key == "Escape":
       cancelMenu(menu)
@@ -707,6 +718,10 @@ component App:
       focus("command-search")
       scrollIntoView("palette-list", block="start")
   action shortcut(menu: string, key: string, event: KeyboardEvent):
+    if menu == "edit" && enabledEdits.length == 0 && key == "Escape":
+      cancelMenu(menu)
+    elif menu != "":
+      acrossMenus(menu, key, event)
     if editorAvailable && !closePromptOpen && !settingsOpen && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
       preventDefault()
       // A hidden popover item cannot regain focus when the palette closes.
@@ -944,7 +959,7 @@ component App:
               for menu in menus key=menu.id:
                 button(style=[Tool], id=`${menu.id}-menu`, focus=markToolbar(`${menu.id}-menu`), blur=markToolbar(""), testId=`${menu.id}-menu`, aria-haspopup="menu", popovertarget=`${menu.id}-actions`):
                   text(menu.title, white-space="nowrap")
-                column(id=`${menu.id}-actions`, cancel=cancelMenu(menu.id), keydown=shortcut(menu.id), testId=`${menu.id}-actions`, popover="auto", role="menu", aria-label=menu.title, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+                column(id=`${menu.id}-actions`, cancel=cancelMenu(menu.id), keydown=shortcut(menu.id), testId=`${menu.id}-actions`, popover="auto", role="menu", tabindex=-1, autofocus=(menu.enabled.length == 0), aria-label=menu.title, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
                   for item in menu.items key=item.id:
                     button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
                       text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))

@@ -1511,6 +1511,57 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function menuKeys(browser, engine) {
+  for (const locale of ["en", "ar"]) {
+    const tab = await browser.newPage({ locale, viewport: { width: 710, height: 780 } });
+    const byId = id => tab.getByTestId(id);
+    const focused = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
+    const forward = locale === "ar" ? "ArrowLeft" : "ArrowRight";
+    const back = locale === "ar" ? "ArrowRight" : "ArrowLeft";
+    tab.setDefaultTimeout(4000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      await byId("file-menu").focus();
+      await tab.keyboard.down("Enter");
+      await focused("file-new-design");
+      await tab.keyboard.down("Enter");
+      await tab.keyboard.up("Enter");
+      assert.equal(await byId(/^tab-/).count(), 1);
+      await focused("file-new-design");
+      await tab.keyboard.press(back);
+      await focused("file-new-design");
+      await tab.keyboard.press(forward);
+      await focused("edit-actions");
+      await tab.keyboard.press("Escape");
+      await focused("edit-menu");
+      await tab.keyboard.press("Enter");
+      await focused("edit-actions");
+      await tab.keyboard.press(forward);
+      await focused("zoom-100");
+      await tab.keyboard.press(forward);
+      await focused("help-shortcuts");
+      await tab.keyboard.press(forward);
+      await focused("help-shortcuts");
+      await tab.keyboard.press("Escape");
+      await focused("help-menu");
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await byId("view-menu").press("Enter");
+      await tab.keyboard.press(back);
+      await focused("edit-undo");
+      await tab.keyboard.press("Escape");
+      await focused("edit-menu");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function tourCommand(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1440, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -1578,7 +1629,7 @@ async function helpMenu(browser, engine) {
       await focused("shortcuts-done");
       assert.equal(await byId("palette").getAttribute("aria-label"), title);
       assert.equal(await byId("help-actions").isVisible(), false);
-      await tab.screenshot({ path: capture + "/" + engine + "-help-" + locale + ".png" });
+      await tab.screenshot({ path: capture + "/" + engine + "-help-menu-" + locale + ".png" });
       await tab.keyboard.press("Escape");
       await focused("help-menu");
       await opener.click();
@@ -4838,6 +4889,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await menuKeys(browser, engine);
   await tourCommand(browser, engine);
   await helpMenu(browser, engine);
   await fileMenu(browser, engine);
