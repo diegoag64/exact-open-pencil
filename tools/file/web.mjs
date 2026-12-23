@@ -1356,6 +1356,111 @@ async function localizedLimits(browser, engine) {
   }
 }
 
+async function checkSelectedTab(tab, engine) {
+  await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const selected = tab.getByTestId("toolbar").locator('[data-testid^="tab-"][aria-pressed="true"]');
+  assert(await selected.evaluate(el => {
+    const box = el.getBoundingClientRect(), strip = el.parentElement.parentElement.getBoundingClientRect();
+    // Browsers round scroll positions to whole pixels.
+    return box.width > 0 && box.left >= Math.max(0, strip.left) - 1 &&
+      box.right <= Math.min(innerWidth, strip.right) + 1 &&
+      el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), engine + " selected picker after relabeling");
+}
+
+async function mirrorToolbar(browser, engine) {
+  const tab = await browser.newPage({ locale: "ar", viewport: { width: 320, height: 820 } });
+  const byId = id => tab.getByTestId(id);
+  const bar = byId("toolbar");
+  const tabs = byId(/^tab-/);
+  const x = async field => (await field.boundingBox()).x;
+  const check = async mirrored => {
+    assert.equal(await x(byId("home")) > await x(byId("open")), mirrored);
+    assert.equal(await x(byId("tabbar-new")) > await x(byId("close")), mirrored);
+    assert.equal(await x(tabs.first()) > await x(tabs.last()), mirrored);
+    await checkSelectedTab(tab, engine);
+  };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const checkHome = async () => {
+      await tab.waitForFunction(() => {
+        const home = document.querySelector('[data-testid="home"]').getBoundingClientRect();
+        return home.left >= -1 && home.right <= innerWidth + 1;
+      });
+    };
+    await checkHome();
+    await tab.reload();
+    await byId("file-search").waitFor();
+    await checkHome();
+    for (const mirrored of [false, true]) {
+      await byId("settings-open").click();
+      await byId("settings-mirror-interface").click();
+      await byId("app-settings-done").click();
+      await checkHome();
+      assert.equal(await x(byId("home")) > await x(byId("open")), mirrored);
+    }
+    await tab.setViewportSize({ width: 1280, height: 820 });
+    await byId("home-new-design").click();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const geometry = await board.boundingBox();
+    assert(await x(byId("commands")) > await x(byId("save")));
+    await bar.screenshot({ path: capture + "/" + engine + "-toolbar-ar.png" });
+    await tab.setViewportSize({ width: 320, height: 820 });
+    await byId("commands").click();
+    await byId("palette-settings").click();
+    await byId("settings").waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-testid="commands"]:focus').waitFor();
+    const commands = await byId("commands").boundingBox();
+    assert(commands.x >= -1 && commands.x + commands.width <= 321, engine);
+    for (const id of ["home", "save"]) {
+      await byId(id).focus();
+      await tab.waitForFunction(id => {
+        const rect = document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth;
+      }, id);
+    }
+    await tab.setViewportSize({ width: 1280, height: 820 });
+    await byId("tabbar-new").press("Enter");
+    await byId("file-search").fill("42");
+    await check(true);
+    await tabs.first().press("Enter");
+    await board.waitFor();
+    await byId("commands").click();
+    await byId("palette-next-tab").click();
+    await byId("file-search").waitFor();
+    assert.equal(await byId("file-search").inputValue(), "42");
+    await tab.setViewportSize({ width: 710, height: 820 });
+    for (let i = 0; i < 7; i++) await byId("tabbar-new").click();
+    await check(true);
+    for (const mirrored of [false, true]) {
+      await byId("settings-open").click();
+      await byId("settings-mirror-interface").click();
+      await byId("app-settings-done").click();
+      await check(mirrored);
+      await bar.screenshot({ path: capture + "/" + engine + "-tabs-ar-" + mirrored + ".png" });
+    }
+    await tab.setViewportSize({ width: 1280, height: 820 });
+    await tabs.first().click();
+    await board.waitFor();
+    assert.deepEqual(await board.boundingBox(), geometry);
+    await byId("home").click();
+    await byId("home-tour").click();
+    await byId("tour-next").waitFor();
+    assert(await x(byId("tour-prev")) > await x(byId("tour-next")));
+    await byId("tour-next").press("Enter");
+    await byId("document").filter({ hasText: "2 · Slots" }).waitFor();
+    await byId("tour-prev").press("Enter");
+    await byId("document").filter({ hasText: "1 · Hello" }).waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function mirrorView(browser, engine) {
   for (const mirrored of [true, false]) {
     const tab = await browser.newPage({ locale: "ar", viewport: { width: 1100, height: 780 } });
@@ -1853,18 +1958,7 @@ async function localizedActions(browser, engine) {
     await byId("app-settings-done").click();
     await checkIntro("pl", true);
     const tabs = byId(/^tab-/);
-    async function checkSelectedTab() {
-      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const selected = byId("toolbar").locator('[data-testid^="tab-"][aria-pressed="true"]');
-      assert(await selected.evaluate(el => {
-        const box = el.getBoundingClientRect(), strip = el.parentElement.getBoundingClientRect();
-        // Browsers round scroll positions to whole pixels.
-        return box.width > 0 && box.left >= Math.max(0, strip.left) - 1 &&
-          box.right <= Math.min(innerWidth, strip.right) + 1 &&
-          el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-      }), engine + " selected picker after relabeling");
-    }
-    await checkSelectedTab();
+    await checkSelectedTab(tab, engine);
     const names = await tabs.allTextContents();
     assert(names[0].includes("gold-preview.fig") && names[1].includes("Untitled"), names);
     assert.deepEqual(names.slice(2), ["Nowa karta", "Nowa karta"]);
@@ -1878,7 +1972,7 @@ async function localizedActions(browser, engine) {
       await byId("settings-open").click();
       await byId("settings-language").selectOption(code);
       await byId("app-settings-done").click();
-      await checkSelectedTab();
+      await checkSelectedTab(tab, engine);
     }
     await picker.getByRole("button", { name: homeActions.fr.tour, exact: true }).click();
     await byId("tour-next").waitFor();
@@ -2217,6 +2311,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);
   await mirrorDialogs(browser, engine);
@@ -3782,7 +3877,7 @@ try {
     // No locator action here should scroll the target on the user's behalf.
     assert(await current.evaluate(label => {
       const button = label.closest("button");
-      const strip = button.parentElement.getBoundingClientRect();
+      const strip = button.parentElement.parentElement.getBoundingClientRect();
       const box = button.getBoundingClientRect();
       return box.left >= strip.left - 1 && box.right <= strip.right + 1;
     }), name);

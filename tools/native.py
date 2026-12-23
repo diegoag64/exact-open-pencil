@@ -523,6 +523,30 @@ def verify_editor_status(product, folder):
                    for line in result.splitlines()), result
 
 
+def verify_mirror_toolbar(product, folder):
+    work = folder / "mirror-toolbar"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("ar")
+    opening = "press:home-new-design;wait:2000"
+    overflow = opening + ";press:tabbar-new;wait:300" * 12 + ";type:file-search:42;wait:400"
+    for mode in ["on", "off"]:
+        (work / "mirror.txt").write_text(mode)
+        trial = "welcome-toolbar-" + mode
+        launch(product, work, trial, overflow + ";press:settings-open;wait:450;"
+               "press:settings-mirror-interface;wait:450;press:app-settings-done;wait:550", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["focused_test_id"] == "file-search" and "42" in report["texts"]
+        assert (work / "mirror.txt").read_text() == ("off" if mode == "on" else "on")
+    launch(product, work, "welcome-toolbar-editor", opening, "light")
+    for edge, offset in [("save", 0), ("home", 1200)]:
+        launch(product, work, "welcome-toolbar-" + edge,
+               opening + f";resize:710:800;wait:550;scroll:toolbar:{offset};wait:600", "light")
+    launch(product, work, "welcome-toolbar-tour", "press:home-tour;wait:4500;press:tour-next;wait:1800", "light")
+    report = json.loads((work / "welcome-toolbar-tour.json").read_text())
+    assert any("2 · Slots" in label for label in report["texts"])
+
+
 def verify_tab_language(product, folder):
     work = folder / "tab-language"
     work.mkdir()
@@ -894,6 +918,7 @@ def verify(product, folder, bun):
     verify_home_actions(product, folder)
     verify_pane_labels(product, folder)
     verify_editor_status(product, folder)
+    verify_mirror_toolbar(product, folder)
     verify_tab_language(product, folder)
     verify_tour_language(product, folder)
     verify_toolbar(product, folder)

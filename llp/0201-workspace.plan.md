@@ -189,7 +189,9 @@
 
 [Arabic View menu](../evidence/0201.md#arabic-view-menu) covers alignment, keyboard focus, zoom and split actions.
 
-Next in step 2, apply Arabic mirroring to the toolbar and document tabs on both hosts. Check keyboard navigation, overflow, active tabs, tour controls and opt-out. Preserve canvas geometry. Full document direction, remaining chrome and bidirectional punctuation are still open. After Clear, both browsers may leave focus on the body. WebKit also did so after pointer opening Settings and pressing Escape. Check Chromium’s search × spacing beside Arabic queries. During keyboard navigation work, check held Enter on mirror reset. A simulated repeat activated the newly focused toggle again in both browsers. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
+[Arabic toolbar and tabs](../evidence/0201.md#arabic-toolbar-and-tabs) covers tab overflow, adjacent selection, keyboard activation and tour controls.
+
+Next in step 2, apply Arabic mirroring to the browser copy footer. Check copy selection, download, error wrapping at 320 px and opt-out. Preserve canvas geometry. Full document direction, remaining chrome and bidirectional punctuation are still open. After Clear, both browsers may leave focus on the body. WebKit also did so after pointer opening Settings and pressing Escape. Check Chromium’s search × spacing beside Arabic queries. During keyboard navigation work, implement arrow navigation between tabs and check held Enter on mirror reset. A simulated repeat activated the newly focused toggle again in both browsers. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 
