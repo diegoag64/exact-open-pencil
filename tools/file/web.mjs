@@ -1769,6 +1769,20 @@ async function compactPrompt(browser, engine) {
             el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         }), [engine, locale, width].join(" "));
       }
+      await field.fill(labels.split("|")[4]);
+      await byId("palette-help-shortcuts").click();
+      await byId("shortcuts-done").waitFor();
+      const list = byId("shortcut-list");
+      const chord = list.getByText("Cmd + Shift + Backslash", { exact: true });
+      assert(await chord.evaluate(el => {
+        const label = el.previousElementSibling.getBoundingClientRect(), key = el.getBoundingClientRect();
+        return label.bottom <= key.top && key.width <= el.parentElement.clientWidth;
+      }), engine + " stacked shortcut " + locale);
+      assert(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+      if (locale === "de" || locale === "ar")
+        await byId("palette").screenshot({ path: capture + "/" + engine + "-guide-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      await byId("palette").waitFor({ state: "hidden" });
     } finally {
       await tab.close();
     }
