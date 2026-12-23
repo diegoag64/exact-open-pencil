@@ -1682,6 +1682,24 @@ async function resizeView(browser, engine) {
       assert(await byId(id).evaluate(el => el.matches(":focus") && el.getBoundingClientRect().left >= -1 &&
         el.getBoundingClientRect().right <= innerWidth + 1), engine + " activated " + id);
     }
+    // The final Redo disables itself. Holding Enter must not trigger Undo.
+    await tab.keyboard.down("Enter");
+    await tab.locator('[data-revision="7"][aria-busy="false"]').waitFor();
+    assert(await byId("undo").evaluate(el => el.matches(":focus")), engine + " after final Redo");
+    await tab.keyboard.down("Enter");
+    await tab.keyboard.up("Enter");
+    assert.equal(await tab.locator("[data-revision]").getAttribute("aria-busy"), "false");
+    for (const revision of [8, 9, 10]) {
+      await tab.keyboard.press("Space");
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    }
+    assert(await byId("redo").evaluate(el => el.matches(":focus") && el.getBoundingClientRect().left >= -1 &&
+      el.getBoundingClientRect().right <= innerWidth + 1), engine + " after final Undo");
+    await tab.locator("canvas").press("Control+y");
+    await tab.locator('[data-revision="11"][aria-busy="false"]').waitFor();
+    await tab.keyboard.press("Control+z");
+    await tab.locator('[data-revision="12"][aria-busy="false"]').waitFor();
+    assert(await tab.locator("canvas").evaluate(el => el.matches(":focus")));
   } finally {
     await tab.close();
   }

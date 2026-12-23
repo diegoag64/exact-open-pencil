@@ -648,7 +648,7 @@ class Workspace {
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
     const { undo, redo } = this.state;
-    this.events.emit("history", this.state.tour ? "tour" : draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none"));
+    this.events.emit("webHistory", this.state.tour ? "tour" : draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none"));
   }
   updateSelectionName(row = this.selected()) {
     this.find("#name").textContent = row?.name ?? this.panelText.noSelection;

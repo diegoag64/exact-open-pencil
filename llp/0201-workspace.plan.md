@@ -233,12 +233,14 @@
 
 [Unsupported page notice](../evidence/0201.md#unsupported-page-notice) covers the localized refusal on both hosts.
 
-Next in step 2, keep keyboard focus in the toolbar when the final Undo or Redo disables its own button. Verify keyboard, canvas and palette paths separately. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[History focus](../evidence/0201.md#history-focus) covers the web fallback, Mac palette regression and outstanding Mac Tab behavior.
+
+Next in step 2, check that a Mac page key immediately after Undo or Redo runs once that edit succeeds. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 
-Check focus fallback after the last Undo disables itself. Review the Russian download wording with a fluent speaker. Revisit the tight bottom spacing after a German tour failure on Mac and the German and Polish tour terminology. Include the range validation period in Arabic punctuation checks. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+Review the Russian download wording with a fluent speaker. Revisit the tight bottom spacing after a German tour failure on Mac and the German and Polish tour terminology. Include the range validation period in Arabic punctuation checks. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

@@ -109,6 +109,18 @@ def verify_view_keys(product, folder):
     assert "view-keys true" in result
 
 
+def verify_history_focus(product, folder):
+    # Tab and programmatic focus take different paths in the pinned Mac host.
+    for source in ["focus:insert;tab", "focus:undo"]:
+        trial = "history-tab" if source.endswith("tab") else "history-programmatic"
+        script = ("wait:2700;press:insert;wait:900;" + source + ";wait:350;"
+                  "press:commands;wait:450;press:palette-undo;wait:950")
+        result = launch(product, folder, trial, script, "light")
+        assert "Revision 2" in result, result
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["focused_test_id"] not in ("undo", "redo"), trial
+
+
 def verify_history_keys(product, folder):
     result = launch(product, folder, "history-keys", "wait:5000", "dark")
     assert "history-keys true" in result
@@ -1084,6 +1096,7 @@ def verify(product, folder, bun):
         print("Skipped key-window checks (Cmd+K, Settings priority, save behind dialog). Opt in with --foreground.", flush=True)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
+    verify_history_focus(product, folder)
     verify_palette_ranking(product, folder)
     verify_palette_empty(product, folder)
     verify_palette_files(product, folder)
