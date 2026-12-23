@@ -1,6 +1,6 @@
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, openDocument, replay } from "../../engine/session.mjs";
 import { receive } from "../../engine/projection.mjs";
 
 const passed = [];
@@ -54,6 +54,25 @@ function compare(view, source) {
   equal(selection, [...source.state.selectedIds]);
   equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel]);
 }
+
+test("page discovery preserves document order and skips internal canvases", () => {
+  const graph = new SceneGraph(ids());
+  const first = graph.getPages()[0];
+  const internal = graph.addPage("Resources");
+  graph.updateNode(internal.id, { internalOnly: true });
+  const second = graph.addPage(first.name);
+  const last = graph.addPage("A");
+  const session = bindDocument("pages", graph);
+  const view = session.attach("left");
+  const before = view.snapshot();
+  const ready = session.ready();
+  equal(ready.pageIds, [first.id, second.id, last.id]);
+  ready.pageIds.reverse();
+  equal(session.ready().pageIds, [first.id, second.id, last.id]);
+  equal(view.snapshot(), before);
+  session.close();
+  equal(session.ready().reason, "closed");
+});
 
 test("source parity, two views, independent file, cancel and one commit", () => {
   const source = createEditor({ graph: new SceneGraph(ids()) });
@@ -422,6 +441,6 @@ test("in-memory replay remaps repeated move objects independently", () => {
   doc.close();
 });
 
-if (passed.length !== 10) throw Error("incomplete session suite");
+if (passed.length !== 11) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -313,7 +313,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
-    ready: () => (closed ? refuse("closed") : { ...header(), pageIds: [page] }),
+    ready: () => (closed ? refuse("closed") : { ...header(), pageIds: graph.getPages().map(p => p.id) }),
     log: () => structuredClone(journal),
     // Capture the checkpoint before asynchronous I/O. The writer is added in 0103.
     beginSave() {

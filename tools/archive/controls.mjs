@@ -37,6 +37,14 @@ const bytes = writeFigArchive({
   thumbnailPNG: parsed.thumbnailPNG, metaJSON: JSON.stringify(meta),
   compress: deflateSync,
 });
+const indexed = await openArchive(bytes);
+const pages = bindDocument("pages", indexed.graph);
+assert(indexed.pending(second.id));
+assert.deepEqual(pages.ready().pageIds, [first.id, second.id]);
+assert(indexed.pending(second.id));
+pages.close();
+indexed.close();
+
 const archive = await openArchive(bytes);
 assert(archive.pending(second.id));
 archive.graph.updateNode(first.id, { name: "Changed" });
