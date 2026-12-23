@@ -94,6 +94,10 @@ def verify(product, folder, bun):
                      "wait:300;key:\uf701:125;wait:150;key:\r:36;wait:650;press:commands;wait:400;"
                      "press:palette-zoom-100;wait:1500")
     assert "palette-roundtrip true" in palette
+    history = launch(product, folder, "palette-history", "wait:2500;press:insert;wait:800;"
+                     "press:commands;wait:400;type:command-search:undo;wait:300;key:\r:36;wait:800;"
+                     "press:commands;wait:400;press:palette-redo;wait:800;press:undo;wait:1500")
+    assert "palette-history true" in history
     menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
                   "wait:450;press:view-menu;wait:250;press:zoom-fit;"
                   "wait:450;press:view-menu;wait:250;press:split-right;"

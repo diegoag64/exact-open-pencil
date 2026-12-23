@@ -35,7 +35,7 @@ fn part(entry: string, index: number) -> string = match entry.split("|").at(inde
 
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
-type ViewCommand = { id: string, label: string, enabled: bool }
+type EditorCommand = { id: string, label: string, enabled: bool }
 
 type Tab = { id: string, label: string, query: string }
 
@@ -162,15 +162,20 @@ component App:
   state splitEnabled = false
   action updateSplit(value: bool):
     splitEnabled = value
-  derive viewAvailable = !browsing && historyState != "tour"
-  derive viewCommands = [
-    ViewCommand(id="zoom-100", label="Zoom to 100%", enabled=viewAvailable),
-    ViewCommand(id="zoom-fit", label="Zoom to Fit", enabled=viewAvailable),
-    ViewCommand(id="zoom-in", label="Zoom In", enabled=viewAvailable),
-    ViewCommand(id="zoom-out", label="Zoom Out", enabled=viewAvailable),
-    ViewCommand(id="split-right", label="Split right", enabled=viewAvailable && splitEnabled),
-    ViewCommand(id="split-down", label="Split down", enabled=viewAvailable && splitEnabled)
+  derive editorAvailable = !browsing && historyState != "tour"
+  derive editCommands = [
+    EditorCommand(id="undo", label="Undo", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
+    EditorCommand(id="redo", label="Redo", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
+  derive viewCommands = [
+    EditorCommand(id="zoom-100", label="Zoom to 100%", enabled=editorAvailable),
+    EditorCommand(id="zoom-fit", label="Zoom to Fit", enabled=editorAvailable),
+    EditorCommand(id="zoom-in", label="Zoom In", enabled=editorAvailable),
+    EditorCommand(id="zoom-out", label="Zoom Out", enabled=editorAvailable),
+    EditorCommand(id="split-right", label="Split right", enabled=editorAvailable && splitEnabled),
+    EditorCommand(id="split-down", label="Split down", enabled=editorAvailable && splitEnabled)
+  ]
+  derive commands = editCommands.concat(viewCommands)
   derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
   action moveInView(id: string, key: string):
     if key == "Escape":
@@ -182,9 +187,13 @@ component App:
       let next = (enabledViews.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
       focus(match enabledViews.at(next) { case some(target) => `command-${target}`, case none => "view-menu" })
       preventDefault()
-  action runView(id: string):
-    if enabledViews.includes(id):
-      if id == "zoom-100":
+  action runCommand(id: string):
+    if commands.filter(item => item.enabled).map(item => item.id).includes(id):
+      if id == "undo":
+        drawing-view.undo(target="board")
+      elif id == "redo":
+        drawing-view.redo(target="board")
+      elif id == "zoom-100":
         drawing-view.zoom100(target="board")
       elif id == "zoom-fit":
         drawing-view.zoomFit(target="board")
@@ -200,22 +209,27 @@ component App:
   state paletteIndex = 0
   state paletteOpen = false
   derive commandNeedle = paletteQuery.trim().toLowerCase()
-  derive results = viewCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
+  derive editResults = editCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
+  derive viewResults = viewCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
+  derive results = editResults.concat(viewResults)
   derive choices = results.filter(item => item.enabled).map(item => item.id)
   derive highlighted = match choices.at(paletteIndex) { case some(id) => id, case none => "" }
   action searchCommands(value: string):
     paletteQuery = value
     paletteIndex = 0
+    if paletteOpen:
+      scrollIntoView("palette-list", block="start")
   state returnToCommands = false
   action openCommands(fromButton: bool):
-    if viewAvailable && !paletteOpen:
+    if editorAvailable && !paletteOpen:
       returnToCommands = fromButton
       searchCommands("")
       paletteOpen = true
       showModal("palette")
       focus("command-search")
+      scrollIntoView("palette-list", block="start")
   action shortcut(fromMenu: bool, key: string, event: KeyboardEvent):
-    if viewAvailable && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
+    if editorAvailable && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
       preventDefault()
       // A hidden popover item cannot regain focus when the palette closes.
       if fromMenu:
@@ -234,7 +248,7 @@ component App:
     if paletteOpen && choices.includes(id):
       paletteOpen = false
       close("palette")
-      runView(id)
+      runCommand(id)
   action navigateCommands(key: string, event: KeyboardEvent):
     if !event.isComposing:
       if key == "Escape":
@@ -251,15 +265,11 @@ component App:
           scrollIntoView(match choices.at(next) { case some(id) => `choice-${id}`, case none => "command-search" }, block="nearest")
   action insert():
     drawing-view.rectangle(target="board")
-  action back():
-    drawing-view.undo(target="board")
-  action forward():
-    drawing-view.redo(target="board")
   action save():
     drawing-view.saveCopy(target="board")
   view:
     column(keydown=shortcut(false)):
-      dialog(id="palette", testId="palette", aria-label="Command palette", cancel=cancelCommands, width=520, max-width="92vw", height=408, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="#ffffff"):
+      dialog(id="palette", testId="palette", aria-label="Command palette", cancel=cancelCommands, width=520, max-width="92vw", height=524, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="#ffffff"):
         column(width="100%", height="100%", box-sizing="border-box", padding=16, gap=10):
           row(align-items="center", gap=10):
             input(id="command-search", testId="command-search", type="search", aria-label="Search commands", aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder="Search commands…", value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=12, border-radius=9, border-width=1, border-style="solid", border-color="#cbd5e7", color="#182238", font-size=16)
@@ -269,9 +279,10 @@ component App:
             if results.length == 0:
               text("No commands found", role="status", testId="palette-empty", padding=16, color="#52617b", font-size=15)
             else:
-              text("View", font-size=13, font-weight=600, color="#52617b", padding-left=12)
-              column(id="palette-list", role="listbox", aria-label="View commands", gap=4):
-                for item in results key=item.id:
+              column(id="palette-list", role="listbox", aria-label="Commands", gap=4):
+                for item, index in results key=item.id:
+                  if index == 0 || index == editResults.length:
+                    text(index < editResults.length ? "Edit" : "View", font-size=13, font-weight=600, color="#52617b", padding-left=12)
                   button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "#e9efff" : "#ffffff"), color=(!item.enabled ? "#8590a6" : highlighted == item.id ? "#194bca" : "#182238"), font-size=15):
                     text(item.label)
           text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="#52617b", font-size=13, padding-left=12)
@@ -345,21 +356,20 @@ component App:
           button(style=[Primary], press=nextChapter, testId="tour-next"):
             text "Next chapter"
         else:
-          if viewAvailable:
+          if editorAvailable:
             button(style=[Tool], id="commands", testId="commands", aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
               text "Commands"
             button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
               text "View"
             column(id="view-actions", keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=6, gap=2, border-width=0, border-radius=10, background-color="#303744", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
               for item, index in viewCommands key=item.id:
-                button(style=[Tool], width=160, role="menuitem", color=(item.enabled ? "#ffffff" : "#a6adba"), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runView(item.id), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
+                button(style=[Tool], width=160, role="menuitem", color=(item.enabled ? "#ffffff" : "#a6adba"), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                   text(item.label)
           button(style=[Tool], press=insert, disabled=browsing, testId="insert"):
             text "+ Rectangle"
-          button(style=[Tool], press=back, disabled=(historyState != "undo" && historyState != "both"), testId="undo"):
-            text "Undo"
-          button(style=[Tool], press=forward, disabled=(historyState != "redo" && historyState != "both"), testId="redo"):
-            text "Redo"
+          for item in editCommands key=item.id:
+            button(style=[Tool], press=runCommand(item.id), disabled=(!item.enabled), testId=item.id):
+              text(item.label)
           button(style=[Primary], press=save, disabled=browsing, testId="save"):
             text "Save Copy"
       if browsing:

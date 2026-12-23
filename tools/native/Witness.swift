@@ -40,6 +40,16 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "palette-history" {
+          for _ in 0..<900 {
+            if state?.revision == 4 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          try await settle()
+          print("palette-history", state?.revision == 4 && state?.dirty == false &&
+                state?.undo == nil && state?.redo != nil && state?.rows.count == 1)
+          return
+        }
         if trial == "palette" {
           for _ in 0..<800 {
             if state?.paneSelections?.count == 2 && state?.paneCameras?.last??.zoom == 1 { break }

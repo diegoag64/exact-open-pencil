@@ -217,6 +217,101 @@ async function paletteAfterClicks() {
   assert.equal((await idle(1)).dirty, "true");
 }
 
+async function shortPalette() {
+  const original = page.viewportSize();
+  const search = page.getByTestId("command-search");
+  const checkSelection = async id => {
+    const option = page.getByTestId("palette-" + id);
+    assert.equal(await option.getAttribute("aria-selected"), "true");
+    // Measuring the clipped area must not scroll the button into view.
+    const ratio = await option.evaluate(el => new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => {
+        observer.disconnect();
+        resolve(entry.intersectionRect.height / entry.boundingClientRect.height);
+      });
+      observer.observe(el);
+    }));
+    assert(ratio >= 0.99, id + " visible fraction " + ratio);
+  };
+  await page.setViewportSize({ width: 1800, height: 440 });
+  await click("commands");
+  await search.press("ArrowUp");
+  await checkSelection("split-down");
+  await search.press("Escape");
+  await click("commands");
+  await page.screenshot({ path: capture + "/short-palette.png" });
+  await checkSelection("undo");
+  await search.press("ArrowUp");
+  await checkSelection("split-down");
+  await search.press("o");
+  await checkSelection("undo");
+  await page.screenshot({ path: capture + "/filtered-palette.png" });
+  await search.press("ArrowUp");
+  await checkSelection("split-down");
+  await search.press("Backspace");
+  await checkSelection("undo");
+  await search.fill("missing");
+  await page.getByTestId("palette-empty").waitFor();
+  await search.fill("");
+  await checkSelection("undo");
+  assert(await search.evaluate(el => el.matches(":focus")));
+  await search.press("Escape");
+  await page.setViewportSize(original);
+}
+
+async function paletteHistory() {
+  const search = page.getByTestId("command-search");
+  const show = async (undo, redo) => {
+    await click("commands");
+    await search.waitFor();
+    for (const [id, enabled] of [["undo", undo], ["redo", redo]]) {
+      assert.equal(await page.getByTestId(id).isEnabled(), enabled);
+      assert.equal(await page.getByTestId("palette-" + id).isEnabled(), enabled);
+    }
+  };
+  // The first document has a single undone rectangle.
+  await show(false, true);
+  await search.fill("undo");
+  await search.press("Enter");
+  assert(await search.isVisible());
+  await search.fill("ReDo");
+  await search.press("Enter");
+  assert.equal((await idle(3)).dirty, "true");
+  await page.locator(".layers button").first().click();
+  await idle(3);
+  const x = page.getByRole("spinbutton").first();
+  await x.fill("77");
+  await click("commands");
+  await idle(4);
+  await search.fill("undo");
+  await search.press("Control+z");
+  assert.equal((await idle(4)).undo, "Move");
+  await search.fill("undo");
+  await search.press("Enter");
+  assert.equal((await idle(5)).redo, "Move");
+  assert.equal(await x.inputValue(), "16");
+  await show(true, true);
+  await page.screenshot({ path: capture + "/palette-history.png" });
+  await search.press("Escape");
+  await click("home");
+  await click("home-new-design");
+  await idle(0);
+  await show(false, false);
+  await search.press("Escape");
+  await click("close");
+  await idle(5);
+  await show(true, true);
+  await click("palette-redo");
+  await idle(6);
+  assert.equal(await x.inputValue(), "77");
+  await show(true, false);
+  await click("palette-undo");
+  await idle(7);
+  await click("undo");
+  assert.equal((await idle(8)).dirty, "false");
+  log.push({ stage: "palette-history" });
+}
+
 async function commandPalette() {
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const search = palette.getByRole("searchbox", { name: "Search commands" });
@@ -225,7 +320,7 @@ async function commandPalette() {
   await page.keyboard.press("Control+k");
   await search.waitFor();
   assert(await search.evaluate(el => el === document.activeElement));
-  assert.equal(await options.count(), 6);
+  assert.equal(await options.count(), 8);
   await search.fill("  ZoOm ");
   assert.deepEqual(await options.allTextContents(), ["Zoom to 100%", "Zoom to Fit", "Zoom In", "Zoom Out"]);
   await search.press("ArrowUp");
@@ -737,6 +832,7 @@ try {
   await click("insert");
   await idle(1);
   await paletteAfterClicks();
+  await shortPalette();
   await click("home");
   await click("home-tour");
   await idle(0);
@@ -749,6 +845,7 @@ try {
   await idle(2);
   assert(await page.getByTestId("undo").isDisabled());
   await paletteShortcut("Control+k");
+  await paletteHistory();
   await page.close();
   log.push({ stage: "offline-tour" });
   await start();
