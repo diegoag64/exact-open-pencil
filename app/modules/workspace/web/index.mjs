@@ -299,11 +299,15 @@ class Workspace {
   activate(id) {
     const tab = this.tabs.get(id);
     if (id !== "" && !tab) return;
+    const changed = this.active !== id;
     this.active = id;
     const browsing = !tab || tab.picker === true;
     this.find(".shell").classList.toggle("home", browsing);
     if (browsing) this.find(".shell").classList.remove("tour");
     this.events.emit(tab?.picker ? "picker" : "selected", id);
+    // Avoid opening the on-screen keyboard over Home or a new file picker.
+    if (changed && browsing && !matchMedia("(pointer: coarse)").matches)
+      this.events.emit("searchFocus", id);
     delete this.host.dataset.saved;
     if (!browsing) {
       this.worker = tab.worker;

@@ -144,7 +144,12 @@ component App:
     if !tabs.map(t => t.id).includes(value):
       tabs = tabs.concat([Tab(id=value, label="New tab", query="")])
     scrollIntoView(`tab-${value}`, block="nearest", inline="nearest")
-    focus("file-search")
+  state focusedTab = ""
+  action markTab(id: string):
+    focusedTab = id
+  action focusSearch(value: string):
+    if browsing && active == value && focusedTab != (value == "" ? "home" : value) && welcomeMode == "" && !settingsOpen && !closePromptOpen && !paletteOpen:
+      focus("file-search")
   state historyState = "none"
   action selectTab(value: string):
     picking = false
@@ -465,7 +470,7 @@ component App:
             button(style=[Tool], background-color="primary", color="on.primary", padding-left=8, padding-right=8, height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
               text(welcomeMode == "demo" ? "Continue" : "Start designing")
       row(testId="toolbar", height=58, overflow="auto", align-items="center", background-color="panel", color="surface", padding-left=18, padding-right=18, gap=10):
-        button(style=[Tool], press=activateTab(""), testId="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
+        button(style=[Tool], press=activateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
           text "Home"
         button(style=[Tool], press=chooseFile, testId="open"):
           text "Open FIG"
@@ -473,7 +478,7 @@ component App:
           if active == "":
             text(title, testId="document", font-size=13, color="muted")
           for tab in tabs key=tab.id:
-            button(style=[Tool], press=activateTab(tab.id), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
+            button(style=[Tool], press=activateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
               text(tab.label, testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
         button(style=[Tool], press=newTab, testId="tabbar-new", aria-label="New tab"):
           text("+", font-size=20)
@@ -544,4 +549,4 @@ component App:
                     text(part(entry, 2), color="muted", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

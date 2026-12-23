@@ -149,6 +149,24 @@ def verify_palette_open(product, folder):
         assert any("other.fig" in t and "Saved" in t for t in labels) == (trial == "palette-open")
 
 
+def verify_home_focus(product, folder):
+    commands = "press:commands;wait:450;"
+    for name, action, focus in [
+        ("next", commands + "type:command-search:next tab;wait:350;key:\r:36", "file-search"),
+        ("close", commands + "press:palette-close-tab", "file-search"),
+        ("prompt", "press:insert;wait:750;press:close", "close-cancel"),
+        ("discard", "press:insert;wait:750;press:close;wait:600;press:close-discard", "file-search"),
+        ("picker", "press:tabbar-new", "file-search"),
+    ]:
+        trial = "commands-home-" + name
+        launch(product, folder, trial, "wait:2500;" + action + ";wait:1000")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
+        assert report["dialogs_open"] == int(name == "prompt")
+        if name != "prompt":
+            assert ("New tab" if name == "picker" else "Local workspace") in report["texts"]
+
+
 def verify_palette_adjacent(product, folder):
     previous = "press:commands;wait:400;type:command-search:previous;wait:300;key:\r:36;wait:650;"
     forward = "press:commands;wait:400;press:palette-next-tab;wait:650;"
@@ -411,6 +429,7 @@ def verify(product, folder, bun):
     verify_palette_files(product, folder)
     verify_palette_open(product, folder)
     verify_palette_adjacent(product, folder)
+    verify_home_focus(product, folder)
     verify_palette_save(product, folder)
     verify_palette_hints(product, folder)
     verify_shortcuts(product, folder)

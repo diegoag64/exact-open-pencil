@@ -23,8 +23,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.startRecents()
-    board.picker = { [weak self] id in try? self?.emitPicker(id) }
-    board.selected = { [weak self] id in try? self?.emitSelected(id) }
+    board.picker = { [weak self] id in
+      try? self?.emitPicker(id)
+      try? self?.emitSearchFocus(id)
+    }
+    board.selected = { [weak self] id in
+      try? self?.emitSelected(id)
+      if id.isEmpty { try? self?.emitSearchFocus(id) }
+    }
     board.unsaved = { [weak self] value in try? self?.emitUnsaved(value) }
     board.removed = { [weak self] id in try? self?.emitRemoved(id) }
     board.canSplit = { [weak self] value in try? self?.emitCanSplit(value) }

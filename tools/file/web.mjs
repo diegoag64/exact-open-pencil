@@ -616,6 +616,7 @@ async function paletteClose(browserType, engine) {
     assert.equal(await x.inputValue(), "92");
     await request("save");
     await byId("recent-1").waitFor();
+    assert(await byId("file-search").evaluate(el => el.matches(":focus")));
     assert.equal(await byId(/^tab-/).count(), 0);
     await tab.reload();
     await byId("recent-1").click();
@@ -686,6 +687,62 @@ async function paletteSettings(browser, engine) {
   }
 }
 
+async function homeFocus(browser, engine) {
+  for (const hasTouch of [false, true]) {
+    const tab = await browser.newPage({ hasTouch, viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    const search = byId("file-search");
+    const focused = el => el.evaluate(node => node.matches(":focus"));
+    const home = async () => {
+      await search.waitFor();
+      assert.equal(await focused(search), !hasTouch, engine + " Home search");
+    };
+    const design = async () => {
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    };
+    tab.on("pageerror", error => errors.push(error.message));
+    try {
+      await tab.route("**/*", localOnly);
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      assert.equal(await tab.evaluate(() => matchMedia("(pointer: coarse)").matches), hasTouch);
+      await design();
+      await byId("commands").click();
+      await byId("command-search").fill("next tab");
+      await tab.keyboard.press("Enter");
+      await home();
+      if (!hasTouch) {
+        await tab.keyboard.type("draft");
+        assert.equal(await search.inputValue(), "draft");
+        await tab.screenshot({ path: capture + "/" + engine + "-home-focus.png" });
+      }
+      await byId(/^tab-/).click();
+      await byId("commands").click();
+      await byId("palette-close-tab").click();
+      await home();
+      assert.equal(await search.inputValue(), hasTouch ? "" : "draft");
+      await design();
+      await byId("home").focus();
+      await tab.keyboard.press("Enter");
+      await search.waitFor();
+      assert(await focused(byId("home")));
+      await byId(/^tab-/).click();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await byId("close").click();
+      assert(await focused(byId("close-cancel")));
+      await byId("close-discard").click();
+      await home();
+      await byId("tabbar-new").click();
+      assert.equal(await focused(search), !hasTouch);
+      assert.equal(await search.inputValue(), "");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function webkitTour() {
   if (!existsSync(webkit.executablePath())) {
     console.log("Skipped WebKit tour (install with playwright install webkit)");
@@ -735,6 +792,7 @@ async function webkitTour() {
     await paletteAdjacent(tab, "webkit");
     await paletteClose(webkit, "webkit");
     await paletteSettings(engine, "webkit");
+    await homeFocus(engine, "webkit");
     await tab.getByTestId("close").click();
     await unsavedTheme(tab, "webkit");
     await tab.getByTestId("close-discard").click();
@@ -1734,6 +1792,8 @@ try {
   await paletteAdjacent(historyTab, "chromium");
   log.push({ stage: "palette-adjacent" });
   await historyTab.close();
+  await homeFocus(browser, "chromium");
+  log.push({ stage: "home-focus" });
   await paletteSettings(browser, "chromium");
   log.push({ stage: "palette-settings" });
   await paletteClose(chromium, "chromium");
