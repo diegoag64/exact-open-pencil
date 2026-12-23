@@ -2226,6 +2226,56 @@ async function mirrorHome(browser, engine) {
   }
 }
 
+async function panelScale(browser, engine) {
+  const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  tab.setDefaultTimeout(5000);
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas").first();
+  const scale = async percent => {
+    await tab.evaluate(value => { document.documentElement.style.fontSize = value + "%"; }, percent);
+    await tab.waitForFunction(el => el.width === el.clientWidth, await canvas.elementHandle());
+  };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await board.waitFor();
+    const id = await board.getAttribute("data-selection");
+    for (const value of [100, 110, 125, 150, 100]) {
+      await scale(value);
+      for (const [selector, width] of [["#layer-panel", 210], ["#design-panel", 224]]) {
+        const panel = tab.locator(selector);
+        assert(Math.abs((await panel.boundingBox()).width - width * value / 100) < 1, engine + " " + selector + " " + value);
+        assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+      }
+      assert.equal(await board.getAttribute("data-selection"), id);
+      assert.equal(await tab.locator(".single-zoom select option:checked").textContent(), "100%");
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "16");
+    }
+    await scale(150);
+    await tab.screenshot({ path: capture + "/" + engine + "-panels-150.png" });
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 88, y + 90);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 128, y + 120, { steps: 5 });
+    await tab.mouse.up();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(fields => fields.map(el => el.value)), ["56", "50"]);
+    await byId("undo").click();
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "16");
+    await tab.setViewportSize({ width: 901, height: 800 });
+    assert((await canvas.boundingBox()).width >= 270);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function motionSettings(browser, engine) {
   const tab = await browser.newPage({ locale: "en", reducedMotion: "reduce", viewport: { width: 920, height: 740 } });
   tab.setDefaultTimeout(5000);
@@ -3631,6 +3681,7 @@ async function localeSearch(browser, engine) {
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
   await motionSettings(browser, engine);
+  await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
     [["pt-PT", "en"], null, "Buscar arquivos…"],

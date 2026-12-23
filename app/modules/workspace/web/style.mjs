@@ -1,10 +1,15 @@
 export const style = `
 * { box-sizing:border-box }
-:host { color-scheme:light; display:block; font:13px/1.45 system-ui,sans-serif; color:#202634 }
-.shell { display:grid;grid-template-columns:210px minmax(0,1fr) 224px;height:100%;background:white }
+:host { color-scheme:light; display:block; font-family:system-ui,sans-serif;line-height:1.45; color:#202634 }
+.shell { display:grid;grid-template-columns:min(35%,13.125em) minmax(0,1fr) min(35%,14em);height:100%;background:white }
 aside { min-width:0;padding:18px 14px;overflow:auto }
+.shell:not(.home,.tour) aside {font-size:.8125em;padding:calc(18em / 13) calc(14em / 13)}
+.shell:not(.home,.tour) aside :is(small,label,output) {font-size:calc(12em / 13)}
+.shell:not(.home,.tour) aside :is(button,select) {padding-block:calc(8em / 13)}
+.shell:not(.home,.tour) aside input {padding-block:calc(8em / 12)}
 header { font-weight:650; margin:0 0 12px }
-h3 {font-size:11px;font-weight:650;letter-spacing:1px;text-transform:uppercase;color:#637089;margin:24px 0 9px}
+h3 {font-size:calc(11em / 13);font-weight:650;letter-spacing:1px;text-transform:uppercase;color:#637089;margin:24px 0 9px}
+main,.home aside,.drawer {font-size:13px}
 main { min-width:0;min-height:0;background-color:#e9ebef;background-image:radial-gradient(#cdd1d8 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
 main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
 .pair {display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--tracks)}
@@ -35,9 +40,9 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .arabic:not(.home,.tour) .copies-hint {display:block}
 .mirrored:not(.home,.tour) .inspector a {display:block;width:fit-content;margin-left:auto}
 /* Reserve a separate icon column so bidirectional names cannot reorder the marker. */
-.arabic .layers button {position:relative;padding-left:30px}
-.arabic .layers button::before {position:absolute;left:8px;width:14px;text-align:center;margin:0}
-.mirrored .layers button {padding-left:8px;padding-right:30px}
+.arabic .layers button {position:relative;padding-left:calc(30em / 13)}
+.arabic .layers button::before {position:absolute;left:8px;width:calc(14em / 13);text-align:center;margin:0}
+.mirrored .layers button {padding-left:8px;padding-right:calc(30em / 13)}
 .mirrored .layers button::before {left:auto;right:8px}
 /* The drawing module owns the Home footer outside the Contract tree. */
 .home {display:block;color-scheme:light dark;background:light-dark(#f3f4f6,#1e1e1e);color:light-dark(#1f2328,#f0f0f0)}
@@ -68,7 +73,7 @@ strong,header {display:block;overflow-wrap:anywhere}
 select {width:100%}
 a {display:inline-block;margin:10px 0;color:#164cc4}
 [hidden] {display:none!important}
-@media(max-width:900px){.shell{grid-template-columns:160px minmax(0,1fr) 172px}}
+@media(max-width:900px){.shell{grid-template-columns:min(35%,10em) minmax(0,1fr) min(35%,10.75em)}}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {

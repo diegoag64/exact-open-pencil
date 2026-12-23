@@ -46,6 +46,9 @@ class Workspace {
     this.documentErrors = { ...documentErrors.en, page: operationLabels.en.page };
     this.host = document.createElement("div");
     this.host.style.height = "100%";
+    // Resolve rem outside the shadow tree. WebKit can otherwise retain the
+    // previous panel sizes after the document font changes.
+    this.host.style.fontSize = "1rem";
     element.append(this.host);
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
