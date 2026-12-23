@@ -152,6 +152,12 @@ component App:
       dismissWelcome()
   action activateTab(id: string):
     drawing-view.activate(target="board", key=id)
+  // Home is pinned before the document and picker tabs.
+  action selectAdjacent(previous: bool):
+    let ids = [""].concat(tabs.map(tab => tab.id))
+    if ids.length > 1 && ids.includes(active):
+      let next = (ids.indexOf(active) + (previous ? ids.length - 1 : 1)) % ids.length
+      activateTab(match ids.at(next) { case some(id) => id, case none => active })
   action closeActive():
     drawing-view.closeTab(target="board")
   state closingName = ""
@@ -183,7 +189,9 @@ component App:
     EditorCommand(id="new-design", group="File", label="New Design", keys="", enabled=editorAvailable),
     EditorCommand(id="new-tab", group="File", label="New Tab", keys="", enabled=editorAvailable),
     EditorCommand(id="open", group="File", label="Open…", keys="", enabled=editorAvailable),
-    EditorCommand(id="close-tab", group="File", label="Close Tab", keys="", enabled=editorAvailable)
+    EditorCommand(id="close-tab", group="File", label="Close Tab", keys="", enabled=editorAvailable),
+    EditorCommand(id="previous-tab", group="File", label="Select Previous Tab", keys="", enabled=editorAvailable),
+    EditorCommand(id="next-tab", group="File", label="Select Next Tab", keys="", enabled=editorAvailable)
   ]
   derive editCommands = [
     EditorCommand(id="undo", group="Edit", label="Undo", keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
@@ -222,6 +230,8 @@ component App:
         chooseFile()
       elif id == "close-tab":
         closeActive()
+      elif id == "previous-tab" || id == "next-tab":
+        selectAdjacent(id == "previous-tab")
       elif id == "undo":
         drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":

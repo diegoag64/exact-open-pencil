@@ -87,6 +87,30 @@ extension Board {
           print("palette-file true")
           return
         }
+        if trial == "palette-adjacent" || trial == "palette-single" {
+          let original = active
+          insert()
+          try await settle()
+          @MainActor func expectTab(_ id: String) async throws {
+            for _ in 0..<600 where active != id {
+              try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard active == id else { throw Failure("Expected adjacent tab " + id) }
+          }
+          if trial == "palette-adjacent" {
+            newDesign()
+            try await settle()
+            let second = active
+            guard second != original else { throw Failure("Missing second tab") }
+            try await expectTab(original)
+            guard state?.dirty == true, state?.revision == 1 else { throw Failure("Lost edit") }
+            try await expectTab(second)
+          }
+          try await expectTab("")
+          guard state == nil, tabs[original]?.state.dirty == true else { throw Failure("Expected Home") }
+          print("adjacent true")
+          return
+        }
         if trial == "palette-history" {
           for revision in [2, 3, 4] {
             for _ in 0..<900 {
