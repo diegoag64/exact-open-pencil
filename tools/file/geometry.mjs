@@ -1,4 +1,5 @@
 // Produce a real archive in the prepared source with two distinct kinds of overflow.
+import { setPageBackgrounds } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
@@ -22,6 +23,8 @@ await Bun.write(process.env.GEOMETRY, data);
 
 // Navigation exercises a distinct archive so existing geometry checks stay single-page.
 const second = graph.addPage("Details");
+setPageBackgrounds(graph, page, [solid(1, 1, 0)]);
+setPageBackgrounds(graph, second, [{ ...solid(0, 1, 1), opacity: 0.5 }]);
 graph.createNode("RECTANGLE", second.id, {
   name: "Detail", width: 80, height: 60, fills: [solid(0, 1, 0)],
 });

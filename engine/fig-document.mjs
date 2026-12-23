@@ -1,6 +1,7 @@
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
+import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat, pngFormat } from "@open-pencil/core/io";
 import { exportBounds } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
@@ -147,7 +148,7 @@ async function projection(index = chapter, prepared) {
     const snapshots = panes.map(pane => pane === view ? state : pane.snapshot());
     if (snapshots.some(snapshot => snapshot.page !== state.page)) {
       state.panePages = snapshots.map(({ page, rows }) => ({
-        page, rows, name: graph.getNode(page).name, framed: graph.getChildren(page)[0]?.type === "FRAME",
+        page, rows, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: graph.getChildren(page)[0]?.type === "FRAME",
       }));
     }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
@@ -165,6 +166,7 @@ async function projection(index = chapter, prepared) {
   const framed = graph.getChildren(state.page)[0]?.type === "FRAME";
   chapter = index;
   return { ...state, tour: !!chapters, framed: !!chapters || framed, images,
+    pageColor: getPageColor(graph.getNode(state.page)), colorSpace: graph.documentColorSpace,
     pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
 }
 

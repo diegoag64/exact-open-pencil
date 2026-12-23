@@ -1587,6 +1587,7 @@ async function editorTheme(browser, engine) {
       await check(tab.locator(".shell"), "backgroundColor", "panel");
       await check(tab.locator(".shell"), "color", "surface");
       await check(tab.locator(".shell main"), "backgroundColor", "canvas");
+      assert.equal(await tab.locator("canvas").evaluate(c => getComputedStyle(c).backgroundColor), "rgb(245, 245, 245)");
       await check(tab.locator("#layers-heading"), "color", "muted");
       await check(tab.locator('.layers button[aria-pressed="true"]'), "backgroundColor", "panel-selected-muted");
       await check(tab.locator('input[type="number"]').first(), "backgroundColor", "panel-field");
@@ -4873,6 +4874,11 @@ async function pageCanvas(browser, engine) {
     });
     await details.waitFor();
     assert(await active.evaluate(c => c.matches(":focus")));
+    const backgrounds = () => canvas.evaluateAll(nodes => nodes.map(c => getComputedStyle(c).backgroundColor));
+    for (const colorScheme of ["dark", "light"]) {
+      await tab.emulateMedia({ colorScheme });
+      assert.deepEqual(await backgrounds(), ["rgb(255, 255, 0)", "rgb(0, 255, 255)"]);
+    }
     const second = await idle.getAttribute("data-page");
     assert.notEqual(first, second);
     const pixel = (c, x, y) => c.evaluate((el, [x, y]) =>
@@ -4909,6 +4915,7 @@ async function pageCanvas(browser, engine) {
     assert.deepEqual(await scales(), [original[0], "200%"]);
     await active.press("PageUp");
     await details.waitFor({ state: "hidden" });
+    assert.deepEqual(await backgrounds(), ["rgb(255, 255, 0)", "rgb(255, 255, 0)"]);
     assert.deepEqual(await scales(), [original[0], original[0]]);
     await active.press("PageDown");
     await details.waitFor();

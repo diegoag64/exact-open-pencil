@@ -1349,7 +1349,15 @@ class Workspace {
       ratio = devicePixelRatio;
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
-    const { framed, rows } = this.state.panePages?.[index] ?? this.state;
+    const { framed, rows, pageColor } = this.state.panePages?.[index] ?? this.state;
+    // Keep page paint under the transparent artwork and out of its raster.
+    if (pageColor) {
+      // OpenPencil clears the editor surface opaquely even for translucent page paint.
+      const { r, g, b } = pageColor;
+      canvas.style.backgroundColor = this.state.colorSpace === "display-p3"
+        ? `color(display-p3 ${r} ${g} ${b})`
+        : `rgb(${r * 255}, ${g * 255}, ${b * 255})`;
+    } else canvas.style.backgroundColor = "";
     if (!width || !height) return;
     let { x, y, width: w, height: h } = rows[0] ?? { x: 0, y: 0, width: 1, height: 1 };
     // Top-level boxes include siblings outside the frame, not its raster overflow.
