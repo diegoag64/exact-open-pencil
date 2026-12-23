@@ -271,7 +271,9 @@
 
 [Toggle command](../evidence/0201.md#toggle-command) covers the localized shared web command and unsupported states.
 
-Next in step 2, hide and restore the Mac inspector and pane headers per document with the shared command and canvas shortcut. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Mac panel toggle](../evidence/0201.md#mac-panel-toggle) covers the shared command, inspector, pane headers and per-document recovery on Mac.
+
+Next in step 2, keep Mac drawings in place when hiding and restoring the inspector and split headers. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

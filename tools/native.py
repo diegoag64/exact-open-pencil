@@ -105,6 +105,10 @@ def verify_command_key(product, folder):
 
 
 def verify_view_keys(product, folder):
+    result = launch(product, folder, "panel-contrast", "wait:4500", "dark")
+    assert "panel-contrast true" in result
+    result = launch(product, folder, "panel-keys", "wait:6000", "dark")
+    assert "panel-keys true" in result
     result = launch(product, folder, "view-keys", "wait:5500", "dark")
     assert "view-keys true" in result
 
@@ -472,7 +476,7 @@ def verify_view_menu(product, folder):
     for appearance in ["light", "dark"]:
         for state, script, expected in [
             ("open", show + "key:\uf701:125", "zoom-fit"),
-            ("cap", splits + show + "key:\uf700:126", "next-page"),
+            ("cap", splits + show + "key:\uf700:126", "toggle-ui"),
         ]:
             trial = "view-" + state + "-" + appearance
             launch(product, folder, trial, "wait:2500;" + script + ";wait:400", appearance)
@@ -555,6 +559,9 @@ def verify_mirror_editor(product, folder):
     settings = ";press:commands;wait:450;press:palette-settings;wait:600;"
     for name, script, expected in [
         ("default", "", "Page 1\nالمراجعة 0\nعدد العقد 2,369"),
+        ("hidden", ";press:view-menu;wait:400;press:toggle-ui;wait:500", "Page 1 · المراجعة 0 · عدد العقد 2,369"),
+        ("restored", ";press:view-menu;wait:400;press:toggle-ui;wait:500;"
+         "press:view-menu;wait:400;press:toggle-ui;wait:500", "Page 1\nالمراجعة 0\nعدد العقد 2,369"),
         ("off", settings + "press:settings-mirror-interface;wait:400;press:app-settings-done;wait:500;"
          "press:insert;wait:900", "Page 1\nالمراجعة 1\nعدد العقد 2,370"),
         ("english", settings + "select:settings-language:en;wait:500;press:app-settings-done;wait:600",

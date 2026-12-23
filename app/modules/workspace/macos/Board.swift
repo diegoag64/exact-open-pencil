@@ -22,6 +22,7 @@ final class Board: NSView, NSTextFieldDelegate {
     title.alignment = alignment
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
+    needsLayout = true
   }
   func setMirror(_ value: String) {
     guard value == "on" || value == "off" else { return }
@@ -183,6 +184,18 @@ final class Board: NSView, NSTextFieldDelegate {
   private var order = [String]()
   private var paths = [String: URL]()
   private var active = ""
+  private var hiddenPanels = Set<String>()
+  private var panelsHidden: Bool { hiddenPanels.contains(active) }
+  let restorePanels = NSButton(title: "Show UI (⌘ + Backslash)", target: nil, action: nil)
+
+  @objc func toggleUI() {
+    guard !busy, !closed, start == nil, resizing == nil, state?.tour == false else { return }
+    if panelsHidden { hiddenPanels.remove(active) } else { hiddenPanels.insert(active) }
+    if showingRevision, let state { showRevision(state) }
+    window?.makeFirstResponder(self)
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+  }
   private var engine: Engine?
   private var pending: Engine?
   private var filename = ""
@@ -218,7 +231,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var operationKey: String?
   var operationLabels = ["working": "Working…", "suffix": "Choose a filename ending in .fig."] {
     didSet {
-      if let operationKey, let text = operationLabels[operationKey] { notice.stringValue = text }
+      if let operationKey, let text = operationLabels[operationKey] { notice.stringValue = text; needsLayout = true }
     }
   }
   private var showingRevision = false
@@ -230,7 +243,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private func showRevision(_ snapshot: Snapshot) {
     let detail = formatEditor?(snapshot.revision, snapshot.nodes)
       ?? "Revision \(snapshot.revision) · \(snapshot.nodes) nodes"
-    if arabic && !snapshot.tour {
+    if arabic && !snapshot.tour && !panelsHidden {
       // Keep the page name and each count together in the narrow inspector.
       notice.stringValue = snapshot.pageName + "\n" + detail.replacingOccurrences(of: " · ", with: "\n")
     } else {
@@ -243,6 +256,7 @@ final class Board: NSView, NSTextFieldDelegate {
     operationKey = key
     showingRevision = false
     notice.stringValue = text
+    needsLayout = true
   }
   private let notice = NSTextField(wrappingLabelWithString: "")
   private let headers = (0..<4).map { _ in NSButton(title: "", target: nil, action: nil) }
@@ -351,6 +365,10 @@ final class Board: NSView, NSTextFieldDelegate {
       handle.setAccessibilityRole(.splitter)
       addSubview(handle)
     }
+    restorePanels.target = self
+    restorePanels.action = #selector(toggleUI)
+    restorePanels.isHidden = true
+    addSubview(restorePanels)
     xField.nextKeyView = yField
     setAccessibilityLabel("Drawing")
   }
@@ -466,7 +484,7 @@ final class Board: NSView, NSTextFieldDelegate {
       let i = panes.count
       let content = state.layers(in: i).reduce(CGRect.null) { $0.union($1.box) }
       let side = path.joined(separator: " ")
-      let rect = area.divided(atDistance: 38, from: .minYEdge).remainder
+      let rect = panelsHidden ? area : area.divided(atDistance: 38, from: .minYEdge).remainder
       if paneLabels[side] == nil { paneLabels[side] = paneNames?(side) }
       let labels = paneLabels[side]
       headers[i].setAccessibilityLabel(labels?["activate"] ?? "Activate " + side + " view")
@@ -511,14 +529,19 @@ final class Board: NSView, NSTextFieldDelegate {
     let count = state?.paneSelections?.count ?? 0
     for (index, header) in headers.enumerated() {
       let active = state?.activePane == index
-      header.isHidden = index >= count
+      header.isHidden = panelsHidden || index >= count
       closes[index].isHidden = header.isHidden
-      zoomMenus[index].isHidden = state?.tour != false || index >= max(1, count)
+      zoomMenus[index].isHidden = panelsHidden || state?.tour != false || index >= max(1, count)
       header.setAccessibilitySelected(active)
       header.setAccessibilityValue(NSNumber(value: active))
     }
     if count == 0 { resizing = nil; ratios.removeAll() }
-    for item in [title, xLabel, yLabel, xField, yField] { item.isHidden = state == nil }
+    for item in [title, xLabel, yLabel, xField, yField] { item.isHidden = panelsHidden || state == nil }
+    restorePanels.isHidden = !panelsHidden
+    if panelsHidden {
+      restorePanels.sizeToFit()
+      restorePanels.setFrameOrigin(CGPoint(x: 12, y: 10))
+    }
     if state == nil {
       notice.frame = CGRect(x: 20, y: 12, width: max(0, bounds.width - 40), height: 34)
       return
@@ -531,7 +554,7 @@ final class Board: NSView, NSTextFieldDelegate {
       origin = CGPoint(x: bounds.midX - frame.midX * scale, y: bounds.midY - frame.midY * scale)
       return
     }
-    let left = bounds.width - 186
+    let left = panelsHidden ? bounds.width : bounds.width - 186
     title.frame = CGRect(x: left, y: 20, width: 176, height: 24)
     xLabel.frame = CGRect(x: left, y: 61, width: 16, height: 22)
     xField.frame = CGRect(x: left + 16, y: 58, width: 64, height: 24)
@@ -542,7 +565,16 @@ final class Board: NSView, NSTextFieldDelegate {
       zoomMenus[0].frame = CGRect(x: left, y: 94, width: 168, height: 28)
     }
     let shift: CGFloat = count == 0 ? 34 : 0
-    notice.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 160)
+    if panelsHidden {
+      let space = CGRect(x: 0, y: 0, width: max(0, bounds.width - 32), height: 160)
+      let size = notice.cell?.cellSize(forBounds: space) ?? space.size
+      let width = min(space.width, ceil(size.width) + 4)
+      let height = min(space.height, ceil(size.height) + 2)
+      let x = notice.alignment == .right ? bounds.width - width - 16 : 16
+      notice.frame = CGRect(x: x, y: max(0, bounds.height - height - 12), width: width, height: height)
+    } else {
+      notice.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 160)
+    }
     defer {
       for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
         let percent = Int((pane.scale * 100).rounded())
@@ -579,7 +611,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private var singlePane: Pane {
-    let width = state?.tour == true ? bounds.width : max(0, bounds.width - 200)
+    let width = panelsHidden || state?.tour == true ? bounds.width : max(0, bounds.width - 200)
     return Pane(bounds: CGRect(x: 0, y: 0, width: width, height: bounds.height), origin: origin, scale: scale)
   }
   func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
@@ -622,6 +654,14 @@ final class Board: NSView, NSTextFieldDelegate {
         }
       }
       NSGraphicsContext.restoreGraphicsState()
+    }
+    if panelsHidden {
+      // Both the button bezel and label are translucent over the drawing.
+      NSColor.windowBackgroundColor.withAlphaComponent(1).setFill()
+      NSBezierPath(roundedRect: restorePanels.frame, xRadius: 6, yRadius: 6).fill()
+      if !notice.stringValue.isEmpty {
+        NSBezierPath(roundedRect: notice.frame.insetBy(dx: -6, dy: -4), xRadius: 6, yRadius: 6).fill()
+      }
     }
   }
 
@@ -787,6 +827,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    hiddenPanels.remove(id)
     pickers.remove(id)
     paths.removeValue(forKey: id)
     removed?(id)
@@ -972,6 +1013,8 @@ final class Board: NSView, NSTextFieldDelegate {
     let key = event.charactersIgnoringModifiers
     if flags.isEmpty, event.keyCode == 116 || event.keyCode == 121 {
       changePage(next: event.keyCode == 121)
+    } else if flags == [.command], event.keyCode == 42 {
+      if !event.isARepeat { toggleUI() }
     } else if flags == [.command, .shift], event.keyCode == 42, (state.paneSelections?.count ?? 1) < 4 {
       split(down: false)
     } else if (flags == [.command] || flags == [.shift]), event.keyCode == 29 || event.keyCode == 18 {

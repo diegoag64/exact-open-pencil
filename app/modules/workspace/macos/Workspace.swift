@@ -40,6 +40,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let chapters = module.forProperty("tourLabels")?.forProperty(code), chapters.isString,
           let onboarding = module.forProperty("welcomeLabels")?.forProperty(code), onboarding.isString,
           let closing = module.forProperty("closeLabels")?.forProperty(code), closing.isString,
+          let toggle = module.forProperty("toggleLabels")?.forProperty(code), toggle.isString,
+          let restore = module.forProperty("showUiLabels")?.forProperty(code), restore.isString,
           let motion = module.forProperty("motionLabels")?.forProperty(code), motion.isString,
           let preferences = module.forProperty("settingsLabels")?.forProperty(code), preferences.isString,
           let palette = module.forProperty("paletteLabels")?.forProperty(code), palette.isString,
@@ -81,6 +83,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitSettingsLabels(preferences.toString())
     try? emitPaletteLabels(palette.toString())
     try? emitFileLabels(files.toString())
+    board.restorePanels.title = restore.toString().replacingOccurrences(of: "{shortcut}", with: "⌘ + Backslash")
+    board.needsLayout = true
+    try? emitToggleLabel(toggle.toString())
+    try? emitToggleAvailable(true)
     try? emitViewLabels(views.toString())
     try? emitRectangleLabel(rectangle)
     try? emitUndoLabel(undo)
@@ -154,7 +160,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      case .toggleUI, .setInterfaceScale, .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .toggleUI: board.toggleUI()
+      case .setInterfaceScale, .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)

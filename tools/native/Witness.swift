@@ -496,6 +496,44 @@ extension Board {
           print("commands-key true")
           return
         }
+        if trial == "panel-contrast" {
+          zoomActive(to: 2)
+          try await settle()
+          toggleUI()
+          try await settle()
+          print("panel-contrast", panelsHidden && scale == 2 && notice.frame.width < bounds.width / 2)
+          return
+        }
+        if trial == "panel-keys" {
+          insert()
+          try await settle()
+          try type("16", into: xField)
+          _ = shortcut("\\", code: 42)
+          guard xField.currentEditor() != nil, !panelsHidden else { throw Failure("Field toggle") }
+          window.makeFirstResponder(self)
+          try await settle()
+          let id = active
+          let width = singlePane.bounds.width
+          guard shortcut("\\", code: 42), xField.isHidden, !restorePanels.isHidden,
+                singlePane.bounds.width == width + 200 else { throw Failure("Hide inspector") }
+          guard shortcut("|", code: 42, flags: [.command, .shift]) else { throw Failure("Split hidden") }
+          try await settle()
+          guard panes.count == 2, headers[0].isHidden, zoomMenus[1].isHidden,
+                panes[0].bounds.minY == 0 else { throw Failure("Hidden headers") }
+          activate("")
+          newDesign()
+          try await settle()
+          guard !panelsHidden, restorePanels.isHidden, !xField.isHidden else { throw Failure("Tab isolation") }
+          activate(id)
+          try await settle()
+          guard panelsHidden, panes.count == 2 else { throw Failure("Return to hidden tab") }
+          restorePanels.performClick(nil)
+          try await settle()
+          guard !panelsHidden, !xField.isHidden, !headers[0].isHidden, !zoomMenus[1].isHidden,
+                panes[0].bounds.minY == 38, window.firstResponder === self else { throw Failure("Restore panels") }
+          print("panel-keys", state?.revision == 1)
+          return
+        }
         if trial == "view-keys" {
           insert()
           try await settle()
