@@ -69,7 +69,18 @@ select {width:100%}
 a {display:inline-block;margin:10px 0;color:#164cc4}
 [hidden] {display:none!important}
 @media(max-width:900px){.shell{grid-template-columns:160px minmax(0,1fr) 172px}}
-.drawer {display:none}
+.drawer,.mobile-history {display:none}
+
+  .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {
+    grid-area:1/1;align-self:start;display:flex;gap:6px;padding:2px 8px;background:#e9ebef
+  }
+  .compact.mirrored .mobile-history {flex-direction:row-reverse}
+  .compact:not(.home,.tour,.drawer-full,.short) main {margin-top:48px}
+.mobile-history button {width:44px;height:44px;padding:0;text-align:center;display:grid;place-items:center;background:white}
+.mobile-history button[aria-disabled=true] {color:#808899;cursor:default}
+.mobile-history button[aria-disabled=false]:hover {background:#e3edff}
+.mobile-history button[data-action=redo] svg,.mirrored .mobile-history button[data-action=undo] svg {transform:scaleX(-1)}
+.mirrored .mobile-history button[data-action=redo] svg {transform:none}
 .compact:not(.home,.tour) {grid-template-columns:minmax(0,1fr);--drawer-size:0px;--drawer-bar:64px;
  grid-template-rows:minmax(0,1fr) var(--drawer-bar) clamp(0px,calc(var(--drawer-height,var(--drawer-size)) - var(--drawer-bar)),calc(100% - var(--drawer-bar) - 36px))}
 .compact:not(.home,.tour):not([data-drawer=""]) {--drawer-size:calc(300vh / 7)}

@@ -2953,6 +2953,66 @@ async function localizedFiles(browser, engine) {
   }
 }
 
+async function mobileHistory(browser, engine) {
+  for (const locale of ["de", "ar"]) {
+    const touch = locale === "ar";
+    const tab = await browser.newPage({ locale, hasTouch: touch, viewport: { width: 360, height: 720 } });
+    tab.setDefaultTimeout(5000);
+    const byId = id => tab.getByTestId(id);
+    const hud = tab.locator(".mobile-history");
+    const { editLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+    const action = id => hud.getByRole("button", { name: editLabels[locale][id], exact: true });
+    const undo = action("undo"), redo = action("redo");
+    const press = button => touch ? button.tap() : button.press("Enter");
+    const idle = async (revision, canUndo, canRedo) => {
+      await tab.locator(`[aria-busy="false"][data-revision="${revision}"]`).waitFor();
+      assert.equal(await undo.isEnabled(), canUndo);
+      assert.equal(await redo.isEnabled(), canRedo);
+      assert.equal(await byId("undo").isEnabled(), canUndo);
+      assert.equal(await byId("redo").isEnabled(), canRedo);
+    };
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", e => errors.push(e.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await hud.waitFor();
+      await idle(0, false, false);
+      assert.equal((await undo.boundingBox()).x > (await redo.boundingBox()).x, touch);
+      await press(byId("insert"));
+      await idle(1, true, false);
+      await press(undo);
+      await idle(2, false, true);
+      await press(redo);
+      await idle(3, true, false);
+      await press(tab.locator(".drawer button").first());
+      await press(tab.locator(".layers button").first());
+      await tab.locator('.layers button[aria-pressed="true"]').waitFor();
+      await press(tab.locator(".drawer button").last());
+      const field = tab.getByRole("spinbutton").first();
+      await field.fill("79");
+      if (touch) await undo.tap();
+      else await undo.press("Enter");
+      await idle(5, true, true);
+      assert.equal(await field.inputValue(), "16");
+      await tab.screenshot({ path: capture + "/" + engine + "-hud-" + locale + ".png" });
+      await redo.focus();
+      await tab.setViewportSize({ width: 360, height: 390 });
+      await hud.waitFor({ state: "hidden" });
+      await tab.locator("canvas:focus").waitFor();
+      await tab.setViewportSize({ width: 360, height: 720 });
+      await hud.waitFor();
+      await redo.focus();
+      await tab.setViewportSize({ width: 768, height: 720 });
+      await hud.waitFor({ state: "hidden" });
+      await tab.locator("canvas:focus").waitFor();
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function drawerHeight(browser, engine) {
   const tab = await browser.newPage({ locale: "de", viewport: { width: 390, height: 720 } });
   tab.setDefaultTimeout(5000);
@@ -3399,6 +3459,7 @@ async function localeSearch(browser, engine) {
   await workspaceScenario(browser, engine);
   await compactDrawer(browser, engine);
   await drawerHeight(browser, engine);
+  await mobileHistory(browser, engine);
   await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);

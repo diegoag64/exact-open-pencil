@@ -42,6 +42,18 @@ class Workspace {
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
         <aside id="layer-panel" aria-labelledby="layers-heading"><header id="page"></header><div class="single-zoom"></div><h3 id="layers-heading"></h3><div class="layers"></div></aside>
+        <div class="mobile-history">
+          <button data-action="undo" aria-disabled="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 5 3 11l6 6M4 11h10a6 6 0 0 1 6 6v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button data-action="redo" aria-disabled="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 5 3 11l6 6M4 11h10a6 6 0 0 1 6 6v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
         <main>
           ${Array.from({ length: 4 }, (_, index) => `
             <section ${index ? "hidden" : ""}>
@@ -86,14 +98,31 @@ class Workspace {
       };
       return { section, activate, zoom, canvas: section.querySelector("canvas") };
     });
+    this.mobileHistory = [...root.querySelectorAll(".mobile-history button")];
+    for (const button of this.mobileHistory) {
+      button.onkeydown = event => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      };
+      button.onclick = () => {
+        if (button.getAttribute("aria-disabled") === "false")
+          this.events.emit("mobileCommand", button.dataset.action);
+      };
+    }
     this.drawerButtons = [...root.querySelectorAll(".drawer button")];
     const shell = this.find(".shell");
     this.bindDrawerHandle();
+    this.shortWindow = matchMedia("(height < 420px)");
+    this.syncHistory = () => {
+      if (this.shortWindow.matches && this.mobileHistory.includes(root.activeElement)) this.activeCanvas().focus();
+      shell.classList.toggle("short", this.shortWindow.matches);
+    };
+    this.shortWindow.addEventListener("change", this.syncHistory);
+    this.syncHistory();
     this.compact = matchMedia("(width < 768px)");
     this.syncDrawer = () => {
       const focus = root.activeElement;
       const panel = focus?.closest("aside");
-      if (!this.compact.matches && focus?.closest(".drawer")) this.activeCanvas().focus();
+      if (!this.compact.matches && focus?.closest(".drawer,.mobile-history")) this.activeCanvas().focus();
       this.setDrawer(this.compact.matches && panel ? panel.id : "");
       shell.classList.toggle("compact", this.compact.matches);
     };
@@ -367,6 +396,10 @@ class Workspace {
     this.events.emit("fileLabels", fileLabels[code]);
     this.events.emit("viewLabels", viewLabels[code]);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
+    for (const button of this.mobileHistory) {
+      button.title = editLabels[code][button.dataset.action];
+      button.setAttribute("aria-label", button.title);
+    }
     this.events.emit("undoLabel", editLabels[code].undo);
     this.events.emit("redoLabel", editLabels[code].redo);
     this.events.emit("closeTabLabel", homeActions[code].close);
@@ -768,7 +801,10 @@ class Workspace {
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
     const { undo, redo } = this.state;
-    this.events.emit("webHistory", this.state.tour ? "tour" : draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none"));
+    const value = this.state.tour ? "tour" : draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none");
+    for (const button of this.mobileHistory)
+      button.setAttribute("aria-disabled", String(value !== "both" && value !== button.dataset.action));
+    this.events.emit("webHistory", value);
   }
   updateSelectionName(row = this.selected()) {
     this.find("#name").textContent = row?.name ?? this.panelText.noSelection;
@@ -1035,6 +1071,7 @@ class Workspace {
     window.removeEventListener("beforeunload", this.beforeUnload);
     this.cancelDrawer();
     window.removeEventListener("blur", this.cancelDrawer);
+    this.shortWindow.removeEventListener("change", this.syncHistory);
     this.compact.removeEventListener("change", this.syncDrawer);
     this.observer.disconnect();
     for (const tab of this.tabs.values()) this.release(tab);
