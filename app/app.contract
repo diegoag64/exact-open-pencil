@@ -349,30 +349,30 @@ component App:
                     button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
                       text(item.label)
             text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="muted", font-size=13, padding-left=12)
-      dialog(id="settings", testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="#ffffff"):
-        column(padding=26, gap=16, box-sizing="border-box", height="100%", width="100%"):
-          text("General settings", role="heading", font-weight=700, font-size=24, color="#182238")
+      dialog(id="settings", testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="panel"):
+        column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
+          text("General settings", role="heading", font-weight=700, font-size=24, color="surface")
           column(gap=6):
-            text("Number of recent files", font-size=16, font-weight=600, color="#182238")
-            text(`Showing up to ${limit} files on Home and New tabs.`, font-size=14, color="#52617b")
+            text("Number of recent files", font-size=16, font-weight=600, color="surface")
+            text(`Showing up to ${limit} files on Home and New tabs.`, font-size=14, color="muted")
           row(gap=8):
             for count in ["10", "25", "50", "100"] key=count:
-              button(style=[Tool], flex=1, justify-content="center", height=36, background-color=(limit == count ? "#285df6" : "#e9efff"), color=(limit == count ? "#ffffff" : "#2452cf"), aria-label=count, aria-pressed=(limit == count), press=setLimit(count), testId=`limit-${count}`):
+              button(style=[Tool], flex=1, padding-left=4, padding-right=4, justify-content="center", height=36, background-color=(limit == count ? "primary" : "panel.field"), color=(limit == count ? "on.primary" : "surface"), aria-label=count, aria-pressed=(limit == count), press=setLimit(count), testId=`limit-${count}`):
                 text(limit == count ? `✓  ${count}` : count)
           row(gap=10, align-items="center"):
-            text("Custom", color="#182238", font-size=14)
-            input(testId="custom-limit", background-color="#ffffff", aria-label="Number of recent files", value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="#d3dae7", border-radius=8, color="#182238", font-size=15)
-            button(style=[Tool], height=38, press=setLimit(draftLimit), testId="apply-limit"):
+            text("Custom", color="surface", font-size=14)
+            input(testId="custom-limit", background-color="input", aria-label="Number of recent files", value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="border", border-radius=8, color="surface", font-size=15)
+            button(style=[Tool], background-color="panel.field", color="surface", height=38, press=setLimit(draftLimit), testId="apply-limit"):
               text("Apply")
           column(flex=1):
             if limitError != "":
-              text(limitError, role="alert", testId="limit-error", font-size=14, color="#a12d30")
+              text(limitError, role="alert", testId="limit-error", font-size=14, color="error")
             else:
-              text("Choose a whole number from 1 to 1000.", font-size=14, color="#52617b")
+              text("Choose a whole number from 1 to 1000.", font-size=14, color="muted")
           row(gap=10, justify-content="flex-end"):
-            button(style=[Tool], background-color="#e9efff", color="#2452cf", height=40, press=setLimit("10"), testId="reset-limit"):
+            button(style=[Tool], background-color="panel.field", color="surface", height=40, press=setLimit("10"), testId="reset-limit"):
               text("Reset to 10")
-            button(style=[Primary], height=40, press=doneSettings, testId="app-settings-done"):
+            button(style=[Tool], background-color="primary", color="on.primary", height=40, press=doneSettings, testId="app-settings-done"):
               text("Done")
       // Keep the open modal mounted when the tour replaces Home.
       dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=finishWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="panel"):

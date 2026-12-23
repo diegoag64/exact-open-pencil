@@ -120,6 +120,36 @@ async function drag(cancel) {
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
 }
+async function settingsTheme(tab, engine, limit, state) {
+  const byId = id => tab.getByTestId(id);
+  const dialog = byId("settings");
+  await checkThemes(tab, engine, async (scheme, check) => {
+    await check(dialog, "backgroundColor", "panel");
+    for (const label of ["General settings", "Number of recent files", "Custom"]) {
+      await check(dialog.getByText(label, { exact: true }), "color", "surface");
+    }
+    await check(dialog.getByText(/^Showing up to/), "color", "muted");
+    for (const count of [10, 25, 50, 100]) {
+      const button = byId("limit-" + count);
+      await check(button, "backgroundColor", count === limit ? "primary" : "panel-field");
+      await check(button, "color", count === limit ? "on-primary" : "surface");
+    }
+    await check(byId("custom-limit"), "backgroundColor", "input");
+    await check(byId("custom-limit"), "color", "surface");
+    await check(byId("custom-limit"), "borderTopColor", "border");
+    for (const id of ["apply-limit", "reset-limit"]) {
+      await check(byId(id), "backgroundColor", "panel-field");
+      await check(byId(id), "color", "surface");
+    }
+    await check(byId("app-settings-done"), "backgroundColor", "primary");
+    await check(byId("app-settings-done"), "color", "on-primary");
+    if (state === "invalid" || state === "storage") await check(byId("limit-error"), "color", "error");
+    else await check(dialog.getByText(/^Choose a whole number/), "color", "muted");
+    assert(await dialog.evaluate(el => el.matches(":modal")));
+    await tab.screenshot({ path: capture + "/" + engine + "-settings-" + state + "-" + scheme + ".png" });
+  });
+}
+
 async function welcomeTheme(tab, engine, mode) {
   const byId = id => tab.getByTestId(id);
   const dialog = byId("welcome");
@@ -1599,6 +1629,7 @@ try {
   await setting(10);
   await click("limit-25");
   await setting(25);
+  await settingsTheme(page, "chromium", 25, "preset");
   await click("app-settings-done");
   await click("home-new-design");
   await idle(0);
@@ -1643,6 +1674,7 @@ try {
   await click("app-settings-done");
   await page.getByTestId("limit-error").waitFor();
   assert.equal(await custom.inputValue(), "1001");
+  await settingsTheme(page, "chromium", 25, "invalid");
   await custom.fill("37");
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
@@ -1656,6 +1688,7 @@ try {
   });
   await click("app-settings-done");
   await page.getByText("Could not save this setting on this device.").waitFor();
+  await settingsTheme(page, "chromium", 25, "storage");
   assert.equal(await custom.inputValue(), "37");
   assert.equal(await page.evaluate(() => localStorage.getItem("pencil.recent.limit")), "25");
   await click("app-settings-done");
@@ -1664,6 +1697,8 @@ try {
   await page.getByTestId("recent-5").waitFor();
   await click("settings-open");
   await setting(37);
+  await settingsTheme(page, "chromium", 37, "custom");
+  log.push({ stage: "settings-theme" });
   for (const value of ["1000", "1"]) {
     await custom.fill(value);
     await click("apply-limit");

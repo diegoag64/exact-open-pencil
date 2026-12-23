@@ -69,6 +69,8 @@
 
 [Welcome theme](../evidence/0201.md#welcome-theme) covers first run, direct demo entry and the retry message after a tour launch failure.
 
-Next in step 1, theme General settings and the recent file limit validation message. Continue with the remaining chrome, then step 2 and the complete step 3 matrix.
+[General settings theme](../evidence/0201.md#general-settings-theme) covers presets, custom values, validation and storage errors.
+
+Next in step 1, theme the toolbar and document tabs, including active, disabled and tour states. Continue with the View menu, then step 2 and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

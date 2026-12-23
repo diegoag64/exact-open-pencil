@@ -129,6 +129,31 @@ def verify_recent_theme(product, folder):
             assert "gold-preview.fig" in report["texts"] and "Remove" in report["texts"]
 
 
+def verify_settings(product, folder):
+    launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
+    assert (folder / "limit.txt").read_text() == "25"
+    for appearance in ["light", "dark"]:
+        trial = "welcome-limit-" + appearance
+        launch(product, folder, trial, "press:settings-open;wait:400", appearance)
+        preset = json.loads((folder / (trial + ".json")).read_text())
+        assert preset["is_dark"] == (appearance == "dark") and preset["dialogs_open"] == 1
+        assert "Showing up to 25 files on Home and New tabs." in preset["texts"]
+        assert [t.split() for t in preset["texts"] if "✓" in t] == [["✓", "25"]]
+        launch(product, folder, trial + "-invalid",
+               "press:settings-open;wait:400;type:custom-limit:1001;press:app-settings-done;wait:400", appearance)
+        invalid = json.loads((folder / (trial + "-invalid.json")).read_text())
+        assert invalid["is_dark"] == (appearance == "dark") and invalid["dialogs_open"] == 1
+        assert "Enter a whole number from 1 to 1000." in invalid["texts"]
+        assert (folder / "limit.txt").read_text() == "25"
+    launch(product, folder, "welcome-limit-custom",
+           "press:settings-open;wait:400;type:custom-limit:37;press:app-settings-done;wait:400")
+    custom = json.loads((folder / "welcome-limit-custom.json").read_text())
+    assert custom["dialogs_open"] == 0 and (folder / "limit.txt").read_text() == "37"
+    assert not any("✓" in t for t in custom["texts"])
+    launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
+    assert (folder / "limit.txt").read_text() == "10"
+
+
 def verify(product, folder, bun):
     original = folder / "gold-preview.fig"
     shutil.copy(SOURCE / FIXTURE, original)
@@ -154,24 +179,7 @@ def verify(product, folder, bun):
     assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
     verify_search(product, folder)
     verify_recent_theme(product, folder)
-    launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
-    assert (folder / "limit.txt").read_text() == "25"
-    launch(product, folder, "welcome-limit-return", "press:settings-open;wait:400")
-    assert "Showing up to 25 files on Home and New tabs." in json.loads((folder / "welcome-limit-return.json").read_text())["texts"]
-    preset = json.loads((folder / "welcome-limit-return.json").read_text())
-    assert [t.split() for t in preset["texts"] if "✓" in t] == [["✓", "25"]]
-    launch(product, folder, "welcome-limit-invalid",
-           "press:settings-open;wait:400;type:custom-limit:1001;press:app-settings-done;wait:400")
-    invalid = json.loads((folder / "welcome-limit-invalid.json").read_text())
-    assert invalid["dialogs_open"] == 1 and "Enter a whole number from 1 to 1000." in invalid["texts"]
-    assert (folder / "limit.txt").read_text() == "25"
-    launch(product, folder, "welcome-limit-custom",
-           "press:settings-open;wait:400;type:custom-limit:37;press:app-settings-done;wait:400")
-    custom = json.loads((folder / "welcome-limit-custom.json").read_text())
-    assert custom["dialogs_open"] == 0 and (folder / "limit.txt").read_text() == "37"
-    assert not any("✓" in t for t in custom["texts"])
-    launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
-    assert (folder / "limit.txt").read_text() == "10"
+    verify_settings(product, folder)
     verify_close(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
