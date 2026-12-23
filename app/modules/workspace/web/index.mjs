@@ -112,16 +112,21 @@ class Workspace {
     };
     window.addEventListener("beforeunload", this.beforeUnload);
     this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
+    const demo = /^\/demo\/?$/.test(location.pathname);
     queueMicrotask(() => {
       if (this.closed) return;
-      const demo = /^\/demo\/?$/.test(location.pathname);
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
       if (!done) this.events.emit("welcome", demo ? "demo" : "home");
       if (demo) this.command("tour");
+      else if (done && document.activeElement === document.body) this.focusHome();
     });
     this.observer = new ResizeObserver(() => this.paint());
     for (const { canvas } of this.panes) this.observer.observe(canvas);
+  }
+  focusHome() {
+    if (!this.closed && !this.active && !matchMedia("(pointer: coarse)").matches)
+      this.events.emit("searchFocus", "");
   }
   setProps() {}
   notice(message, error = false) {
@@ -167,6 +172,8 @@ class Workspace {
     if (name === "rank") return this.events.emit("ranked", rank(args.query, args.entries));
     if (name === "finishWelcome") {
       try { localStorage.setItem(welcomeKey, "done"); } catch {}
+      // Let the modal restore focus first. Direct demo entry may still be loading.
+      if (!this.loading) queueMicrotask(() => this.focusHome());
       return;
     }
     if (["zoom100", "zoomFit", "zoomIn", "zoomOut"].includes(name) && this.state && !this.state.tour) {
@@ -290,7 +297,12 @@ class Workspace {
       this.activate(id);
     } catch (error) {
       next?.terminate();
-      if (tour && !this.closed) this.events.emit("welcome", "failed");
+      if (tour && !this.closed) {
+        this.events.emit("welcome", "failed");
+        // Continue may have dismissed Welcome while the demo was loading.
+        const focus = document.activeElement;
+        if (focus === document.body || focus?.matches("dialog#welcome:not([open])")) this.focusHome();
+      }
       throw Error("Could not open FIG. " + error.message);
     } finally {
       this.loading = null;

@@ -34,7 +34,7 @@ Choose **50%**, **100%** or **200%** in a split view’s header. With one canvas
 
 ## Home and local document tabs
 
-Use **+** to open a New tab. On desktop, search receives focus when you open a New tab, switch to Home from Commands or close the last design and return to Home. If you use the keyboard to select Home in the tab bar, focus stays there. On touch screens, tap search to start typing. Home and each New tab remember separate searches while open. Search by visible file name or detail. Creating a design replaces the active New tab.
+Use **+** to open a New tab. On desktop, search receives focus when you launch Home, dismiss Welcome, open a New tab, switch to Home from Commands or close the last design and return to Home. If the selected tab button already has focus, focus stays there. On touch screens, tap search to start typing. Home and each New tab remember separate searches while open. Search by visible file name or detail. Creating a design replaces the active New tab.
 
 Choose **New design** to start with an empty page. Add a rectangle and use **Save Copy** to keep it. Home shows up to 10 recent browser copies or local Mac files by default. **Remove** hides an entry and keeps the file. Web copies live in this browser until site data is cleared. Download important work separately.
 

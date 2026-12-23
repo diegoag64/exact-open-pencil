@@ -43,7 +43,7 @@ def package(work, out, test):
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") else "press:open;"
-    flags = [] if trial == "close-real-panel" or trial.startswith("commands-") else ["--exact-background"]
+    flags = [] if trial == "close-real-panel" or trial.startswith(("commands-", "welcome-focus-")) else ["--exact-background"]
     if appearance:
         flags.extend(["--exact-appearance", appearance, "--exact-snapshot-png", folder / (trial + "-host.png")])
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
@@ -147,6 +147,23 @@ def verify_palette_open(product, folder):
         labels = report["texts"]
         assert any("gold-preview.fig" in t and "Unsaved" in t for t in labels)
         assert any("other.fig" in t and "Saved" in t for t in labels) == (trial == "palette-open")
+
+
+def verify_startup_focus(product, folder):
+    for name, script, dialogs, focus in [
+        ("first", "", 1, "welcome-skip"),
+        ("escape", "key:\x1b:53;", 1, "file-search"),
+        ("dismiss", "press:welcome-skip;", 1, "file-search"),
+        ("return", "", 0, "file-search"),
+    ]:
+        if name in ("escape", "dismiss"):
+            (folder / "welcome.done").unlink(missing_ok=True)
+        trial = "welcome-focus-" + name
+        launch(product, folder, trial, script + "wait:700")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_presented"] == dialogs
+        assert report["dialogs_open"] == int(name == "first")
+        assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
 
 
 def verify_home_focus(product, folder):
@@ -404,6 +421,8 @@ def verify(product, folder, bun):
         assert report["is_dark"] == (appearance == "dark")
         assert report["dialogs_open"] == 1 and "Take the tour" in report["texts"]
         assert not marker.exists()
+    verify_startup_focus(product, folder)
+    marker.unlink()
     launch(product, folder, "welcome", "press:welcome-skip;wait:500;press:home-new-design;wait:2800")
     first = json.loads((folder / "welcome.json").read_text())
     assert first["dialogs_presented"] == 1 and first["dialogs_open"] == 0

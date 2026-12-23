@@ -60,6 +60,9 @@ component App:
   action dismissWelcome():
     finishWelcome()
     close("welcome")
+  action cancelWelcome():
+    preventDefault()
+    dismissWelcome()
   action welcomeTour():
     startingTour = true
     drawing-view.tour(target="board")
@@ -447,7 +450,7 @@ component App:
             button(style=[Tool], background-color="primary", color="on.primary", height=40, press=doneSettings, id="settings-done", testId="app-settings-done"):
               text("Done")
       // Keep the open modal mounted when the tour replaces Home.
-      dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=finishWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="panel"):
+      dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=cancelWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
           row(align-items="center", gap=10):
             box(testId="welcome-mark", width=26, height=26, border-radius=8, background-color="accent")

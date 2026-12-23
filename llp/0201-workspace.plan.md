@@ -107,7 +107,9 @@
 
 [Returning to Home](../evidence/0201.md#returning-to-home) covers keyboard focus after tab navigation and closing the last design.
 
-Next in step 2, check initial Home search focus on launch and after dismissing Welcome. Preserve touch behavior, dialog priority and the demo route. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Home startup focus](../evidence/0201.md#home-startup-focus) covers returning launches, early keyboard input, Welcome dismissal and failed demo recovery.
+
+Next in step 2, check focus return when a design closes behind Settings or Commands and its original control disappears. Preserve explicit tab focus and touch behavior. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, the background script `press:view-menu;wait:350;key:<Escape>:53;wait:400` returned an empty `focused_test_id` on both the previous and updated signed builds. Check the foreground first responder after Escape before claiming native focus return.
 

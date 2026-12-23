@@ -4,7 +4,14 @@ import UniformTypeIdentifiers
 final class Board: NSView, NSTextFieldDelegate {
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
-  func finishWelcome() { recentStore.set(true, forKey: welcomeKey) }
+  var focusHome: (() -> Void)?
+  func finishWelcome() {
+    recentStore.set(true, forKey: welcomeKey)
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !closed, active.isEmpty else { return }
+      focusHome?()
+    }
+  }
 
   var recents: ((String) -> Void)?
   private let recentStore = UserDefaults.standard
@@ -38,6 +45,7 @@ final class Board: NSView, NSTextFieldDelegate {
       limitChanged?(String(recentLimit))
       publishRecents()
       if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
+      else if active.isEmpty { focusHome?() }
     }
   }
 

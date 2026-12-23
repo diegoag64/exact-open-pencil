@@ -687,7 +687,53 @@ async function paletteSettings(browser, engine) {
   }
 }
 
+async function startupRaces(browser, engine) {
+  const tab = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  tab.setDefaultTimeout(6000);
+  tab.on("pageerror", error => errors.push(error.message));
+  try {
+    await tab.route("**/*", localOnly);
+    if (engine === "chromium") {
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+        await byId("home-new-design").focus();
+        await route.continue();
+      }, { times: 1 });
+      await tab.reload();
+      await tab.locator(".shell").waitFor({ state: "attached" });
+      assert.ok(await byId("home-new-design").evaluate(el => el.matches(":focus")), "early focus");
+      await tab.screenshot({ path: capture + "/early-focus.png" });
+      await tab.keyboard.press("Enter");
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    }
+    for (const early of [false, true]) {
+      if (tab.url() !== "about:blank") await tab.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
+      await tab.route("**/engine/worker.js", async route => {
+        if (early) {
+          await byId("welcome-skip").click();
+          await byId("welcome").waitFor({ state: "hidden" });
+        }
+        await route.abort();
+      }, { times: 1 });
+      await tab.goto(origin + "/demo/");
+      await tab.locator("output.error").waitFor();
+      if (!early) {
+        assert.ok(await byId("welcome-skip").evaluate(el => el.matches(":focus")));
+        await byId("welcome-skip").click();
+      }
+      await tab.locator('[data-testid="file-search"]:focus').waitFor();
+      await tab.keyboard.type("draft");
+      assert.equal(await byId("file-search").inputValue(), "draft", engine + " demo failure");
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function homeFocus(browser, engine) {
+  await startupRaces(browser, engine);
   for (const hasTouch of [false, true]) {
     const tab = await browser.newPage({ hasTouch, viewport: { width: 1200, height: 800 } });
     const byId = id => tab.getByTestId(id);
@@ -705,8 +751,25 @@ async function homeFocus(browser, engine) {
     try {
       await tab.route("**/*", localOnly);
       await tab.goto(origin);
+      await byId("welcome-skip").waitFor();
+      assert.ok(await focused(byId("welcome-skip")));
       await byId("welcome-skip").click();
       assert.equal(await tab.evaluate(() => matchMedia("(pointer: coarse)").matches), hasTouch);
+      await home();
+      if (!hasTouch) {
+        await tab.keyboard.type("draft");
+        assert.equal(await search.inputValue(), "draft");
+        await tab.screenshot({ path: capture + "/" + engine + "-startup.png" });
+      }
+      await tab.reload();
+      await home();
+      assert.equal(await search.inputValue(), "");
+      await tab.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
+      await tab.reload();
+      await byId("welcome-skip").waitFor();
+      await tab.keyboard.press("Escape");
+      await byId("welcome").waitFor({ state: "hidden" });
+      await home();
       await design();
       await byId("commands").click();
       await byId("command-search").fill("next tab");
