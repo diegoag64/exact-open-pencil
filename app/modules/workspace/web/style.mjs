@@ -33,7 +33,8 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .home main,.home aside:first-child,.home aside > :is(header,strong,h3,small,.fields){display:none}
 .home aside {display:flex;height:100%;align-items:center;gap:16px;padding:0 6%;justify-content:flex-end}
 .home output {flex:1;color:light-dark(#5f6673,#a6a6a6)}
-.home output.error {color:light-dark(#b91c1c,#fa8585)}
+.home aside:has(output.error) {flex-wrap:wrap;align-content:flex-start;gap:4px 12px}
+.home output.error {flex:1 0 210px;max-width:100%;margin:0;color:light-dark(#b91c1c,#fa8585)}
 .home select {background:light-dark(#ffffff,#2a2a2a);width:auto;max-width:35%}
 .home a {color:light-dark(#1d4ed8,#60a5fa);white-space:nowrap}
 button,input,select {font:inherit;color:inherit;background:#f2f4f7;border:0;border-radius:6px;padding:8px;min-width:0;max-width:100%}
@@ -48,7 +49,7 @@ button:disabled {cursor:default;color:#7b8495}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
 small,label,output {color:#637089;font-size:12px}
 output {display:block;margin:14px 0}
-output.error {color:#b13025}
+output.error {overflow-wrap:anywhere;color:#b13025}
 strong,header {display:block;overflow-wrap:anywhere}
 select {width:100%}
 a {display:inline-block;margin:10px 0;color:#164cc4}

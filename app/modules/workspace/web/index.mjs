@@ -1,4 +1,4 @@
-import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -17,6 +17,13 @@ function readLimit() {
   catch { return 10; }
 }
 
+class CopyFailure extends Error {
+  constructor(kind, cause) {
+    super(cause?.message ?? String(cause ?? ""));
+    this.kind = kind;
+  }
+}
+
 class Workspace {
   constructor({ element, events }) {
     this.events = events;
@@ -25,6 +32,7 @@ class Workspace {
     this.untitled = 0;
     this.recent = [];
     this.copyText = copyLabels.en;
+    this.copyErrors = copyErrors.en;
     this.host = document.createElement("div");
     this.host.style.height = "100%";
     element.append(this.host);
@@ -100,10 +108,10 @@ class Workspace {
       };
     });
     this.find(".copies").onchange = () =>
-      this.link().catch(() => this.notice("Cannot read copy", true));
+      this.link().catch(error => this.notice(new CopyFailure("read", error), true));
     this.refreshShelf = (event) => {
       if (!event?.key || event.key === recentKey || event.key === limitKey)
-        this.shelf().catch(() => this.notice("Browser storage unavailable", true));
+        this.shelf().catch(error => this.notice(new CopyFailure("storage", error), true));
     };
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
@@ -139,7 +147,10 @@ class Workspace {
   notice(message, error = false) {
     const output = this.find("output");
     this.savedRevision = undefined;
-    output.textContent = message;
+    this.copyFailure = message instanceof CopyFailure ? message : undefined;
+    output.textContent = this.copyFailure
+      ? [this.copyErrors[message.kind], message.message].filter(Boolean).join(" ")
+      : message;
     output.className = error ? "error" : "";
   }
   async run(action, editing = false) {
@@ -157,7 +168,7 @@ class Workspace {
       await action();
       followUp = this.afterEdit;
     } catch (error) {
-      if (!this.closed) this.notice(error.message, true);
+      if (!this.closed) this.notice(error instanceof CopyFailure ? error : error.message, true);
     } finally {
       this.afterEdit = undefined;
       this.editing = this.busy = false;
@@ -184,6 +195,8 @@ class Workspace {
     this.savedRevision = revision;
   }
   publishLanguage(code) {
+    this.copyErrors = copyErrors[code];
+    if (this.copyFailure) this.notice(this.copyFailure, true);
     const labels = this.copyText = copyLabels[code];
     this.find(".copies-heading").textContent = labels.heading;
     this.find(".copies-hint").textContent = labels.hint;
@@ -273,7 +286,7 @@ class Workspace {
     if (name === "newDesign") return void this.run(() => this.open(null));
     if (name === "forget") {
       return void this.changeRecent(Number(args.token), "forget")
-        .catch(() => this.notice("Cannot update recent files", true));
+        .catch(error => this.notice(error, true));
     }
     if (name === "reopen") return void this.run(async () => {
       const key = Number(args.token);
@@ -281,8 +294,8 @@ class Workspace {
       const existing = [...this.tabs].find(([, tab]) => tab.sourceKey === key);
       if (existing) this.activate(existing[0]);
       else {
-        const file = await getCopy(key);
-        if (!file) throw Error("This browser copy is unavailable.");
+        const file = await getCopy(key).catch(error => { throw new CopyFailure("read", error); });
+        if (!file) throw new CopyFailure("read");
         if (this.closed) return;
         await this.open(file, key);
       }
@@ -459,7 +472,7 @@ class Workspace {
     try {
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));
     } catch (error) {
-      throw Error("Save failed. " + error.message + ". Retry Save Copy.");
+      throw new CopyFailure("write", error);
     } finally {
       if (!this.closed)
         this.update(
@@ -467,15 +480,19 @@ class Workspace {
         );
     }
     if (this.closed) return;
-    await this.changeRecent(key, "save");
-    this.showSaved(revision);
     this.tabs.get(this.active).saved = revision;
     this.host.dataset.saved = revision;
+    await this.changeRecent(key, "save");
+    if (!this.closed) this.showSaved(revision);
   }
-  changeRecent(key, action) {
+  async changeRecent(key, action) {
     // Serialize read-modify-write across windows. Passive refreshes never publish stale orders.
     const update = () => this.shelf(key, action);
-    return navigator.locks ? navigator.locks.request(recentKey, update) : update();
+    try {
+      await (navigator.locks ? navigator.locks.request(recentKey, update) : update());
+    } catch (error) {
+      throw new CopyFailure(action === "save" ? "refresh" : "recent", error);
+    }
   }
   async shelf(key, action) {
     const request = this.shelfRequest = Symbol();
@@ -517,6 +534,7 @@ class Workspace {
     const key = select.value;
     const file = await getCopy(Number(key));
     if (this.closed || key !== select.value) return;
+    if (!file) throw new CopyFailure("read");
     if (this.url) URL.revokeObjectURL(this.url);
     link.href = this.url = URL.createObjectURL(file);
     link.download = file.name;

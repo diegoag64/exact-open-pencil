@@ -1445,6 +1445,99 @@ async function narrowViewSearch(browser, engine) {
   }
 }
 
+async function localizedCopyFailures(browser, engine) {
+  const { copyErrors } = await import("../../app/modules/workspace/web/locale.mjs");
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "fr", viewport: { width: 1200, height: 760 },
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const board = tab.locator("[data-page]");
+  const output = tab.locator("output");
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await ready(0);
+    await byId("insert").click();
+    await ready(1);
+    await abortNextCopy(tab);
+    await byId("close").click();
+    await byId("close-save").click();
+    await tab.getByText(/Write cancelled/).waitFor();
+    assert.equal(await output.textContent(), copyErrors.fr.write + " Write cancelled");
+    assert.equal(await board.getAttribute("data-dirty"), "true");
+    await tab.locator("aside").last().screenshot({ path: capture + "/" + engine + "-failed-fr.png" });
+    await byId("commands").click();
+    await byId("palette-settings").click();
+    for (const [code, labels] of Object.entries(copyErrors)) {
+      await byId("settings-language").selectOption(code);
+      assert.equal(await output.textContent(), labels.write + " Write cancelled");
+    }
+    await byId("settings-language").selectOption("de");
+    await byId("app-settings-done").click();
+    await byId("save").click();
+    await tab.getByText("Kopie gespeichert · Revision 1").waitFor();
+    assert.equal(await board.getAttribute("data-dirty"), "false");
+    await byId("insert").click();
+    await ready(2);
+    // Fail only the list read after IndexedDB has committed the second copy.
+    await tab.evaluate(() => {
+      const keys = IDBObjectStore.prototype.getAllKeys;
+      IDBObjectStore.prototype.getAllKeys = function () {
+        IDBObjectStore.prototype.getAllKeys = keys;
+        throw Error("list unavailable");
+      };
+    });
+    await byId("save").click();
+    await tab.getByText(/list unavailable/).waitFor();
+    await ready(2);
+    assert.equal(await output.textContent(), copyErrors.de.refresh + " list unavailable");
+    assert.equal(await board.getAttribute("data-dirty"), "false");
+    assert.equal(await board.getAttribute("data-saved"), "2");
+    await tab.reload();
+    await tab.setViewportSize({ width: 320, height: 640 });
+    const copies = tab.locator("select.copies");
+    await copies.waitFor();
+    const failRead = method => tab.evaluate(method => {
+      const original = IDBObjectStore.prototype[method];
+      IDBObjectStore.prototype[method] = function () {
+        IDBObjectStore.prototype[method] = original;
+        throw Error("IndexedDBBlockedForThisOrigin");
+      };
+    }, method);
+    await failRead("getAllKeys");
+    await byId("forget-1").click();
+    await tab.getByText(/IndexedDBBlockedForThisOrigin/).waitFor();
+    assert.equal(await output.textContent(), copyErrors.de.recent + " IndexedDBBlockedForThisOrigin");
+    const footer = tab.locator("aside").last();
+    assert(await footer.evaluate(el => el.scrollWidth <= el.clientWidth &&
+      el.querySelector("output").getBoundingClientRect().top >= el.getBoundingClientRect().top));
+    await failRead("getAllKeys");
+    await tab.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "pencil.recent" })));
+    await tab.getByText(copyErrors.de.storage + " IndexedDBBlockedForThisOrigin", { exact: true }).waitFor();
+    await failRead("get");
+    await copies.selectOption("1");
+    await tab.getByText(copyErrors.de.read + " IndexedDBBlockedForThisOrigin", { exact: true }).waitFor();
+    assert(await tab.locator("aside a").isHidden());
+    await copies.selectOption("2");
+    const downloading = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "FIG herunterladen" }).click();
+    const file = capture + "/" + engine + "-recovered.fig";
+    await (await downloading).saveAs(file);
+    const choosing = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await choosing).setFiles(file);
+    await ready(0);
+    assert.equal((await board.getAttribute("data-children")).split(",").length, 2);
+  } finally {
+    await profile.close();
+  }
+}
+
 async function localizedFiles(browser, engine) {
   // Like paletteClose, use a disposable profile for IndexedDB File writes in WebKit.
   const profile = await browser.browserType().launchPersistentContext("", {
@@ -1540,6 +1633,7 @@ async function localizedFiles(browser, engine) {
 }
 
 async function localeSearch(browser, engine) {
+  await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);

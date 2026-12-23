@@ -13,7 +13,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -62,6 +62,8 @@ for (const code of AVAILABLE_LOCALES) {
     assert.notEqual(homeIntro[code].hint, homeIntro.en.hint);
   }
   assert.equal(homeActions[code].settings, settings.title);
+  for (const kind of ["write", "read", "storage", "recent", "refresh"])
+    assert(copyErrors[code][kind], code + " " + kind);
   const copy = copyLabels[code];
   assert(copy.heading && copy.selector && copy.hint);
   assert(copy.option.includes("{id}") && copy.saved.includes("{revision}"));
