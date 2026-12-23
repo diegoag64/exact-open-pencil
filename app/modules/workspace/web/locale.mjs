@@ -294,8 +294,106 @@ export const paletteLabels = {
   ].join("|"),
 };
 
-// The first six fields follow the pinned catalogs. The remaining five describe
-// this dialog, its local limit and storage failures.
+// The first three fields follow OpenPencil. The rest describe the offline port.
+export const welcomeLabels = {
+  "en": [
+    "Welcome to OpenPencil|Start designing|Continue",
+    "Start a new design or open a FIG on this device. Save a copy to keep your changes.",
+    "The eight-chapter tour works offline.",
+    "Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.",
+    "Opening…",
+    "The tour couldn’t open. Try again or start designing.",
+  ].join("|"),
+  "ar": [
+    "مرحبًا بك في OpenPencil|بدء التصميم|متابعة",
+    "ابدأ تصميمًا جديدًا أو افتح ملف FIG على هذا الجهاز. احفظ نسخة للاحتفاظ بتغييراتك.",
+    "تعمل الجولة المكونة من ثمانية فصول دون اتصال.",
+    "تنقّل بين الفصول الثمانية باستخدام زري السابق والتالي. أغلق الجولة لبدء تصميمك.",
+    "جارٍ الفتح…",
+    "تعذّر فتح الجولة. حاول مجددًا أو ابدأ التصميم.",
+  ].join("|"),
+  "de": [
+    "Willkommen bei OpenPencil|Mit dem Gestalten beginnen|Weiter",
+    "Erstelle ein Design oder öffne eine FIG-Datei auf diesem Gerät. Speichere eine Kopie, um deine Änderungen zu behalten.",
+    "Die Tour mit acht Kapiteln funktioniert offline.",
+    "Navigiere mit Zurück und Weiter durch acht Kapitel. Schließe die Tour, um dein eigenes Design zu erstellen.",
+    "Wird geöffnet…",
+    "Die Tour konnte nicht geöffnet werden. Versuche es erneut oder beginne mit dem Design.",
+  ].join("|"),
+  "es": [
+    "Te damos la bienvenida a OpenPencil|Empezar a diseñar|Continuar",
+    "Crea un diseño o abre un archivo FIG de este dispositivo. Guarda una copia para conservar los cambios.",
+    "El recorrido de ocho capítulos funciona sin conexión.",
+    "Usa Anterior y Siguiente para explorar los ocho capítulos. Cierra el recorrido para crear tu diseño.",
+    "Abriendo…",
+    "No se pudo abrir el recorrido. Inténtalo de nuevo o empieza a diseñar.",
+  ].join("|"),
+  "fr": [
+    "Bienvenue dans OpenPencil|Commencer à concevoir|Continuer",
+    "Créez un design ou ouvrez un fichier FIG sur cet appareil. Enregistrez une copie pour conserver vos modifications.",
+    "La visite en huit chapitres fonctionne hors ligne.",
+    "Explorez les huit chapitres avec Précédent et Suivant. Fermez la visite pour créer votre design.",
+    "Ouverture…",
+    "Impossible d’ouvrir la visite. Réessayez ou commencez à créer.",
+  ].join("|"),
+  "it": [
+    "Benvenuto in OpenPencil|Inizia a progettare|Continua",
+    "Crea un progetto o apri un file FIG su questo dispositivo. Salva una copia per conservare le modifiche.",
+    "Il tour di otto capitoli funziona offline.",
+    "Esplora gli otto capitoli con Indietro e Avanti. Chiudi il tour per creare il tuo progetto.",
+    "Apertura…",
+    "Impossibile aprire il tour. Riprova o inizia a progettare.",
+  ].join("|"),
+  "ja": [
+    "OpenPencil へようこそ|デザインを始める|続ける",
+    "新しいデザインを作成するか、この端末の FIG ファイルを開きます。変更を残すにはコピーを保存してください。",
+    "全8章のツアーはオフラインで利用できます。",
+    "「前へ」と「次へ」で全8章を移動できます。自分のデザインを始めるにはツアーを閉じてください。",
+    "開いています…",
+    "ツアーを開けませんでした。再試行するか、デザインを始めてください。",
+  ].join("|"),
+  "ko": [
+    "OpenPencil에 오신 것을 환영합니다|디자인 시작|계속",
+    "새 디자인을 만들거나 이 기기의 FIG 파일을 여세요. 변경 내용을 유지하려면 사본을 저장하세요.",
+    "8개 장으로 구성된 투어는 오프라인에서도 작동합니다.",
+    "이전 및 다음 버튼으로 8개 장을 둘러보세요. 디자인을 시작하려면 투어를 닫으세요.",
+    "여는 중…",
+    "투어를 열 수 없습니다. 다시 시도하거나 디자인을 시작하세요.",
+  ].join("|"),
+  "pl": [
+    "Witamy w OpenPencil|Zacznij projektować|Dalej",
+    "Utwórz projekt lub otwórz plik FIG z tego urządzenia. Zapisz kopię, aby zachować zmiany.",
+    "Samouczek z ośmioma rozdziałami działa offline.",
+    "Przejdź przez osiem rozdziałów przyciskami Wstecz i Dalej. Zamknij samouczek, aby rozpocząć własny projekt.",
+    "Otwieranie…",
+    "Nie udało się otworzyć samouczka. Spróbuj ponownie lub zacznij projektować.",
+  ].join("|"),
+  "pt-BR": [
+    "Boas-vindas ao OpenPencil|Começar a criar|Continuar",
+    "Crie um design ou abra um arquivo FIG neste dispositivo. Salve uma cópia para manter as alterações.",
+    "O tour de oito capítulos funciona offline.",
+    "Use Anterior e Próximo para explorar os oito capítulos. Feche o tour para iniciar seu design.",
+    "Abrindo…",
+    "Não foi possível abrir o tour. Tente novamente ou comece a criar.",
+  ].join("|"),
+  "ru": [
+    "Добро пожаловать в OpenPencil|Начать работу|Далее",
+    "Создайте дизайн или откройте файл FIG на этом устройстве. Сохраните копию, чтобы не потерять изменения.",
+    "Обзор из восьми глав доступен без интернета.",
+    "Используйте кнопки «Назад» и «Далее» для перехода между восемью главами. Закройте обзор, чтобы начать свой проект.",
+    "Открытие…",
+    "Не удалось открыть обзор. Повторите попытку или начните проект.",
+  ].join("|"),
+  "zh-CN": [
+    "欢迎使用 OpenPencil|开始设计|继续",
+    "新建设计或打开此设备上的 FIG 文件。请保存副本以保留更改。",
+    "共八章的导览可离线使用。",
+    "使用上一章和下一章浏览全部八章。关闭导览即可开始自己的设计。",
+    "正在打开…",
+    "无法打开导览。请重试或开始设计。",
+  ].join("|"),
+};
+
 export const closeLabels = {
   "en": "Unsaved changes|Your changes will be discarded if you close without saving.|Don’t Save|Cancel",
   "ar": "تغييرات غير محفوظة|ستُفقد تغييراتك إذا أغلقت دون حفظ.|عدم الحفظ|إلغاء",
@@ -311,6 +409,8 @@ export const closeLabels = {
   "zh-CN": "未保存的更改|如果不保存就关闭，更改将丢失。|不保存|取消"
 };
 
+// The first six fields follow the pinned catalogs. The remaining five describe
+// this dialog, its local limit and storage failures.
 export const settingsLabels = {
   "en": [
     "Language|Number of recent files|Custom…|Enter a whole number from 1 to 1000.|Apply|Done",

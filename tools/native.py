@@ -619,7 +619,22 @@ def verify_settings(product, folder):
     assert (folder / "limit.txt").read_text() == "10"
 
 
+def verify_welcome_language(product, folder):
+    work = folder / "first-launch"
+    work.mkdir()
+    (work / "language.txt").write_text("fr")
+    launch(product, work, "welcome-fr", "wait:600", "light")
+    report = json.loads((work / "welcome-fr.json").read_text())
+    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "welcome-skip"
+    assert {"Bienvenue dans OpenPencil", "Commencer à concevoir", "Faites la visite",
+            "La visite en huit chapitres fonctionne hors ligne."} <= set(report["texts"])
+    assert not (work / "welcome.done").exists()
+    launch(product, work, "welcome-fr-start", "press:welcome-skip;wait:600")
+    assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
+
+
 def verify(product, folder, bun):
+    verify_welcome_language(product, folder)
     original = folder / "gold-preview.fig"
     shutil.copy(SOURCE / FIXTURE, original)
     existing = folder / "exists.fig"

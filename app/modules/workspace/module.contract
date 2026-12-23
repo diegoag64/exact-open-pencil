@@ -27,6 +27,7 @@ module:
     command setLanguage(value: string) once
     event language(value: string)
     event homeNewLabel(value: string)
+    event welcomeLabels(value: string)
     event closeLabels(value: string)
     event settingsLabels(value: string)
     event paletteLabels(value: string)

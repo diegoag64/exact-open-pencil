@@ -46,7 +46,7 @@ To change the number of recent files, choose **Settings…** in Commands while e
 
 ## First launch
 
-Choose **Start designing** to go straight to Home or **Take the tour** for an offline introduction. Pressing Escape also dismisses the welcome. The app remembers that choice on this device. Opening the demo link first shows **Continue** while the tour loads. No account, credentials or provider setup is required.
+The welcome dialog follows the saved language or your device preferences. Choose **Start designing** to go straight to Home or **Take the tour** for an offline introduction. Pressing Escape also dismisses the welcome. The app remembers that choice on this device. Opening the demo link first shows **Continue** while the tour loads. No account, credentials or provider setup is required.
 
 ## Offline demo
 

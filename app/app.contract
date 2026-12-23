@@ -43,6 +43,10 @@ type EditorCommand = { id: string, group: string, label: string, keys: string, e
 type Tab = { id: string, label: string, query: string, picker: bool }
 
 component App:
+  state welcomeLabels = "Welcome to OpenPencil|Start designing|Continue|Start a new design or open a FIG on this device. Save a copy to keep your changes.|The eight-chapter tour works offline.|Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.|Opening…|The tour couldn’t open. Try again or start designing."
+  action setWelcomeLabels(value: string):
+    welcomeLabels = value
+  derive welcomeTitle = part(welcomeLabels, 0)
   state welcomeMode = ""
   state startingTour = false
   action welcome(value: string):
@@ -596,28 +600,28 @@ component App:
             button(style=[Tool], background-color="primary", color="on.primary", height=40, press=doneSettings, id="settings-done", testId="app-settings-done"):
               text(part(settingsLabels, 5))
       // Keep the open modal mounted when the tour replaces Home.
-      dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=cancelWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="panel"):
-        column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
+      dialog(id="welcome", testId="welcome", aria-label=welcomeTitle, cancel=cancelWelcome, close=finishWelcome, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
+        column(padding=18, gap=12, box-sizing="border-box", width="100%"):
           row(align-items="center", gap=10):
             box(testId="welcome-mark", width=26, height=26, border-radius=8, background-color="accent")
             text("OpenPencil", font-weight=700, color="surface", font-size=17)
           column(gap=10):
-            text("Welcome to OpenPencil", role="heading", font-weight=700, font-size=26, color="surface")
+            text(welcomeTitle, overflow-wrap="anywhere", role="heading", font-weight=700, font-size=26, color="surface")
             if welcomeMode == "demo":
-              text("Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.", color="muted", font-size=15)
+              text(part(welcomeLabels, 5), color="muted", font-size=15)
             else:
-              text("Start a new design or open a FIG on this device. Save a copy to keep your changes.", color="muted", font-size=15)
-          column(flex=1, justify-content="center"):
+              text(part(welcomeLabels, 3), color="muted", font-size=15)
+          column(justify-content="center"):
             if welcomeMode == "retry":
-              text("The tour couldn’t open. Try again or start designing.", role="alert", testId="welcome-error", color="error", font-size=14)
+              text(part(welcomeLabels, 7), role="alert", testId="welcome-error", color="error", font-size=14)
             elif welcomeMode != "demo":
-              text("The eight-chapter tour works offline.", color="muted", font-size=14)
-          row(gap=10, justify-content="flex-end"):
+              text(part(welcomeLabels, 4), color="muted", font-size=14)
+          row(gap=10, flex-wrap="wrap", justify-content="flex-end"):
             if welcomeMode != "demo":
               button(style=[Tool], background-color="panel.field", color="surface", padding-left=8, padding-right=8, height=42, press=welcomeTour, disabled=startingTour, testId="welcome-tour"):
-                text(startingTour ? "Opening…" : "Take the tour")
+                text(startingTour ? part(welcomeLabels, 6) : homeTourLabel)
             button(style=[Tool], background-color="primary", color="on.primary", padding-left=8, padding-right=8, height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
-              text(welcomeMode == "demo" ? "Continue" : "Start designing")
+              text(welcomeMode == "demo" ? part(welcomeLabels, 2) : part(welcomeLabels, 1))
       row(testId="toolbar", height=58, overflow="auto", align-items="center", background-color="panel", color="surface", padding-left=18, padding-right=18, gap=10):
         button(style=[Tool], press=activateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
           text(homeTabLabel, white-space="nowrap")
@@ -701,4 +705,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

@@ -915,6 +915,54 @@ async function localizedClose(browser, engine) {
   }
 }
 
+async function localizedWelcome(browser, engine) {
+  const { welcomeLabels, homeActions } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 320, height: 480 } });
+  const byId = id => tab.getByTestId(id);
+  const dialog = byId("welcome");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await dialog.waitFor();
+    assert.equal(await dialog.getAttribute("aria-label"), "Bienvenue dans OpenPencil");
+    for (const [code, packed] of Object.entries(welcomeLabels)) {
+      await tab.evaluate(value => localStorage.setItem("open-pencil-locale", value), code);
+      await tab.reload();
+      await dialog.waitFor();
+      const [title, start, , intro, offline] = packed.split("|");
+      assert.equal(await dialog.getAttribute("aria-label"), title);
+      assert.equal(await byId("welcome-tour").textContent(), homeActions[code].tour);
+      assert.equal(await byId("welcome-skip").textContent(), start);
+      assert(await byId("welcome-skip").evaluate(el => el.matches(":focus")));
+      for (const text of [title, intro, offline])
+        assert.equal(await dialog.getByText(text, { exact: true }).count(), 1);
+      assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), code);
+      if (code === "fr") await tab.screenshot({ path: capture + "/" + engine + "-welcome-fr.png" });
+    }
+    await tab.evaluate(() => localStorage.setItem("open-pencil-locale", "fr"));
+    await tab.reload();
+    const [, , proceed, , , demo, , retry] = welcomeLabels.fr.split("|");
+    await tab.route("**/engine/worker.js", route => route.abort(), { times: 1 });
+    await byId("welcome-tour").click();
+    assert.equal(await byId("welcome-error").textContent(), retry);
+    assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.welcome.v1")), null);
+    await byId("welcome-tour").click();
+    await byId("tour-next").waitFor();
+    await dialog.waitFor({ state: "hidden" });
+    await tab.waitForFunction(() => localStorage.getItem("pencil.welcome.v1") === "done");
+    await tab.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
+    await tab.goto(origin + "/demo/");
+    await byId("tour-next").waitFor();
+    assert.equal(await byId("welcome-skip").textContent(), proceed);
+    assert.equal(await dialog.getByText(demo, { exact: true }).count(), 1);
+    await byId("welcome-skip").click();
+    await dialog.waitFor({ state: "hidden" });
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedLimits(browser, engine) {
   const { settingsLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 320, height: 640 } });
@@ -956,6 +1004,7 @@ async function localizedLimits(browser, engine) {
 }
 
 async function languageSettings(browser, engine) {
+  await localizedWelcome(browser, engine);
   await localizedLimits(browser, engine);
   await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
