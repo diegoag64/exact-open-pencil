@@ -18,9 +18,23 @@ export const style = `
 .shell.scaled {
   --minimum:min(35%,15em); --maximum:35%;
 }
-.sidebar-handle {display:none}
+.restore-panels,.sidebar-handle {display:none}
+.collapsed:not(.compact) {grid-template-columns:minmax(0,1fr)}
+.collapsed:not(.compact) :is(aside,.pane-bar) {display:none}
+.collapsed:not(.compact) .restore-panels {
+  display:flex;align-items:center;gap:8px;position:absolute;left:12px;top:12px;
+  padding:6px 8px;max-width:calc(100% - 24px);background:white;border:1px solid #d9dfe8;
+  border-radius:10px;z-index:1;font-size:13px
+}
+.mirrored.collapsed:not(.compact) .restore-panels {left:auto;right:12px;direction:rtl}
+.restore-panels bdi {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.restore-panels button {flex-shrink:0;overflow-wrap:anywhere}
+.collapsed:not(.compact) #design-panel:has(output.error,output.saved) {
+  display:block;position:absolute;bottom:0;max-height:35%;max-width:100%;background:white;z-index:1
+}
+.collapsed:not(.compact) #design-panel > :not(output) {display:none}
 .shell:not(.compact,.home,.tour) {position:relative}
-.shell:not(.compact,.home,.tour) .sidebar-handle {
+.shell:not(.compact,.home,.tour,.collapsed) .sidebar-handle {
   display:block;position:absolute;grid-row:1;top:0;bottom:0;width:8px;
   cursor:col-resize;touch-action:none;user-select:none;z-index:1;outline-offset:-2px
 }

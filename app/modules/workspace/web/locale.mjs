@@ -770,6 +770,21 @@ export const closeLabels = {
   "zh-CN": "未保存的更改|如果不保存就关闭，更改将丢失。|不保存|取消"
 };
 
+export const showUiLabels = {
+  "en": "Show UI ({shortcut})",
+  "ar": "إظهار الواجهة ({shortcut})",
+  "de": "UI anzeigen ({shortcut})",
+  "es": "Mostrar interfaz ({shortcut})",
+  "fr": "Afficher l’interface ({shortcut})",
+  "it": "Mostra interfaccia ({shortcut})",
+  "ja": "UIを表示 ({shortcut})",
+  "ko": "UI 표시 ({shortcut})",
+  "pl": "Pokaż interfejs ({shortcut})",
+  "pt-BR": "Mostrar interface ({shortcut})",
+  "ru": "Показать интерфейс ({shortcut})",
+  "zh-CN": "显示界面（{shortcut}）"
+};
+
 export const scaleLabels = {
   "en": ["Interface size", "Reset to default"],
   "ar": ["حجم الواجهة", "إعادة التعيين إلى الافتراضي"],

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { AVAILABLE_LOCALES, LOCALE_DIR_NAMES, LOCALE_LABELS, resolveBrowserLocale } from "./packages/vue/src/i18n/locale.ts";
 import { filesMessageDefaults } from "./packages/vue/src/i18n/messages/files.ts";
 
+import { editorMessageDefaults } from "./packages/vue/src/i18n/messages/editor.ts";
 import { settingsMessageDefaults } from "./packages/vue/src/i18n/messages/settings.ts";
 import { aiMessageDefaults } from "./packages/vue/src/i18n/messages/ai.ts";
 import { menuMessageDefaults } from "./packages/vue/src/i18n/messages/menu.ts";
@@ -14,7 +15,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -34,6 +35,9 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/tools.json`).json();
   assert.deepEqual(closeLabels[code].split("|"), [messages.unsavedChanges, messages.saveBeforeClosingDescription, messages.discard, common.cancel]);
   assert.equal(panelLabels[code].navigation, settings.mobilePanelNavigation);
+  const editor = code === "en" ? editorMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/editor.json`).json();
+  assert.equal(showUiLabels[code], code === "en" ? editor.showUI.input : editor.showUI);
   assert.deepEqual(scaleLabels[code], [settings.interfaceScale, settings.resetToDefault]);
   assert.deepEqual(motionLabels[code].split("|"), [settings.animations, settings.animationsSystem, settings.animationsOff]);
   const prefs = settingsLabels[code].split("|");

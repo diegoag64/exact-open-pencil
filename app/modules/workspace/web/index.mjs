@@ -1,4 +1,4 @@
-import { scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -80,6 +80,7 @@ class Workspace {
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
         <aside id="layer-panel" aria-labelledby="layers-heading"><header id="page"></header><div class="single-zoom"></div><h3 id="layers-heading"></h3><div class="layers"></div></aside>
+        <div class="restore-panels"><bdi></bdi><button data-testid="editor-show-ui"></button></div>
         <div class="mobile-history">
           <button data-action="undo" aria-disabled="true">
             <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
@@ -160,6 +161,7 @@ class Workspace {
     }
     this.drawerButtons = [...root.querySelectorAll(".drawer button")];
     const shell = this.find(".shell");
+    this.find(".restore-panels button").onclick = () => this.command("toggleUI");
     this.bindDrawerHandle();
     this.shortWindow = matchMedia("(height < 420px)");
     this.syncHistory = () => {
@@ -178,8 +180,8 @@ class Workspace {
     this.syncDrawer = () => {
       const focus = root.activeElement;
       const panel = focus?.closest("aside");
-      if (this.compact.matches && focus?.matches(".sidebar-handle")) this.activeCanvas().focus();
-      if (!this.compact.matches && focus?.closest(".drawer,.mobile-history")) {
+      if (this.compact.matches && focus?.matches(".sidebar-handle,.restore-panels button")) this.activeCanvas().focus();
+      if (!this.compact.matches && (focus?.closest(".drawer,.mobile-history") || (shell.classList.contains("collapsed") && focus?.closest("aside,.pane-bar")))) {
         this.closeFileMenu();
         this.activeCanvas().focus();
       }
@@ -483,6 +485,8 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
+    const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd" : "Ctrl";
+    this.find(".restore-panels button").textContent = showUiLabels[code].replace("{shortcut}", modifier + " + Backslash");
     this.find(".drawer-grip").setAttribute("aria-label", this.panelText.navigation);
     this.drawerButtons[0].textContent = this.panelText.layers;
     this.drawerButtons[1].textContent = this.panelText.design;
@@ -548,34 +552,39 @@ class Workspace {
     this.events.emit("recentRemove", remove);
     this.events.emit("recentLocation", recentLabels[code].browserCopy);
   }
-  applyScale(value) {
-    const html = document.documentElement;
+  keepDrawing(layout) {
     // Remember screen coordinates before the new panel widths move each canvas.
     const tab = this.state && !this.state.tour && this.tabs.get(this.active);
     const origins = tab && this.panes.slice(0, this.state.paneSelections?.length ?? 1).map(pane => {
       const { x, y } = pane.canvas.getBoundingClientRect();
       return { x: x + pane.left, y: y + pane.top, scale: pane.scale };
     });
-    // Layer rows are uniform. Measure from the first row because the panel
-    // also scrolls the page title, zoom control and section heading.
-    const panel = tab && this.find("#layer-panel");
-    const first = panel?.querySelector(".layers button");
-    const before = first?.getBoundingClientRect();
-    const position = before?.height ? (panel.getBoundingClientRect().top - before.top) / before.height : -1;
-    this.find(".shell").classList.toggle("scaled", value !== "100");
-    html.dataset.interfaceScale = value;
-    html.style.fontSize = value === "100" ? this.initialFontSize : value + "%";
+    layout();
     if (tab) {
-      if (position >= 0) {
-        const after = first.getBoundingClientRect();
-        panel.scrollTop += after.top - panel.getBoundingClientRect().top + position * after.height;
-      }
       tab.anchors = origins.map(({ x, y, scale }, index) => {
         const box = this.panes[index].canvas.getBoundingClientRect();
         return { left: x - box.x, top: y - box.y, scale, width: box.width, height: box.height };
       });
       this.paint();
     }
+  }
+  applyScale(value) {
+    const html = document.documentElement;
+    // Layer rows are uniform. Measure from the first row because the panel
+    // also scrolls the page title, zoom control and section heading.
+    const panel = this.state && this.find("#layer-panel");
+    const first = panel?.querySelector(".layers button");
+    const before = first?.getBoundingClientRect();
+    const position = before?.height ? (panel.getBoundingClientRect().top - before.top) / before.height : -1;
+    this.keepDrawing(() => {
+      this.find(".shell").classList.toggle("scaled", value !== "100");
+      html.dataset.interfaceScale = value;
+      html.style.fontSize = value === "100" ? this.initialFontSize : value + "%";
+      if (position >= 0) {
+        const after = first.getBoundingClientRect();
+        panel.scrollTop += after.top - panel.getBoundingClientRect().top + position * after.height;
+      }
+    });
     this.events.emit("interfaceScale", value);
   }
   command(name, args = {}) {
@@ -678,6 +687,14 @@ class Workspace {
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
       return;
     }
+    if (name === "toggleUI") {
+      if (this.compact.matches) return;
+      const tab = this.tabs.get(this.active);
+      tab.collapsed = !tab.collapsed;
+      this.keepDrawing(() => this.find(".shell").classList.toggle("collapsed", tab.collapsed));
+      this.activeCanvas().focus();
+      return;
+    }
     if (name === "previousPage" || name === "nextPage") {
       // A boundary is a no-op. Keep the worker free for the next key.
       const available = name === "nextPage" ? this.state.hasNextPage : this.state.hasPreviousPage;
@@ -773,6 +790,8 @@ class Workspace {
     this.active = id;
     const browsing = !tab || tab.picker === true;
     this.find(".shell").classList.toggle("home", browsing);
+    this.find(".shell").classList.toggle("collapsed", Boolean(tab?.collapsed));
+    this.find(".restore-panels bdi").textContent = tab?.filename ?? "";
     if (browsing) this.find(".shell").classList.remove("tour");
     this.events.emit(tab?.picker ? "picker" : "selected", id);
     // Avoid opening the on-screen keyboard over Home or a new file picker.
@@ -1335,6 +1354,9 @@ class Workspace {
       } else if (!e.shiftKey && key === "-") {
         e.preventDefault();
         this.stepZoom(index, true);
+      } else if (mod && !e.shiftKey && e.code === "Backslash" && !this.compact.matches) {
+        e.preventDefault();
+        if (!e.repeat) this.command("toggleUI");
       } else if (mod && e.shiftKey && e.code === "Backslash") {
         e.preventDefault();
         this.command("splitRight");

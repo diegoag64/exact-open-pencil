@@ -2590,6 +2590,105 @@ async function sidebarHandles(browser, engine) {
   }
 }
 
+async function togglePanels(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
+  tab.setDefaultTimeout(5000);
+  const byId = id => tab.getByTestId(id);
+  const restore = byId("editor-show-ui");
+  const panels = tab.locator("aside:visible");
+  const canvas = tab.locator("canvas").first();
+  const press = keys => tab.keyboard.press(keys);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await board.waitFor();
+    const id = await board.getAttribute("data-selection");
+    await tab.getByRole("spinbutton").first().press("Control+Backslash");
+    assert.equal(await panels.count(), 2);
+    await canvas.focus();
+    await press("Alt+Control+Backslash");
+    assert.equal(await panels.count(), 2);
+    const drawing = () => canvas.evaluate(el => {
+      const { x, y } = el.getBoundingClientRect();
+      const { a, e, f } = el.getContext("2d").getTransform();
+      return [x + e / devicePixelRatio, y + f / devicePixelRatio, a];
+    });
+    const position = await drawing();
+    const original = await canvas.elementHandle();
+    await press("Control+Backslash");
+    await restore.waitFor();
+    assert.equal(await panels.count(), 0);
+    assert.equal(await tab.locator(".sidebar-handle:visible").count(), 0);
+    assert.equal((await canvas.boundingBox()).width, 1280);
+    assert.deepEqual(await drawing(), position);
+    assert(await canvas.evaluate((el, old) => el === old, original));
+    await press("Control+Backslash");
+    await restore.waitFor({ state: "hidden" });
+    assert.deepEqual(await drawing(), position);
+    assert(await canvas.evaluate((el, old) => el === old, original));
+    await press("Control+Backslash");
+    assert.equal(await board.getAttribute("data-selection"), id);
+    await tab.screenshot({ path: capture + "/" + engine + "-collapsed.png" });
+    await byId("home").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    assert.equal(await panels.count(), 2);
+    await byId(/^tab-/).first().click();
+    await restore.waitFor();
+    await restore.click();
+    await tab.locator("canvas:focus").waitFor();
+    assert.equal(await panels.count(), 2);
+    await press("Control+Shift+Backslash");
+    await tab.locator("section.current canvas:focus").waitFor();
+    await tab.locator("section:nth-child(3) canvas").waitFor();
+    await press("Meta+Backslash");
+    await restore.waitFor();
+    assert.equal(await tab.locator("canvas:visible").count(), 2);
+    assert.equal(await tab.locator(".pane-bar:visible").count(), 0);
+    await tab.setViewportSize({ width: 900, height: 800 });
+    await press("Control+Shift+Backslash");
+    await tab.locator("canvas:visible").nth(2).waitFor();
+    assert.equal(await tab.locator(".pane-bar:visible").count(), 0);
+    await press("Meta+Backslash");
+    await tab.locator(".pane-bar:visible").nth(2).waitFor();
+    await tab.locator(".close-pane:visible").first().click();
+    await tab.locator("canvas:visible").nth(2).waitFor({ state: "hidden" });
+    await tab.locator("canvas:focus").waitFor();
+    await restore.waitFor({ state: "hidden" });
+    assert.equal(await panels.count(), 2);
+    await press("Control+Backslash");
+    await tab.setViewportSize({ width: 390, height: 780 });
+    await tab.locator(".drawer button").first().waitFor();
+    await tab.locator(".drawer button").first().press("Enter");
+    await tab.locator("#layer-panel:focus").waitFor();
+    await tab.setViewportSize({ width: 1280, height: 800 });
+    await restore.waitFor();
+    await tab.locator("canvas:focus").waitFor();
+    await tab.setViewportSize({ width: 390, height: 780 });
+    const zoom = tab.locator(".pane-bar:visible .zoom").first();
+    await zoom.waitFor();
+    await zoom.focus();
+    await tab.locator(".pane-bar .zoom:focus").waitFor();
+    await tab.setViewportSize({ width: 1280, height: 800 });
+    await restore.waitFor();
+    await tab.locator("canvas:focus").waitFor();
+    await press("Control+Backslash");
+    await tab.locator(".pane-bar:visible").first().waitFor();
+    await press("Control+Backslash");
+    await restore.press("Enter");
+    await tab.locator("canvas:focus").waitFor();
+    assert.equal(await panels.count(), 2);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
@@ -4057,6 +4156,7 @@ async function localeSearch(browser, engine) {
   await sidebarWidths(browser, engine);
   await savedSidebars(browser, engine);
   await sidebarHandles(browser, engine);
+  await togglePanels(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
