@@ -375,27 +375,27 @@ component App:
             button(style=[Primary], height=40, press=doneSettings, testId="app-settings-done"):
               text("Done")
       // Keep the open modal mounted when the tour replaces Home.
-      dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=finishWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="#ffffff"):
-        column(padding=26, gap=18, box-sizing="border-box", height="100%", width="100%"):
+      dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=finishWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="panel"):
+        column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
           row(align-items="center", gap=10):
-            box(width=26, height=26, border-radius=8, background-color="#285df6")
-            text("OpenPencil", font-weight=700, color="#192c55", font-size=17)
+            box(testId="welcome-mark", width=26, height=26, border-radius=8, background-color="accent")
+            text("OpenPencil", font-weight=700, color="surface", font-size=17)
           column(gap=10):
-            text("Welcome to OpenPencil", role="heading", font-weight=700, font-size=26, color="#182238")
+            text("Welcome to OpenPencil", role="heading", font-weight=700, font-size=26, color="surface")
             if welcomeMode == "demo":
-              text("Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.", color="#455574", font-size=15)
+              text("Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.", color="muted", font-size=15)
             else:
-              text("Start a new design or open a FIG on this device. Save a copy to keep your changes.", color="#455574", font-size=15)
+              text("Start a new design or open a FIG on this device. Save a copy to keep your changes.", color="muted", font-size=15)
           column(flex=1, justify-content="center"):
             if welcomeMode == "retry":
-              text("The tour couldn’t open. Try again or start designing.", role="alert", testId="welcome-error", color="#a12d30", font-size=14)
+              text("The tour couldn’t open. Try again or start designing.", role="alert", testId="welcome-error", color="error", font-size=14)
             elif welcomeMode != "demo":
-              text("The eight-chapter tour works offline.", color="#52617b", font-size=14)
+              text("The eight-chapter tour works offline.", color="muted", font-size=14)
           row(gap=10, justify-content="flex-end"):
             if welcomeMode != "demo":
-              button(style=[Tool], background-color="#e9efff", color="#2452cf", height=42, press=welcomeTour, disabled=startingTour, testId="welcome-tour"):
+              button(style=[Tool], background-color="panel.field", color="surface", padding-left=8, padding-right=8, height=42, press=welcomeTour, disabled=startingTour, testId="welcome-tour"):
                 text(startingTour ? "Opening…" : "Take the tour")
-            button(style=[Primary], height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
+            button(style=[Tool], background-color="primary", color="on.primary", padding-left=8, padding-right=8, height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
               text(welcomeMode == "demo" ? "Continue" : "Start designing")
       row(height=58, overflow="auto", align-items="center", background-color="#171b24", color="#ffffff", padding-left=18, padding-right=18, gap=10):
         button(style=[Tool], press=activateTab(""), testId="home", aria-pressed=(active == "")):

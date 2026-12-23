@@ -135,6 +135,13 @@ def verify(product, folder, bun):
     existing = folder / "exists.fig"
     existing.write_bytes(b"untouched")
     marker = folder / "welcome.done"
+    for appearance in ["light", "dark"]:
+        trial = "welcome-" + appearance
+        launch(product, folder, trial, "wait:400", appearance)
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["is_dark"] == (appearance == "dark")
+        assert report["dialogs_open"] == 1 and "Take the tour" in report["texts"]
+        assert not marker.exists()
     launch(product, folder, "welcome", "press:welcome-skip;wait:500;press:home-new-design;wait:2800")
     first = json.loads((folder / "welcome.json").read_text())
     assert first["dialogs_presented"] == 1 and first["dialogs_open"] == 0

@@ -120,6 +120,28 @@ async function drag(cancel) {
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
 }
+async function welcomeTheme(tab, engine, mode) {
+  const byId = id => tab.getByTestId(id);
+  const dialog = byId("welcome");
+  await checkThemes(tab, engine, async (scheme, check) => {
+    await check(dialog, "backgroundColor", "panel");
+    await check(dialog.getByText("OpenPencil", { exact: true }), "color", "surface");
+    await check(dialog.getByText("Welcome to OpenPencil", { exact: true }), "color", "surface");
+    await check(byId("welcome-mark"), "backgroundColor", "accent");
+    await check(dialog.getByText(mode === "demo" ? /^Explore eight/ : /^Start a new/), "color", "muted");
+    if (mode !== "demo") {
+      await check(byId("welcome-tour"), "backgroundColor", "panel-field");
+      await check(byId("welcome-tour"), "color", "surface");
+      if (mode === "retry") await check(byId("welcome-error"), "color", "error");
+      else await check(dialog.getByText(/works offline/), "color", "muted");
+    }
+    await check(byId("welcome-skip"), "backgroundColor", "primary");
+    await check(byId("welcome-skip"), "color", "on-primary");
+    assert(await dialog.evaluate(el => el.matches(":modal")));
+    await tab.screenshot({ path: capture + "/" + engine + "-welcome-" + mode + "-" + scheme + ".png" });
+  });
+}
+
 async function checkDemoWelcome(tab, engine) {
   const dialog = tab.getByTestId("welcome");
   await dialog.waitFor();
@@ -128,6 +150,7 @@ async function checkDemoWelcome(tab, engine) {
   assert.equal(await tab.getByTestId("commands").count(), 0);
   // Let the canvas request focus after the first chapter replaces Home.
   await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await welcomeTheme(tab, engine, "demo");
   await tab.screenshot({ path: capture + "/" + engine + "-demo-welcome.png" });
   assert.equal(await tab.getByTestId("welcome-tour").count(), 0);
   assert.ok(await dialog.evaluate(el => el.matches(":modal")), engine + " welcome lost modality");
@@ -1003,6 +1026,7 @@ try {
   const welcome = page.getByTestId("welcome");
   await welcome.waitFor();
   assert.ok(await page.getByTestId("welcome-skip").evaluate(el => el === document.activeElement));
+  await welcomeTheme(page, "chromium", "start");
   await page.screenshot({ path: capture + "/welcome.png" });
   await click("welcome-skip");
   await welcome.waitFor({ state: "hidden" });
@@ -1022,6 +1046,8 @@ try {
   await page.route("**/engine/worker.js", route => route.abort(), { times: 1 });
   await click("welcome-tour");
   await page.getByTestId("welcome-error").waitFor();
+  await welcomeTheme(page, "chromium", "retry");
+  log.push({ stage: "welcome-theme" });
   assert.equal(await page.evaluate(() => localStorage.getItem("pencil.welcome.v1")), null);
   await click("welcome-tour");
   await welcome.waitFor({ state: "hidden" });
