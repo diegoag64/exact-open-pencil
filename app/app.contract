@@ -152,6 +152,15 @@ component App:
       tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, query=value) : t)
   action newTab():
     drawing-view.newTab(target="board")
+  state recentHeading = "Recent files"
+  state recentEmpty = "No recent files yet"
+  state recentHint = "Save a local copy to find it here."
+  action setRecentHeading(value: string):
+    recentHeading = value
+  action setRecentEmpty(value: string):
+    recentEmpty = value
+  action setRecentHint(value: string):
+    recentHint = value
   state clearLabel = "Clear"
   state noMatchLabel = "No files match “{query}”."
   action setClearLabel(value: string):
@@ -594,7 +603,7 @@ component App:
               button(style=[Card], height=46, background-color="panel.field", press=chooseFile, testId="home-open"):
                 text("Open file", font-size=15, font-weight=600, color="surface")
             row(align-items="center"):
-              text("Recent files", flex=1, font-size=20, font-weight=650, color="surface")
+              text(recentHeading, testId="recent-heading", flex=1, min-width=0, overflow-wrap="anywhere", font-size=20, font-weight=650, color="surface")
               button(style=[Card], height=38, press=tour, testId="home-tour"):
                 text("Take the tour", font-size=14, font-weight=600, color="primary")
             row(align-items="center", gap=10):
@@ -610,8 +619,8 @@ component App:
                 text(noMatchLabel.split("{query}").join(query.trim()), testId="no-matches", white-space="normal", overflow-wrap="anywhere", color="muted", font-size=15)
             elif recentList.length == 0:
               column(testId="recent-empty", background-color="panel", border-radius=12, padding=32, gap=8):
-                text("No recent files", font-size=16, font-weight=600, color="surface")
-                text("Save a local copy to find it here.", font-size=14, color="muted")
+                text(recentEmpty, testId="recent-empty-title", overflow-wrap="anywhere", font-size=16, font-weight=600, color="surface")
+                text(recentHint, testId="recent-empty-hint", overflow-wrap="anywhere", font-size=14, color="muted")
             column(gap=8):
               for entry in matches key=entry:
                 row(align-items="center", background-color="panel", border-radius=12):
@@ -621,4 +630,4 @@ component App:
                     text(part(entry, 2), color="muted", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

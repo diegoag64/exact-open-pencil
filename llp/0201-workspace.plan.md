@@ -121,6 +121,8 @@
 
 [Localized search results](../evidence/0201.md#localized-search-results) covers Clear and no results on Home and New tab, including [wrapping long queries](../evidence/0201.md#long-search-messages) and background macOS checks.
 
-Next in step 2, translate the Recent files heading and empty state using the pinned catalogs. Check the empty list separately from a search with no matches. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Recent files translations](../evidence/0201.md#recent-files-translations) covers the heading, empty title and host-specific guidance on Home and New tab.
+
+Next in step 2, translate the removal action and its accessible name for recent entries. Preserve the file name and distinguishing detail. Check that removal keeps the saved file. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

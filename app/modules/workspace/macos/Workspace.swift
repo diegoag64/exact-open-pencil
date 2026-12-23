@@ -30,6 +30,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let label = module.forProperty("searchLabels")?.forProperty(code), label.isString,
           let clear = module.forProperty("clearLabels")?.forProperty(code), clear.isString,
           let empty = module.forProperty("noMatchLabels")?.forProperty(code), empty.isString,
+          let recent = module.forProperty("recentLabels")?.forProperty(code)?.toDictionary() as? [String: String],
+          let heading = recent["heading"], let title = recent["empty"], let hint = recent["desktop"],
           let clearText = clear.toString(), let emptyText = empty.toString(),
           let text = label.toString(), !persist || code == saved else {
       try? emitLanguage("unavailable")
@@ -40,6 +42,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitSearchLabel(text)
     try? emitClearLabel(clearText)
     try? emitNoMatchLabel(emptyText)
+    try? emitRecentHeading(heading)
+    try? emitRecentEmpty(title)
+    try? emitRecentHint(hint)
   }
   override var view: NSView { board }
   override func update(_ props: Props) {

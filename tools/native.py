@@ -375,7 +375,7 @@ def verify_search(product, folder):
             assert "No files match “missing”." in report["texts"] and "Clear" in report["texts"]
             launch(product, folder, trial + "-clear", search + ";press:clear-search;wait:400", appearance)
             cleared = json.loads((folder / (trial + "-clear.json")).read_text())
-            assert "No recent files" in cleared["texts"] and "Clear" not in cleared["texts"]
+            assert "No recent files yet" in cleared["texts"] and "Clear" not in cleared["texts"]
 
 
 def verify_recent_theme(product, folder):
@@ -458,6 +458,7 @@ def verify_language(product, folder):
            "select:settings-language:pt-BR;wait:400;press:app-settings-done;wait:450", "light")
     result = json.loads((work / "welcome-language.json").read_text())
     assert result["dialogs_open"] == 0 and "draft" in result["texts"] and "Nenhum arquivo corresponde a “draft”." in result["texts"] and "Limpar" in result["texts"]
+    assert "Arquivos recentes" in result["texts"] and "Ainda não há arquivos recentes" not in result["texts"]
     assert result["focused_test_id"] == "file-search"
     assert (work / "language.txt").read_text() == "pt-BR"
     assert (work / "limit.txt").read_text() == "37"
@@ -467,7 +468,11 @@ def verify_language(product, folder):
            "type:file-search:draft;press:settings-open;wait:450;select:settings-language:pt-BR;"
            "wait:450;press:app-settings-done;wait:500;press:clear-search;wait:500", "light")
     launch(product, work, "welcome-language-return", "wait:450", "light")
-    assert json.loads((work / "welcome-language-clear.json").read_text())["focused_test_id"] == "file-search"
+    for name in ("clear", "return"):
+        home = json.loads((work / f"welcome-language-{name}.json").read_text())
+        assert home["focused_test_id"] == "file-search"
+        assert {"Arquivos recentes", "Ainda não há arquivos recentes",
+                "Os arquivos que você abrir no app desktop aparecerão aqui."}.issubset(home["texts"])
     before = search_prompt_pixels(work, "welcome-language-before")
     cleared = search_prompt_pixels(work, "welcome-language-clear")
     relaunched = search_prompt_pixels(work, "welcome-language-return")

@@ -29,6 +29,9 @@ module:
     event searchLabel(value: string)
     event clearLabel(value: string)
     event noMatchLabel(value: string)
+    event recentHeading(value: string)
+    event recentEmpty(value: string)
+    event recentHint(value: string)
     event searchFocus(value: string)
     command newTab() once
     command newDesign() once

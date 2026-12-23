@@ -1,4 +1,4 @@
-import { resolveLocale, searchLabels, clearLabels, noMatchLabels } from "./locale.mjs";
+import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -179,6 +179,10 @@ class Workspace {
     this.events.emit("searchLabel", searchLabels[code]);
     this.events.emit("clearLabel", clearLabels[code]);
     this.events.emit("noMatchLabel", noMatchLabels[code]);
+    const { heading, empty, browser } = recentLabels[code];
+    this.events.emit("recentHeading", heading);
+    this.events.emit("recentEmpty", empty);
+    this.events.emit("recentHint", browser);
   }
   command(name, args = {}) {
     if (name === "setLanguage") {

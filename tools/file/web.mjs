@@ -811,12 +811,20 @@ async function languageSettings(browser, engine) {
   const field = byId("file-search");
   const choice = byId("settings-language");
   const saved = () => tab.evaluate(() => localStorage.getItem("open-pencil-locale"));
-  const { searchLabels, clearLabels, noMatchLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const { searchLabels, clearLabels, noMatchLabels, recentLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   try {
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
     await tab.goto(origin);
     await byId("welcome-skip").click();
+    async function checkEmpty(code) {
+      const { heading, empty, browser } = recentLabels[code];
+      assert.equal(await byId("recent-heading").textContent(), heading);
+      assert.equal(await byId("recent-empty-title").textContent(), empty);
+      assert.equal(await byId("recent-empty-hint").textContent(), browser);
+      assert.equal(await byId("no-matches").count(), 0);
+    }
+    await checkEmpty("fr");
     await field.fill("draft");
     await byId("settings-open").click();
     const names = JSON.parse(await readFile(capture + "/languages.json", "utf8"));
@@ -831,6 +839,8 @@ async function languageSettings(browser, engine) {
       assert.equal(await choice.inputValue(), code);
       assert.equal(await field.getAttribute("aria-label"), label);
       assert.equal(await field.getAttribute("placeholder"), label);
+      assert.equal(await byId("recent-heading").textContent(), recentLabels[code].heading);
+      assert.equal(await byId("recent-empty").count(), 0);
       assert.equal(await byId("clear-search").innerText(), clearLabels[code]);
       assert.equal(await byId("clear-search").getAttribute("aria-label"), clearLabels[code]);
       assert.equal(await byId("no-matches").textContent(), noMatchLabels[code].replace("{query}", "draft"));
@@ -842,6 +852,7 @@ async function languageSettings(browser, engine) {
     await tab.keyboard.press("Escape");
     assert.equal(await field.inputValue(), "draft");
     await byId("clear-search").click();
+    await checkEmpty("pt-BR");
     assert.equal(await field.getAttribute("placeholder"), searchLabels["pt-BR"]);
     await tab.reload();
     await byId("settings-open").click();
@@ -877,6 +888,18 @@ async function languageSettings(browser, engine) {
     await byId("tabbar-new").click();
     assert.equal(await field.getAttribute("placeholder"), searchLabels.de);
     await tab.setViewportSize({ width: 360, height: 640 });
+    for (const code of [...Object.keys(recentLabels), "de"]) {
+      await byId("settings-open").click();
+      await choice.selectOption(code);
+      await byId("app-settings-done").click();
+      await checkEmpty(code);
+      for (const id of ["recent-heading", "recent-empty-title", "recent-empty-hint"]) {
+        assert(await byId(id).evaluate(el => el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight && el.getBoundingClientRect().right <= innerWidth), code + " " + id);
+      }
+    }
+    await byId("recent-empty").scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: capture + "/" + engine + "-recent-empty-de.png" });
     const result = byId("no-matches");
     async function checkWrapped(code, query) {
       await field.fill("  " + query + "  ");
