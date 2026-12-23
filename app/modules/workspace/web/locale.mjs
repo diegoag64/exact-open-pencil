@@ -294,6 +294,41 @@ export const paletteLabels = {
   ].join("|"),
 };
 
+// Local accessibility labels with menu.closeView and the existing Zoom to fit command.
+const paneLabels = {
+  "en": {"drawing": "Drawing", "canvasZoom": "Canvas zoom", "view": "View", "activate": "Activate view", "zoom": "Zoom view", "resize": "Resize views", "left": "left", "right": "right", "top": "top", "bottom": "bottom", "close": "Close view"},
+  "ar": {"drawing": "الرسم", "canvasZoom": "تكبير اللوحة وتصغيرها", "view": "العرض", "activate": "تنشيط العرض", "zoom": "تكبير العرض وتصغيره", "resize": "تغيير حجم العروض", "left": "يسار", "right": "يمين", "top": "أعلى", "bottom": "أسفل", "close": "إغلاق العرض"},
+  "de": {"drawing": "Zeichnung", "canvasZoom": "Zoom der Zeichenfläche", "view": "Ansicht", "activate": "Ansicht aktivieren", "zoom": "Ansicht zoomen", "resize": "Ansichtsgrößen ändern", "left": "links", "right": "rechts", "top": "oben", "bottom": "unten", "close": "Ansicht schließen"},
+  "es": {"drawing": "Dibujo", "canvasZoom": "Zoom del lienzo", "view": "Vista", "activate": "Activar vista", "zoom": "Zoom de la vista", "resize": "Cambiar tamaño de las vistas", "left": "izquierda", "right": "derecha", "top": "arriba", "bottom": "abajo", "close": "Cerrar vista"},
+  "fr": {"drawing": "Dessin", "canvasZoom": "Zoom du canevas", "view": "Vue", "activate": "Activer la vue", "zoom": "Zoom de la vue", "resize": "Redimensionner les vues", "left": "gauche", "right": "droite", "top": "haut", "bottom": "bas", "close": "Fermer la vue"},
+  "it": {"drawing": "Disegno", "canvasZoom": "Zoom della tela", "view": "Vista", "activate": "Attiva vista", "zoom": "Zoom della vista", "resize": "Ridimensiona viste", "left": "sinistra", "right": "destra", "top": "alto", "bottom": "basso", "close": "Chiudi vista"},
+  "ja": {"drawing": "描画", "canvasZoom": "キャンバスのズーム", "view": "ビュー", "activate": "ビューを有効にする", "zoom": "ビューのズーム", "resize": "ビューのサイズ変更", "left": "左", "right": "右", "top": "上", "bottom": "下", "close": "ビューを閉じる"},
+  "ko": {"drawing": "그림", "canvasZoom": "캔버스 확대/축소", "view": "보기", "activate": "보기 활성화", "zoom": "보기 확대/축소", "resize": "보기 크기 조절", "left": "왼쪽", "right": "오른쪽", "top": "위", "bottom": "아래", "close": "보기 닫기"},
+  "pl": {"drawing": "Rysunek", "canvasZoom": "Powiększenie płótna", "view": "Widok", "activate": "Aktywuj widok", "zoom": "Powiększenie widoku", "resize": "Zmień rozmiar widoków", "left": "lewo", "right": "prawo", "top": "góra", "bottom": "dół", "close": "Zamknij widok"},
+  "pt-BR": {"drawing": "Desenho", "canvasZoom": "Zoom da tela", "view": "Visualização", "activate": "Ativar visualização", "zoom": "Zoom da visualização", "resize": "Redimensionar visualizações", "left": "esquerda", "right": "direita", "top": "acima", "bottom": "abaixo", "close": "Fechar visualização"},
+  "ru": {"drawing": "Рисунок", "canvasZoom": "Масштаб холста", "view": "Вид", "activate": "Активировать вид", "zoom": "Масштаб вида", "resize": "Изменить размер видов", "left": "слева", "right": "справа", "top": "сверху", "bottom": "снизу", "close": "Закрыть вид"},
+  "zh-CN": {"drawing": "绘图", "canvasZoom": "画布缩放", "view": "视图", "activate": "激活视图", "zoom": "视图缩放", "resize": "调整视图大小", "left": "左", "right": "右", "top": "上", "bottom": "下", "close": "关闭视图"},
+};
+
+// Paths follow the split tree from the outermost pane to the innermost.
+export function paneNames(code, path) {
+  const words = paneLabels[code];
+  if (!path) return {
+    canvas: words.drawing, zoom: words.canvasZoom, resize: words.resize,
+    fit: viewLabels[code].split("|")[2],
+  };
+  if (code === "en") return {
+    canvas: path[0].toUpperCase() + path.slice(1) + " view",
+    activate: "Activate " + path + " view", close: "Close " + path + " view",
+    zoom: "Zoom " + path + " view", resize: "Resize " + path + " views",
+  };
+  const suffix = " · " + path.split(" ").map(side => words[side]).join(", ");
+  return {
+    canvas: words.view + suffix, activate: words.activate + suffix, close: words.close + suffix,
+    zoom: words.zoom + suffix, resize: words.resize + suffix,
+  };
+}
+
 // OpenPencil panels catalog. Page and layer names belong to the document.
 export const panelLabels = {
   "en": {"layers": "Layers", "pages": "Pages", "design": "Design", "position": "Position", "noSelection": "No selection"},

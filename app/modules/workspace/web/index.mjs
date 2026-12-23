@@ -1,4 +1,4 @@
-import { panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -42,13 +42,13 @@ class Workspace {
       <div class="shell home">
         <aside aria-labelledby="layers-heading"><header id="page"></header><div class="single-zoom"></div><h3 id="layers-heading"></h3><div class="layers"></div></aside>
         <main>
-          ${["Left", "Right", "Third", "Fourth"].map((side, index) => `
+          ${Array.from({ length: 4 }, (_, index) => `
             <section ${index ? "hidden" : ""}>
               <div class="pane-bar" hidden>
-                <button class="activate" aria-label="Activate ${side.toLowerCase()} view"></button>
-                <button class="close-pane" aria-label="Close ${side.toLowerCase()} view">×</button>
+                <button class="activate"></button>
+                <button class="close-pane">×</button>
               </div>
-              <canvas aria-label="${index ? "Right view" : "Drawing"}" tabindex="0"></canvas>
+              <canvas tabindex="0"></canvas>
             </section>`).join("")}
         </main>
         <aside class="inspector">
@@ -71,7 +71,7 @@ class Workspace {
       zoom.className = "zoom";
       zoom.add(new Option("", "current"));
       zoom.options[0].hidden = zoom.options[0].disabled = true;
-      zoom.add(new Option("Fit page", "fit"));
+      zoom.add(new Option("", "fit"));
       for (const level of [0.5, 1, 2]) zoom.add(new Option(level * 100 + "%", level));
       zoom.onchange = () => {
         const level = zoom.value === "fit" ? null : Number(zoom.value);
@@ -203,6 +203,7 @@ class Workspace {
   publishLanguage(code) {
     this.language = code;
     this.panelText = panelLabels[code];
+    this.labelPanes();
     this.find("#layers-heading").textContent = this.panelText.layers;
     this.find("#design-heading").textContent = this.panelText.design;
     this.find("#position-heading").textContent = this.panelText.position;
@@ -616,6 +617,22 @@ class Workspace {
   activeCanvas() {
     return this.panes[this.state.activePane ?? 0].canvas;
   }
+  labelPanes() {
+    const single = paneNames(this.language, "");
+    for (const { section, activate, canvas, zoom } of this.panes) {
+      const path = section.dataset.path;
+      const labels = path ? paneNames(this.language, path) : single;
+      zoom.options[1].text = single.fit;
+      zoom.setAttribute("aria-label", labels.zoom);
+      canvas.setAttribute("aria-label", labels.canvas);
+      if (path) {
+        activate.setAttribute("aria-label", labels.activate);
+        section.querySelector(".close-pane").setAttribute("aria-label", labels.close);
+      }
+    }
+    for (const divider of this.find("main").querySelectorAll(".divider"))
+      divider.setAttribute("aria-label", paneNames(this.language, divider.dataset.path).resize);
+  }
   layoutPanes() {
     const count = this.state.paneSelections?.length ?? 1;
     this.events.emit("canSplit", count < 4 && !this.state.tour);
@@ -633,15 +650,12 @@ class Workspace {
       const build = (node, path) => {
         const side = path.join(" ");
         if (!node?.children) {
-          const { section, activate, canvas, zoom } = this.panes[index++];
-          zoom.setAttribute("aria-label", side ? "Zoom " + side + " view" : "Canvas zoom");
+          const { section, activate, zoom } = this.panes[index++];
+          section.dataset.path = side;
           if (side) activate.after(zoom);
           else this.find(".single-zoom").append(zoom);
           section.hidden = false;
           section.querySelector(".pane-bar").hidden = count === 1;
-          activate.setAttribute("aria-label", "Activate " + side + " view");
-          section.querySelector(".close-pane").setAttribute("aria-label", "Close " + side + " view");
-          canvas.setAttribute("aria-label", side ? side[0].toUpperCase() + side.slice(1) + " view" : "Drawing");
           return { element: section, width: 160, height: 86 };
         }
         const pair = document.createElement("div");
@@ -650,7 +664,7 @@ class Workspace {
         divider.className = "divider";
         divider.tabIndex = 0;
         divider.setAttribute("role", "separator");
-        divider.setAttribute("aria-label", side ? "Resize " + side + " views" : "Resize views");
+        divider.dataset.path = side;
         divider.setAttribute("aria-orientation", node.down ? "horizontal" : "vertical");
         divider.setAttribute("aria-valuemin", 20);
         divider.setAttribute("aria-valuemax", 80);
@@ -666,6 +680,7 @@ class Workspace {
         return { element: pair, width, height };
       };
       this.find("main").replaceChildren(build(this.state.layout, []).element);
+      this.labelPanes();
     }
     this.panes.slice(0, count).forEach(({ section, activate }, index) => {
       const active = index === (this.state.activePane ?? 0);

@@ -921,6 +921,65 @@ async function localizedClose(browser, engine) {
   }
 }
 
+async function localizedPanes(browser, engine) {
+  const { paneNames, panelLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 1280, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const button = name => tab.getByRole("button", { name, exact: true });
+  const split = async direction => {
+    await byId("view-menu").click();
+    await byId("split-" + direction).click();
+  };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.locator("canvas").getAttribute("aria-label"), "Dessin");
+    assert.equal(await tab.getByLabel("Zoom du canevas").locator('[value="fit"]').textContent(), "Ajuster à l'écran");
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await split("right");
+    await button("Activer la vue · droite").waitFor();
+    await split("down");
+    await button("Activer la vue · droite, bas").waitFor();
+    const divider = tab.getByRole("separator", { name: "Redimensionner les vues · droite" });
+    await divider.press("ArrowDown");
+    const ratio = await divider.getAttribute("aria-valuenow");
+    assert.equal(ratio, "55");
+    const zoom = tab.getByLabel("Zoom de la vue · droite, bas");
+    await zoom.selectOption("2");
+    await tab.waitForFunction(() => document.querySelector("[data-page]").shadowRoot
+      .querySelector("section.current .zoom").selectedOptions[0].text === "200%");
+    await byId("commands").click();
+    await byId("palette-settings").click();
+    for (const code of Object.keys(panelLabels)) {
+      await byId("settings-language").selectOption(code);
+      for (const path of ["left", "right top", "right bottom"]) {
+        const labels = paneNames(code, path);
+        for (const key of ["activate", "close", "zoom", "canvas"])
+          assert.equal(await tab.getByLabel(labels[key], { exact: true }).count(), 1, labels[key]);
+      }
+    }
+    await byId("settings-language").selectOption("de");
+    await byId("app-settings-done").click();
+    const separator = tab.getByRole("separator", { name: "Ansichtsgrößen ändern · rechts" });
+    assert.equal(await separator.getAttribute("aria-valuenow"), ratio);
+    assert.equal(await tab.getByLabel("Ansicht zoomen · rechts, unten").evaluate(el => el.selectedOptions[0].text), "200%");
+    await tab.screenshot({ path: capture + "/" + engine + "-panes-de.png" });
+    await button("Ansicht aktivieren · links").click();
+    await tab.locator('section.current canvas[aria-label="Ansicht · links"]').waitFor();
+    await button("Ansicht schließen · rechts, unten").click();
+    await button("Ansicht schließen · rechts").click();
+    await tab.getByLabel("Zeichnung").waitFor();
+    assert.equal(await tab.getByLabel("Zoom der Zeichenfläche").locator('[value="fit"]').textContent(), "Einpassen");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedPanels(browser, engine) {
   const { panelLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 880, height: 620 } });
@@ -1192,6 +1251,7 @@ async function languageSettings(browser, engine) {
   await localizedStatus(browser, engine);
   await localizedRevision(browser, engine);
   await localizedPanels(browser, engine);
+  await localizedPanes(browser, engine);
   await localizedLimits(browser, engine);
   await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
@@ -1459,7 +1519,7 @@ async function localizedToolbar(browser, engine) {
     await byId("command-search").fill("Annuler");
     await byId("palette-undo").click();
     await revision(4);
-    await tab.getByLabel("Drawing").press("Control+y");
+    await tab.getByLabel("Dessin").press("Control+y");
     await revision(5);
     assert.equal(await byId("view-menu").textContent(), "Affichage");
     await button("Affichage").press("Enter");
@@ -1497,7 +1557,7 @@ async function localizedToolbar(browser, engine) {
     await byId("commands").click();
     await byId("command-search").fill("Diviser à droite");
     await byId("palette-split-right").click();
-    await tab.getByRole("separator", { name: "Resize views" }).waitFor();
+    await tab.getByRole("separator", { name: "Redimensionner les vues" }).waitFor();
     await button("Fermer").click();
     await byId("close-cancel").click();
     assert((await byId("document").textContent()).includes("gold-preview.fig"));
@@ -1527,7 +1587,7 @@ async function narrowViewSearch(browser, engine) {
       assert(await split.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), locale);
       await split.screenshot({ path: capture + "/" + engine + "-split-" + locale + ".png" });
       await split.click();
-      await tab.getByRole("separator", { name: "Resize views" }).waitFor();
+      await tab.getByRole("separator", { name: locale === "de" ? "Ansichtsgrößen ändern" : "Cambiar tamaño de las vistas" }).waitFor();
     } finally {
       await tab.close();
     }

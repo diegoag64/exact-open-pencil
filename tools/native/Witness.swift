@@ -27,7 +27,17 @@ private final class TestRecents {
 }
 
 extension Board {
-  func reportEditorStatus() { print("editor-status", notice.stringValue) }
+  func reportEditorStatus() {
+    print("editor-status", notice.stringValue)
+    guard trial.hasPrefix("pane-labels") else { return }
+    print("drawing", accessibilityLabel() ?? "")
+    for i in zoomMenus.indices where !zoomMenus[i].isHidden {
+      print("zoom", zoomMenus[i].accessibilityLabel() ?? "", zoomMenus[i].item(at: 1)?.title ?? "")
+      if !headers[i].isHidden {
+        print("pane", headers[i].accessibilityLabel() ?? "", closes[i].accessibilityLabel() ?? "")
+      }
+    }
+  }
   private var folder: URL {
     URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)
   }

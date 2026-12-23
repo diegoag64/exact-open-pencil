@@ -54,6 +54,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
       try? emitLanguage("unavailable")
       return
     }
+    let names = module.forProperty("paneNames")
+    board.paneNames = { path in
+      names?.call(withArguments: [code, path])?.toDictionary() as? [String: String] ?? [:]
+    }
     let formatter = module.forProperty("editorFormatter")?.call(withArguments: [code])
     board.formatEditor = { revision, nodes in
       guard let value = formatter?.call(withArguments: [revision, nodes]), value.isString else { return nil }

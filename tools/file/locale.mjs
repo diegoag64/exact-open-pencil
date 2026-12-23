@@ -14,7 +14,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { panelLabels, editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { paneNames, panelLabels, editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -73,6 +73,16 @@ for (const code of AVAILABLE_LOCALES) {
   assert(counts.includes((12345).toLocaleString(code)) && counts.includes((67890).toLocaleString(code)), code);
   const statuses = tabLabels[code].split("|");
   assert(statuses.length === 4 && statuses.every(Boolean) && statuses[0] !== statuses[1]);
+  const single = paneNames(code, "");
+  assert.equal(single.fit, viewLabels[code].split("|")[2]);
+  const directions = ["left", "right", "top", "bottom"];
+  const paths = directions.flatMap(a => [a, ...directions.flatMap(b =>
+    [a + " " + b, ...directions.map(c => a + " " + b + " " + c)])]);
+  for (const field of ["canvas", "activate", "close", "zoom", "resize"]) {
+    const names = paths.map(path => paneNames(code, path)[field]);
+    assert(names.every(Boolean) && new Set(names).size === paths.length, code + " " + field);
+  }
+  if (code !== "en") assert(paneNames(code, "left").close.startsWith(menu.closeView));
   const panels = code === "en" ? panelMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels.json`).json();
   for (const key of ["layers", "pages", "design", "position", "noSelection"])

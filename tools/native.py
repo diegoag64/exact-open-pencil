@@ -436,6 +436,25 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
+def verify_pane_labels(product, folder):
+    work = folder / "pane-labels"
+    work.mkdir()
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("fr")
+    single = launch(product, work, "pane-labels-single", "wait:3000", "light")
+    assert "drawing Dessin" in single and "zoom Zoom du canevas Ajuster à l'écran" in single, single
+    nested = launch(product, work, "pane-labels-nested",
+                    "wait:3000;press:view-menu;wait:300;press:split-right;wait:700;"
+                    "press:view-menu;wait:300;press:split-down;wait:700;"
+                    "press:commands;wait:400;press:palette-settings;wait:700;"
+                    "select:settings-language:de;wait:500;press:app-settings-done;wait:700", "light")
+    assert "drawing Zeichnung" in nested, nested
+    for path in ["links", "rechts, oben", "rechts, unten"]:
+        assert f"pane Ansicht aktivieren · {path} Ansicht schließen · {path}" in nested, nested
+        assert f"zoom Ansicht zoomen · {path} Einpassen" in nested, nested
+
+
 def verify_editor_status(product, folder):
     work = folder / "editor-status"
     work.mkdir()
@@ -718,6 +737,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
+    verify_pane_labels(product, folder)
     verify_editor_status(product, folder)
     verify_tab_language(product, folder)
     verify_tour_language(product, folder)

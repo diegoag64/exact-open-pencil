@@ -170,6 +170,20 @@ final class Board: NSView, NSTextFieldDelegate {
   private let yLabel = NSTextField(labelWithString: "Y")
   private let xField = NSTextField()
   private let yField = NSTextField()
+  private var paneLabels = [String: [String: String]]()
+  var paneNames: ((String) -> [String: String])? {
+    didSet {
+      paneLabels.removeAll()
+      guard let paneNames else { return }
+      let single = paneNames("")
+      setAccessibilityLabel(single["canvas"] ?? "Drawing")
+      for menu in zoomMenus {
+        menu.item(at: 1)?.title = single["fit"] ?? "Fit page"
+      }
+      paneLabels[""] = single
+      needsLayout = true
+    }
+  }
   private var showingRevision = false
   var formatEditor: ((Int, Int) -> String?)? {
     didSet {
@@ -342,12 +356,14 @@ final class Board: NSView, NSTextFieldDelegate {
       let i = panes.count
       let side = path.joined(separator: " ")
       let rect = area.divided(atDistance: 38, from: .minYEdge).remainder
-      headers[i].setAccessibilityLabel("Activate " + side + " view")
-      closes[i].setAccessibilityLabel("Close " + side + " view")
+      if paneLabels[side] == nil { paneLabels[side] = paneNames?(side) }
+      let labels = paneLabels[side]
+      headers[i].setAccessibilityLabel(labels?["activate"] ?? "Activate " + side + " view")
+      closes[i].setAccessibilityLabel(labels?["close"] ?? "Close " + side + " view")
       headers[i].title = (state.activePane == i ? "●  " : "") + state.pageName
       headers[i].contentTintColor = state.activePane == i ? .controlAccentColor : .labelColor
       let menu = zoomMenus[i]
-      menu.setAccessibilityLabel("Zoom " + side + " view")
+      menu.setAccessibilityLabel(labels?["zoom"] ?? "Zoom " + side + " view")
       let menuWidth = min(94, max(0, rect.width - 68))
       menu.frame = CGRect(x: rect.maxX - 40 - menuWidth, y: area.minY + 4, width: menuWidth, height: 28)
       headers[i].frame = CGRect(x: rect.minX + 4, y: area.minY + 4, width: max(0, rect.width - menuWidth - 46), height: 28)
@@ -404,7 +420,7 @@ final class Board: NSView, NSTextFieldDelegate {
     yLabel.frame = CGRect(x: left + 90, y: 61, width: 16, height: 22)
     yField.frame = CGRect(x: left + 106, y: 58, width: 64, height: 24)
     if count == 0 {
-      zoomMenus[0].setAccessibilityLabel("Canvas zoom")
+      zoomMenus[0].setAccessibilityLabel(paneLabels[""]?["zoom"] ?? "Canvas zoom")
       zoomMenus[0].frame = CGRect(x: left, y: 94, width: 168, height: 28)
     }
     let shift: CGFloat = count == 0 ? 34 : 0
@@ -906,6 +922,7 @@ final class Board: NSView, NSTextFieldDelegate {
     engine = nil
     pictures.removeAll()
     state = nil
+    paneNames = nil
     formatEditor = nil
     documentStatus = nil
     tourStatus = nil
