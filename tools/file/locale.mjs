@@ -75,6 +75,7 @@ for (const code of AVAILABLE_LOCALES) {
   assert(copy.heading && copy.selector && copy.hint);
   assert(copy.option.includes("{id}") && copy.saved.includes("{revision}"));
   assert(copy.download.toLowerCase().includes(common.download.toLowerCase()) && copy.download.includes("FIG"), code);
+  assert.ok(operationLabels[code].page.trim());
   assert.ok(operationLabels[code].working.endsWith("…"));
   assert.ok(operationLabels[code].suffix.includes(".fig"));
   const counts = editorFormatter(code)(12345, 67890);

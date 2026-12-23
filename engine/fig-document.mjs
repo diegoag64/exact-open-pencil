@@ -95,6 +95,12 @@ function insertRectangle(editor, page, { name, x, y, width, height }) {
   );
 }
 
+export class UnsupportedPage extends Error {
+  constructor() {
+    super("Unsupported page contents");
+  }
+}
+
 function supported(page) {
   const layers = page && graph.getChildren(page.id);
   return !(
@@ -223,7 +229,7 @@ export async function dispatch(message) {
     if (!target) return projection();
     // Prepare the destination before giving up the current selection and camera.
     archive?.load(target.id);
-    if (!supported(target)) throw Error("Unsupported page contents");
+    if (!supported(target)) throw new UnsupportedPage();
     const images = await render(graph.getChildren(target.id));
     visit(view, target.id);
     return projection(chapter, images);

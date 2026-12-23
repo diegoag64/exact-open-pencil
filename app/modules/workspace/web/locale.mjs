@@ -368,18 +368,18 @@ export function savePanelLabels(code) {
 
 // Local messages for pending document operations and Mac save validation.
 export const operationLabels = {
-  en: { working: "Working…", suffix: "Choose a filename ending in .fig." },
-  ar: { working: "جارٍ العمل…", suffix: "اختر اسم ملف ينتهي بالامتداد ⁦.fig⁩." },
-  de: { working: "Wird verarbeitet…", suffix: "Wähle einen Dateinamen mit der Endung .fig." },
-  es: { working: "Procesando…", suffix: "Elige un nombre de archivo que termine en .fig." },
-  fr: { working: "Traitement en cours…", suffix: "Choisissez un nom de fichier se terminant par .fig." },
-  it: { working: "Elaborazione in corso…", suffix: "Scegli un nome di file che termini con .fig." },
-  ja: { working: "処理中…", suffix: "末尾が .fig のファイル名を指定してください。" },
-  ko: { working: "처리 중…", suffix: ".fig로 끝나는 파일 이름을 선택하세요." },
-  pl: { working: "Przetwarzanie…", suffix: "Wybierz nazwę pliku z rozszerzeniem .fig." },
-  "pt-BR": { working: "Processando…", suffix: "Escolha um nome de arquivo que termine em .fig." },
-  ru: { working: "Обработка…", suffix: "Выберите имя файла с расширением .fig." },
-  "zh-CN": { working: "处理中…", suffix: "请选择以 .fig 结尾的文件名。" },
+  en: { working: "Working…", suffix: "Choose a filename ending in .fig.", page: "This page has unsupported layers." },
+  ar: { working: "جارٍ العمل…", suffix: "اختر اسم ملف ينتهي بالامتداد ⁦.fig⁩.", page: "تحتوي هذه الصفحة على طبقات غير مدعومة." },
+  de: { working: "Wird verarbeitet…", suffix: "Wähle einen Dateinamen mit der Endung .fig.", page: "Diese Seite enthält nicht unterstützte Ebenen." },
+  es: { working: "Procesando…", suffix: "Elige un nombre de archivo que termine en .fig.", page: "Esta página contiene capas no compatibles." },
+  fr: { working: "Traitement en cours…", suffix: "Choisissez un nom de fichier se terminant par .fig.", page: "Cette page contient des calques non pris en charge." },
+  it: { working: "Elaborazione in corso…", suffix: "Scegli un nome di file che termini con .fig.", page: "Questa pagina contiene livelli non supportati." },
+  ja: { working: "処理中…", suffix: "末尾が .fig のファイル名を指定してください。", page: "このページには未対応のレイヤーがあります。" },
+  ko: { working: "처리 중…", suffix: ".fig로 끝나는 파일 이름을 선택하세요.", page: "이 페이지에 지원되지 않는 레이어가 있습니다." },
+  pl: { working: "Przetwarzanie…", suffix: "Wybierz nazwę pliku z rozszerzeniem .fig.", page: "Ta strona zawiera nieobsługiwane warstwy." },
+  "pt-BR": { working: "Processando…", suffix: "Escolha um nome de arquivo que termine em .fig.", page: "Esta página contém camadas incompatíveis." },
+  ru: { working: "Обработка…", suffix: "Выберите имя файла с расширением .fig.", page: "На этой странице есть неподдерживаемые слои." },
+  "zh-CN": { working: "处理中…", suffix: "请选择以 .fig 结尾的文件名。", page: "此页面含有不支持的图层。" },
 };
 
 // Local editor status. Both hosts use the selected language for integer formatting.

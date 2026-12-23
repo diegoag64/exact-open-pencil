@@ -630,7 +630,21 @@ extension Board {
     guard let detail = state?.rows.first, detail.name == "Detail", state?.page != first,
           state?.revision == 0, state?.dirty == false, state?.layers(in: 0).count == 2,
           headers[1].title.contains("Details") else { throw Failure("Page projection") }
-    // Hit the inactive pane at a world point absent from the other page.
+    // Sample inside the red frame away from its children, then the green detail.
+    guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing capture") }
+    cacheDisplay(in: bounds, to: rep)
+    let ratio = CGFloat(rep.pixelsWide) / bounds.width
+    func pixel(_ index: Int, _ point: CGPoint) throws -> NSColor {
+      let box = panes[index].project(CGRect(origin: point, size: .zero))
+      guard let color = rep.colorAt(x: Int(box.midX * ratio), y: Int(box.midY * ratio))?.usingColorSpace(.sRGB)
+      else { throw Failure("No page pixel") }
+      return color
+    }
+    let left = try pixel(0, CGPoint(x: 80, y: 150))
+    let right = try pixel(1, CGPoint(x: detail.box.midX, y: detail.box.midY))
+    guard left.redComponent - max(left.greenComponent, left.blueComponent) > 0.3,
+          right.greenComponent - max(right.redComponent, right.blueComponent) > 0.3 else { throw Failure("Wrong page raster") }
+    // A click on the inactive pane must select its own rectangle.
     paneCommand("focusPane", index: 0)
     try await settle()
     let target = panes[1].project(detail.box)
@@ -648,7 +662,7 @@ extension Board {
     try await page(true)
     guard panes[1].scale == 2, panes[0].scale <= 1 else { throw Failure("Restore zoom") }
     try await page(true)
-    guard notice.stringValue.contains("Unsupported page contents"),
+    guard notice.stringValue == "This page has unsupported layers.",
           state?.pageName == "Details", state?.revision == 0 else { throw Failure("Unsupported page") }
     insert()
     try await settle()

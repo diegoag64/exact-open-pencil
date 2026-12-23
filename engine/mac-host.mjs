@@ -2,7 +2,7 @@
 import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
 import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
-import { dispatch } from "./fig-document.mjs";
+import { dispatch, UnsupportedPage } from "./fig-document.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
 setFigCanvasCompressor(buildFigCanvas);
@@ -19,7 +19,13 @@ window.exchange = async (message) => {
   if (message.op === "open") {
     message.data = Uint8Array.from(atob(message.data), (v) => v.charCodeAt(0)).buffer;
   }
-  const result = await dispatch(message);
+  let result;
+  try {
+    result = await dispatch(message);
+  } catch (error) {
+    if (error instanceof UnsupportedPage) return { unsupportedPage: true };
+    throw error;
+  }
   if (FIXED_TEST_IDS && message.op === "open") {
     result.metrics = estimateTextSize({
       text: "Port witness", fontSize: 16, fontFamily: "Inter", fontWeight: 400,

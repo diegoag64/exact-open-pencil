@@ -2976,8 +2976,17 @@ async function pageCanvas(browser, engine) {
     assert.deepEqual(await pixel(active, 50, 60), [0, 255, 0, 255]);
     await tab.screenshot({ path: capture + "/" + engine + "-pages.png" });
     await active.press("PageDown");
-    await tab.locator("output.error").filter({ hasText: "Unsupported page contents" }).waitFor();
+    await tab.locator("output.error").filter({ hasText: "This page has unsupported layers." }).waitFor();
     assert.equal(await idle.getAttribute("data-page"), second);
+    await byId("commands").click();
+    await byId("palette-settings").click();
+    for (const [code, text] of [["fr", "Cette page contient des calques non pris en charge."],
+                                ["ar", "تحتوي هذه الصفحة على طبقات غير مدعومة."],
+                                ["en", "This page has unsupported layers."]]) {
+      await byId("settings-language").selectOption(code);
+      assert.equal(await tab.locator("output.error").textContent(), text);
+    }
+    await byId("app-settings-done").click();
     await active.press("PageUp");
     await details.waitFor({ state: "hidden" });
     await active.press("PageDown");

@@ -7,7 +7,7 @@ self.onmessage = ({ data }) => {
       try {
         self.postMessage({ result: await module.dispatch(data) });
       } catch (error) {
-        self.postMessage({ error: error.message });
+        self.postMessage({ error: error.message, unsupportedPage: error instanceof module.UnsupportedPage });
       }
       return module;
     },

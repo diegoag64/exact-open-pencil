@@ -486,6 +486,11 @@ def verify_page_visits(product, folder):
                     menu + ";press:commands;wait:500;type:command-search:Previous page;"
                     "wait:500;press:palette-previous-page;wait:850", "light")
     assert "editor-status Page 1" in result, result
+    result = launch(product, work, "page-error",
+                    menu + ";press:view-menu;wait:400;press:next-page;wait:800;"
+                    "press:commands;wait:400;press:palette-settings;wait:600;"
+                    "select:settings-language:fr;wait:500;press:app-settings-done;wait:700", "light")
+    assert "editor-status Cette page contient des calques non pris en charge." in result, result
 
 
 def verify_pane_labels(product, folder):

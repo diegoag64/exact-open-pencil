@@ -53,6 +53,8 @@ struct Copy: Decodable {
   let data: Data
 }
 
+struct UnsupportedPage: Error {}
+
 struct Failure: LocalizedError {
   let errorDescription: String?
   init(_ message: String) { errorDescription = message }
@@ -143,6 +145,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
       try { await window.loaded; return await window.exchange(message) }
       catch (error) { return { failure: String(error) } }
       """, arguments: ["message": message], in: nil, contentWorld: .page)
+    if (result as? [String: Bool])?["unsupportedPage"] == true { throw UnsupportedPage() }
     guard let json = result as? String else {
       throw Failure((result as? [String: String])?["failure"] ?? "Engine unavailable")
     }

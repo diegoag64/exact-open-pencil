@@ -687,6 +687,8 @@ final class Board: NSView, NSTextFieldDelegate {
       do {
         try await action()
         followUp = onSuccess ?? afterPosition
+      } catch is UnsupportedPage {
+        if !closed { showNotice(operationLabels["page"] ?? "This page has unsupported layers.", key: "page") }
       } catch {
         if !closed { showNotice(error.localizedDescription) }
       }

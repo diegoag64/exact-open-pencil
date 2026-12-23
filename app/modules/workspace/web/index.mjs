@@ -34,7 +34,7 @@ class Workspace {
     this.recent = [];
     this.panelText = panelLabels.en;
     this.copyText = copyLabels.en;
-    this.documentErrors = documentErrors.en;
+    this.documentErrors = { ...documentErrors.en, page: operationLabels.en.page };
     this.host = document.createElement("div");
     this.host.style.height = "100%";
     element.append(this.host);
@@ -233,7 +233,7 @@ class Workspace {
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
     if (this.showingRevision) this.showRevision();
-    this.documentErrors = documentErrors[code];
+    this.documentErrors = { ...documentErrors[code], page: operationLabels[code].page };
     if (this.documentFailure) this.notice(this.documentFailure, true);
     const labels = this.copyText = copyLabels[code];
     this.find(".copies-heading").textContent = labels.heading;
@@ -397,6 +397,7 @@ class Workspace {
   ask(worker, message) {
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) =>
+        data.unsupportedPage ? reject(new DocumentFailure("page")) :
         data.error ? reject(Error(data.error)) : resolve(data.result);
       worker.onerror = () => reject(Error("Document worker failed"));
       worker.postMessage(message);
