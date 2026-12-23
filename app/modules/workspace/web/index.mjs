@@ -370,6 +370,9 @@ class Workspace {
       throw new DocumentFailure("unsupported");
     let next;
     try {
+      // A fast worker failure would be lost if we awaited the file before attaching onerror.
+      const data = file ? await file.arrayBuffer() : undefined;
+      if (this.closed) return;
       next = this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
         type: "module",
       });
@@ -377,7 +380,7 @@ class Workspace {
       const state = await this.ask(next, tour ? { op: "tour" } : file ? {
         op: "open",
         name: file.name,
-        data: await file.arrayBuffer(),
+        data,
       } : { op: "new" });
       const images = await this.decode(state);
       if (this.closed) {

@@ -1074,6 +1074,68 @@ async function localizedOpenFailures(browser, engine) {
   }
 }
 
+async function holdNextRead(tab) {
+  await tab.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      File.prototype.arrayBuffer = read;
+      await new Promise(resolve => { window.finishReading = resolve; });
+      return read.call(this);
+    };
+  });
+}
+
+async function workerStartupFailure(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  async function open() {
+    const pending = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await pending).setFiles(fixture);
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await ready(0);
+    await byId("insert").click();
+    await ready(1);
+    await holdNextRead(tab);
+    // Use the static server's real 404 once, without aborting a browser request.
+    await tab.evaluate(() => {
+      const WorkerClass = window.Worker;
+      window.Worker = class extends WorkerClass {
+        constructor(url, options) {
+          super(new URL("missing-worker.js", url), options);
+          window.Worker = WorkerClass;
+          window.startedMissingWorker = true;
+        }
+      };
+    });
+    await open();
+    await tab.waitForFunction(() => !!window.finishReading);
+    assert.equal(await tab.evaluate(() => !!window.startedMissingWorker), false);
+    await tab.evaluate(() => window.finishReading());
+    await tab.getByText("Could not open FIG. Document worker failed", { exact: true }).waitFor();
+    await ready(1);
+    assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
+    assert.equal(await byId(/^tab-/).count(), 1);
+    await tab.screenshot({ path: capture + "/" + engine + "-worker-failure.png" });
+    await byId("undo").click();
+    await ready(2);
+    assert.equal(await tab.locator(".layers button").count(), 0);
+    await open();
+    await ready(0);
+    assert.equal(await byId(/^tab-/).count(), 2);
+    assert.equal(await tab.locator("output.error").count(), 0);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedRevision(browser, engine) {
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 1200, height: 720 } });
   const byId = id => tab.getByTestId(id);
@@ -1084,13 +1146,7 @@ async function localizedRevision(browser, engine) {
     tab.on("pageerror", error => errors.push(error.message));
     await tab.goto(origin);
     await byId("welcome-skip").click();
-    await tab.evaluate(() => {
-      const read = File.prototype.arrayBuffer;
-      File.prototype.arrayBuffer = async function () {
-        await new Promise(resolve => { window.finishReading = resolve; });
-        return read.call(this);
-      };
-    });
+    await holdNextRead(tab);
     const pending = tab.waitForEvent("filechooser");
     await byId("open").click();
     await (await pending).setFiles(fixture);
@@ -1304,6 +1360,7 @@ async function languageSettings(browser, engine) {
   await localizedWelcome(browser, engine);
   await localizedTour(browser, engine);
   await localizedStatus(browser, engine);
+  await workerStartupFailure(browser, engine);
   await localizedOpenFailures(browser, engine);
   await localizedRevision(browser, engine);
   await localizedPanels(browser, engine);
