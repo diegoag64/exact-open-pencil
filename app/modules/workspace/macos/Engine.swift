@@ -23,7 +23,16 @@ struct PaneCamera: Decodable {
   let x, y, zoom: CGFloat
 }
 
+struct PanePage: Decodable {
+  let name: String
+  let rows: [Layer]
+}
+
 struct Snapshot: Decodable {
+  let visit: Int
+  let hasPreviousPage, hasNextPage: Bool
+  let panePages: [PanePage]?
+  func layers(in index: Int) -> [Layer] { panePages?[index].rows ?? rows }
   let metrics: [String: Int]?
   let revision, nodes: Int
   let dirty, framed, tour: Bool

@@ -379,8 +379,8 @@ final class Board: NSView, NSTextFieldDelegate {
       guard let self, let state, !state.tour, let engine else { return }
       if !splitting && !(0..<(state.paneSelections?.count ?? 1)).contains(index) { return }
       if splitting && (state.paneSelections?.count ?? 1) >= 4 { return }
-      if !splitting && op != "zoomPane" && state.activePane == nil { return }
-      var message: [String: Any] = ["op": op, "revision": state.revision, "index": index]
+      if (op == "focusPane" || op == "closePane") && state.activePane == nil { return }
+      var message: [String: Any] = ["op": op, "revision": state.revision, "visit": state.visit, "index": index]
       if let ids { message["ids"] = ids }
       if op == "zoomPane" {
         self.layoutSubtreeIfNeeded()
@@ -403,7 +403,6 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func layoutSplit(_ state: Snapshot, tree: PaneLayout) {
-    let content = state.rows.reduce(CGRect.null) { $0.union($1.box) }
     func minimumSpan(_ node: PaneLayout, down: Bool) -> CGFloat {
       guard let children = node.children else { return down ? 86 : 160 }
       let a = minimumSpan(children[0], down: down)
@@ -452,13 +451,14 @@ final class Board: NSView, NSTextFieldDelegate {
         return
       }
       let i = panes.count
+      let content = state.layers(in: i).reduce(CGRect.null) { $0.union($1.box) }
       let side = path.joined(separator: " ")
       let rect = area.divided(atDistance: 38, from: .minYEdge).remainder
       if paneLabels[side] == nil { paneLabels[side] = paneNames?(side) }
       let labels = paneLabels[side]
       headers[i].setAccessibilityLabel(labels?["activate"] ?? "Activate " + side + " view")
       closes[i].setAccessibilityLabel(labels?["close"] ?? "Close " + side + " view")
-      headers[i].title = (state.activePane == i ? "●  " : "") + state.pageName
+      headers[i].title = (state.activePane == i ? "●  " : "") + (state.panePages?[i].name ?? state.pageName)
       headers[i].contentTintColor = state.activePane == i ? .controlAccentColor : .labelColor
       let menu = zoomMenus[i]
       menu.setAccessibilityLabel(labels?["zoom"] ?? "Zoom " + side + " view")
@@ -595,7 +595,7 @@ final class Board: NSView, NSTextFieldDelegate {
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(rect: pane.bounds).addClip()
       let selection = state.paneSelections?[index] ?? state.selection
-      for row in state.rows {
+      for row in state.layers(in: index) {
         guard let (image, offset) = pictures[row.id] else { continue }
         let box = row.id == moving ? preview ?? row.box : row.box
         let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
@@ -879,7 +879,7 @@ final class Board: NSView, NSTextFieldDelegate {
             self.state?.dirty == false else { return }
       self.closeTab()
     }) { [self] in
-      let copy: Copy = try await engine.request(["op": "save", "revision": state.revision])
+      let copy: Copy = try await engine.request(["op": "save", "revision": state.revision, "visit": state.visit])
       guard !closed else { return }
       var failure: Error?
       do { try copy.data.write(to: url, options: .withoutOverwriting) }
@@ -895,7 +895,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private func submit(_ intent: [String: Any]) async throws {
     guard let state, let engine else { return }
     let result: Snapshot = try await engine.request(["op": "apply", "intent": intent,
-      "revision": state.revision, "requestId": UUID().uuidString])
+      "revision": state.revision, "visit": state.visit, "requestId": UUID().uuidString])
     guard !closed else { return }
     try show(result)
     if intent["kind"] as? String == "create" { window?.makeFirstResponder(self) }
@@ -942,7 +942,12 @@ final class Board: NSView, NSTextFieldDelegate {
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    if flags == [.command, .shift], event.keyCode == 42, (state.paneSelections?.count ?? 1) < 4 {
+    if flags.isEmpty, event.keyCode == 116 || event.keyCode == 121 {
+      let next = event.keyCode == 121
+      if next ? state.hasNextPage : state.hasPreviousPage {
+        paneCommand(next ? "nextPage" : "previousPage", index: state.activePane ?? 0)
+      }
+    } else if flags == [.command, .shift], event.keyCode == 42, (state.paneSelections?.count ?? 1) < 4 {
       split(down: false)
     } else if (flags == [.command] || flags == [.shift]), event.keyCode == 29 || event.keyCode == 18 {
       // The digit row can produce symbols on non-US layouts.
@@ -1000,7 +1005,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
-    let hit = state.rows.reversed().first { surfaces[index].project($0.box).contains(p) }
+    let hit = state.layers(in: index).reversed().first { surfaces[index].project($0.box).contains(p) }
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
       return

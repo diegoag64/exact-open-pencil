@@ -309,6 +309,7 @@ extension Board {
           print("menu-roundtrip true")
           return
         }
+        if trial == "page-visits" { try await testPages(); return }
         if trial == "split" || trial == "down" { try await testSplit(down: trial == "down"); return }
         if trial == "tour" {
           let original = active
@@ -604,6 +605,66 @@ extension Board {
         print("second-disposed", other.closed && other.state == nil)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func testPages() async throws {
+    guard let window, let first = state?.page else { throw Failure("No document") }
+    func page(_ down: Bool) async throws {
+      let character = down ? "\u{F72D}" : "\u{F72C}"
+      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: character, charactersIgnoringModifiers: character,
+        isARepeat: false, keyCode: down ? 121 : 116)!
+      guard window.firstResponder === self else { throw Failure("Canvas lost focus") }
+      window.sendEvent(event)
+      try await settle()
+    }
+    window.makeFirstResponder(self)
+    try await page(false)
+    guard state?.page == first else { throw Failure("First page boundary") }
+    split(down: false)
+    try await settle()
+    try await page(true)
+    guard let detail = state?.rows.first, detail.name == "Detail", state?.page != first,
+          state?.revision == 0, state?.dirty == false, state?.layers(in: 0).count == 2,
+          headers[1].title.contains("Details") else { throw Failure("Page projection") }
+    // Hit the inactive pane at a world point absent from the other page.
+    paneCommand("focusPane", index: 0)
+    try await settle()
+    let target = panes[1].project(detail.box)
+    let position = convert(CGPoint(x: target.midX, y: target.midY), to: nil)
+    let click = NSEvent.mouseEvent(with: .leftMouseDown, location: position, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    mouseDown(with: click)
+    try await settle()
+    guard state?.activePane == 1, state?.selected?.id == detail.id else { throw Failure("Inactive hit") }
+    zoomActive(to: 2)
+    try await settle()
+    try await page(false)
+    guard state?.page == first, panes[0].scale == panes[1].scale else { throw Failure("Restore fit") }
+    try await page(true)
+    guard panes[1].scale == 2, panes[0].scale <= 1 else { throw Failure("Restore zoom") }
+    try await page(true)
+    guard notice.stringValue.contains("Unsupported page contents"),
+          state?.pageName == "Details", state?.revision == 0 else { throw Failure("Unsupported page") }
+    insert()
+    try await settle()
+    let file = folder.appendingPathComponent("pages-copy.fig")
+    save(to: file)
+    try await settle()
+    guard state?.dirty == false else { throw Failure("Save second page") }
+    open(file)
+    try await settle()
+    window.makeFirstResponder(self)
+    try await page(true)
+    guard state?.pageName == "Details", state?.rows.count == 2 else { throw Failure("Reopen pages") }
+    try await page(false)
+    split(down: false)
+    try await settle()
+    try await page(true)
+    guard state?.pageName == "Details" else { throw Failure("Second split") }
+    print("page-visits passed")
   }
 
   private func testSplit(down: Bool) async throws {

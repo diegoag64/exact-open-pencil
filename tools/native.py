@@ -469,6 +469,18 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
+def verify_page_visits(product, folder):
+    work = folder / "page-visits"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    geometry = work / "geometry.fig"
+    subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    (work / "geometry.fig.pages.fig").rename(work / "gold-preview.fig")
+    result = launch(product, work, "page-visits", "wait:8500", "light")
+    assert "page-visits passed" in result, result
+
+
 def verify_pane_labels(product, folder):
     work = folder / "pane-labels"
     work.mkdir()
@@ -1039,6 +1051,7 @@ def verify(product, folder, bun):
     verify_mirror(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
+    verify_page_visits(product, folder)
     verify_pane_labels(product, folder)
     verify_mirror_editor(product, folder)
     verify_editor_status(product, folder)
