@@ -353,6 +353,22 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial.hasPrefix("commands-settings") {
+          insert()
+          try await settle()
+          try await Task.sleep(nanoseconds: 3_800_000_000)
+          guard let sheet = window.attachedSheet, sheet.isKeyWindow, let owner = sheet.firstResponder else {
+            throw Failure("Missing foreground settings")
+          }
+          _ = shortcut("k", code: 40, target: sheet)
+          try await Task.sleep(nanoseconds: 200_000_000)
+          guard window.attachedSheet === sheet, sheet.firstResponder === owner,
+                sheet.attachedSheet == nil, state?.revision == 1, state?.dirty == true else {
+            throw Failure("Settings lost priority")
+          }
+          print("settings priority true")
+          return
+        }
         if trial == "commands-key" || trial == "commands-modal" || trial == "commands-return" {
           insert()
           try await settle()

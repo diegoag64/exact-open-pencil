@@ -33,6 +33,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   }
   override func perform(_ command: Command) throws {
     if case .finishWelcome = command { board.finishWelcome(); return }
+    if case .setRecentLimit(let value) = command { board.setRecentLimit(value); return }
     if case .rank(let query, let entries) = command {
       guard let ids = rank?.call(withArguments: [query, entries])?.toString() else {
         throw Failure("Command search unavailable")
@@ -43,7 +44,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      case .finishWelcome, .rank: break
+      case .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key): board.activate(key)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)
@@ -53,7 +54,6 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .newTab: board.newTab()
       case .newDesign: board.newDesign()
       case .reopen(let token): board.reopen(token)
-      case .setRecentLimit(let value): board.setRecentLimit(value)
       case .forget(let token): board.forget(token)
       case .choose: board.choose()
       case .zoom100: board.zoomActive(to: 1)

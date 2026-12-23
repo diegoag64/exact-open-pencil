@@ -174,6 +174,16 @@ class Workspace {
       if (name === "zoomIn" || name === "zoomOut") return this.stepZoom(index, name === "zoomOut");
       return this.command("zoomPane", { index, level: name === "zoomFit" ? null : 1 });
     }
+    // Preferences can be saved while the document worker commits an edit.
+    if (name === "setRecentLimit" && !this.closed) {
+      const count = parseLimit(args.value);
+      if (!count) return this.events.emit("recentLimit", "invalid");
+      try { localStorage.setItem(limitKey, String(count)); }
+      catch { return this.events.emit("recentLimit", "unavailable"); }
+      this.displayedLimit = count;
+      this.events.emit("recentLimit", String(count));
+      return this.refreshShelf();
+    }
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
@@ -192,15 +202,6 @@ class Workspace {
     if (name === "resolveClose") return this.resolveClose(args.choice);
     if (name === "tour") return void this.run(() => this.open(null, undefined, true));
     if (name === "newDesign") return void this.run(() => this.open(null));
-    if (name === "setRecentLimit") {
-      const count = parseLimit(args.value);
-      if (!count) return this.events.emit("recentLimit", "invalid");
-      try { localStorage.setItem(limitKey, String(count)); }
-      catch { return this.events.emit("recentLimit", "unavailable"); }
-      this.displayedLimit = count;
-      this.events.emit("recentLimit", String(count));
-      return this.refreshShelf();
-    }
     if (name === "forget") {
       return void this.changeRecent(Number(args.token), "forget")
         .catch(() => this.notice("Cannot update recent files", true));

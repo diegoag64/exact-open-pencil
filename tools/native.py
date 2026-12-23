@@ -177,16 +177,39 @@ def verify_palette_save(product, folder):
     assert any("saved.fig" in t and "Saved" in t for t in report["texts"])
 
 
+def verify_command_settings(product, folder):
+    work = folder / "command-settings"
+    work.mkdir()
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    (work / "welcome.done").touch()
+    for name, action, finish in [
+        ("open", "type:command-search:settings;wait:350;key:\r:36", ""),
+        ("done", "press:palette-settings", "type:custom-limit:37;press:app-settings-done;wait:900"),
+        ("escape", "press:palette-settings", "type:custom-limit:81;key:\x1b:53;wait:900"),
+    ]:
+        trial = "commands-settings-" + name
+        output = launch(product, work, trial, "wait:2500;press:commands;wait:500;" + action
+                        + ";wait:3500;" + finish + (";wait:200" if finish else "wait:200"), "light")
+        assert "settings priority true" in output
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_presented"] == 2 and report["dialogs_open"] == int(not finish)
+        assert report["focused_test_id"] == ("commands" if finish else "app-settings-done"), report
+        assert any("Unsaved" in t for t in report["texts"])
+        if finish:
+            assert (work / "limit.txt").read_text() == "37"
+        if name == "escape":
+            assert "Showing up to 37 files on Home and New tabs." in report["texts"]
+
+
 def verify_palette_hints(product, folder):
     launch(product, folder, "hints", "wait:2500;press:commands;wait:650", "light")
     report = json.loads((folder / "hints.json").read_text())
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
     assert labels[labels.index("File"):labels.index("↑ ↓  Navigate     Enter  Run     Esc  Close")] == [
-        "File", "New Design", "New Tab", "Open…", "Save Copy", "Close Tab", "Select Previous Tab", "Select Next Tab",
+        "File", "New Design", "New Tab", "Open…", "Save Copy", "Close Tab", "Select Previous Tab", "Select Next Tab", "Settings…",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
         "View", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
-        "Zoom In", "Cmd + =",
     ]
 
 
@@ -380,6 +403,7 @@ def verify(product, folder, bun):
     verify_close(product, folder)
     verify_palette_close(product, folder)
     verify_command_key(product, folder)
+    verify_command_settings(product, folder)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
     verify_palette_ranking(product, folder)

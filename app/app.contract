@@ -66,6 +66,15 @@ component App:
   state limit = "10"
   state draftLimit = "10"
   state limitError = ""
+  state settingsOpen = false
+  action dismissSettings():
+    settingsOpen = false
+    close("settings")
+    if editorAvailable && returnToCommands:
+      focus("commands")
+  action cancelSettings():
+    preventDefault()
+    dismissSettings()
   state closeAfterLimit = false
   action receiveLimit(value: string):
     if value == "invalid":
@@ -77,7 +86,7 @@ component App:
       draftLimit = value
       limitError = ""
       if closeAfterLimit:
-        close("settings")
+        dismissSettings()
     closeAfterLimit = false
   action editLimit(value: string):
     draftLimit = value
@@ -86,10 +95,13 @@ component App:
     drawing-view.setRecentLimit(target="board", value=value.trim())
   action showSettings():
     editLimit(limit)
+    settingsOpen = true
     showModal("settings")
+    if editorAvailable:
+      focus("settings-done")
   action doneSettings():
     if draftLimit == limit:
-      close("settings")
+      dismissSettings()
     else:
       closeAfterLimit = true
       setLimit(draftLimit)
@@ -192,7 +204,8 @@ component App:
     EditorCommand(id="save-copy", group="File", label="Save Copy", keys="", enabled=editorAvailable),
     EditorCommand(id="close-tab", group="File", label="Close Tab", keys="", enabled=editorAvailable),
     EditorCommand(id="previous-tab", group="File", label="Select Previous Tab", keys="", enabled=editorAvailable),
-    EditorCommand(id="next-tab", group="File", label="Select Next Tab", keys="", enabled=editorAvailable)
+    EditorCommand(id="next-tab", group="File", label="Select Next Tab", keys="", enabled=editorAvailable),
+    EditorCommand(id="settings", group="File", label="Settings…", keys="", enabled=editorAvailable)
   ]
   derive editCommands = [
     EditorCommand(id="undo", group="Edit", label="Undo", keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
@@ -235,6 +248,8 @@ component App:
         closeActive()
       elif id == "previous-tab" || id == "next-tab":
         selectAdjacent(id == "previous-tab")
+      elif id == "settings":
+        showSettings()
       elif id == "undo":
         drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":
@@ -297,7 +312,7 @@ component App:
         scrollIntoView("palette-list", block="start")
   state returnToCommands = false
   action openCommands(fromButton: bool):
-    if editorAvailable && !closePromptOpen && !paletteOpen:
+    if editorAvailable && !closePromptOpen && !settingsOpen && !paletteOpen:
       showingShortcuts = false
       returnToCommands = fromButton
       searchCommands("")
@@ -306,7 +321,7 @@ component App:
       focus("command-search")
       scrollIntoView("palette-list", block="start")
   action shortcut(fromMenu: bool, key: string, event: KeyboardEvent):
-    if editorAvailable && !closePromptOpen && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
+    if editorAvailable && !closePromptOpen && !settingsOpen && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
       preventDefault()
       // A hidden popover item cannot regain focus when the palette closes.
       if fromMenu:
@@ -401,7 +416,7 @@ component App:
             column(gap=4, padding-left=12):
               text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="muted", font-size=13)
               text("Canvas shortcuts use Ctrl instead of Cmd on Windows and Linux.", color="muted", font-size=13)
-      dialog(id="settings", testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="panel"):
+      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
           text("General settings", role="heading", font-weight=700, font-size=24, color="surface")
           column(gap=6):
@@ -424,7 +439,7 @@ component App:
           row(gap=10, justify-content="flex-end"):
             button(style=[Tool], background-color="panel.field", color="surface", height=40, press=setLimit("10"), testId="reset-limit"):
               text("Reset to 10")
-            button(style=[Tool], background-color="primary", color="on.primary", height=40, press=doneSettings, testId="app-settings-done"):
+            button(style=[Tool], background-color="primary", color="on.primary", height=40, press=doneSettings, id="settings-done", testId="app-settings-done"):
               text("Done")
       // Keep the open modal mounted when the tour replaces Home.
       dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=finishWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="panel"):
