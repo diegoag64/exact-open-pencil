@@ -1035,6 +1035,52 @@ async function localizedPanels(browser, engine) {
   }
 }
 
+async function localizedOpenFailures(browser, engine) {
+  const { documentErrors } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 1200, height: 760 } });
+  const byId = id => tab.getByTestId(id);
+  const output = tab.locator("output");
+  async function open(file) {
+    const pending = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await pending).setFiles(file);
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await open({ name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("bad") });
+    await tab.locator("output.error").waitFor();
+    assert.equal(await output.textContent(), "Format non pris en charge. Choisissez un document .fig.");
+    await byId("settings-open").click();
+    await byId("settings-language").selectOption("de");
+    assert.equal(await output.textContent(), "Dateityp nicht unterstützt. Wähle eine .fig-Datei.");
+    await byId("app-settings-done").click();
+    await open({ name: "truncated.fig", mimeType: "application/octet-stream",
+      buffer: (await readFile(fixture)).subarray(0, -10) });
+    await tab.getByText(/Incomplete FIG directory/).waitFor();
+    assert.equal(await output.textContent(), "FIG-Datei konnte nicht geöffnet werden. Incomplete FIG directory");
+    await byId("settings-open").click();
+    for (const [code, labels] of Object.entries(documentErrors)) {
+      await byId("settings-language").selectOption(code);
+      assert.equal(await output.textContent(), labels.open + " Incomplete FIG directory");
+    }
+    await byId("settings-language").selectOption("fr");
+    await byId("app-settings-done").click();
+    await tab.screenshot({ path: capture + "/" + engine + "-open-error-fr.png" });
+    await open(fixture);
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.locator("output.error").count(), 0);
+    await byId("commands").click();
+    await byId("palette-settings").click();
+    await byId("settings-language").selectOption("de");
+    assert.equal(await output.textContent(), "Revision 0 · 2.369 Knoten");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedRevision(browser, engine) {
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 1200, height: 720 } });
   const byId = id => tab.getByTestId(id);
@@ -1265,6 +1311,7 @@ async function languageSettings(browser, engine) {
   await localizedWelcome(browser, engine);
   await localizedTour(browser, engine);
   await localizedStatus(browser, engine);
+  await localizedOpenFailures(browser, engine);
   await localizedRevision(browser, engine);
   await localizedPanels(browser, engine);
   await localizedPanes(browser, engine);
@@ -1611,7 +1658,7 @@ async function narrowViewSearch(browser, engine) {
 }
 
 async function localizedCopyFailures(browser, engine) {
-  const { copyErrors } = await import("../../app/modules/workspace/web/locale.mjs");
+  const { documentErrors } = await import("../../app/modules/workspace/web/locale.mjs");
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "fr", viewport: { width: 1200, height: 760 },
   });
@@ -1633,12 +1680,12 @@ async function localizedCopyFailures(browser, engine) {
     await byId("close").click();
     await byId("close-save").click();
     await tab.getByText(/Write cancelled/).waitFor();
-    assert.equal(await output.textContent(), copyErrors.fr.write + " Write cancelled");
+    assert.equal(await output.textContent(), documentErrors.fr.write + " Write cancelled");
     assert.equal(await board.getAttribute("data-dirty"), "true");
     await tab.locator("aside").last().screenshot({ path: capture + "/" + engine + "-failed-fr.png" });
     await byId("commands").click();
     await byId("palette-settings").click();
-    for (const [code, labels] of Object.entries(copyErrors)) {
+    for (const [code, labels] of Object.entries(documentErrors)) {
       await byId("settings-language").selectOption(code);
       assert.equal(await output.textContent(), labels.write + " Write cancelled");
     }
@@ -1660,7 +1707,7 @@ async function localizedCopyFailures(browser, engine) {
     await byId("save").click();
     await tab.getByText(/list unavailable/).waitFor();
     await ready(2);
-    assert.equal(await output.textContent(), copyErrors.de.refresh + " list unavailable");
+    assert.equal(await output.textContent(), documentErrors.de.refresh + " list unavailable");
     assert.equal(await board.getAttribute("data-dirty"), "false");
     assert.equal(await board.getAttribute("data-saved"), "2");
     await tab.reload();
@@ -1677,16 +1724,16 @@ async function localizedCopyFailures(browser, engine) {
     await failRead("getAllKeys");
     await byId("forget-1").click();
     await tab.getByText(/IndexedDBBlockedForThisOrigin/).waitFor();
-    assert.equal(await output.textContent(), copyErrors.de.recent + " IndexedDBBlockedForThisOrigin");
+    assert.equal(await output.textContent(), documentErrors.de.recent + " IndexedDBBlockedForThisOrigin");
     const footer = tab.locator("aside").last();
     assert(await footer.evaluate(el => el.scrollWidth <= el.clientWidth &&
       el.querySelector("output").getBoundingClientRect().top >= el.getBoundingClientRect().top));
     await failRead("getAllKeys");
     await tab.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "pencil.recent" })));
-    await tab.getByText(copyErrors.de.storage + " IndexedDBBlockedForThisOrigin", { exact: true }).waitFor();
+    await tab.getByText(documentErrors.de.storage + " IndexedDBBlockedForThisOrigin", { exact: true }).waitFor();
     await failRead("get");
     await copies.selectOption("1");
-    await tab.getByText(copyErrors.de.read + " IndexedDBBlockedForThisOrigin", { exact: true }).waitFor();
+    await tab.getByText(documentErrors.de.read + " IndexedDBBlockedForThisOrigin", { exact: true }).waitFor();
     assert(await tab.locator("aside a").isHidden());
     await copies.selectOption("2");
     const downloading = tab.waitForEvent("download");

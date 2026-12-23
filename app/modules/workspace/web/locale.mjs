@@ -411,91 +411,115 @@ export function editorFormatter(code) {
   };
 }
 
-// Local browser copy failures. Keep diagnostics separate from translated guidance.
-export const copyErrors = {
+// Local browser document failures. Keep diagnostics separate from translated guidance.
+export const documentErrors = {
   "en": {
     "write": "Save failed. Retry Save Copy.",
     "read": "Cannot read copy.",
     "storage": "Browser storage unavailable.",
     "recent": "Cannot update recent files.",
-    "refresh": "Copy saved, but the list could not refresh."
+    "refresh": "Copy saved, but the list could not refresh.",
+    "open": "Could not open FIG.",
+    "unsupported": "Unsupported file. Choose a .fig document."
   },
   "ar": {
     "write": "تعذّر الحفظ. أعد محاولة حفظ نسخة.",
     "read": "تعذّرت قراءة النسخة.",
     "storage": "مساحة تخزين المتصفح غير متاحة.",
     "recent": "تعذّر تحديث الملفات الأخيرة.",
-    "refresh": "حُفظت النسخة، لكن تعذّر تحديث القائمة."
+    "refresh": "حُفظت النسخة، لكن تعذّر تحديث القائمة.",
+    "open": "تعذّر فتح ملف FIG.",
+    "unsupported": "نوع الملف غير مدعوم. اختر مستندًا بامتداد ⁦.fig⁩."
   },
   "de": {
     "write": "Speichern fehlgeschlagen. Versuche erneut, eine Kopie zu speichern.",
     "read": "Kopie kann nicht gelesen werden.",
     "storage": "Browserspeicher nicht verfügbar.",
     "recent": "Zuletzt verwendete Dateien können nicht aktualisiert werden.",
-    "refresh": "Kopie gespeichert, aber die Liste konnte nicht aktualisiert werden."
+    "refresh": "Kopie gespeichert, aber die Liste konnte nicht aktualisiert werden.",
+    "open": "FIG-Datei konnte nicht geöffnet werden.",
+    "unsupported": "Dateityp nicht unterstützt. Wähle eine .fig-Datei."
   },
   "es": {
     "write": "No se pudo guardar. Intenta guardar una copia de nuevo.",
     "read": "No se pudo leer la copia.",
     "storage": "El almacenamiento del navegador no está disponible.",
     "recent": "No se pudieron actualizar los archivos recientes.",
-    "refresh": "Se guardó la copia, pero no se pudo actualizar la lista."
+    "refresh": "Se guardó la copia, pero no se pudo actualizar la lista.",
+    "open": "No se pudo abrir el archivo FIG.",
+    "unsupported": "Archivo no compatible. Elige un documento .fig."
   },
   "fr": {
     "write": "Échec de l’enregistrement. Réessayez d’enregistrer une copie.",
     "read": "Impossible de lire la copie.",
     "storage": "Stockage du navigateur indisponible.",
     "recent": "Impossible de mettre à jour les fichiers récents.",
-    "refresh": "Copie enregistrée, mais la liste n’a pas pu être actualisée."
+    "refresh": "Copie enregistrée, mais la liste n’a pas pu être actualisée.",
+    "open": "Impossible d’ouvrir le fichier FIG.",
+    "unsupported": "Format non pris en charge. Choisissez un document .fig."
   },
   "it": {
     "write": "Salvataggio non riuscito. Riprova a salvare una copia.",
     "read": "Impossibile leggere la copia.",
     "storage": "Memoria del browser non disponibile.",
     "recent": "Impossibile aggiornare i file recenti.",
-    "refresh": "Copia salvata, ma è impossibile aggiornare l’elenco."
+    "refresh": "Copia salvata, ma è impossibile aggiornare l’elenco.",
+    "open": "Impossibile aprire il file FIG.",
+    "unsupported": "File non supportato. Scegli un documento .fig."
   },
   "ja": {
     "write": "保存できませんでした。もう一度コピーを保存してください。",
     "read": "コピーを読み込めません。",
     "storage": "ブラウザのストレージを利用できません。",
     "recent": "最近のファイルを更新できません。",
-    "refresh": "コピーは保存されましたが、一覧を更新できませんでした。"
+    "refresh": "コピーは保存されましたが、一覧を更新できませんでした。",
+    "open": "FIG ファイルを開けませんでした。",
+    "unsupported": "未対応のファイルです。.fig ファイルを選択してください。"
   },
   "ko": {
     "write": "저장하지 못했습니다. 사본 저장을 다시 시도하세요.",
     "read": "사본을 읽을 수 없습니다.",
     "storage": "브라우저 저장소를 사용할 수 없습니다.",
     "recent": "최근 파일을 업데이트할 수 없습니다.",
-    "refresh": "사본을 저장했지만 목록을 새로 고칠 수 없습니다."
+    "refresh": "사본을 저장했지만 목록을 새로 고칠 수 없습니다.",
+    "open": "FIG 파일을 열 수 없습니다.",
+    "unsupported": "지원하지 않는 파일입니다. .fig 문서를 선택하세요."
   },
   "pl": {
     "write": "Zapisywanie nie powiodło się. Spróbuj ponownie zapisać kopię.",
     "read": "Nie można odczytać kopii.",
     "storage": "Pamięć przeglądarki jest niedostępna.",
     "recent": "Nie można zaktualizować ostatnich plików.",
-    "refresh": "Zapisano kopię, ale nie udało się odświeżyć listy."
+    "refresh": "Zapisano kopię, ale nie udało się odświeżyć listy.",
+    "open": "Nie można otworzyć pliku FIG.",
+    "unsupported": "Nieobsługiwany plik. Wybierz dokument .fig."
   },
   "pt-BR": {
     "write": "Falha ao salvar. Tente salvar uma cópia novamente.",
     "read": "Não foi possível ler a cópia.",
     "storage": "Armazenamento do navegador indisponível.",
     "recent": "Não foi possível atualizar os arquivos recentes.",
-    "refresh": "Cópia salva, mas não foi possível atualizar a lista."
+    "refresh": "Cópia salva, mas não foi possível atualizar a lista.",
+    "open": "Não foi possível abrir o arquivo FIG.",
+    "unsupported": "Arquivo não compatível. Escolha um documento .fig."
   },
   "ru": {
     "write": "Не удалось сохранить. Попробуйте сохранить копию ещё раз.",
     "read": "Не удалось прочитать копию.",
     "storage": "Хранилище браузера недоступно.",
     "recent": "Не удалось обновить недавние файлы.",
-    "refresh": "Копия сохранена, но не удалось обновить список."
+    "refresh": "Копия сохранена, но не удалось обновить список.",
+    "open": "Не удалось открыть файл FIG.",
+    "unsupported": "Файл не поддерживается. Выберите документ .fig."
   },
   "zh-CN": {
     "write": "保存失败。请重试保存副本。",
     "read": "无法读取副本。",
     "storage": "浏览器存储不可用。",
     "recent": "无法更新最近的文件。",
-    "refresh": "副本已保存，但无法刷新列表。"
+    "refresh": "副本已保存，但无法刷新列表。",
+    "open": "无法打开 FIG 文件。",
+    "unsupported": "不支持此文件。请选择 .fig 文档。"
   }
 };
 

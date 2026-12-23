@@ -1,4 +1,4 @@
-import { operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -17,7 +17,7 @@ function readLimit() {
   catch { return 10; }
 }
 
-class CopyFailure extends Error {
+class DocumentFailure extends Error {
   constructor(kind, cause) {
     super(cause?.message ?? String(cause ?? ""));
     this.kind = kind;
@@ -33,7 +33,7 @@ class Workspace {
     this.recent = [];
     this.panelText = panelLabels.en;
     this.copyText = copyLabels.en;
-    this.copyErrors = copyErrors.en;
+    this.documentErrors = documentErrors.en;
     this.host = document.createElement("div");
     this.host.style.height = "100%";
     element.append(this.host);
@@ -109,10 +109,10 @@ class Workspace {
       };
     });
     this.find(".copies").onchange = () =>
-      this.link().catch(error => this.notice(new CopyFailure("read", error), true));
+      this.link().catch(error => this.notice(new DocumentFailure("read", error), true));
     this.refreshShelf = (event) => {
       if (!event?.key || event.key === recentKey || event.key === limitKey)
-        this.shelf().catch(error => this.notice(new CopyFailure("storage", error), true));
+        this.shelf().catch(error => this.notice(new DocumentFailure("storage", error), true));
     };
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
@@ -150,9 +150,9 @@ class Workspace {
     this.showingWorking = false;
     this.showingRevision = false;
     this.savedRevision = undefined;
-    this.copyFailure = message instanceof CopyFailure ? message : undefined;
-    output.textContent = this.copyFailure
-      ? [this.copyErrors[message.kind], message.message].filter(Boolean).join(" ")
+    this.documentFailure = message instanceof DocumentFailure ? message : undefined;
+    output.textContent = this.documentFailure
+      ? [this.documentErrors[message.kind], message.message].filter(Boolean).join(" ")
       : message;
     output.className = error ? "error" : "";
   }
@@ -172,7 +172,7 @@ class Workspace {
       await action();
       followUp = this.afterEdit;
     } catch (error) {
-      if (!this.closed) this.notice(error instanceof CopyFailure ? error : error.message, true);
+      if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
       this.afterEdit = undefined;
       this.editing = this.busy = false;
@@ -214,8 +214,8 @@ class Workspace {
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
     if (this.showingRevision) this.showRevision();
-    this.copyErrors = copyErrors[code];
-    if (this.copyFailure) this.notice(this.copyFailure, true);
+    this.documentErrors = documentErrors[code];
+    if (this.documentFailure) this.notice(this.documentFailure, true);
     const labels = this.copyText = copyLabels[code];
     this.find(".copies-heading").textContent = labels.heading;
     this.find(".copies-hint").textContent = labels.hint;
@@ -313,8 +313,8 @@ class Workspace {
       const existing = [...this.tabs].find(([, tab]) => tab.sourceKey === key);
       if (existing) this.activate(existing[0]);
       else {
-        const file = await getCopy(key).catch(error => { throw new CopyFailure("read", error); });
-        if (!file) throw new CopyFailure("read");
+        const file = await getCopy(key).catch(error => { throw new DocumentFailure("read", error); });
+        if (!file) throw new DocumentFailure("read");
         if (this.closed) return;
         await this.open(file, key);
       }
@@ -367,7 +367,7 @@ class Workspace {
   }
   async open(file, sourceKey, tour = false) {
     if (file && !file.name.toLowerCase().endsWith(".fig"))
-      throw Error("Unsupported file. Choose a .fig document.");
+      throw new DocumentFailure("unsupported");
     let next;
     try {
       next = this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
@@ -397,7 +397,7 @@ class Workspace {
         const focus = document.activeElement;
         if (focus === document.body || focus?.matches("dialog#welcome:not([open])")) this.focusHome();
       }
-      throw Error("Could not open FIG. " + error.message);
+      throw new DocumentFailure("open", error);
     } finally {
       this.loading = null;
     }
@@ -492,7 +492,7 @@ class Workspace {
     try {
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));
     } catch (error) {
-      throw new CopyFailure("write", error);
+      throw new DocumentFailure("write", error);
     } finally {
       if (!this.closed)
         this.update(
@@ -511,7 +511,7 @@ class Workspace {
     try {
       await (navigator.locks ? navigator.locks.request(recentKey, update) : update());
     } catch (error) {
-      throw new CopyFailure(action === "save" ? "refresh" : "recent", error);
+      throw new DocumentFailure(action === "save" ? "refresh" : "recent", error);
     }
   }
   async shelf(key, action) {
@@ -554,7 +554,7 @@ class Workspace {
     const key = select.value;
     const file = await getCopy(Number(key));
     if (this.closed || key !== select.value) return;
-    if (!file) throw new CopyFailure("read");
+    if (!file) throw new DocumentFailure("read");
     if (this.url) URL.revokeObjectURL(this.url);
     link.href = this.url = URL.createObjectURL(file);
     link.download = file.name;
