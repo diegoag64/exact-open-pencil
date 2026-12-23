@@ -1511,6 +1511,57 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function launchHistory(browser, engine) {
+  const tab = await browser.newPage({ locale: "en" });
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/);
+  const length = () => tab.evaluate(() => history.length);
+  tab.setDefaultTimeout(7000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const initial = await length();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const id = (await tabs.first().getAttribute("id")).slice(4);
+    await byId("close").click();
+    await byId("home-new-design").waitFor();
+    assert.equal(await length(), initial);
+    const stale = origin + "/?tab=" + encodeURIComponent(id) + "#closed";
+    await tab.goto(stale);
+    await byId("file-search").waitFor();
+    assert.equal(await tabs.count(), 0);
+    const demo = origin + "/demo/?tab=" + encodeURIComponent(id) + "#closed";
+    await tab.goto(demo);
+    await byId("tour-next").waitFor();
+    const launched = await length();
+    await byId("tour-next").click();
+    await byId("document").filter({ hasText: "2 · Slots" }).waitFor();
+    await byId("home").click();
+    await byId("tabbar-new").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    assert.equal(await length(), launched);
+    assert.equal(tab.url(), demo);
+    await tab.reload();
+    await byId("tour-next").waitFor();
+    assert.equal(await tabs.count(), 1);
+    assert.notEqual(await tabs.first().getAttribute("id"), "tab-" + id);
+    await tab.goBack();
+    await byId("file-search").waitFor();
+    assert.equal(tab.url(), stale);
+    assert.equal(await tabs.count(), 0);
+    await tab.goForward();
+    await byId("tour-next").waitFor();
+    assert.equal(tab.url(), demo);
+    assert.equal(await tabs.count(), 1);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function closedDocuments(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -4557,6 +4608,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
   await tabOverflow(browser, engine);
   await tabPreview(browser, engine);
