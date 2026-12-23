@@ -268,7 +268,7 @@ def verify_command_settings(product, folder):
         if finish:
             assert (work / "limit.txt").read_text() == "37"
         if name == "escape":
-            assert "Showing up to 37 files on Home and New tabs." in report["texts"]
+            assert "Home and New tabs · Limit 37" in report["texts"]
 
 
 def verify_palette_hints(product, folder):
@@ -553,7 +553,15 @@ def verify_language(product, folder):
     assert 4 * distance(cleared) < distance(before), "stale search placeholder after Clear"
     launch(product, work, "welcome-language-settings", "press:settings-open;wait:450", "dark")
     reopened = json.loads((work / "welcome-language-settings.json").read_text())
-    assert reopened["dialogs_open"] == 1 and "Showing up to 37 files on Home and New tabs." in reopened["texts"]
+    assert reopened["dialogs_open"] == 1 and "Início e novas abas · Limite de 37" in reopened["texts"]
+
+    launch(product, work, "welcome-language-invalid",
+           "resize:320:660;wait:400;press:settings-open;wait:500;type:custom-limit:1001;"
+           "press:apply-limit;wait:500;select:settings-language:fr;wait:550", "light")
+    invalid = json.loads((work / "welcome-language-invalid.json").read_text())
+    assert {"Paramètres généraux", "1001", "Saisissez un nombre entier entre 1 et 1000.",
+            "Accueil et nouveaux onglets · Maximum 37"} <= set(invalid["texts"])
+    assert (work / "limit.txt").read_text() == "37"
 
     for name, start, end, focus in [
         ("escape", "press:tabbar-new;wait:550;type:file-search:draft", "key:\x1b:53", "file-search"),
@@ -592,7 +600,7 @@ def verify_settings(product, folder):
         launch(product, folder, trial, "press:settings-open;wait:400", appearance)
         preset = json.loads((folder / (trial + ".json")).read_text())
         assert preset["is_dark"] == (appearance == "dark") and preset["dialogs_open"] == 1
-        assert "Showing up to 25 files on Home and New tabs." in preset["texts"]
+        assert "Home and New tabs · Limit 25" in preset["texts"]
         assert [t.split() for t in preset["texts"] if "✓" in t] == [["✓", "25"]]
         launch(product, folder, trial + "-invalid",
                "press:settings-open;wait:400;type:custom-limit:1001;press:app-settings-done;wait:400", appearance)

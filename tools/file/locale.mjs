@@ -11,7 +11,7 @@ import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.t
 import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/commands.ts";
 import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
-const { paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -29,6 +29,13 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/commands.json`).json();
   const tools = code === "en" ? toolMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/tools.json`).json();
+  const prefs = settingsLabels[code].split("|");
+  const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;
+  assert.equal(prefs.length, 11);
+  assert.deepEqual(prefs.slice(0, 6), [menu.language, settings.recentFilesLimit, settings.recentFilesLimitCustom,
+    range.replace("{min}", "1").replace("{max}", "1000"), common.apply, common.done]);
+  assert(prefs.every(label => label.trim()));
+  assert.equal(prefs[7].split("{count}").length, 2);
   const palette = paletteLabels[code].split("|");
   assert.equal(palette.length, 13);
   assert.deepEqual(palette.slice(0, 6), [commands.paletteAriaLabel, commands.paletteSearchAriaLabel,

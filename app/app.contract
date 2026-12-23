@@ -67,6 +67,13 @@ component App:
   action welcomeTour():
     startingTour = true
     drawing-view.tour(target="board")
+  state settingsLabels = "Language|Number of recent files|Custom…|Enter a whole number from 1 to 1000.|Apply|Done|General settings|Home and New tabs · Limit {count}|Reset to 10|Could not save language.|Could not save this setting on this device."
+  action setSettingsLabels(value: string):
+    settingsLabels = value
+  derive settingsTitle = part(settingsLabels, 6)
+  derive languageLabel = part(settingsLabels, 0)
+  derive limitLabel = part(settingsLabels, 1)
+  derive limitRange = part(settingsLabels, 3)
   state limit = "10"
   state draftLimit = "10"
   state limitError = ""
@@ -88,10 +95,8 @@ component App:
     dismissSettings()
   state closeAfterLimit = false
   action receiveLimit(value: string):
-    if value == "invalid":
-      limitError = "Enter a whole number from 1 to 1000."
-    elif value == "unavailable":
-      limitError = "Could not save this setting on this device."
+    if value == "invalid" || value == "unavailable":
+      limitError = value
     else:
       limit = value
       draftLimit = value
@@ -545,12 +550,12 @@ component App:
             column(gap=4, padding-left=12):
               text(`↑ ↓  ${navigateLabel}     Enter  ${runLabel}     Esc  ${closeTabLabel}`, color="muted", font-size=13)
               text(modifierHint, color="muted", font-size=13)
-      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label="General settings", width=440, max-width="92vw", height=404, max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
-        column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
-          text("General settings", role="heading", font-weight=700, font-size=24, color="surface")
+      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label=settingsTitle, width=440, max-width="92vw", height=404, max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
+        column(padding=18, gap=12, box-sizing="border-box", min-height="100%", width="100%"):
+          text(settingsTitle, role="heading", font-weight=700, font-size=24, color="surface")
           row(align-items="center", gap=12):
-            text("Language", color="surface", font-size=16, font-weight=600)
-            select(value=language, change=chooseLanguage, testId="settings-language", aria-label="Language", flex=1, min-width=0, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
+            text(languageLabel, color="surface", font-size=16, font-weight=600)
+            select(value=language, change=chooseLanguage, testId="settings-language", aria-label=languageLabel, flex=1, min-width=0, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
               option "English" value="en"
               option "العربية" value="ar"
               option "Deutsch" value="de"
@@ -564,29 +569,29 @@ component App:
               option "Русский" value="ru"
               option "中文（简体）" value="zh-CN"
           if languageError:
-            text("Could not save language.", role="alert", color="error", font-size=14)
+            text(part(settingsLabels, 9), role="alert", color="error", font-size=14)
           column(gap=6):
-            text("Number of recent files", font-size=16, font-weight=600, color="surface")
-            text(`Showing up to ${limit} files on Home and New tabs.`, font-size=14, color="muted")
+            text(limitLabel, font-size=16, font-weight=600, color="surface")
+            text(part(settingsLabels, 7).split("{count}").join(limit), font-size=14, color="muted")
           row(gap=8):
             for count in ["10", "25", "50", "100"] key=count:
               button(style=[Tool], flex=1, padding-left=4, padding-right=4, justify-content="center", height=36, background-color=(limit == count ? "primary" : "panel.field"), color=(limit == count ? "on.primary" : "surface"), aria-label=count, aria-pressed=(limit == count), press=setLimit(count), testId=`limit-${count}`):
                 text(limit == count ? `✓  ${count}` : count)
+          text(part(settingsLabels, 2), color="surface", font-size=14)
           row(gap=10, align-items="center"):
-            text("Custom", color="surface", font-size=14)
-            input(testId="custom-limit", background-color="input", aria-label="Number of recent files", value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="border", border-radius=8, color="surface", font-size=15)
+            input(testId="custom-limit", background-color="input", aria-label=limitLabel, value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="border", border-radius=8, color="surface", font-size=15)
             button(style=[Tool], background-color="panel.field", color="surface", height=38, press=setLimit(draftLimit), testId="apply-limit"):
-              text("Apply")
-          column(flex=1):
+              text(part(settingsLabels, 4))
+          column(flex-grow=1):
             if limitError != "":
-              text(limitError, role="alert", testId="limit-error", font-size=14, color="error")
+              text(limitError == "invalid" ? limitRange : part(settingsLabels, 10), role="alert", testId="limit-error", font-size=14, color="error")
             else:
-              text("Choose a whole number from 1 to 1000.", font-size=14, color="muted")
-          row(gap=10, justify-content="flex-end"):
+              text(limitRange, font-size=14, color="muted")
+          row(gap=10, flex-wrap="wrap", justify-content="flex-end"):
             button(style=[Tool], background-color="panel.field", color="surface", height=40, press=setLimit("10"), testId="reset-limit"):
-              text("Reset to 10")
+              text(part(settingsLabels, 8))
             button(style=[Tool], background-color="primary", color="on.primary", height=40, press=doneSettings, id="settings-done", testId="app-settings-done"):
-              text("Done")
+              text(part(settingsLabels, 5))
       // Keep the open modal mounted when the tour replaces Home.
       dialog(id="welcome", testId="welcome", aria-label="Welcome to OpenPencil", cancel=cancelWelcome, close=finishWelcome, width=460, max-width="92vw", height=326, padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
@@ -693,4 +698,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

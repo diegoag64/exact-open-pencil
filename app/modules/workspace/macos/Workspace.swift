@@ -33,6 +33,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let intro = module.forProperty("homeIntro")?.forProperty(code)?.toDictionary() as? [String: String],
           let homeTab = intro["home"],
           let homeTitle = intro["title"], let pickerTitle = intro["newTab"], let homeHint = intro["hint"],
+          let preferences = module.forProperty("settingsLabels")?.forProperty(code), preferences.isString,
           let palette = module.forProperty("paletteLabels")?.forProperty(code), palette.isString,
           let files = module.forProperty("fileLabels")?.forProperty(code), files.isString,
           let views = module.forProperty("viewLabels")?.forProperty(code), views.isString,
@@ -52,6 +53,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitHomeNewLabel(newDesign)
+    try? emitSettingsLabels(preferences.toString())
     try? emitPaletteLabels(palette.toString())
     try? emitFileLabels(files.toString())
     try? emitViewLabels(views.toString())

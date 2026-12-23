@@ -294,6 +294,59 @@ export const paletteLabels = {
   ].join("|"),
 };
 
+// The first six fields follow the pinned catalogs. The remaining five describe
+// this dialog, its local limit and storage failures.
+export const settingsLabels = {
+  "en": [
+    "Language|Number of recent files|Custom…|Enter a whole number from 1 to 1000.|Apply|Done",
+    "General settings|Home and New tabs · Limit {count}|Reset to 10|Could not save language.|Could not save this setting on this device.",
+  ].join("|"),
+  "ar": [
+    "اللغة|عدد الملفات الأخيرة|مخصص…|أدخل عددًا صحيحًا من 1 إلى 1000.|تطبيق|تم",
+    "الإعدادات العامة|الرئيسية وعلامات التبويب الجديدة · الحد {count}|إعادة الضبط إلى 10|تعذر حفظ اللغة.|تعذر حفظ هذا الإعداد على هذا الجهاز.",
+  ].join("|"),
+  "de": [
+    "Sprache|Anzahl zuletzt verwendeter Dateien|Benutzerdefiniert…|Gib eine ganze Zahl zwischen 1 und 1000 ein.|Anwenden|Fertig",
+    "Allgemeine Einstellungen|Startseite und neue Tabs · Maximal {count}|Auf 10 zurücksetzen|Sprache konnte nicht gespeichert werden.|Diese Einstellung konnte auf diesem Gerät nicht gespeichert werden.",
+  ].join("|"),
+  "es": [
+    "Idioma|Número de archivos recientes|Personalizado…|Introduce un número entero entre 1 y 1000.|Aplicar|Hecho",
+    "Ajustes generales|Inicio y pestañas nuevas · Máximo {count}|Restablecer a 10|No se pudo guardar el idioma.|No se pudo guardar este ajuste en el dispositivo.",
+  ].join("|"),
+  "fr": [
+    "Langue|Nombre de fichiers récents|Personnalisé…|Saisissez un nombre entier entre 1 et 1000.|Appliquer|Terminé",
+    "Paramètres généraux|Accueil et nouveaux onglets · Maximum {count}|Rétablir à 10|Impossible d’enregistrer la langue.|Impossible d’enregistrer ce paramètre sur cet appareil.",
+  ].join("|"),
+  "it": [
+    "Lingua|Numero di file recenti|Personalizzato…|Inserisci un numero intero da 1 a 1000.|Applica|Fatto",
+    "Impostazioni generali|Pagina iniziale e nuove schede · Massimo {count}|Ripristina a 10|Impossibile salvare la lingua.|Impossibile salvare questa impostazione sul dispositivo.",
+  ].join("|"),
+  "ja": [
+    "言語|最近使ったファイルの数|カスタム…|1 から 1000 までの整数を入力してください。|適用|完了",
+    "一般設定|ホームと新しいタブ · 上限 {count} 件|10 に戻す|言語を保存できませんでした。|このデバイスに設定を保存できませんでした。",
+  ].join("|"),
+  "ko": [
+    "언어|최근 파일 수|사용자 지정…|1에서 1000 사이의 정수를 입력하세요.|적용|완료",
+    "일반 설정|홈 및 새 탭 · 최대 {count}개|10으로 재설정|언어를 저장할 수 없습니다.|이 기기에 설정을 저장할 수 없습니다.",
+  ].join("|"),
+  "pl": [
+    "Język|Liczba ostatnich plików|Własna…|Wpisz liczbę całkowitą od 1 do 1000.|Zastosuj|Gotowe",
+    "Ustawienia ogólne|Strona główna i nowe karty · Limit {count}|Przywróć 10|Nie udało się zapisać języka.|Nie udało się zapisać tego ustawienia na urządzeniu.",
+  ].join("|"),
+  "pt-BR": [
+    "Idioma|Número de arquivos recentes|Personalizado…|Digite um número inteiro de 1 a 1000.|Aplicar|Concluído",
+    "Configurações gerais|Início e novas abas · Limite de {count}|Redefinir para 10|Não foi possível salvar o idioma.|Não foi possível salvar esta configuração neste dispositivo.",
+  ].join("|"),
+  "ru": [
+    "Язык|Количество недавних файлов|Другое…|Введите целое число от 1 до 1000.|Применить|Готово",
+    "Общие настройки|Главная и новые вкладки · Лимит {count}|Вернуть 10|Не удалось сохранить язык.|Не удалось сохранить эту настройку на устройстве.",
+  ].join("|"),
+  "zh-CN": [
+    "语言|最近文件数量|自定义…|请输入 1 到 1000 之间的整数。|应用|完成",
+    "常规设置|主页和新标签页 · 最多 {count} 个|重置为 10|无法保存语言。|无法在此设备上保存此设置。",
+  ].join("|"),
+};
+
 export const editLabels = {
   "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo" },
   "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة" },

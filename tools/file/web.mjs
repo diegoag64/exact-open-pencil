@@ -161,10 +161,10 @@ async function settingsTheme(tab, engine, limit, state) {
   const dialog = byId("settings");
   await checkThemes(tab, engine, async (scheme, check) => {
     await check(dialog, "backgroundColor", "panel");
-    for (const label of ["General settings", "Number of recent files", "Custom"]) {
+    for (const label of ["General settings", "Number of recent files", "Custom…"]) {
       await check(dialog.getByText(label, { exact: true }), "color", "surface");
     }
-    await check(dialog.getByText(/^Showing up to/), "color", "muted");
+    await check(dialog.getByText(/^Home and New tabs · Limit/), "color", "muted");
     for (const count of [10, 25, 50, 100]) {
       const button = byId("limit-" + count);
       await check(button, "backgroundColor", count === limit ? "primary" : "panel-field");
@@ -180,7 +180,7 @@ async function settingsTheme(tab, engine, limit, state) {
     await check(byId("app-settings-done"), "backgroundColor", "primary");
     await check(byId("app-settings-done"), "color", "on-primary");
     if (state === "invalid" || state === "storage") await check(byId("limit-error"), "color", "error");
-    else await check(dialog.getByText(/^Choose a whole number/), "color", "muted");
+    else await check(dialog.getByText(/^Enter a whole number/), "color", "muted");
     assert(await dialog.evaluate(el => el.matches(":modal")));
     await tab.screenshot({ path: capture + "/" + engine + "-settings-" + state + "-" + scheme + ".png" });
   });
@@ -858,7 +858,48 @@ async function startupRaces(browser, engine) {
   }
 }
 
+async function localizedLimits(browser, engine) {
+  const { settingsLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 320, height: 640 } });
+  const byId = id => tab.getByTestId(id);
+  const dialog = byId("settings"), draft = byId("custom-limit");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").press("Enter");
+    assert.equal(await dialog.getAttribute("aria-label"), "Paramètres généraux");
+    await draft.fill("1001");
+    await byId("apply-limit").click();
+    await byId("limit-error").waitFor();
+    for (const [code, labels] of Object.entries(settingsLabels)) {
+      const [language, limit, custom, range, apply, done, title, summary, reset] = labels.split("|");
+      await byId("settings-language").selectOption(code);
+      assert.equal(await draft.inputValue(), "1001");
+      assert.equal(await draft.getAttribute("aria-label"), limit);
+      assert.equal(await byId("settings-language").getAttribute("aria-label"), language);
+      assert.equal(await byId("limit-error").textContent(), range);
+      assert.equal(await dialog.getAttribute("aria-label"), title);
+      for (const label of [custom, apply, done, reset, summary.replace("{count}", "10")])
+        assert(await dialog.getByText(label, { exact: true }).isVisible(), code + " " + label);
+      assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), code);
+      if (code === "fr") await dialog.screenshot({ path: capture + "/" + engine + "-limits-fr.png" });
+    }
+    await draft.fill("37");
+    await byId("app-settings-done").click();
+    await tab.locator('[data-testid="settings-open"]:focus').waitFor();
+    await byId("settings-open").click();
+    assert.equal(await draft.inputValue(), "37");
+    await byId("reset-limit").click();
+    assert.equal(await draft.inputValue(), "10");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function languageSettings(browser, engine) {
+  await localizedLimits(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   const field = byId("file-search");
@@ -920,13 +961,13 @@ async function languageSettings(browser, engine) {
       };
     });
     await choice.selectOption("de");
-    await tab.getByText("Could not save language.").waitFor();
+    await tab.getByText("Sprache konnte nicht gespeichert werden.").waitFor();
     assert.equal(await saved(), "pt-BR");
     assert.equal(await choice.inputValue(), "de");
     assert.equal(await field.getAttribute("placeholder"), searchLabels.de);
     await byId("app-settings-done").click();
     await byId("settings-open").click();
-    assert.equal(await tab.getByText("Could not save language.").count(), 0);
+    assert.equal(await tab.getByText("Sprache konnte nicht gespeichert werden.").count(), 0);
     assert.equal(await choice.inputValue(), "de");
     await choice.selectOption("fr");
     assert.equal(await field.getAttribute("placeholder"), searchLabels.fr);
@@ -2973,7 +3014,7 @@ try {
   const custom = page.getByTestId("custom-limit");
   const rows = page.getByTestId(/^recent-\d+$/);
   const setting = async count => {
-    await page.getByText(`Showing up to ${count} files on Home and New tabs.`).waitFor();
+    await page.getByText(`Home and New tabs · Limit ${count}`).waitFor();
     assert.equal(await custom.inputValue(), String(count));
     for (const preset of [10, 25, 50, 100]) {
       const button = page.getByTestId("limit-" + preset);
