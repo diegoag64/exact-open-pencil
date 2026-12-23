@@ -177,6 +177,7 @@ class Workspace {
   publishLanguage(code) {
     this.events.emit("language", code);
     this.events.emit("homeNewLabel", homeActions[code].newDesign);
+    this.events.emit("closeTabLabel", homeActions[code].close);
     this.events.emit("homeOpenLabel", homeActions[code].open);
     this.events.emit("homeSettingsLabel", homeActions[code].settings);
     this.events.emit("homeTourLabel", homeActions[code].tour);

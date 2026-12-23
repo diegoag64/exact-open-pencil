@@ -34,7 +34,7 @@ Choose **50%**, **100%** or **200%** in a split view’s header. With one canvas
 
 ## Home and local document tabs
 
-Choose **Settings → Language** to translate the headings, FIG instructions and New design, Open, Settings and Take the tour buttons on Home and New tab, the search prompt, Clear button, no-results message, Recent files heading, empty state, location labels and removal action. The Home button, new tab button label and open picker tabs also follow your language. Document names stay the same. The choice takes effect immediately and stays on this device, even if you close Settings with Escape. If the browser refuses to save the choice, it applies until you reload the page. Until you choose a language, the translated text follows your browser or macOS preferences and falls back to English. The rest of the workspace is still in English.
+Choose **Settings → Language** to translate the headings, FIG instructions and New design, Open, Settings and Take the tour buttons on Home and New tab, the search prompt, Clear button, no-results message, Recent files heading, empty state, location labels and removal action. The toolbar’s Home, Open and Close buttons, new tab button label and open picker tabs also follow your language. Document names stay the same. The choice takes effect immediately and stays on this device, even if you close Settings with Escape. If the browser refuses to save the choice, it applies until you reload the page. Until you choose a language, the translated text follows your browser or macOS preferences and falls back to English. The rest of the workspace is still in English.
 
 Use **+** to open a New tab. On desktop, search receives focus when you launch Home, dismiss Welcome, open a New tab, switch to Home from Commands or close the last design and return to Home. If a browser save closes the design behind Settings or Commands, search waits until you dismiss the dialog. If the selected tab button already has focus, focus stays there. On touch screens, tap search to start typing. Home and each New tab remember separate searches while open. Search by visible file name or detail. Creating a design replaces the active New tab.
 
@@ -42,7 +42,7 @@ Choose **New design** to start with an empty page. Add a rectangle and use **Sav
 
 To change the number of recent files, choose **Settings…** in Commands while editing a design, or open **Settings** on Home or a New tab. Escape discards an unapplied custom value. Choose 10, 25, 50 or 100, or enter a whole number from 1 to 1000 and press **Apply** to keep editing or **Done** to save and close. Presets take effect immediately. A checkmark identifies the current preset. **Reset to 10** restores the default. Raising the limit can reveal hidden entries until you save, reopen or remove a recent file. Changing the list never deletes the files.
 
-**Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. For unsaved changes, **Save** creates a new copy and closes the tab after a successful write. **Discard** drops the edits. **Cancel** keeps the tab open, as does cancelling the file picker or a failed write. See [workspace progress](evidence/0201.md) for current limits.
+**Open…** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. For unsaved changes, **Save** creates a new copy and closes the tab after a successful write. **Discard** drops the edits. **Cancel** keeps the tab open, as does cancelling the file picker or a failed write. See [workspace progress](evidence/0201.md) for current limits.
 
 ## First launch
 
@@ -61,7 +61,7 @@ python3 tools/file.py --build .parity/pencil
 python3 -m http.server 8080 --bind 127.0.0.1 --directory .parity/pencil
 ```
 
-Open [the workspace](http://127.0.0.1:8080/), choose **Open FIG** and select `.parity/source/tests/fixtures/gold-preview.fig`. Use **+ Rectangle**, drag the selected rectangle or edit X and Y. **Save Copy** creates a new browser-local copy. Use **Download FIG** to keep the file independently of site storage. This early version supports the [first-frame workflow](evidence/0103/README.md). Use test files.
+Open [the workspace](http://127.0.0.1:8080/), choose **Open…** and select `.parity/source/tests/fixtures/gold-preview.fig`. Use **+ Rectangle**, drag the selected rectangle or edit X and Y. **Save Copy** creates a new browser-local copy. Use **Download FIG** to keep the file independently of site storage. This early version supports the [first-frame workflow](evidence/0103/README.md). Use test files.
 
 ## Replay the first file cases
 
@@ -78,7 +78,7 @@ python3 tools/native.py --build .parity/pencil-mac
 open .parity/pencil-mac/Pencil.app
 ```
 
-Use a disposable FIG such as `.parity/source/tests/fixtures/gold-preview.fig`. Choose Open FIG, add a rectangle, drag it and choose Close → Save with a new filename. Discarded edits cannot be recovered. The app uses a temporary local WebKit engine behind the Exact toolbar and AppKit canvas. Launch the packaged app so it can find its engine resources.
+Use a disposable FIG such as `.parity/source/tests/fixtures/gold-preview.fig`. Choose Open…, add a rectangle, drag it and choose Close → Save with a new filename. Discarded edits cannot be recovered. The app uses a temporary local WebKit engine behind the Exact toolbar and AppKit canvas. Launch the packaged app so it can find its engine resources.
 
 ## Verify FIG preservation
 

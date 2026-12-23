@@ -33,6 +33,7 @@ for (const code of AVAILABLE_LOCALES) {
   assert.equal(homeActions[code].tour, ai.aiSetupWelcomeTourTitle);
   assert.equal(homeActions[code].newDesign, messages.newDesign);
   assert.equal(homeActions[code].open, menu.open);
+  assert.equal(homeActions[code].close, common.close);
   const recent = recentLabels[code];
   assert.equal(recent.browserCopy.split("{id}").length, 2);
   assert(recent.macLocation.trim() && !recent.macLocation.includes("{id}"));

@@ -1,7 +1,7 @@
 test "the workspace opens without a document or network request":
   at "/"
   expect text "document" == "No document"
-  expect text "open" == "Open FIG"
+  expect text "open" == "Open…"
   expect text "insert" == "+ Rectangle"
   expect text "undo" == "Undo"
   expect text "redo" == "Redo"

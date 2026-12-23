@@ -209,18 +209,18 @@ export const homeIntro = {
 };
 
 export const homeActions = {
-  "en": { newDesign: "New design", open: "Open…", settings: "Settings", tour: "Take the tour" },
-  "ar": { newDesign: "تصميم جديد", open: "فتح…", settings: "الإعدادات", tour: "خذ جولة" },
-  "de": { newDesign: "Neues Design", open: "Öffnen…", settings: "Einstellungen", tour: "Rundgang" },
-  "es": { newDesign: "Nuevo diseño", open: "Abrir…", settings: "Ajustes", tour: "Haz el recorrido" },
-  "fr": { newDesign: "Nouveau design", open: "Ouvrir…", settings: "Paramètres", tour: "Faites la visite" },
-  "it": { newDesign: "Nuovo design", open: "Apri…", settings: "Impostazioni", tour: "Fai il tour" },
-  "ja": { newDesign: "新しいデザイン", open: "開く…", settings: "設定", tour: "ツアーを見る" },
-  "ko": { newDesign: "새 디자인", open: "열기…", settings: "설정", tour: "둘러보기" },
-  "pl": { newDesign: "Nowy projekt", open: "Otwórz…", settings: "Ustawienia", tour: "Zobacz przewodnik" },
-  "pt-BR": { newDesign: "Novo design", open: "Abrir…", settings: "Configurações", tour: "Faça o tour" },
-  "ru": { newDesign: "Новый дизайн", open: "Открыть…", settings: "Настройки", tour: "Пройдите тур" },
-  "zh-CN": { newDesign: "新建设计", open: "打开…", settings: "设置", tour: "参观导览" },
+  "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
+  "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
+  "de": { newDesign: "Neues Design", open: "Öffnen…", close: "Schließen", settings: "Einstellungen", tour: "Rundgang" },
+  "es": { newDesign: "Nuevo diseño", open: "Abrir…", close: "Cerrar", settings: "Ajustes", tour: "Haz el recorrido" },
+  "fr": { newDesign: "Nouveau design", open: "Ouvrir…", close: "Fermer", settings: "Paramètres", tour: "Faites la visite" },
+  "it": { newDesign: "Nuovo design", open: "Apri…", close: "Chiudi", settings: "Impostazioni", tour: "Fai il tour" },
+  "ja": { newDesign: "新しいデザイン", open: "開く…", close: "閉じる", settings: "設定", tour: "ツアーを見る" },
+  "ko": { newDesign: "새 디자인", open: "열기…", close: "닫기", settings: "설정", tour: "둘러보기" },
+  "pl": { newDesign: "Nowy projekt", open: "Otwórz…", close: "Zamknij", settings: "Ustawienia", tour: "Zobacz przewodnik" },
+  "pt-BR": { newDesign: "Novo design", open: "Abrir…", close: "Fechar", settings: "Configurações", tour: "Faça o tour" },
+  "ru": { newDesign: "Новый дизайн", open: "Открыть…", close: "Закрыть", settings: "Настройки", tour: "Пройдите тур" },
+  "zh-CN": { newDesign: "新建设计", open: "打开…", close: "关闭", settings: "设置", tour: "参观导览" },
 };
 
 function languageScript(tag) {

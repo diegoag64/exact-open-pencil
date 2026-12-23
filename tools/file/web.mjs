@@ -997,6 +997,9 @@ async function localizedActions(browser, engine) {
   async function checkIntro(code, picking) {
     const { home, title, newTab, hint } = homeIntro[code];
     assert.equal(await byId("home").textContent(), home);
+    assert.equal(await byId("open").textContent(), homeActions[code].open);
+    assert.equal(await byId("close").textContent(), homeActions[code].close);
+    assert.equal(await byId("close").isDisabled(), !picking);
     assert.equal(await byId("tabbar-new").getAttribute("aria-label"), newTab);
     if (picking) assert.equal(await byId("document").textContent(), newTab);
     for (const text of [picking ? newTab : title, hint]) {
@@ -1087,7 +1090,39 @@ async function localizedActions(browser, engine) {
   }
 }
 
+async function localizedToolbar(browser, engine) {
+  const tab = await browser.newPage({ locale: "fr-FR", viewport: { width: 1024, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const bar = byId("toolbar");
+  const button = name => bar.getByRole("button", { name, exact: true });
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    assert.equal(await byId("open").textContent(), "Ouvrir…");
+    assert(await button("Fermer").isDisabled());
+    const pending = tab.waitForEvent("filechooser");
+    await button("Ouvrir…").click();
+    await (await pending).setFiles(fixture);
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await bar.screenshot({ path: capture + "/" + engine + "-toolbar-fr.png" });
+    await button("Fermer").click();
+    await byId("close-cancel").click();
+    assert((await byId("document").textContent()).includes("gold-preview.fig"));
+    await button("Fermer").click();
+    await byId("close-discard").click();
+    await byId("file-search").waitFor();
+    assert(await button("Fermer").isDisabled());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localeSearch(browser, engine) {
+  await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [

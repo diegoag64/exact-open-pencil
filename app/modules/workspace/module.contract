@@ -27,6 +27,7 @@ module:
     command setLanguage(value: string) once
     event language(value: string)
     event homeNewLabel(value: string)
+    event closeTabLabel(value: string)
     event homeOpenLabel(value: string)
     event homeSettingsLabel(value: string)
     event homeTourLabel(value: string)

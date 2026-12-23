@@ -135,6 +135,8 @@
 
 [Toolbar navigation labels](../evidence/0201.md#toolbar-navigation-labels) covers Home, the new tab button and existing picker tabs across language changes.
 
-Next in step 2, translate the toolbar Open and Close buttons. Check the file picker, disabled states and dirty-tab close prompt. During responsive layout work, avoid splitting the last letter of Arbeitsbereich at 320 and 640 px. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Toolbar file actions](../evidence/0201.md#toolbar-file-actions) covers translated Open and Close controls, file selection and the dirty-tab prompt.
+
+Next in step 2, translate the Rectangle, Undo and Redo buttons and check history state and keyboard shortcuts. During responsive layout work, check horizontal scrolling to Save Copy with the 160 px tab strip at 710 and 880 px and avoid splitting the last letter of Arbeitsbereich at 320 and 640 px. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

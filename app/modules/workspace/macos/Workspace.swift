@@ -34,7 +34,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let homeTab = intro["home"],
           let homeTitle = intro["title"], let pickerTitle = intro["newTab"], let homeHint = intro["hint"],
           let actions = module.forProperty("homeActions")?.forProperty(code)?.toDictionary() as? [String: String],
-          let newDesign = actions["newDesign"], let open = actions["open"],
+          let newDesign = actions["newDesign"], let open = actions["open"], let close = actions["close"],
           let settings = actions["settings"], let tour = actions["tour"],
           let recent = module.forProperty("recentLabels")?.forProperty(code)?.toDictionary() as? [String: String],
           let remove = recent["remove"], let location = recent["macLocation"],
@@ -47,6 +47,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitHomeNewLabel(newDesign)
+    try? emitCloseTabLabel(close)
     try? emitHomeOpenLabel(open)
     try? emitHomeSettingsLabel(settings)
     try? emitHomeTourLabel(tour)

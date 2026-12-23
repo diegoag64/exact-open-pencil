@@ -146,6 +146,9 @@ component App:
     homeSettingsLabel = value
   action setHomeTourLabel(value: string):
     homeTourLabel = value
+  state closeTabLabel = "Close"
+  action setCloseTabLabel(value: string):
+    closeTabLabel = value
   state homeTabLabel = "Home"
   action setHomeTabLabel(value: string):
     homeTabLabel = value
@@ -585,7 +588,7 @@ component App:
         button(style=[Tool], press=activateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
           text(homeTabLabel, white-space="nowrap")
         button(style=[Tool], press=chooseFile, testId="open"):
-          text "Open FIG"
+          text(homeOpenLabel, white-space="nowrap")
         row(flex=1, height=54, min-width=(tabs.length > 0 ? 160 : 0), gap=6, align-items="center", overflow="auto"):
           if active == "":
             text(title, testId="document", font-size=13, color="muted")
@@ -595,7 +598,7 @@ component App:
         button(style=[Tool], press=newTab, testId="tabbar-new", aria-label=pickerTitle):
           text("+", font-size=20)
         button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), testId="close"):
-          text "Close"
+          text(closeTabLabel, white-space="nowrap")
         if historyState == "tour":
           text("Read only", color="muted", font-size=13)
           button(style=[Tool], press=previousChapter, testId="tour-prev"):
@@ -664,4 +667,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
