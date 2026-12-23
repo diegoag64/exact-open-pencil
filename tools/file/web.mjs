@@ -1469,9 +1469,10 @@ async function tabKeys(browser, engine) {
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       await byId("tabbar-new").click();
       const search = byId("file-search");
-      await search.fill("design");
-      await search.press("ArrowLeft");
-      assert.equal(await search.evaluate(el => el.selectionStart), 5);
+      const draft = mirrored ? "اختبار" : "design";
+      await search.fill(draft);
+      await search.press(previous);
+      assert.equal(await search.evaluate(el => el.selectionStart), draft.length - 1);
       await tabs.last().focus();
       await tab.keyboard.press(previous);
       await selected(tabs.first());
@@ -1480,7 +1481,7 @@ async function tabKeys(browser, engine) {
       await selected(home);
       await tab.keyboard.press(previous);
       await selected(tabs.last());
-      assert.equal(await search.inputValue(), "design");
+      assert.equal(await search.inputValue(), draft);
       await tab.keyboard.press(next);
       await selected(home);
       await tab.keyboard.press("Shift+" + next);
@@ -1744,6 +1745,7 @@ async function mirrorCommands(browser, engine) {
       await search.waitFor();
       assert(await search.evaluate(el => el.matches(":focus")));
       assert.equal(await x(search) > await x(byId("palette-close")), mirrored);
+      assert.equal(await search.evaluate(el => getComputedStyle(el).direction), mirrored ? "rtl" : "ltr");
       assert.equal(await search.evaluate(el => getComputedStyle(el).textAlign), mirrored ? "right" : "left");
       const checkKeys = async parent => {
         const keys = parent.getByText("Cmd + Z", { exact: true });
@@ -1852,6 +1854,7 @@ async function mirrorHome(browser, engine) {
       assert.equal(await byId(id).evaluate(el => getComputedStyle(el).direction), "rtl", id);
       assert.equal(await byId(id).evaluate(el => getComputedStyle(el).textAlign), on ? "right" : "left", id);
     }
+    assert.equal(await search.evaluate(el => getComputedStyle(el).direction), on ? "rtl" : "ltr");
     assert.equal(await search.evaluate(el => getComputedStyle(el).textAlign), on ? "right" : "left");
     const location = byId("recent-1").getByText("نسخة المتصفح 1", { exact: true });
     assert.equal(await location.evaluate(el => getComputedStyle(el).direction), "rtl");
@@ -1877,6 +1880,7 @@ async function mirrorHome(browser, engine) {
     await byId("home").click();
     await search.fill("تصميم");
     await check(true);
+    await search.screenshot({ path: capture + "/" + engine + "-search-ar.png" });
     await tab.screenshot({ path: capture + "/" + engine + "-home-ar.png" });
     await byId("tabbar-new").click();
     await search.fill("42");
