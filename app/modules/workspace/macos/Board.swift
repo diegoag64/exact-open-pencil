@@ -177,6 +177,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let engine: Engine
     let filename: String
     let state: Snapshot
+    let anchors: [Int: PanelAnchor]
     let ratios: [String: CGFloat]
     let pictures: [String: (NSImage, CGPoint)]
   }
@@ -190,6 +191,9 @@ final class Board: NSView, NSTextFieldDelegate {
 
   @objc func toggleUI() {
     guard !busy, !closed, start == nil, resizing == nil, state?.tour == false else { return }
+    layoutSubtreeIfNeeded()
+    beforeToggle = panes.isEmpty ? [singlePane] : panes
+    anchors.removeAll()
     if panelsHidden { hiddenPanels.remove(active) } else { hiddenPanels.insert(active) }
     if showingRevision, let state { showRevision(state) }
     window?.makeFirstResponder(self)
@@ -303,7 +307,26 @@ final class Board: NSView, NSTextFieldDelegate {
   private var ratios = [String: CGFloat]()
   private var resizing: Divider?
   private var dividers = [Divider]()
-  private struct Pane {
+  // Keep the old drawing transform with the new hit bounds until a refit,
+  // camera change or resize produces a different layout for that pane.
+  private struct PanelAnchor {
+    let before: Pane
+    let after: Pane
+  }
+  private var anchors = [Int: PanelAnchor]()
+  private var beforeToggle: [Pane]?
+  private func anchored(_ pane: Pane, at index: Int) -> Pane {
+    if let beforeToggle, beforeToggle.indices.contains(index) {
+      anchors[index] = PanelAnchor(before: beforeToggle[index], after: pane)
+    }
+    guard let anchor = anchors[index] else { return pane }
+    guard anchor.after == pane else {
+      anchors.removeValue(forKey: index)
+      return pane
+    }
+    return Pane(bounds: pane.bounds, origin: anchor.before.origin, scale: anchor.before.scale)
+  }
+  private struct Pane: Equatable {
     let bounds: CGRect
     let origin: CGPoint
     let scale: CGFloat
@@ -427,6 +450,8 @@ final class Board: NSView, NSTextFieldDelegate {
       self.run { [self] in
         let result: Snapshot = try await engine.request(message)
         guard !self.closed else { return }
+        if splitting || op == "closePane" { self.anchors.removeAll() }
+        else if op != "focusPane" { self.anchors.removeValue(forKey: index) }
         try self.show(result)
         self.window?.makeFirstResponder(self)
       }
@@ -499,8 +524,8 @@ final class Board: NSView, NSTextFieldDelegate {
       closes[i].frame = CGRect(x: rect.maxX - 38, y: area.minY + 4, width: 34, height: 28)
       let fit = content.isEmpty ? 1 : min(1, max(1, rect.width - 48) / content.width, max(1, rect.height - 48) / content.height)
       let point = content.isEmpty ? rect.origin : CGPoint(x: rect.midX - content.midX * fit, y: rect.midY - content.midY * fit)
-      panes.append(Pane(bounds: rect, origin: point, scale: fit)
-        .applying(state.paneCameras?[i]))
+      let fitted = Pane(bounds: rect, origin: point, scale: fit)
+      panes.append(anchored(fitted.applying(state.paneCameras?[i]), at: i))
     }
     place(tree, in: singlePane.bounds, path: [])
     ratios = ratios.filter { key, _ in dividers.contains { $0.id == key } }
@@ -576,6 +601,12 @@ final class Board: NSView, NSTextFieldDelegate {
       notice.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 160)
     }
     defer {
+      if panes.isEmpty {
+        let adjusted = anchored(singlePane, at: 0)
+        origin = adjusted.origin
+        scale = adjusted.scale
+      }
+      beforeToggle = nil
       for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
         let percent = Int((pane.scale * 100).rounded())
         let label = percent == 0 ? "<1%" : "\(percent)%"
@@ -681,11 +712,24 @@ final class Board: NSView, NSTextFieldDelegate {
       cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
     }
     if replacing {
+      anchors.removeAll()
       if !consumePicker || pickers.remove(active) == nil {
         active = UUID().uuidString
         order.append(active)
       }
       selected?(active, false)
+    }
+    // Two different content bounds can clamp to the same fitted origin.
+    // An edit must still reveal added or moved layers in automatic fit.
+    if let previous = state, previous.revision != next.revision {
+      for (index, anchor) in anchors where next.paneCameras?[index] == nil {
+        let old = previous.layers(in: index)
+        let clipped = next.layers(in: index).enumerated().contains { offset, layer in
+          let changed = !old.indices.contains(offset) || old[offset].id != layer.id || old[offset].box != layer.box
+          return changed && !anchor.after.bounds.contains(anchor.before.project(layer.box))
+        }
+        if clipped { anchors.removeValue(forKey: index) }
+      }
     }
     pictures = cache
     state = next
@@ -761,7 +805,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func park() {
     if let state, let engine {
-      tabs[active] = Document(engine: engine, filename: filename, state: state, ratios: ratios, pictures: pictures)
+      tabs[active] = Document(engine: engine, filename: filename, state: state, anchors: anchors, ratios: ratios, pictures: pictures)
     }
   }
 
@@ -772,6 +816,7 @@ final class Board: NSView, NSTextFieldDelegate {
     active = id
     engine = tab?.engine
     resizing = nil
+    anchors = tab?.anchors ?? [:]
     ratios = tab?.ratios ?? [:]
     state = tab?.state
     pictures = tab?.pictures ?? [:]

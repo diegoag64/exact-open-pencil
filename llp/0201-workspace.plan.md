@@ -273,7 +273,9 @@
 
 [Mac panel toggle](../evidence/0201.md#mac-panel-toggle) covers the shared command, inspector, pane headers and per-document recovery on Mac.
 
-Next in step 2, keep Mac drawings in place when hiding and restoring the inspector and split headers. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Mac drawing position](../evidence/0201.md#mac-drawing-position) covers drawing position, per-pane zoom and explicit refitting on Mac.
+
+Next in step 2, close an inactive clean document or picker from the tab strip without switching away from the active workspace. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

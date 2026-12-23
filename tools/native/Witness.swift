@@ -496,6 +496,59 @@ extension Board {
           print("commands-key true")
           return
         }
+        if trial == "panel-position" {
+          func positions() -> [CGRect] {
+            (panes.isEmpty ? [singlePane] : panes).map { $0.project(CGRect(x: 120, y: 140, width: 80, height: 60)) }
+          }
+          let fitted = positions()
+          toggleUI()
+          guard positions() == fitted else { throw Failure("Fit moved when hidden") }
+          let id = active
+          activate("")
+          activate(id)
+          try await settle()
+          guard positions() == fitted else { throw Failure("Reactivated fit moved") }
+          zoomActive(to: nil)
+          try await settle()
+          guard positions() != fitted else { throw Failure("Fit ignored wider canvas") }
+          zoomActive(to: 1.75)
+          try await settle()
+          let zoomed = positions()
+          toggleUI()
+          guard positions() == zoomed else { throw Failure("Zoom moved when restored") }
+          split(down: false)
+          try await settle()
+          zoomActive(to: nil)
+          try await settle()
+          let splitPositions = positions()
+          toggleUI()
+          needsLayout = true
+          layoutSubtreeIfNeeded()
+          guard panes.count == 2, positions() == splitPositions else { throw Failure("Split drawing moved") }
+          zoomActive(to: 1)
+          try await settle()
+          guard positions()[0] == splitPositions[0], positions()[1] != splitPositions[1] else {
+            throw Failure("Zoom changed the wrong pane")
+          }
+          let changed = positions()
+          toggleUI()
+          guard positions() == changed, state?.revision == 0 else { throw Failure("Restore changed zoom") }
+          newDesign()
+          try await settle()
+          insert()
+          try await settle()
+          try type("1420", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          guard state?.selected?.x == 1420 else { throw Failure("Distant layer") }
+          toggleUI()
+          insert()
+          try await settle()
+          guard let layer = state?.selected, layer.x == 16, singlePane.bounds.contains(project(layer.box))
+            else { throw Failure("Inserted layer outside automatic fit") }
+          print("panel-position true")
+          return
+        }
         if trial == "panel-contrast" {
           zoomActive(to: 2)
           try await settle()

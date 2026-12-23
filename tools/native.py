@@ -105,6 +105,8 @@ def verify_command_key(product, folder):
 
 
 def verify_view_keys(product, folder):
+    result = launch(product, folder, "panel-position", "wait:6000", "light")
+    assert "panel-position true" in result
     result = launch(product, folder, "panel-contrast", "wait:4500", "dark")
     assert "panel-contrast true" in result
     result = launch(product, folder, "panel-keys", "wait:6000", "dark")
