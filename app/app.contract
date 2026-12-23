@@ -9,14 +9,15 @@ style Tool:
   padding-right=12
   border-radius=7
   border-width=0
-  background-color="#303744"
-  color="#ffffff"
+  background-color="panel.field"
+  color="surface"
   font-weight=600
   font-size=13
   cursor="pointer"
 
 style Primary = Tool with:
-  background-color="#285df6"
+  background-color="primary"
+  color="on.primary"
 
 style Card:
   appearance="none"
@@ -397,23 +398,23 @@ component App:
                 text(startingTour ? "Opening…" : "Take the tour")
             button(style=[Tool], background-color="primary", color="on.primary", padding-left=8, padding-right=8, height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
               text(welcomeMode == "demo" ? "Continue" : "Start designing")
-      row(height=58, overflow="auto", align-items="center", background-color="#171b24", color="#ffffff", padding-left=18, padding-right=18, gap=10):
-        button(style=[Tool], press=activateTab(""), testId="home", aria-pressed=(active == "")):
+      row(testId="toolbar", height=58, overflow="auto", align-items="center", background-color="panel", color="surface", padding-left=18, padding-right=18, gap=10):
+        button(style=[Tool], press=activateTab(""), testId="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
           text "Home"
         button(style=[Tool], press=chooseFile, testId="open"):
           text "Open FIG"
         row(flex=1, min-width=0, gap=6, align-items="center", overflow="auto"):
           if active == "":
-            text(title, testId="document", font-size=13, color="#ced3dd")
+            text(title, testId="document", font-size=13, color="muted")
           for tab in tabs key=tab.id:
-            button(style=[Tool], press=activateTab(tab.id), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "#285df6" : "#303744")):
+            button(style=[Tool], press=activateTab(tab.id), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
               text(tab.label, testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
         button(style=[Tool], press=newTab, testId="tabbar-new", aria-label="New tab"):
           text("+", font-size=20)
-        button(style=[Tool], press=closeActive, disabled=(active == ""), testId="close"):
+        button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), testId="close"):
           text "Close"
         if historyState == "tour":
-          text("Read only", color="#ced3dd", font-size=13)
+          text("Read only", color="muted", font-size=13)
           button(style=[Tool], press=previousChapter, testId="tour-prev"):
             text "Previous"
           button(style=[Primary], press=nextChapter, testId="tour-next"):
@@ -426,14 +427,14 @@ component App:
               text "View"
             column(id="view-actions", keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=6, gap=2, border-width=0, border-radius=10, background-color="#303744", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
               for item, index in viewCommands key=item.id:
-                button(style=[Tool], width=160, role="menuitem", color=(item.enabled ? "#ffffff" : "#a6adba"), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
+                button(style=[Tool], background-color="#303744", width=160, role="menuitem", color=(item.enabled ? "#ffffff" : "#a6adba"), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                   text(item.label)
-          button(style=[Tool], press=insert, disabled=browsing, testId="insert"):
+          button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), testId="insert"):
             text "+ Rectangle"
           for item in editCommands key=item.id:
-            button(style=[Tool], press=runCommand(item.id), disabled=(!item.enabled), testId=item.id):
+            button(style=[Tool], press=runCommand(item.id), disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), testId=item.id):
               text(item.label)
-          button(style=[Primary], press=save, disabled=browsing, testId="save"):
+          button(style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), testId="save"):
             text "Save Copy"
       if browsing:
         column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="canvas", align-items="center"):

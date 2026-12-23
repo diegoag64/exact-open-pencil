@@ -129,6 +129,20 @@ def verify_recent_theme(product, folder):
             assert "gold-preview.fig" in report["texts"] and "Remove" in report["texts"]
 
 
+def verify_toolbar(product, folder):
+    for appearance in ["light", "dark"]:
+        for state, script, label in [
+            ("home", "wait:400", "Local workspace"),
+            ("editor", "press:home-new-design;wait:2400;press:insert;wait:800", "Untitled.fig"),
+            ("tour", "press:home-tour;wait:4500;press:tour-next;wait:1800", "2 · Slots"),
+        ]:
+            trial = "welcome-toolbar-" + state + "-" + appearance
+            launch(product, folder, trial, script, appearance)
+            report = json.loads((folder / (trial + ".json")).read_text())
+            assert report["is_dark"] == (appearance == "dark")
+            assert any(label in text for text in report["texts"]), trial
+
+
 def verify_settings(product, folder):
     launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
     assert (folder / "limit.txt").read_text() == "25"
@@ -180,6 +194,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
+    verify_toolbar(product, folder)
     verify_close(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"

@@ -120,6 +120,42 @@ async function drag(cancel) {
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
 }
+async function toolbarTheme(tab, engine, state) {
+  const bar = tab.getByTestId("toolbar");
+  const byId = id => bar.getByTestId(id);
+  await checkThemes(tab, engine, async (scheme, check) => {
+    await check(bar, "backgroundColor", "panel");
+    async function button(control, selected = false) {
+      const disabled = await control.isDisabled();
+      await check(control, "backgroundColor", disabled ? "panel" : selected ? "primary" : "panel-field");
+      await check(control, "color", disabled ? "muted" : selected ? "on-primary" : "surface");
+    }
+    for (const id of ["open", "tabbar-new", "close"]) await button(byId(id));
+    await button(byId("home"), state === "home");
+    const tabs = byId(/^tab-/);
+    assert.equal(await bar.locator('[aria-pressed="true"]').count(), 1);
+    for (const item of await tabs.all()) {
+      const active = await item.getAttribute("aria-pressed") === "true";
+      await button(item, active);
+      await check(item.locator("[data-testid]").first(), "color", active ? "on-primary" : "surface");
+    }
+    if (state === "home") await check(byId("document"), "color", "muted");
+    if (state === "tour") {
+      await check(bar.getByText("Read only"), "color", "muted");
+      await button(byId("tour-prev"));
+      await button(byId("tour-next"), true);
+    } else {
+      for (const id of ["insert", "undo", "redo"]) await button(byId(id));
+      await button(byId("save"), true);
+      if (state === "editor") {
+        await button(byId("commands"));
+        await button(byId("view-menu"));
+      }
+    }
+    await bar.screenshot({ path: capture + "/" + engine + "-toolbar-" + state + "-" + scheme + ".png" });
+  });
+}
+
 async function settingsTheme(tab, engine, limit, state) {
   const byId = id => tab.getByTestId(id);
   const dialog = byId("settings");
@@ -221,16 +257,19 @@ async function webkitTour() {
     await checkDemoWelcome(tab, "webkit");
     assert.match(await tab.getByTestId("document").innerText(), /1 · Hello/);
     assert.equal((await tab.getByLabel("Drawing").boundingBox()).width, 900);
+    await toolbarTheme(tab, "webkit", "tour");
     await tab.screenshot({ path: capture + "/webkit-tour.png" });
     await tab.getByTestId("tour-next").click();
     await tab.getByTestId("document").filter({ hasText: "2 · Slots" }).waitFor();
     await tab.getByTestId("close").click();
     await tab.getByTestId("home-new-design").click();
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
+    await toolbarTheme(tab, "webkit", "editor");
     await paletteTheme(tab, "webkit");
     await tab.getByTestId("tabbar-new").click();
     const field = tab.getByRole("searchbox", { name: "Search files…" });
     await field.waitFor();
+    await toolbarTheme(tab, "webkit", "picker");
     assert.ok(await field.evaluate(el => el === document.activeElement));
     await tab.getByTestId("close").click();
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
@@ -1063,6 +1102,7 @@ try {
   await page.reload();
   await page.getByTestId("home-new-design").waitFor();
   assert.equal(await welcome.isVisible(), false);
+  await toolbarTheme(page, "chromium", "home");
   await fileSearchTheme(page, "chromium");
   log.push({ stage: "file-search-theme" });
   await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
@@ -1091,6 +1131,7 @@ try {
   assert.equal((await idle(0)).nodes, "603");
   assert.match(await page.getByTestId("document").innerText(), /Demo.fig.*1 · Hello/);
   assert.equal(await page.getByTestId("save").count(), 0);
+  await toolbarTheme(page, "chromium", "tour");
   await page.screenshot({ path: capture + "/demo.png" });
   for (const width of [901, 900, 640, 800]) {
     await page.setViewportSize({ width, height: 900 });
@@ -1361,6 +1402,8 @@ try {
   await fields.first().focus();
   await page.keyboard.press("Control+z");
   assert.deepEqual(await idle(13), dirty);
+  await toolbarTheme(page, "chromium", "editor");
+  log.push({ stage: "toolbar-theme" });
   await fields.first().fill("53");
   await open(geometry);
   const loaded = await idle(0);
@@ -1532,6 +1575,7 @@ try {
   assert.equal(await pickerTabs.count(), 2);
   assert.equal(await page.getByTestId("view-menu").count(), 0);
   assert.equal(await page.getByTestId("commands").count(), 0);
+  await toolbarTheme(page, "chromium", "picker");
   await pickerTabs.first().click();
   assert.equal(await search.inputValue(), "  GoLD  ");
   await open({ name: "broken.fig", mimeType: "application/octet-stream", buffer: Buffer.from("bad") });
