@@ -176,7 +176,7 @@ class Workspace {
       return this.command("zoomPane", { index, level: name === "zoomFit" ? null : 1 });
     }
     // A toolbar click can blur a number input and start a move before the click fires.
-    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
+    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }

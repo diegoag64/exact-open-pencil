@@ -124,12 +124,24 @@ def verify_palette_empty(product, folder):
     assert report["texts"].count("No commands found") == 1
 
 
+def verify_palette_files(product, folder):
+    for trial, action in [("palette-design", "type:command-search:new design;wait:300;key:\r:36"),
+                          ("palette-tab", "press:palette-new-tab")]:
+        result = launch(product, folder, trial, "wait:2500;press:commands;wait:450;" + action + ";wait:3000", "light")
+        assert "palette-file true" in result
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 0
+        if trial == "palette-tab":
+            assert report["focused_test_id"] == "file-search"
+
+
 def verify_palette_hints(product, folder):
     launch(product, folder, "hints", "wait:2500;press:commands;wait:650", "light")
     report = json.loads((folder / "hints.json").read_text())
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
-    assert labels[labels.index("Edit"):labels.index("Keyboard Shortcuts") + 1] == [
+    assert labels[labels.index("File"):labels.index("Keyboard Shortcuts") + 1] == [
+        "File", "New Design", "New Tab",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
         "View", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
         "Zoom In", "Cmd + =", "Zoom Out", "Cmd + −", "Split right", "Cmd + Shift + Backslash",
@@ -300,6 +312,7 @@ def verify(product, folder, bun):
     verify_history_keys(product, folder)
     verify_palette_ranking(product, folder)
     verify_palette_empty(product, folder)
+    verify_palette_files(product, folder)
     verify_palette_hints(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"

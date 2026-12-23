@@ -37,7 +37,7 @@ fn part(entry: string, index: number) -> string = match entry.split("|").at(inde
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
 type Shortcut = { label: string, keys: string }
-type EditorCommand = { id: string, label: string, keys: string, enabled: bool }
+type EditorCommand = { id: string, group: string, label: string, keys: string, enabled: bool }
 
 type Tab = { id: string, label: string, query: string }
 
@@ -179,19 +179,23 @@ component App:
   action updateSplit(value: bool):
     splitEnabled = value
   derive editorAvailable = !browsing && historyState != "tour"
+  derive fileCommands = [
+    EditorCommand(id="new-design", group="File", label="New Design", keys="", enabled=editorAvailable),
+    EditorCommand(id="new-tab", group="File", label="New Tab", keys="", enabled=editorAvailable)
+  ]
   derive editCommands = [
-    EditorCommand(id="undo", label="Undo", keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
-    EditorCommand(id="redo", label="Redo", keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
+    EditorCommand(id="undo", group="Edit", label="Undo", keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
+    EditorCommand(id="redo", group="Edit", label="Redo", keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
   derive viewCommands = [
-    EditorCommand(id="zoom-100", label="Zoom to 100%", keys="Cmd + 0", enabled=editorAvailable),
-    EditorCommand(id="zoom-fit", label="Zoom to Fit", keys="Shift + 1", enabled=editorAvailable),
-    EditorCommand(id="zoom-in", label="Zoom In", keys="Cmd + =", enabled=editorAvailable),
-    EditorCommand(id="zoom-out", label="Zoom Out", keys="Cmd + −", enabled=editorAvailable),
-    EditorCommand(id="split-right", label="Split right", keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
-    EditorCommand(id="split-down", label="Split down", keys="", enabled=editorAvailable && splitEnabled)
+    EditorCommand(id="zoom-100", group="View", label="Zoom to 100%", keys="Cmd + 0", enabled=editorAvailable),
+    EditorCommand(id="zoom-fit", group="View", label="Zoom to Fit", keys="Shift + 1", enabled=editorAvailable),
+    EditorCommand(id="zoom-in", group="View", label="Zoom In", keys="Cmd + =", enabled=editorAvailable),
+    EditorCommand(id="zoom-out", group="View", label="Zoom Out", keys="Cmd + −", enabled=editorAvailable),
+    EditorCommand(id="split-right", group="View", label="Split right", keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
+    EditorCommand(id="split-down", group="View", label="Split down", keys="", enabled=editorAvailable && splitEnabled)
   ]
-  derive commands = editCommands.concat(viewCommands)
+  derive commands = fileCommands.concat(editCommands).concat(viewCommands)
   derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
   state focusedViewItem = ""
   action markViewItem(id: string):
@@ -208,7 +212,11 @@ component App:
       preventDefault()
   action runCommand(id: string, fromPalette: bool):
     if commands.filter(item => item.enabled).map(item => item.id).includes(id):
-      if id == "undo":
+      if id == "new-design":
+        newDesign()
+      elif id == "new-tab":
+        newTab()
+      elif id == "undo":
         drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":
         drawing-view.redo(target="board", fromPalette=fromPalette)
@@ -228,7 +236,7 @@ component App:
   state paletteIndex = 0
   state paletteOpen = false
   state showingShortcuts = false
-  derive helpCommand = EditorCommand(id="help-shortcuts", label="Keyboard Shortcuts", keys="", enabled=editorAvailable)
+  derive helpCommand = EditorCommand(id="help-shortcuts", group="Help", label="Keyboard Shortcuts", keys="", enabled=editorAvailable)
   derive catalog = commands.concat([helpCommand])
   derive searchEntries = catalog.map(item => `${item.id}|${item.label}`).join("\n")
   state rankedCommands = ""
@@ -236,10 +244,11 @@ component App:
   state showEmptyResults = false
   derive matchesByRank = rankedCommands.split("|").filter(id => id != "").map(id => match catalog.filter(item => item.id == id).at(0) { case some(item) => item, case none => helpCommand })
   derive ordered = paletteQuery.trim() == "" ? catalog : matchesByRank
-  derive editResults = ordered.filter(item => item.id == "undo" || item.id == "redo")
-  derive viewResults = ordered.filter(item => item.id != "undo" && item.id != "redo" && item.id != "help-shortcuts")
-  derive helpResults = ordered.filter(item => item.id == "help-shortcuts")
-  derive results = editResults.concat(viewResults).concat(helpResults)
+  derive fileResults = ordered.filter(item => item.group == "File")
+  derive editResults = ordered.filter(item => item.group == "Edit")
+  derive viewResults = ordered.filter(item => item.group == "View")
+  derive helpResults = ordered.filter(item => item.group == "Help")
+  derive results = fileResults.concat(editResults).concat(viewResults).concat(helpResults)
   action ranked(ids: string):
     if paletteOpen:
       rankedCommands = ids
@@ -364,8 +373,8 @@ component App:
               else:
                 column(id="palette-list", role="listbox", aria-label="Commands", gap=4):
                   for item, index in results key=item.id:
-                    if index == 0 || index == editResults.length || item.id == "help-shortcuts":
-                      text(item.id == "help-shortcuts" ? "Help" : index < editResults.length ? "Edit" : "View", font-size=13, font-weight=600, color="muted", padding-left=12)
+                    if index == 0 || index == fileResults.length || index == fileResults.length + editResults.length || item.group == "Help":
+                      text(item.group, font-size=13, font-weight=600, color="muted", padding-left=12)
                     button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
                       text(item.label, flex=1, text-align="left")
                       if item.keys != "":

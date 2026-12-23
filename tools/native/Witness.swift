@@ -63,6 +63,25 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "palette-design" || trial == "palette-tab" {
+          let original = active
+          insert()
+          try await settle()
+          for _ in 0..<900 where active == original {
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          try await settle()
+          guard active != original, order == [original, active], tabs[original]?.state.dirty == true,
+                tabs[original]?.state.revision == 1 else { throw Failure("Missing unsaved tab") }
+          if trial == "palette-tab" {
+            guard pickers.contains(active), state == nil else { throw Failure("Missing picker") }
+          } else {
+            guard state?.revision == 0, state?.dirty == false, state?.undo == nil,
+                  filename == "Untitled.fig" else { throw Failure("Missing blank design") }
+          }
+          print("palette-file true")
+          return
+        }
         if trial == "palette-history" {
           for revision in [2, 3, 4] {
             for _ in 0..<900 {

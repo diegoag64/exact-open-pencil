@@ -377,6 +377,45 @@ async function inspectorCommands(tab, engine) {
   assert.equal(await x.inputValue(), "16");
 }
 
+// Start with the restored rectangle from inspectorCommands.
+async function paletteFiles(tab, engine) {
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/);
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const search = byId("command-search");
+  const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+  await x.fill("83");
+  await tab.keyboard.press("Control+k");
+  await search.waitFor();
+  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-new-design");
+  await tab.keyboard.press("Enter");
+  await ready(0);
+  assert.equal(await tabs.count(), 2);
+  assert.equal(await tabs.last().getAttribute("aria-pressed"), "true");
+  assert(await byId("undo").isDisabled());
+  await byId("close").click();
+  await ready(8);
+  assert.equal(await x.inputValue(), "83");
+  await byId("commands").click();
+  await search.fill("new");
+  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New Design", "New Tab"]);
+  await byId("palette-new-tab").click();
+  await byId("file-search").waitFor();
+  assert(await byId("file-search").evaluate(el => el.matches(":focus")));
+  assert.equal(await tabs.count(), 2);
+  assert.equal(await tabs.last().getAttribute("aria-pressed"), "true");
+  await tab.screenshot({ path: capture + "/" + engine + "-palette-picker.png" });
+  await byId("close").click();
+  await ready(8);
+  assert.equal(await tabs.count(), 1);
+  assert.equal(await tabs.first().getAttribute("aria-pressed"), "true");
+  assert.equal(await x.inputValue(), "83");
+  await byId("undo").click();
+  await ready(9);
+  assert.equal(await x.inputValue(), "16");
+  assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
+}
+
 async function webkitTour() {
   if (!existsSync(webkit.executablePath())) {
     console.log("Skipped WebKit tour (install with playwright install webkit)");
@@ -421,6 +460,7 @@ async function webkitTour() {
     await viewKeys(tab, "webkit");
     await historyKeys(tab, "webkit");
     await inspectorCommands(tab, "webkit");
+    await paletteFiles(tab, "webkit");
     await tab.getByTestId("close").click();
     await unsavedTheme(tab, "webkit");
     await tab.getByTestId("close-discard").click();
@@ -486,7 +526,7 @@ async function shortPalette() {
   await search.press("Escape");
   await click("commands");
   await page.screenshot({ path: capture + "/short-palette.png" });
-  await checkSelection("undo");
+  await checkSelection("new-design");
   await search.press("ArrowUp");
   await checkSelection("help-shortcuts");
   await search.press("o");
@@ -495,11 +535,11 @@ async function shortPalette() {
   await search.press("ArrowUp");
   await checkSelection("help-shortcuts");
   await search.press("Backspace");
-  await checkSelection("undo");
+  await checkSelection("new-design");
   await search.fill("missing");
   await page.getByTestId("palette-empty").waitFor();
   await search.fill("");
-  await checkSelection("undo");
+  await checkSelection("new-design");
   assert(await search.evaluate(el => el.matches(":focus")));
   await search.press("Escape");
   await page.setViewportSize(original);
@@ -716,6 +756,7 @@ async function unsavedTheme(tab, engine) {
 }
 
 const commandHints = [
+  ["New Design"], ["New Tab"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to Fit", "Shift + 1"],
   ["Zoom In", "Cmd + ="], ["Zoom Out", "Cmd + −"],
@@ -743,7 +784,7 @@ async function checkSearchStatus(tab, engine) {
     await search.pressSequentially("zoom");
     await tab.getByTestId("palette-zoom-in").waitFor();
     await search.fill("");
-    assert.equal(await palette.getByRole("option").count(), 9);
+    assert.equal(await palette.getByRole("option").count(), commandHints.length);
     assert.equal(await monitor.evaluate(m => m.count()), 0, "Matching prefixes and clearing");
 
     await search.fill("zoon");
@@ -766,7 +807,7 @@ async function checkSearchStatus(tab, engine) {
     assert.equal(await monitor.evaluate(m => m.count()), 2, "A new empty result after matches");
     await search.fill("");
     assert.equal(await empty.count(), 0);
-    assert.equal(await palette.getByRole("option").count(), 9);
+    assert.equal(await palette.getByRole("option").count(), commandHints.length);
   } finally {
     await monitor.evaluate(m => m.stop());
     await monitor.dispose();
@@ -776,11 +817,11 @@ async function checkSearchStatus(tab, engine) {
 async function checkRanking(tab, engine) {
   const search = tab.getByTestId("command-search");
   const options = tab.getByTestId("palette").getByRole("option");
-  // Expected positions from the pinned fuzzySearch, regrouped by Edit, View and Help.
+  // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
-    ["  ZoOm ", [4, 5, 2, 3]], ["zoom ot", [5, 2, 3]], ["zoomout", [5]],
-    ["zoon", []], ["splti", [6, 7]], ["hotkys", [8]], ["help", [8]],
-    ["o", [0, 1, 4, 5, 7, 2, 3, 8]], ["   ", [0, 1, 2, 3, 4, 5, 6, 7, 8]],
+    ["new", [0, 1]], ["  ZoOm ", [6, 7, 4, 5]], ["zoom ot", [7, 4, 5]], ["zoomout", [7]],
+    ["zoon", []], ["splti", [8, 9]], ["hotkys", [10]], ["help", [10]],
+    ["o", [2, 3, 6, 7, 9, 4, 5, 10]], ["   ", commandHints.map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -810,10 +851,10 @@ async function paletteTheme(tab, engine) {
     assert(await options.evaluateAll(rows => rows.every(row =>
       row.getBoundingClientRect().right <= row.parentElement.getBoundingClientRect().right + 1)));
     await check(byId("palette-redo").getByText("Cmd + Shift + Z"), "backgroundColor", "panel-field");
-    await check(byId("palette-zoom-100"), "backgroundColor", "hover");
+    await check(byId("palette-new-design"), "backgroundColor", "hover");
     await search.press("ArrowDown");
-    await check(byId("palette-zoom-100"), "backgroundColor", "panel");
-    await check(byId("palette-zoom-fit"), "backgroundColor", "hover");
+    await check(byId("palette-new-design"), "backgroundColor", "panel");
+    await check(byId("palette-new-tab"), "backgroundColor", "hover");
     await tab.screenshot({ path: capture + "/" + engine + "-palette-" + colorScheme + ".png" });
     await search.fill("missing");
     await check(byId("palette-empty"), "color", "muted");
@@ -885,9 +926,9 @@ async function commandPalette() {
   await page.keyboard.press("Control+k");
   await search.waitFor();
   assert(await search.evaluate(el => el === document.activeElement));
-  assert.equal(await options.count(), 9);
+  assert.equal(await options.count(), commandHints.length);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), [4, 5, 2, 3].map(i => commandHints[i].join("")));
+  assert.deepEqual(await options.allTextContents(), [6, 7, 4, 5].map(i => commandHints[i].join("")));
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-in");
   await search.press("ArrowUp");
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-fit");
@@ -1410,6 +1451,8 @@ try {
   log.push({ stage: "history-keys" });
   await inspectorCommands(historyTab, "chromium");
   log.push({ stage: "inspector-commands" });
+  await paletteFiles(historyTab, "chromium");
+  log.push({ stage: "palette-files" });
   await historyTab.close();
   await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
   await page.reload();
