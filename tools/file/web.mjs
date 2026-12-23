@@ -568,7 +568,80 @@ async function paletteSave(tab, engine) {
   }
 }
 
+async function dialogReturn(browserType, engine, hasTouch) {
+  const profile = await browserType.launchPersistentContext("", { hasTouch, viewport: { width: 1200, height: 800 } });
+  try {
+    const tab = await profile.newPage();
+    tab.setDefaultTimeout(6000);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.route("**/*", localOnly);
+    const byId = id => tab.getByTestId(id);
+    const focused = id => byId(id).evaluate(el => el.matches(":focus"));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const openers = hasTouch ? ["commands"] : ["commands", "home", "picker"];
+    for (const opener of openers) for (const settings of [false, true]) {
+      let button = byId(opener);
+      if (opener === "picker") {
+        await byId("tabbar-new").click();
+        button = byId(/^tab-/).first();
+        await byId("home").click();
+      }
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await byId("close").click();
+      // Keep Save pending until another dialog owns focus.
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.op !== "save") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.resumeSave = () => post.call(this, message, ...args);
+        };
+      });
+      await byId("close-save").click();
+      await tab.waitForFunction(() => typeof window.resumeSave === "function");
+      if (opener === "commands") await button.click();
+      else {
+        if (engine === "chromium" && opener === "home") {
+          for (let i = 0; i < 30 && !await focused("home"); i++) await tab.keyboard.press("Shift+Tab");
+          assert.ok(await focused("home"));
+        } else await button.focus();
+        await tab.keyboard.press("Control+k");
+      }
+      if (settings) await byId("palette-settings").click();
+      const target = settings ? "app-settings-done" : "command-search";
+      assert.ok(await focused(target));
+      await tab.evaluate(() => { window.resumeSave(); delete window.resumeSave; });
+      await byId("file-search").waitFor();
+      assert.ok(await focused(target), engine + " dialog priority");
+      if (settings) await byId(target).click();
+      else await tab.keyboard.press("Escape");
+      if (opener !== "commands") {
+        assert.equal(await button.getAttribute("aria-pressed"), "true");
+        assert.ok(await button.evaluate(el => el.matches(":focus")), engine + " " + opener + " after " + target);
+        if (settings && opener === "home")
+          await tab.screenshot({ path: capture + "/" + engine + "-restored-tab.png" });
+        if (opener === "picker") await byId("close").click();
+        continue;
+      }
+      assert.equal(await focused("file-search"), !hasTouch, engine + " return from " + target);
+      if (!hasTouch) {
+        await tab.keyboard.type("copy");
+        assert.equal(await byId("file-search").inputValue(), "copy");
+        await tab.screenshot({ path: capture + "/" + engine + "-return-" + target + ".png" });
+        await byId("file-search").fill("");
+      }
+    }
+  } finally {
+    await profile.close();
+  }
+}
+
 async function paletteClose(browserType, engine) {
+  for (const touch of [false, true]) await dialogReturn(browserType, engine, touch);
   // Ephemeral WebKit sessions reject IndexedDB File writes. Use a disposable profile.
   const profile = await browserType.launchPersistentContext("", { viewport: { width: 1200, height: 800 } });
   const tab = profile.pages()[0] ?? await profile.newPage();

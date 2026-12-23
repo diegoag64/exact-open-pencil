@@ -73,8 +73,7 @@ component App:
   action dismissSettings():
     settingsOpen = false
     close("settings")
-    if editorAvailable && returnToCommands:
-      focus("commands")
+    restoreDialogFocus()
   action cancelSettings():
     preventDefault()
     dismissSettings()
@@ -139,7 +138,9 @@ component App:
       tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, query=value) : t)
   action newTab():
     drawing-view.newTab(target="board")
+  state pendingSearchFocus = false
   action pick(value: string):
+    pendingSearchFocus = false
     active = value
     picking = true
     query = match tabs.filter(t => t.id == value).at(0) { case some(tab) => tab.query, case none => "" }
@@ -150,11 +151,28 @@ component App:
   state focusedTab = ""
   action markTab(id: string):
     focusedTab = id
+  state dialogTab = ""
+  derive destinationTab = active == "" ? "home" : active
+  derive canFocusSearch = browsing && focusedTab != destinationTab && welcomeMode == "" && !closePromptOpen
   action focusSearch(value: string):
-    if browsing && active == value && focusedTab != (value == "" ? "home" : value) && welcomeMode == "" && !settingsOpen && !closePromptOpen && !paletteOpen:
-      focus("file-search")
+    if canFocusSearch && active == value:
+      // A save can finish and remove the dialog opener while the dialog is up.
+      if settingsOpen || paletteOpen:
+        // The host restores a surviving tab button when the dialog closes.
+        pendingSearchFocus = dialogTab != destinationTab
+      else:
+        focus("file-search")
+  action restoreDialogFocus():
+    dialogTab = ""
+    if pendingSearchFocus:
+      pendingSearchFocus = false
+      if canFocusSearch:
+        focus("file-search")
+    elif editorAvailable && returnToCommands:
+      focus("commands")
   state historyState = "none"
   action selectTab(value: string):
+    pendingSearchFocus = false
     picking = false
     query = value == "" ? homeQuery : ""
     active = value
@@ -322,6 +340,7 @@ component App:
   action openCommands(fromButton: bool):
     if editorAvailable && !closePromptOpen && !settingsOpen && !paletteOpen:
       showingShortcuts = false
+      dialogTab = focusedTab
       returnToCommands = fromButton
       searchCommands("")
       paletteOpen = true
@@ -342,8 +361,7 @@ component App:
   action dismissCommands():
     paletteOpen = false
     close("palette")
-    if returnToCommands:
-      focus("commands")
+    restoreDialogFocus()
   action chooseCommand(id: string):
     if paletteOpen && choices.includes(id):
       if id == "help-shortcuts":
@@ -352,6 +370,8 @@ component App:
       else:
         paletteOpen = false
         close("palette")
+        if id != "settings":
+          dialogTab = ""
         runCommand(id, true)
   action navigateCommands(key: string, event: KeyboardEvent):
     if !event.isComposing:
