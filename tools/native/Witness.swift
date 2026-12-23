@@ -42,6 +42,39 @@ extension Board {
     }
   }
 
+  // Suspend only the test copy, after serialization and before the file write.
+  private func holdDialogSave() async throws {
+    guard trial.hasPrefix("commands-saving-") else { return }
+    guard let window else { throw Failure("Missing document window") }
+    if trial.contains("-home-") {
+      try await Task.sleep(nanoseconds: 1_500_000_000)
+      guard shortcut("k", code: 40) else { throw Failure("Home Cmd+K unhandled") }
+    }
+    for _ in 0..<120 {
+      if let sheet = window.attachedSheet, sheet.isKeyWindow,
+         let owner = sheet.firstResponder, busy, state?.dirty == true {
+        // Let Commands hand off to Settings before releasing the write.
+        try await Task.sleep(nanoseconds: 700_000_000)
+        if window.attachedSheet === sheet, sheet.isKeyWindow, sheet.firstResponder === owner {
+          Task { @MainActor in
+            for _ in 0..<100 {
+              guard window.attachedSheet === sheet, sheet.isKeyWindow,
+                    sheet.firstResponder === owner else { return }
+              if !busy, active.isEmpty, state == nil {
+                print("saved and closed behind focused sheet")
+                return
+              }
+              try await Task.sleep(nanoseconds: 10_000_000)
+            }
+          }
+          return
+        }
+      }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    throw Failure("Missing foreground sheet during save")
+  }
+
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
     if trial.hasPrefix("commands-panel-"), let window {
       chooseSaveURL(window, completion: completion)

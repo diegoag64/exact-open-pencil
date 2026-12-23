@@ -25,6 +25,7 @@ def package(work, out, test):
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
         board = module / "Board.swift"
         board.write_text(board.read_text().replace("chooseSaveURL(window) {", "testSaveURL {")
+                         .replace("var failure: Error?", "try await holdDialogSave()\n      var failure: Error?")
                          .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
@@ -210,6 +211,30 @@ def verify_palette_save(product, folder):
     report = json.loads((trial / "palette-save.json").read_text())
     assert report["dialogs_open"] == 0
     assert any("saved.fig" in t and "Saved" in t for t in report["texts"])
+
+
+def verify_saving_dialog(product, folder):
+    for opener in ("commands", "home"):
+        for dialog in ("palette", "settings"):
+            trial = f"commands-saving-{opener}-{dialog}"
+            work = folder / trial
+            work.mkdir()
+            shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+            (work / "welcome.done").touch()
+            start = "focus:home;wait:1500;" if opener == "home" else "press:commands;wait:200;"
+            if dialog == "settings":
+                start += "press:palette-settings;"
+            finish = "press:app-settings-done" if dialog == "settings" else "key:\x1b:53"
+            output = launch(product, work, trial,
+                            "wait:2400;press:insert;wait:700;press:close;wait:500;press:close-save;wait:850;"
+                            + start + "wait:3000;" + finish + ";wait:800", "light")
+            report = json.loads((work / (trial + ".json")).read_text())
+            assert "saved and closed behind focused sheet" in output
+            assert report["dialogs_presented"] == (3 if dialog == "settings" else 2)
+            assert report["dialogs_open"] == 0 and "No document" in report["texts"]
+            assert (work / "gold-preview.fig").read_bytes() == (SOURCE / FIXTURE).read_bytes()
+            assert (work / "closed.fig").stat().st_size > 0
+            assert report["focused_test_id"] == ("home" if opener == "home" else "file-search"), trial
 
 
 def verify_command_settings(product, folder):
@@ -457,6 +482,7 @@ def verify(product, folder, bun):
     verify_palette_close(product, folder)
     verify_command_key(product, folder)
     verify_command_settings(product, folder)
+    verify_saving_dialog(product, folder)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
     verify_palette_ranking(product, folder)

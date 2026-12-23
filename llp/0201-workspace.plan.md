@@ -113,6 +113,8 @@
 
 [Escape from View](../evidence/0201.md#escape-from-view) covers returning focus to the menu button on both hosts.
 
-Next in step 2, check whether a macOS save can finish behind Commands or Settings. Verify focus when the opener disappears or a selected tab survives. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Native save behind a sheet](../evidence/0201.md#native-save-behind-a-sheet) covers Commands and Settings during a delayed save on macOS.
+
+Next in step 2, compare locale selection and fallback against the pinned OpenPencil locale module. Start with the 12 supported language tags, regional variants and unsupported languages. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
