@@ -2308,6 +2308,72 @@ async function sizeSettings(browser, engine) {
   }
 }
 
+async function scaleAnchor(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas").first();
+  const x = tab.getByRole("spinbutton").first();
+  const revision = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const choose = async size => {
+    await tab.keyboard.press("Control+k");
+    await byId("command-search").fill("settings");
+    await byId("command-search").press("Enter");
+    await byId("settings-scale").selectOption(size);
+    await byId("app-settings-done").click();
+    await tab.waitForFunction(el => el.width === el.clientWidth, await canvas.elementHandle());
+  };
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await revision(1);
+    await x.fill("180");
+    await x.press("Enter");
+    await revision(2);
+    const start = await canvas.boundingBox();
+    let n = 2;
+    for (const size of ["110", "125", "150", "100"]) {
+      await choose(size);
+      const box = await canvas.boundingBox();
+      assert(Math.abs(box.x - start.x - 210 * (Number(size) / 100 - 1)) < 1);
+      // Begin near the left edge of the rectangle at the original screen position.
+      await tab.mouse.move(start.x + 220, start.y + 90);
+      await tab.mouse.down();
+      await tab.mouse.move(start.x + 260, start.y + 120, { steps: 4 });
+      await tab.mouse.up();
+      await revision(++n);
+      assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(fields => fields.map(el => el.value)), ["220", "50"]);
+      await byId("undo").click();
+      await revision(++n);
+      assert.equal(await x.inputValue(), "180");
+    }
+    const zoom = tab.locator(".single-zoom select");
+    await zoom.selectOption("0.5");
+    await zoom.locator("option:checked").filter({ hasText: "50%" }).waitFor({ state: "attached" });
+    await choose("125");
+    assert.equal(await zoom.locator("option:checked").textContent(), "50%");
+    await zoom.selectOption("fit");
+    await zoom.locator("option:checked").filter({ hasText: "100%" }).waitFor({ state: "attached" });
+    await byId("insert").click();
+    await revision(++n);
+    await choose("110");
+    await x.fill("3000");
+    await x.press("Enter");
+    await revision(++n);
+    assert.equal(await x.inputValue(), "3000");
+    const width = (await canvas.boundingBox()).width;
+    const fit = (width - 64) / (3000 + 80 - 180);
+    assert.equal(await zoom.locator("option:checked").textContent(), Math.round(fit * 100) + "%");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
@@ -3770,6 +3836,7 @@ async function localeSearch(browser, engine) {
   await mirrorSettings(browser, engine);
   await motionSettings(browser, engine);
   await sizeSettings(browser, engine);
+  await scaleAnchor(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [

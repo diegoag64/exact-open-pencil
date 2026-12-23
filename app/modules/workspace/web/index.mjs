@@ -524,8 +524,21 @@ class Workspace {
   }
   applyScale(value) {
     const html = document.documentElement;
+    // Remember screen coordinates before the new panel widths move each canvas.
+    const tab = this.state && !this.state.tour && this.tabs.get(this.active);
+    const origins = tab && this.panes.slice(0, this.state.paneSelections?.length ?? 1).map(pane => {
+      const { x, y } = pane.canvas.getBoundingClientRect();
+      return { x: x + pane.left, y: y + pane.top, scale: pane.scale };
+    });
     html.dataset.interfaceScale = value;
     html.style.fontSize = value === "100" ? this.initialFontSize : value + "%";
+    if (tab) {
+      tab.anchors = origins.map(({ x, y, scale }, index) => {
+        const box = this.panes[index].canvas.getBoundingClientRect();
+        return { left: x - box.x, top: y - box.y, scale, width: box.width, height: box.height };
+      });
+      this.paint();
+    }
     this.events.emit("interfaceScale", value);
   }
   command(name, args = {}) {
@@ -795,6 +808,13 @@ class Workspace {
         intent,
       });
       for (const [id, image] of await this.decode(state)) this.images.set(id, image);
+      const tab = this.tabs.get(this.active);
+      if (tab?.anchors && request) {
+        if (request.op === "zoomPane") delete tab.anchors[request.index];
+        if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
+        else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
+          delete tab.anchors[this.state.activePane ?? 0];
+      }
       this.update(state);
     }, !request);
   }
@@ -1077,7 +1097,26 @@ class Workspace {
     }
     const fit = Math.min(1, Math.max(1, width - 64) / w, Math.max(1, height - 80) / h);
     const camera = this.state.paneCameras?.[index];
-    const scale = pane.scale = camera?.zoom ?? (this.state.tour ? Math.max(0.01, fit) : fit);
+    const anchors = this.tabs.get(this.active)?.anchors;
+    let anchor = anchors?.[index];
+    if (anchor) {
+      const { left, top, scale } = anchor;
+      const resized = Math.abs(anchor.width - width) >= 1 || Math.abs(anchor.height - height) >= 1;
+      const visible = row => left + (row.x + row.width) * scale > 0 &&
+        top + (row.y + row.height) * scale > 0 &&
+        left + row.x * scale < width && top + row.y * scale < height;
+      // Keep explicit zoom. Automatic fit must still reveal a new or moved layer
+      // even when other layers remain inside the anchored viewport.
+      const lost = !camera && anchor.rows && rows !== anchor.rows && rows.some((row, i) => {
+        const previous = anchor.rows[i];
+        return (previous?.id !== row.id || previous.x !== row.x || previous.y !== row.y) && !visible(row);
+      });
+      if (resized || lost || !rows.some(visible)) {
+        delete anchors[index];
+        anchor = null;
+      } else anchor.rows = rows;
+    }
+    const scale = pane.scale = anchor?.scale ?? camera?.zoom ?? (this.state.tour ? Math.max(0.01, fit) : fit);
     const percent = Math.round(scale * 100);
     const label = percent ? percent + "%" : "<1%";
     const current = pane.zoom.options[0];
@@ -1089,8 +1128,8 @@ class Workspace {
       if (framed) return Math.round((size - span * scale) / 2) - start * scale;
       return Math.max(margin - start * scale, Math.min(margin, size - margin - (start + span) * scale));
     };
-    const left = pane.left = offset(width, x, w, 32, camera?.x);
-    const top = pane.top = offset(height, y, h, 40, camera?.y);
+    const left = pane.left = anchor?.left ?? offset(width, x, w, 32, camera?.x);
+    const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
     ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
     for (const row of rows) {
       const { x, y } = this.drag?.id === row.id ? this.drag : row;

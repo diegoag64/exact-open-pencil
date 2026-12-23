@@ -257,7 +257,9 @@
 
 [Web size preference](../evidence/0201.md#web-size-preference) covers localized web Settings, restart, reset and failed storage.
 
-Next in step 2, keep the drawing at its screen position across web interface size changes and verify pointer coordinates. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Canvas anchor](../evidence/0201.md#canvas-anchor) covers the active web workspace when scaling leaves the drawing visible.
+
+Next in step 2, keep the top visible layer and fractional row offset when changing web interface size and clamp at the end. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
