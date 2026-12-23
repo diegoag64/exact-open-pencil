@@ -1,6 +1,9 @@
 module:
   view drawing-view:
-    event status(value: string)
+    event savedTab(value: string)
+    event dirtyTab(value: string)
+    event tourTab(value: string)
+    event tabLabels(value: string)
     command choose() once
     event canSplit(value: bool)
     command zoom100() once

@@ -294,6 +294,22 @@ export const paletteLabels = {
   ].join("|"),
 };
 
+// Local tab status labels: saved, unsaved, opening, no document.
+export const tabLabels = {
+  "en": "Saved|Unsaved|Opening|No document",
+  "ar": "محفوظ|غير محفوظ|جارٍ الفتح|لا يوجد مستند",
+  "de": "Gespeichert|Nicht gespeichert|Wird geöffnet|Kein Dokument",
+  "es": "Guardado|Sin guardar|Abriendo|Sin documento",
+  "fr": "Enregistré|Non enregistré|Ouverture|Aucun document",
+  "it": "Salvato|Non salvato|Apertura|Nessun documento",
+  "ja": "保存済み|未保存|開いています|ドキュメントなし",
+  "ko": "저장됨|저장 안 됨|여는 중|문서 없음",
+  "pl": "Zapisano|Niezapisane|Otwieranie|Brak dokumentu",
+  "pt-BR": "Salvo|Não salvo|Abrindo|Nenhum documento",
+  "ru": "Сохранено|Не сохранено|Открытие|Нет документа",
+  "zh-CN": "已保存|未保存|正在打开|无文档",
+};
+
 // Local read-only status, followed by the slide navigation labels.
 export const tourLabels = {
   "en": "Read only|Previous|Next",

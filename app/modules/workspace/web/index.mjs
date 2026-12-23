@@ -1,4 +1,4 @@
-import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -177,6 +177,7 @@ class Workspace {
   publishLanguage(code) {
     this.events.emit("language", code);
     this.events.emit("homeNewLabel", homeActions[code].newDesign);
+    this.events.emit("tabLabels", tabLabels[code]);
     this.events.emit("tourLabels", tourLabels[code]);
     this.events.emit("welcomeLabels", welcomeLabels[code]);
     this.events.emit("closeLabels", closeLabels[code]);
@@ -521,7 +522,8 @@ class Workspace {
       undo: state.undo || "",
       redo: state.redo || "",
     });
-    this.events.emit("status", this.filename + (state.tour ? "  ·  " + pageName : dirty ? "  •  Unsaved" : "  ·  Saved"));
+    if (state.tour) this.events.emit("tourTab", this.filename + "  ·  " + pageName);
+    else this.events.emit(dirty ? "dirtyTab" : "savedTab", this.filename);
     this.find(".shell").classList.toggle("tour", state.tour);
     this.find("#page").textContent = pageName;
     this.layoutPanes();

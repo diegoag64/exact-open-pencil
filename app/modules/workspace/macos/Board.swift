@@ -124,7 +124,8 @@ final class Board: NSView, NSTextFieldDelegate {
     load(nil, name: untitled == 1 ? "Untitled.fig" : "Untitled \(untitled).fig")
   }
 
-  var status: ((String) -> Void)?
+  var documentStatus: ((String, Bool) -> Void)?
+  var tourStatus: ((String) -> Void)?
   var picker: ((String) -> Void)?
   private var pickers = Set<String>()
   func newTab() {
@@ -527,8 +528,8 @@ final class Board: NSView, NSTextFieldDelegate {
     needsLayout = true
     needsDisplay = true
     notice.stringValue = "\(next.pageName) · Revision \(next.revision) · \(next.nodes) nodes"
-    if next.tour { status?(filename + "  ·  " + next.pageName); return }
-    status?(filename + (next.dirty ? "  •  Unsaved" : "  ·  Saved"))
+    if next.tour { tourStatus?(filename + "  ·  " + next.pageName); return }
+    documentStatus?(filename, next.dirty)
   }
 
   private func run(onSuccess: (() -> Void)? = nil, _ action: @escaping @MainActor () async throws -> Void) {
@@ -889,6 +890,7 @@ final class Board: NSView, NSTextFieldDelegate {
     engine = nil
     pictures.removeAll()
     state = nil
-    status = nil
+    documentStatus = nil
+    tourStatus = nil
   }
 }

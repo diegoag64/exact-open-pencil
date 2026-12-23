@@ -33,6 +33,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let intro = module.forProperty("homeIntro")?.forProperty(code)?.toDictionary() as? [String: String],
           let homeTab = intro["home"],
           let homeTitle = intro["title"], let pickerTitle = intro["newTab"], let homeHint = intro["hint"],
+          let documents = module.forProperty("tabLabels")?.forProperty(code), documents.isString,
           let chapters = module.forProperty("tourLabels")?.forProperty(code), chapters.isString,
           let onboarding = module.forProperty("welcomeLabels")?.forProperty(code), onboarding.isString,
           let closing = module.forProperty("closeLabels")?.forProperty(code), closing.isString,
@@ -56,6 +57,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitHomeNewLabel(newDesign)
+    try? emitTabLabels(documents.toString())
     try? emitTourLabels(chapters.toString())
     try? emitWelcomeLabels(onboarding.toString())
     try? emitCloseLabels(closing.toString())
@@ -105,7 +107,11 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.removed = { [weak self] id in try? self?.emitRemoved(id) }
     board.canSplit = { [weak self] value in try? self?.emitCanSplit(value) }
     board.historyState = { [weak self] value in try? self?.emitHistory(value) }
-    board.status = { [weak self] text in try? self?.emitStatus(text) }
+    board.tourStatus = { [weak self] text in try? self?.emitTourTab(text) }
+    board.documentStatus = { [weak self] name, dirty in
+      if dirty { try? self?.emitDirtyTab(name) }
+      else { try? self?.emitSavedTab(name) }
+    }
   }
   override func perform(_ command: Command) throws {
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }

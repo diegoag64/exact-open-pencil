@@ -35,12 +35,13 @@ fn part(entry: string, index: number) -> string = match entry.split("|").at(inde
 
 // Only duplicate Mac names have a literal directory. Keep path text out of template expansion.
 fn recentDetail(entry: string, location: string) -> string = part(entry, 2) == "" ? location.split("{id}").join(part(entry, 0)) : part(entry, 2)
+fn tabTitle(name: string, status: string, labels: string) -> string = status == "opening" ? part(labels, 2) : status == "dirty" ? `${name}  •  ${part(labels, 1)}` : status == "saved" ? `${name}  ·  ${part(labels, 0)}` : name
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
 type Shortcut = { label: string, keys: string }
 type EditorCommand = { id: string, group: string, label: string, keys: string, enabled: bool }
 
-type Tab = { id: string, label: string, query: string, picker: bool }
+type Tab = { id: string, label: string, status: string, query: string, picker: bool }
 
 component App:
   state tourLabels = "Read only|Previous|Next"
@@ -194,7 +195,7 @@ component App:
     if active == "":
       homeQuery = value
     else:
-      tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, query=value, picker=t.picker) : t)
+      tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, status=t.status, query=value, picker=t.picker) : t)
   action newTab():
     drawing-view.newTab(target="board")
   state recentRemove = "Remove from recent"
@@ -229,7 +230,7 @@ component App:
     query = match tabs.filter(t => t.id == value).at(0) { case some(tab) => tab.query, case none => "" }
     historyState = "none"
     if !tabs.map(t => t.id).includes(value):
-      tabs = tabs.concat([Tab(id=value, label="", query="", picker=true)])
+      tabs = tabs.concat([Tab(id=value, label="", status="", query="", picker=true)])
     scrollIntoView(`tab-${value}`, block="nearest", inline="nearest")
   state focusedTab = ""
   action markTab(id: string):
@@ -260,13 +261,11 @@ component App:
     query = value == "" ? homeQuery : ""
     active = value
     historyState = "none"
-    if value == "":
-      title = "No document"
-    else:
+    if value != "":
       // Removing the native search field can skip its blur event.
       searchFocused = false
       if !tabs.map(t => t.id).includes(value):
-        tabs = tabs.concat([Tab(id=value, label="Opening", query="", picker=false)])
+        tabs = tabs.concat([Tab(id=value, label="", status="opening", query="", picker=false)])
   action removeTab(value: string):
     tabs = tabs.filter(t => t.id != value)
   action historyChanged(value: string):
@@ -301,10 +300,17 @@ component App:
   action cancelClose():
     preventDefault()
     answerClose("cancel")
-  state title = "No document"
-  action update(value: string):
-    title = value
-    tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=value, query="", picker=false) : t)
+  state tabLabels = "Saved|Unsaved|Opening|No document"
+  action setTabLabels(value: string):
+    tabLabels = value
+  action savedTab(value: string):
+    updateTab(value, "saved")
+  action dirtyTab(value: string):
+    updateTab(value, "dirty")
+  action tourTab(value: string):
+    updateTab(value, "tour")
+  action updateTab(value: string, status: string):
+    tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=value, status=status, query="", picker=false) : t)
     scrollIntoView(`tab-${active}`, block="nearest", inline="nearest")
   action chooseFile():
     drawing-view.choose(target="board")
@@ -632,10 +638,10 @@ component App:
           text(homeOpenLabel, white-space="nowrap")
         row(flex=1, height=54, min-width=(tabs.length > 0 ? 160 : 0), gap=6, align-items="center", overflow="auto"):
           if active == "":
-            text(title, testId="document", font-size=13, color="muted")
+            text(part(tabLabels, 3), testId="document", font-size=13, color="muted")
           for tab in tabs key=tab.id:
             button(style=[Tool], press=activateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
-              text(tab.picker ? pickerTitle : tab.label, testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
+              text(tab.picker ? pickerTitle : tabTitle(tab.label, tab.status, tabLabels), testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
         button(style=[Tool], press=newTab, testId="tabbar-new", aria-label=pickerTitle):
           text("+", font-size=20)
         button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), testId="close"):
@@ -708,4 +714,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

@@ -915,6 +915,57 @@ async function localizedClose(browser, engine) {
   }
 }
 
+async function localizedStatus(browser, engine) {
+  const { tabLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 1440, height: 720 } });
+  const byId = id => tab.getByTestId(id);
+  const tabs = tab.getByTestId(/^tab-/);
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const name = "Saved • Unsaved | Enregistré.fig";
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    assert.equal(await byId("document").innerText(), "Aucun document");
+    const pending = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await pending).setFiles({ name, mimeType: "application/octet-stream", buffer: await readFile(fixture) });
+    await ready(0);
+    assert.equal(await byId("document").innerText(), name + " · Enregistré");
+    await byId("insert").click();
+    await ready(1);
+    assert.equal(await byId("document").innerText(), name + " • Non enregistré");
+    await byId("home").click();
+    await byId("home-new-design").click();
+    await ready(0);
+    await byId("home").click();
+    await byId("settings-open").click();
+    for (const [code, entry] of Object.entries(tabLabels)) {
+      const [saved, dirty, , empty] = entry.split("|");
+      await byId("settings-language").selectOption(code);
+      assert.equal(await byId("document").innerText(), empty);
+      assert.deepEqual(await tabs.allInnerTexts(), [name + " • " + dirty, "Untitled.fig · " + saved]);
+    }
+    await byId("settings-language").selectOption("fr");
+    await byId("app-settings-done").click();
+    await tabs.first().click();
+    await ready(1);
+    await byId("toolbar").screenshot({ path: capture + "/" + engine + "-status-fr.png" });
+    await byId("undo").click();
+    await ready(2);
+    assert.equal(await byId("document").innerText(), name + " · Enregistré");
+    await byId("redo").click();
+    await ready(3);
+    assert.equal(await byId("document").innerText(), name + " • Non enregistré");
+    await byId("close").click();
+    assert.equal(await byId("closing-name").innerText(), name);
+    await byId("close-discard").click();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedTour(browser, engine) {
   const { tourLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 1024, height: 640 } });
@@ -1045,6 +1096,7 @@ async function localizedLimits(browser, engine) {
 async function languageSettings(browser, engine) {
   await localizedWelcome(browser, engine);
   await localizedTour(browser, engine);
+  await localizedStatus(browser, engine);
   await localizedLimits(browser, engine);
   await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
@@ -1421,15 +1473,19 @@ async function localizedFiles(browser, engine) {
     await search.press("Escape");
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    assert.equal(await byId("document").innerText(), "Untitled.fig • Non enregistré");
     await run("Enregistrer une copie", "save-copy");
     await tab.getByText("Copy saved · revision 1").waitFor();
+    assert.equal(await byId("document").innerText(), "Untitled.fig · Enregistré");
     await run("Paramètres", "settings");
     await byId("settings-language").selectOption("de");
     await byId("app-settings-done").click();
     assert.equal(await byId("save").textContent(), "Kopie speichern");
+    assert.equal(await byId("document").innerText(), "Untitled.fig · Gespeichert");
     await run("Tab schließen", "close-tab");
     await byId("recent-1").click();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await byId("document").innerText(), "Untitled copy.fig · Gespeichert");
     assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "false");
     assert.equal(await tab.locator("[data-page]").getAttribute("data-children"), "4242:1");
   } finally {

@@ -436,6 +436,21 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
+def verify_tab_language(product, folder):
+    work = folder / "tab-language"
+    work.mkdir()
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    launch(product, work, "localized-tabs",
+           "wait:3200;press:insert;wait:850;press:home;wait:550;press:home-new-design;wait:2800;"
+           "press:home;wait:550;press:settings-open;wait:450;select:settings-language:fr;wait:500;"
+           "press:app-settings-done;wait:500", "light")
+    report = json.loads((work / "localized-tabs.json").read_text())
+    labels = [" ".join(t.split()) for t in report["texts"]]
+    assert {"Aucun document", "gold-preview.fig • Non enregistré", "Untitled.fig · Enregistré"} <= set(labels), labels
+
+
 def verify_tour_language(product, folder):
     work = folder / "tour-language"
     work.mkdir()
@@ -505,7 +520,7 @@ def verify_home_actions(product, folder):
          "wait:450;key:\r:36;wait:600", "Raccourcis clavier"),
         ("files", "press:open;wait:3200;press:commands;wait:500", "Enregistrer une copie"),
         ("view", "press:open;wait:3200;press:view-menu;wait:450;key:\uf701:125;wait:400", "Affichage"),
-        ("history", "press:open;wait:3200;press:insert;wait:900;press:undo;wait:850;press:redo;wait:900", "Unsaved"),
+        ("history", "press:open;wait:3200;press:insert;wait:900;press:undo;wait:850;press:redo;wait:900", "Non enregistré"),
         ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
     ]:
         trial = "welcome-actions-" + name
@@ -685,6 +700,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
+    verify_tab_language(product, folder)
     verify_tour_language(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
