@@ -1,12 +1,13 @@
 // One synchronous writer per document. Only the host creates attachments or
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { createEditor } from "@open-pencil/core";
+import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
-const local = new Set(["select", "camera"]);
+const local = new Set(["select", "camera", "page"]);
 const edits = new Set(["create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
 function row({ id, parentId, name, x, y, width, height, opacity }) {
@@ -23,7 +24,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
-  const page = editor.state.currentPageId;
+  const firstPage = editor.state.currentPageId;
   let history = editor.undo;
   // A move-only attachment can reverse its own moves, never a step that
   // predates its grant or contains another writer's unrestricted changes.
@@ -42,15 +43,16 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   let floor = null,
     delta = null;
   const cursor = () => history.peekUndo()?.id ?? floor;
-  const rows = () => graph.getChildren(page).map(row);
-  const live = (id) => graph.getNode(id)?.parentId === page;
+  const rows = (page) => graph.getChildren(page).map(row);
+  const live = (page, id) => graph.getNode(id)?.parentId === page;
   const header = () => ({ doc, incarnation, revision, sequence });
   const refuse = (reason) => ({ ...header(), reason });
 
   function metadata(view) {
     return {
       ...header(),
-      page,
+      page: view.page,
+      visit: view.visit,
       view: view.id,
       attachment: view.token,
       access: view.access,
@@ -63,12 +65,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   }
 
   function snapshot(view) {
-    return { ...metadata(view), rows: rows() };
+    return { ...metadata(view), rows: rows(view.page) };
   }
 
   // Validate the whole batch before touching history. Batches group absolute
   // positions, so a malformed inner move cannot leave a partially applied edit.
-  function validate(intent, depth = 0) {
+  function validate(page, intent, depth = 0) {
     if (!intent || typeof intent !== "object" || depth > 16) return "invalid";
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
@@ -78,24 +80,24 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           ? null
           : "invalid";
       case "select":
-        return Array.isArray(intent.ids) && intent.ids.every(live) ? null : "unknown-layer";
+        return Array.isArray(intent.ids) && intent.ids.every(id => live(page, id)) ? null : "unknown-layer";
       case "camera":
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
       case "move":
-        if (!live(id)) return "unknown-layer";
+        if (!live(page, id)) return "unknown-layer";
         return finite(x, y) ? null : "invalid";
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
-          const error = validate(item, depth + 1);
+          const error = validate(page, item, depth + 1);
           if (error) return error;
         }
         return null;
       case "opacity":
-        if (!live(id)) return "unknown-layer";
+        if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
       case "delete":
-        return live(id) ? null : "unknown-layer";
+        return live(page, id) ? null : "unknown-layer";
       case "undo":
         return history.canUndo ? null : "empty-history";
       case "redo":
@@ -130,7 +132,29 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const { kind, id, x, y } = intent ?? {};
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
     if (!allowed(view, kind)) return refuse("forbidden");
-    const error = validate(intent);
+    const page = view.page;
+    if (kind === "page") {
+      if (id === page) return metadata(view);
+      if (!graph.getPages().some(candidate => candidate.id === id)) return refuse("unknown-page");
+      // Commit the visit only once the reader has populated the requested page.
+      try {
+        populateFigPage(graph, id);
+      } catch {
+        return refuse("page-load");
+      }
+      view.cameras.set(page, view.camera);
+      view.camera = view.cameras.get(id) ?? { x: 0, y: 0, zoom: 1 };
+      view.page = id;
+      view.visit++;
+      view.selection = [];
+      view.draft = null;
+      if (picker?.view === view.token) picker = null;
+      sequence++;
+      journal.push({ view: view.token, intent });
+      // Keep only metadata in the retry cache. Sync pulls the new page's rows.
+      return metadata(view);
+    }
+    const error = validate(page, intent);
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
@@ -142,10 +166,11 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     }
 
     // Core's selection belongs to the caller only for this synchronous turn.
+    editor.state.currentPageId = page;
     editor.select(view.selection);
     const before = cursor();
     const oldest = history.stacks.undo[0];
-    const previous = kind === "select" ? null : rows();
+    const previous = kind === "select" ? null : rows(page);
     let created;
     if (kind !== "opacity" && kind !== "select") picker = null;
     switch (kind) {
@@ -188,7 +213,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         history.redo();
         break;
     }
-    view.selection = [...editor.state.selectedIds].filter(live);
+    view.selection = [...editor.state.selectedIds].filter(id => live(page, id));
     if (cursor() !== before) {
       if ((kind === "move" || kind === "batch") && history.peekUndo()) {
         moveOwners.set(history.peekUndo(), view.token);
@@ -203,15 +228,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         floor = oldest.id;
       revision++;
       const old = new Map(previous.map((r) => [r.id, r]));
-      const current = rows();
+      const current = rows(page);
       const changed = current.filter((r) => {
         const prior = old.get(r.id);
         old.delete(r.id);
         return !prior || Object.keys(r).some((k) => r[k] !== prior[k]);
       });
-      delta = { changed, removed: [...old.keys()], order: current.map((r) => r.id) };
+      delta = { page, changed, removed: [...old.keys()], order: current.map((r) => r.id) };
       for (const other of views.values()) {
-        other.selection = other.selection.filter(live);
+        other.selection = other.selection.filter(id => live(other.page, id));
         other.draft = null;
       }
     }
@@ -230,14 +255,19 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       return refuse("wrong-session");
     const { requestId, baseRevision, intent } = request;
     if (!key(requestId) || !Number.isSafeInteger(baseRevision)) return refuse("invalid");
-    const signature = JSON.stringify([view.token, baseRevision, intent]);
+    // A document revision alone cannot distinguish leaving and revisiting a page.
+    const visit = request.visit === undefined ? 0 : request.visit;
+    if (!Number.isSafeInteger(visit) || visit < 0) return refuse("invalid");
+    const signature = JSON.stringify([view.token, baseRevision, visit, intent]);
     const prior = replies.get(requestId);
     if (prior)
       return prior.signature === signature
         ? structuredClone(prior.result)
         : refuse("request-conflict");
     const result =
-      baseRevision !== revision ? refuse("stale") : execute(view, structuredClone(intent));
+      baseRevision !== revision || visit !== view.visit
+        ? refuse("stale")
+        : execute(view, structuredClone(intent));
     replies.set(requestId, { signature, result });
     return structuredClone(result);
   }
@@ -250,6 +280,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       id,
       access,
       token: uuid(),
+      page: firstPage,
+      visit: 0,
+      cameras: new Map(),
       selection: [],
       camera: { x: 0, y: 0, zoom: 1 },
       draft: null,
@@ -257,11 +290,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     views.set(id, view);
     journal.push({ attach: id, access, view: view.token });
     const active = () => !closed && views.get(id) === view;
-    const request = (intent, requestId = uuid(), baseRevision = revision) => ({
+    const request = (intent, requestId = uuid(), baseRevision = revision, visit = view.visit) => ({
       doc,
       incarnation,
       attachment: view.token,
       baseRevision,
+      visit,
       requestId,
       intent: structuredClone(intent),
     });
@@ -270,16 +304,18 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       apply: (message) => apply(view, message),
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
       // A single shared delta is enough. A slow consumer pulls a fresh snapshot.
-      sync(lastRevision) {
+      sync(lastRevision, lastVisit = 0) {
         if (!active()) return refuse("detached");
+        if (lastVisit !== view.visit) return snapshot(view);
         if (lastRevision === revision) return metadata(view);
-        if (delta && lastRevision === revision - 1) {
+        if (delta?.page === view.page && lastRevision === revision - 1) {
           return { ...metadata(view), delta: structuredClone(delta) };
         }
         return snapshot(view);
       },
-      beginDrag(layer, baseRevision = revision) {
-        if (baseRevision !== revision || !active() || access === "read" || !live(layer))
+      beginDrag(layer, baseRevision = revision, visit = view.visit) {
+        if (baseRevision !== revision || visit !== view.visit || !active() ||
+            access === "read" || !live(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;

@@ -42,6 +42,31 @@ const pages = bindDocument("pages", indexed.graph);
 assert(indexed.pending(second.id));
 assert.deepEqual(pages.ready().pageIds, [first.id, second.id]);
 assert(indexed.pending(second.id));
+const pane = pages.attach("pane");
+const original = pane.snapshot();
+const visit = { kind: "page", id: second.id };
+const createLayer = indexed.graph.createNodeWithId;
+indexed.graph.createNodeWithId = () => { throw Error("Page unavailable"); };
+try {
+  assert.equal(pane.apply(pane.request(visit)).reason, "page-load");
+  assert.deepEqual(pane.snapshot(), original);
+  assert(indexed.pending(second.id));
+} finally {
+  indexed.graph.createNodeWithId = createLayer;
+}
+const loaded = pane.apply(pane.request(visit));
+assert.deepEqual(pane.snapshot().rows.map(row => row.name), ["Unopened", "Second creation"]);
+assert(!indexed.pending(second.id));
+assert.equal(loaded.dirty, false);
+assert.equal(loaded.revision, 0);
+const layer = pane.snapshot().rows[0];
+assert.equal(pane.apply(pane.request({ kind: "move", id: layer.id, x: 72, y: 11 })).revision, 1);
+const reopened = await openArchive((await indexed.save()).data);
+assert(reopened.pending(second.id));
+reopened.load(second.id);
+assert.equal(reopened.graph.getNode(layer.id).x, 72);
+assert.equal(reopened.graph.getNode(frame.id).x, frame.x);
+reopened.close();
 pages.close();
 indexed.close();
 

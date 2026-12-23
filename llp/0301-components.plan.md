@@ -19,3 +19,7 @@
 ## Verification
 
 3. Swap a nested instance with overridden text, variable and slot, update only one asset and undo. Compare effective occurrence fields, provenance and untouched resources after reopen. Disconnect a local library and reject a stale update without losing overrides.
+
+## Follow-up from page visits
+
+Before accepting components in the FIG worker, test propagation across panes. During [0201 review](../evidence/0201.md#page-visits), setting a component’s opacity to 0.5 left a loaded instance at 1 until a later turn, with no new session revision or sequence. A view syncing in between can retain stale rows. The same delay affected undo and redo and reproduced on a single page before navigation. Compare snapshots with incremental updates after Core settles, on the same page and across pages.

@@ -53,7 +53,9 @@ Give the trusted shell one [worker](../engine/worker.mjs) per open document. Sen
 
 Send the revision visible when the gesture started, a unique request ID per document incarnation and a JSON intent. Retry the same envelope unchanged. A view keeps only its latest draft locally and submits one absolute position on release. On a stale refusal, pull state before requesting another edit. Read-only views may select and navigate. A move-only attachment may also move and reverse its own position steps while they are at the history boundary.
 
-Call `sync` with the last displayed revision. Apply [projection updates](../engine/projection.mjs) in sequence order. A null result requires a fresh snapshot. Revisions order committed changes, while sequence numbers also order selection, camera and successful save acknowledgements. A save captures the undo position before I/O. [Evidence](../evidence/0102.md) covers the acknowledgement boundary. The FIG writer and shell integration belong to 0103.
+A page change advances the attachment’s `visit` and the session sequence. It leaves the document revision unchanged. Send the displayed `visit` with each request, including gestures started before a page switch. Omitting it means the initial visit (zero). A stale visit fails even after switching back. Use the new page’s snapshot to replace the old rows.
+
+Call `sync` with the last displayed revision and `lastVisit`. Apply [projection updates](../engine/projection.mjs) in sequence order. A null result requires a fresh snapshot. Revisions order committed changes, while sequence numbers also order selection, camera and successful save acknowledgements. A save captures the undo position before I/O. [Evidence](../evidence/0102.md) covers the acknowledgement boundary. The FIG writer and shell integration belong to 0103.
 
 ## D4. Make replacement reversible
 

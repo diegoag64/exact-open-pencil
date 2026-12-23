@@ -10,6 +10,7 @@ export function receive(previous, reply) {
   )
     return previous;
   if (reply.rows) return reply;
+  if (reply.page !== previous.page || reply.visit !== previous.visit) return null;
   const { delta, ...metadata } = reply;
   if (reply.revision === previous.revision) return { ...previous, ...metadata };
   if (!delta || reply.revision !== previous.revision + 1) return null;

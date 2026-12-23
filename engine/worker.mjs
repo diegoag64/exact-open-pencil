@@ -36,7 +36,7 @@ function dispatch(message, openDocument) {
     case "apply":
       return view.apply(message);
     case "sync":
-      return view.sync(message.lastRevision);
+      return view.sync(message.lastRevision, message.lastVisit);
     case "detach":
       handles.delete(attachment);
       view.detach();

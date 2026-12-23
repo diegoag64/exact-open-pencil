@@ -74,6 +74,76 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(session.ready().reason, "closed");
 });
 
+test("page visits are local, history and saves are shared", () => {
+  const graph = new SceneGraph(ids());
+  const [first] = graph.getPages();
+  const internal = graph.addPage("Resources");
+  graph.updateNode(internal.id, { internalOnly: true });
+  const second = graph.addPage(first.name);
+  const session = bindDocument("visits", graph);
+  const a = session.attach("a"), b = session.attach("b"), reader = session.attach("r", "read");
+  const page = id => ({ kind: "page", id });
+  const firstId = send(a, create).created;
+  send(b, select(firstId));
+  send(a, { kind: "camera", x: 1, y: 2, zoom: 3 });
+  const before = a.snapshot();
+  const delayed = a.request(create);
+  const drag = a.beginDrag(firstId);
+  drag.sample(4, 5);
+  reject(a, page(internal.id), "unknown-page");
+  reject(a, page(firstId), "unknown-page");
+  send(a, page(first.id));
+  equal(a.snapshot(), before);
+  equal(drag.preview(), move(firstId, 4, 5));
+  const ticket = session.beginSave();
+  const next = a.request(page(second.id));
+  const after = a.apply(next);
+  equal(after.page, second.id);
+  equal(after.rows, undefined);
+  equal(a.snapshot().rows, []);
+  equal(after.selection, []);
+  equal(after.camera, { x: 0, y: 0, zoom: 1 });
+  equal(after.revision, before.revision);
+  equal(after.undo, before.undo);
+  equal(drag.finish().reason, "no-draft");
+  equal(b.snapshot().selection, [firstId]);
+  equal(a.apply(delayed).reason, "stale");
+  equal(receive(before, after), null);
+  equal(receive(before, a.sync(before.revision)), a.snapshot());
+  equal(receive(before, a.sync(before.revision, after.visit)), null);
+  equal(a.beginDrag(firstId), null);
+  reject(a, move(firstId, 0), "unknown-layer");
+  send(a, page(first.id));
+  equal(a.snapshot().camera, before.camera);
+  equal(a.apply(a.request(create, "new", before.revision, before.visit)).reason, "stale");
+  equal(a.beginDrag(firstId, before.revision, before.visit), null);
+  equal(a.apply({ ...delayed, requestId: "legacy", visit: undefined }).reason, "stale");
+  equal(a.apply(next), after);
+  equal(a.snapshot().page, first.id);
+  send(a, page(second.id));
+  ticket.complete(true);
+  equal(a.snapshot().dirty, false);
+  send(reader, page(second.id));
+  reject(reader, create, "forbidden");
+  const right = b.snapshot();
+  const secondId = send(a, create).created;
+  equal(a.snapshot().rows[0].parentId, second.id);
+  equal(reader.snapshot().rows[0].id, secondId);
+  equal(receive(right, b.sync(right.revision)), b.snapshot());
+  equal(b.snapshot().selection, [firstId]);
+  const left = a.snapshot();
+  send(b, undo);
+  equal(a.snapshot().selection, []);
+  equal(receive(left, a.sync(left.revision, left.visit)), a.snapshot());
+  equal(a.snapshot().rows, []);
+  equal(b.snapshot().dirty, false);
+  send(b, redo);
+  equal(a.snapshot().rows[0].id, secondId);
+  equal(b.snapshot().page, first.id);
+  equal(b.snapshot().rows[0].id, firstId);
+  session.close();
+});
+
 test("source parity, two views, independent file, cancel and one commit", () => {
   const source = createEditor({ graph: new SceneGraph(ids()) });
   const doc = openDocument("A", ids()),
@@ -441,6 +511,6 @@ test("in-memory replay remaps repeated move objects independently", () => {
   doc.close();
 });
 
-if (passed.length !== 11) throw Error("incomplete session suite");
+if (passed.length !== 12) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
