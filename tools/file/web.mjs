@@ -990,10 +990,22 @@ async function languageSettings(browser, engine) {
 }
 
 async function localizedActions(browser, engine) {
-  const { homeActions } = await import("../../app/modules/workspace/web/locale.mjs");
+  const { homeActions, homeIntro } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ viewport: { width: 320, height: 740 } });
   const byId = id => tab.getByTestId(id);
   const panel = byId("home-actions");
+  async function checkIntro(code, picking) {
+    const { title, newTab, hint } = homeIntro[code];
+    for (const text of [picking ? newTab : title, hint]) {
+      const label = panel.getByText(text, { exact: true });
+      assert.equal(await label.count(), 1, code + " " + text);
+      assert(await label.evaluate(el => {
+        const box = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.left >= parent.left && box.right <= parent.right &&
+          box.right <= innerWidth && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+      }), code + " " + text);
+    }
+  }
   try {
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
@@ -1003,6 +1015,7 @@ async function localizedActions(browser, engine) {
       await byId("settings-open").click();
       await byId("settings-language").selectOption(code);
       await byId("app-settings-done").click();
+      await checkIntro(code, false);
       for (const name of [labels.newDesign, labels.open, labels.settings, labels.tour]) {
         const action = byId("recent-files-home").getByRole("button", { name, exact: true });
         assert.equal(await action.count(), 1, code + " " + name);
@@ -1022,6 +1035,7 @@ async function localizedActions(browser, engine) {
     await ready.waitFor();
     await byId("document").filter({ hasText: "gold-preview.fig" }).waitFor({ state: "attached" });
     await byId("tabbar-new").click();
+    await checkIntro("zh-CN", true);
     await panel.getByRole("button", { name: "新建设计", exact: true }).click();
     await ready.waitFor();
     assert.equal(await byId(/^tab-/).count(), 2);
@@ -1031,6 +1045,7 @@ async function localizedActions(browser, engine) {
     await picker.getByRole("button", { name: homeActions["zh-CN"].settings, exact: true }).click();
     await byId("settings-language").selectOption("pl");
     await byId("app-settings-done").click();
+    await checkIntro("pl", true);
     await picker.getByRole("button", { name: homeActions.pl.tour, exact: true }).click();
     await byId("tour-next").waitFor();
   } finally {

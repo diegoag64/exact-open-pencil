@@ -156,6 +156,58 @@ export const recentLabels = {
   },
 };
 
+// Only newTab comes from files.newTab. The heading and hint describe this local port.
+export const homeIntro = {
+  "en": {
+    title: "Local workspace", newTab: "New tab",
+    hint: "Start a blank design or open a FIG from this device.",
+  },
+  "ar": {
+    title: "مساحة العمل المحلية", newTab: "علامة تبويب جديدة",
+    hint: "ابدأ تصميمًا فارغًا أو افتح ملف FIG من هذا الجهاز.",
+  },
+  "de": {
+    title: "Lokaler Arbeitsbereich", newTab: "Neuer Tab",
+    hint: "Beginne mit einem leeren Design oder öffne eine FIG-Datei von diesem Gerät.",
+  },
+  "es": {
+    title: "Espacio de trabajo local", newTab: "Nueva pestaña",
+    hint: "Crea un diseño en blanco o abre un archivo FIG de este dispositivo.",
+  },
+  "fr": {
+    title: "Espace de travail local", newTab: "Nouvel onglet",
+    hint: "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil.",
+  },
+  "it": {
+    title: "Area di lavoro locale", newTab: "Nuova scheda",
+    hint: "Crea un design vuoto o apri un file FIG da questo dispositivo.",
+  },
+  "ja": {
+    title: "ローカルワークスペース", newTab: "新しいタブ",
+    hint: "空のデザインを作成するか、このデバイスの FIG ファイルを開きます。",
+  },
+  "ko": {
+    title: "로컬 작업 공간", newTab: "새 탭",
+    hint: "빈 디자인을 만들거나 이 기기에서 FIG 파일을 여세요.",
+  },
+  "pl": {
+    title: "Lokalny obszar roboczy", newTab: "Nowa karta",
+    hint: "Utwórz pusty projekt lub otwórz plik FIG z tego urządzenia.",
+  },
+  "pt-BR": {
+    title: "Espaço de trabalho local", newTab: "Nova aba",
+    hint: "Crie um design em branco ou abra um arquivo FIG deste dispositivo.",
+  },
+  "ru": {
+    title: "Локальная рабочая область", newTab: "Новая вкладка",
+    hint: "Создайте пустой дизайн или откройте файл FIG с этого устройства.",
+  },
+  "zh-CN": {
+    title: "本地工作区", newTab: "新标签页",
+    hint: "创建空白设计或打开此设备上的 FIG 文件。",
+  },
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", settings: "الإعدادات", tour: "خذ جولة" },

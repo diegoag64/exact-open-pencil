@@ -1,4 +1,4 @@
-import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions } from "./locale.mjs";
+import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -180,6 +180,9 @@ class Workspace {
     this.events.emit("homeOpenLabel", homeActions[code].open);
     this.events.emit("homeSettingsLabel", homeActions[code].settings);
     this.events.emit("homeTourLabel", homeActions[code].tour);
+    this.events.emit("homeTitle", homeIntro[code].title);
+    this.events.emit("pickerTitle", homeIntro[code].newTab);
+    this.events.emit("homeHint", homeIntro[code].hint);
     this.events.emit("searchLabel", searchLabels[code]);
     this.events.emit("clearLabel", clearLabels[code]);
     this.events.emit("noMatchLabel", noMatchLabels[code]);

@@ -8,7 +8,7 @@ import { aiMessageDefaults } from "./packages/vue/src/i18n/messages/ai.ts";
 import { menuMessageDefaults } from "./packages/vue/src/i18n/messages/menu.ts";
 import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.ts";
 
-const { homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -22,6 +22,12 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/settings.json`).json();
   const ai = code === "en" ? aiMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/ai.json`).json();
+  assert.equal(homeIntro[code].newTab, messages.newTab);
+  assert(homeIntro[code].title.trim() && homeIntro[code].hint.includes("FIG"));
+  if (code !== "en") {
+    assert.notEqual(homeIntro[code].title, homeIntro.en.title);
+    assert.notEqual(homeIntro[code].hint, homeIntro.en.hint);
+  }
   assert.equal(homeActions[code].settings, settings.title);
   assert.equal(homeActions[code].tour, ai.aiSetupWelcomeTourTitle);
   assert.equal(homeActions[code].newDesign, messages.newDesign);

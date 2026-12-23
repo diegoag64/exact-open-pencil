@@ -473,6 +473,7 @@ def verify_home_actions(product, folder):
     start = "resize:480:960;wait:400;press:settings-open;wait:450;select:settings-language:fr;wait:450;press:app-settings-done;wait:500"
     for name, script, expected in [
         ("labels", start, "Nouveau design"),
+        ("picker", "resize:320:960;wait:400;press:tabbar-new;wait:450", "Nouvel onglet"),
         ("tour", "press:tabbar-new;wait:450;press:home-tour;wait:4500;press:tour-next;wait:1800", "2 · Slots"),
         ("open", start + ";press:home-open;wait:3200", "gold-preview.fig"),
         ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
@@ -482,8 +483,11 @@ def verify_home_actions(product, folder):
         report = json.loads((work / (trial + ".json")).read_text())
         assert any(expected in text for text in report["texts"]), trial
         if name == "labels":
+            assert "Espace de travail local" in report["texts"]
             assert {"Paramètres", "Faites la visite"} <= set(report["texts"]), trial
             assert "Ouvrir…" in report["texts"] and report["dialogs_open"] == 0
+        if name in ("labels", "picker"):
+            assert "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil." in report["texts"]
 
 
 def verify_language(product, folder):

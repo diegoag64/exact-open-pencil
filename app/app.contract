@@ -146,6 +146,15 @@ component App:
     homeSettingsLabel = value
   action setHomeTourLabel(value: string):
     homeTourLabel = value
+  state homeTitle = "Local workspace"
+  state pickerTitle = "New tab"
+  state homeHint = "Start a blank design or open a FIG from this device."
+  action setHomeTitle(value: string):
+    homeTitle = value
+  action setPickerTitle(value: string):
+    pickerTitle = value
+  action setHomeHint(value: string):
+    homeHint = value
   action newDesign():
     drawing-view.newDesign(target="board")
   action reopen(token: string):
@@ -615,8 +624,8 @@ component App:
                 text(homeSettingsLabel, font-size=14, font-weight=600, color="primary")
             row(testId="home-actions", background-color="panel", border-radius=18, padding=32, align-items="center", flex-wrap="wrap", gap=16):
               column(flex=1, min-width=200, gap=10):
-                text(picking ? "New tab" : "Local workspace", font-weight=700, font-size=32, color="surface")
-                text("Start a blank design or open a FIG from this device.", font-size=15, color="muted")
+                text(picking ? pickerTitle : homeTitle, testId="home-title", overflow-wrap="anywhere", font-weight=700, font-size=32, color="surface")
+                text(homeHint, testId="home-hint", overflow-wrap="anywhere", font-size=15, color="muted")
               button(style=[Card], height=46, background-color="primary", color="on.primary", press=newDesign, aria-label=homeNewLabel, testId="home-new-design"):
                 text(`+  ${homeNewLabel}`, font-size=15, font-weight=650)
               button(style=[Card], height=46, background-color="panel.field", press=chooseFile, testId="home-open"):
@@ -650,4 +659,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

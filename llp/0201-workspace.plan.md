@@ -131,6 +131,8 @@
 
 [Settings and tour buttons](../evidence/0201.md#settings-and-tour-buttons) covers localized entry points on Home and New tab.
 
-Next in step 2, translate the Local workspace and New tab headings and the description above the document actions. Check wrapping at narrow widths. During RTL work, recheck Arabic word order around the Latin word Mac in the recent file detail and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Home and New tab introductions](../evidence/0201.md#home-and-new-tab-introductions) covers the local heading, picker heading and FIG instructions.
+
+Next in step 2, translate Home, picker tabs and the new tab button in the toolbar. Check existing picker tabs after a language change and preserve document names. During RTL work, recheck Arabic word order around the Latin word Mac in the recent file detail and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
