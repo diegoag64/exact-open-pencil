@@ -321,6 +321,62 @@ async function historyKeys(tab, engine) {
   await revision(5);
 }
 
+// Continue historyKeys with its restored rectangle. Send keys to the actual
+// focus owner so the probe cannot repair lost focus by targeting a locator.
+async function inspectorCommands(tab, engine) {
+  const byId = id => tab.getByTestId(id);
+  const search = byId("command-search");
+  const revision = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const focused = async el => assert(await el.evaluate(node => node.matches(":focus")), String(el));
+  const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+  const y = tab.getByRole("spinbutton", { name: "Y", exact: true });
+  await tab.locator(".layers button").first().click();
+  await revision(5);
+  await x.fill("77");
+  await tab.keyboard.press("Control+k");
+  await search.waitFor();
+  await revision(6);
+  await focused(search);
+  await tab.keyboard.type("zoom");
+  await tab.keyboard.press("ArrowDown");
+  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-out");
+  await focused(search);
+  await tab.screenshot({ path: capture + "/" + engine + "-inspector-commands.png" });
+  await tab.keyboard.press("Escape");
+  await byId("palette").waitFor({ state: "hidden" });
+  await focused(x);
+  assert.equal(await x.inputValue(), "77");
+  await tab.screenshot({ path: capture + "/" + engine + "-inspector-return.png" });
+
+  await tab.keyboard.press("Tab");
+  await focused(y);
+  await tab.keyboard.press("Meta+k");
+  await search.waitFor();
+  await focused(search);
+  assert.equal(await search.inputValue(), "");
+  await byId("palette-close").click();
+  await focused(y);
+  await tab.keyboard.press("Control+k");
+  await search.waitFor();
+  await tab.keyboard.type("help");
+  await tab.keyboard.press("Enter");
+  await byId("shortcuts-done").waitFor();
+  await focused(byId("shortcuts-done"));
+  await tab.keyboard.press("Enter");
+  await focused(y);
+  await revision(6);
+  assert.equal(await y.inputValue(), "20");
+
+  // Executing Undo should move focus to the drawing instead of the field.
+  await tab.keyboard.press("Meta+k");
+  await search.waitFor();
+  await tab.keyboard.type("undo");
+  await tab.keyboard.press("Enter");
+  await revision(7);
+  await focused(tab.getByLabel("Drawing"));
+  assert.equal(await x.inputValue(), "16");
+}
+
 async function webkitTour() {
   if (!existsSync(webkit.executablePath())) {
     console.log("Skipped WebKit tour (install with playwright install webkit)");
@@ -364,6 +420,7 @@ async function webkitTour() {
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     await viewKeys(tab, "webkit");
     await historyKeys(tab, "webkit");
+    await inspectorCommands(tab, "webkit");
     await tab.getByTestId("close").click();
     await unsavedTheme(tab, "webkit");
     await tab.getByTestId("close-discard").click();
@@ -1298,8 +1355,10 @@ try {
   await viewKeys(historyTab, "chromium");
   log.push({ stage: "view-keys" });
   await historyKeys(historyTab, "chromium");
-  await historyTab.close();
   log.push({ stage: "history-keys" });
+  await inspectorCommands(historyTab, "chromium");
+  log.push({ stage: "inspector-commands" });
+  await historyTab.close();
   await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
   await page.reload();
   await welcome.waitFor();
