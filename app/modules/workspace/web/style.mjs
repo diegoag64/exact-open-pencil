@@ -1,7 +1,20 @@
 export const style = `
 * { box-sizing:border-box }
 :host { color-scheme:light; display:block; font-family:system-ui,sans-serif;line-height:1.45; color:#202634 }
-.shell { display:grid;grid-template-columns:min(35%,13.125em) minmax(0,1fr) min(35%,14em);height:100%;background:white }
+/* The left default is a share of the workspace, the right follows the font.
+   Keep the unscaled share when typed CSS division is unavailable. */
+.shell {
+  --left:18%; --right:clamp(10%,16em,30%);
+  display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right);
+  height:100%;background:white
+}
+@supports (width:calc(18% * (1em / 16px))) {
+  .shell {--left:clamp(10%,calc(18% * (1em / 16px)),30%)}
+}
+.shell.scaled {
+  --minimum:min(35%,15em);
+  grid-template-columns:max(var(--minimum),var(--left)) minmax(0,1fr) max(var(--minimum),var(--right))
+}
 aside { min-width:0;padding:18px 14px;overflow:auto }
 .shell:not(.home,.tour) aside {font-size:.8125em;padding:calc(18em / 13) calc(14em / 13)}
 .shell:not(.home,.tour) aside :is(small,label,output) {font-size:calc(12em / 13)}
@@ -73,7 +86,6 @@ strong,header {display:block;overflow-wrap:anywhere}
 select {width:100%}
 a {display:inline-block;margin:10px 0;color:#164cc4}
 [hidden] {display:none!important}
-@media(max-width:900px){.shell{grid-template-columns:min(35%,10em) minmax(0,1fr) min(35%,10.75em)}}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {

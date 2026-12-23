@@ -29,7 +29,7 @@ server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const origin = "http://127.0.0.1:" + server.address().port;
 const browser = await chromium.launch();
-const context = await browser.newContext({ viewport: { width: 1800, height: 960 } });
+const context = await browser.newContext({ viewport: { width: 2000, height: 960 } });
 const external = [],
   errors = [];
 function localOnly(route) {
@@ -2287,7 +2287,8 @@ async function sizeSettings(browser, engine) {
         await check(value);
         await byId("app-settings-done").click();
       }
-      assert(Math.abs((await tab.locator("#layer-panel").boundingBox()).width - 210 * Number(value) / 100) < 1);
+      const expected = value === "100" ? 230.4 : 240 * Number(value) / 100;
+      assert(Math.abs((await tab.locator("#layer-panel").boundingBox()).width - expected) < 1);
       assert.equal(await board.getAttribute("data-selection"), selected);
       assert.equal(await tab.locator(".single-zoom select option:checked").textContent(), "100%");
     }
@@ -2340,7 +2341,8 @@ async function scaleAnchor(browser, engine) {
     for (const size of ["110", "125", "150", "100"]) {
       await choose(size);
       const box = await canvas.boundingBox();
-      assert(Math.abs(box.x - start.x - 210 * (Number(size) / 100 - 1)) < 1);
+      const shift = size === "100" ? 0 : 240 * Number(size) / 100 - 230.4;
+      assert(Math.abs(box.x - start.x - shift) < 1);
       // Begin near the left edge of the rectangle at the original screen position.
       await tab.mouse.move(start.x + 220, start.y + 90);
       await tab.mouse.down();
@@ -2430,6 +2432,46 @@ async function layerScroll(browser, engine) {
   }
 }
 
+async function sidebarWidths(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const check = async (width, left, right) => {
+    await tab.setViewportSize({ width, height: 800 });
+    for (const [selector, expected] of [["#layer-panel", left], ["#design-panel", right], ["canvas", width - left - right]]) {
+      const box = await tab.locator(selector).first().boundingBox();
+      assert(Math.abs(box.width - expected) < 1, engine + " " + width + " " + selector + " " + box.width);
+    }
+  };
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await check(1280, 230.4, 256);
+    await check(1800, 324, 256);
+    await check(800, 144, 240);
+    for (const [value, left, right] of [["110", 264, 270], ["125", 300, 300], ["150", 315, 315], ["100", 162, 256]]) {
+      await tab.keyboard.press("Control+k");
+      await byId("command-search").fill("settings");
+      await byId("command-search").press("Enter");
+      await byId("settings-scale").selectOption(value);
+      await byId("app-settings-done").click();
+      await check(900, left, right);
+      if (value === "150") {
+        await check(1280, 360, 384);
+        await tab.screenshot({ path: capture + "/" + engine + "-scaled-sidebars.png" });
+      }
+    }
+    await check(1280, 230.4, 256);
+    assert.equal(await tab.evaluate(() => localStorage.getItem("open-pencil:editor-layout")), null);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
@@ -2452,7 +2494,7 @@ async function panelScale(browser, engine) {
     const id = await board.getAttribute("data-selection");
     for (const value of [100, 110, 125, 150, 100]) {
       await scale(value);
-      for (const [selector, width] of [["#layer-panel", 210], ["#design-panel", 224]]) {
+      for (const [selector, width] of [["#layer-panel", 1280 * 0.18], ["#design-panel", 256]]) {
         const panel = tab.locator(selector);
         assert(Math.abs((await panel.boundingBox()).width - width * value / 100) < 1, engine + " " + selector + " " + value);
         assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -3894,6 +3936,7 @@ async function localeSearch(browser, engine) {
   await sizeSettings(browser, engine);
   await scaleAnchor(browser, engine);
   await layerScroll(browser, engine);
+  await sidebarWidths(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
@@ -5124,7 +5167,7 @@ try {
   assert.equal((await canvas().boundingBox()).width, 800);
   await click("close");
   assert.equal((await idle(1)).dirty, "true");
-  assert.equal((await canvas().boundingBox()).width, 800 - 160 - 172);
+  assert.equal((await canvas().boundingBox()).width, 800 - 144 - 240);
   assert.equal(await page.locator("aside:visible").count(), 2);
   await click("undo");
   await idle(2);

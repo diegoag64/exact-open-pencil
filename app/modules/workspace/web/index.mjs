@@ -536,6 +536,7 @@ class Workspace {
     const first = panel?.querySelector(".layers button");
     const before = first?.getBoundingClientRect();
     const position = before?.height ? (panel.getBoundingClientRect().top - before.top) / before.height : -1;
+    this.find(".shell").classList.toggle("scaled", value !== "100");
     html.dataset.interfaceScale = value;
     html.style.fontSize = value === "100" ? this.initialFontSize : value + "%";
     if (tab) {
