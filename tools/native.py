@@ -43,7 +43,7 @@ def package(work, out, test):
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") else "press:open;"
-    flags = [] if trial == "close-real-panel" else ["--exact-background"]
+    flags = [] if trial == "close-real-panel" or trial.startswith("commands-") else ["--exact-background"]
     if appearance:
         flags.extend(["--exact-appearance", appearance, "--exact-snapshot-png", folder / (trial + "-host.png")])
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
@@ -77,6 +77,20 @@ def verify_palette_focus(product, folder):
                    "wait:2500;press:commands;wait:400;type:command-search:zoom out;wait:300;"
                    "press:palette-zoom-out;wait:1500", "dark")
     assert "palette-floor true" in floor
+
+
+def verify_command_key(product, folder):
+    for trial, focus in [("commands-key", "command-search"), ("commands-modal", "close-cancel"),
+                         ("commands-return", None)]:
+        script = "wait:4500" if focus else "wait:3500;key:\x1b:53;wait:1200"
+        output = launch(product, folder, trial, script, "light")
+        assert "commands-key true" in output, output
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_presented"] == 1
+        if focus:
+            assert report["dialogs_open"] == 1 and report["focused_test_id"] == focus
+        else:
+            assert report["dialogs_open"] == 0 and report["focused_test_id"] == "commands"
 
 
 def verify_view_keys(product, folder):
@@ -134,7 +148,7 @@ def verify_shortcuts(product, folder):
         labels = report["texts"]
         heading = labels.index("Command palette")
         assert labels.index("Canvas focused") < labels.index("Cmd + Y") < labels.index("Split right") < heading
-        assert labels[heading + 1] == "Open commands (web)"
+        assert labels[heading + 1] == "Open commands"
         for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
             assert text in report["texts"], text
     launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
@@ -281,6 +295,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
+    verify_command_key(product, folder)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
     verify_palette_ranking(product, folder)

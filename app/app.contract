@@ -249,7 +249,7 @@ component App:
   derive viewShortcuts = viewCommands.filter(item => item.keys != "").map(item => Shortcut(label=item.label, keys=item.keys))
   derive canvasShortcuts = editShortcuts.concat(viewShortcuts)
   derive paletteShortcuts = [
-    Shortcut(label="Open commands (web)", keys="Cmd + K"),
+    Shortcut(label="Open commands", keys="Cmd + K"),
     Shortcut(label="Navigate", keys="↑  ↓"),
     Shortcut(label="Run command", keys="Enter"),
     Shortcut(label="Close", keys="Esc")

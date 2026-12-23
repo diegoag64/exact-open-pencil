@@ -827,7 +827,7 @@ async function paletteTheme(tab, engine) {
       if (keys) assert(canvasKeys.replace(/\s+/g, " ").includes(label + " " + keys), label);
       else assert(!canvasKeys.includes(label));
     }
-    assert(paletteKeys.trimStart().startsWith("Open commands (web)"));
+    assert(paletteKeys.trim().replace(/\s+/g, " ").startsWith("Open commands Cmd + K"));
     await check(byId("shortcuts-done"), "backgroundColor", "accent");
     await check(byId("shortcuts-done"), "color", "on-accent");
     await tab.screenshot({ path: capture + "/" + engine + "-guide-" + colorScheme + ".png" });

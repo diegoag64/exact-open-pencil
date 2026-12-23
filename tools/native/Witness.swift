@@ -268,6 +268,37 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial == "commands-key" || trial == "commands-modal" || trial == "commands-return" {
+          insert()
+          try await settle()
+          guard window.makeFirstResponder(self), window.firstResponder === self,
+                window.isKeyWindow else { throw Failure("Need a foreground canvas") }
+          for flags: NSEvent.ModifierFlags in [[.command, .shift], [.command, .option], [.command, .control]] {
+            _ = shortcut("k", code: 40, flags: flags)
+          }
+          try await Task.sleep(nanoseconds: 200_000_000)
+          guard window.firstResponder === self, window.attachedSheet == nil else {
+            throw Failure("Modified Cmd+K opened Commands")
+          }
+          if trial == "commands-modal" {
+            closeTab()
+          } else {
+            guard shortcut("k", code: 40) else { throw Failure("Canvas Cmd+K unhandled") }
+          }
+          // A foreground dialog has its own window and first responder.
+          for _ in 0..<200 where window.attachedSheet?.isKeyWindow != true {
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          guard let sheet = window.attachedSheet, sheet.isKeyWindow, let owner = sheet.firstResponder else {
+            throw Failure("Missing foreground dialog")
+          }
+          _ = shortcut("k", code: 40, target: sheet)
+          try await Task.sleep(nanoseconds: 200_000_000)
+          guard window.attachedSheet === sheet, sheet.firstResponder === owner,
+                sheet.attachedSheet == nil, state?.revision == 1 else { throw Failure("Dialog lost priority") }
+          print("commands-key true")
+          return
+        }
         if trial == "view-keys" {
           insert()
           try await settle()
@@ -615,8 +646,9 @@ extension Board {
     editor.insertText(value)
   }
 
-  private func shortcut(_ character: String = "z", code: UInt16 = 6, flags: NSEvent.ModifierFlags = .command) -> Bool {
-    guard let window else { return false }
+  private func shortcut(_ character: String = "z", code: UInt16 = 6, flags: NSEvent.ModifierFlags = .command,
+                        target: NSWindow? = nil) -> Bool {
+    guard let window = target ?? self.window else { return false }
     let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)!
