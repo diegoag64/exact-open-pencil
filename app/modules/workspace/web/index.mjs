@@ -53,6 +53,7 @@ class Workspace {
             </section>`).join("")}
         </main>
         <div class="drawer">
+          <div class="drawer-grip" tabindex="0" role="slider" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="2"></div>
           <button aria-controls="layer-panel" aria-expanded="false"></button>
           <button aria-controls="design-panel" aria-expanded="false"></button>
         </div>
@@ -87,11 +88,12 @@ class Workspace {
     });
     this.drawerButtons = [...root.querySelectorAll(".drawer button")];
     const shell = this.find(".shell");
+    this.bindDrawerHandle();
     this.compact = matchMedia("(width < 768px)");
     this.syncDrawer = () => {
       const focus = root.activeElement;
       const panel = focus?.closest("aside");
-      if (!this.compact.matches && this.drawerButtons.includes(focus)) this.activeCanvas().focus();
+      if (!this.compact.matches && focus?.closest(".drawer")) this.activeCanvas().focus();
       this.setDrawer(this.compact.matches && panel ? panel.id : "");
       shell.classList.toggle("compact", this.compact.matches);
     };
@@ -110,6 +112,10 @@ class Workspace {
       };
     }
     shell.addEventListener("keydown", event => {
+      if (event.key === "Escape" && this.cancelDrawer()) {
+        event.stopPropagation();
+        return;
+      }
       if (event.key !== "Escape" || !this.compact.matches || !shell.dataset.drawer ||
           !event.target.closest("aside,.drawer")) return;
       const opener = this.find('.drawer [aria-expanded="true"]');
@@ -181,7 +187,69 @@ class Workspace {
     this.observer = new ResizeObserver(() => this.paint());
     for (const { canvas } of this.panes) this.observer.observe(canvas);
   }
-  setDrawer(id) {
+  bindDrawerHandle() {
+    const shell = this.find(".shell");
+    const handle = this.find(".drawer-grip");
+    let drag;
+    const cancel = () => {
+      if (!drag) return;
+      const { pointerId } = drag;
+      drag = undefined;
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      shell.style.removeProperty("--drawer-height");
+      if (!this.drawerLevel) shell.dataset.drawer = "";
+      return true;
+    };
+    this.cancelDrawer = cancel;
+    const snap = level => {
+      level = Math.min(2, Math.max(0, level));
+      this.setDrawer(level ? this.lastPanel || "layer-panel" : "", level);
+    };
+    handle.onkeydown = event => {
+      const level = this.drawerLevel;
+      const heights = { ArrowUp: level + 1, ArrowDown: level - 1, Home: 0, End: 2 };
+      if (!Object.hasOwn(heights, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      snap(heights[event.key]);
+    };
+    handle.onpointerdown = event => {
+      if (drag || !event.isPrimary || event.button !== 0) return;
+      handle.setPointerCapture(event.pointerId);
+      const height = shell.getBoundingClientRect().bottom - handle.getBoundingClientRect().top;
+      drag = { pointerId: event.pointerId, start: event.clientY, height, samples: [event] };
+      handle.focus();
+    };
+    handle.onpointermove = event => {
+      if (event.pointerId !== drag?.pointerId) return;
+      drag.samples.push(event);
+      while (drag.samples.length > 1 && event.timeStamp - drag.samples[0].timeStamp > 100)
+        drag.samples.shift();
+      if (!this.drawerLevel) shell.dataset.drawer = this.lastPanel || "layer-panel";
+      const height = drag.height + drag.start - event.clientY;
+      shell.style.setProperty("--drawer-height", height + "px");
+    };
+    handle.onpointerup = event => {
+      if (event.pointerId !== drag?.pointerId) return;
+      const distance = drag.start - event.clientY;
+      const sample = drag.samples[0];
+      const elapsed = event.timeStamp - sample.timeStamp;
+      const velocity = elapsed > 0 && elapsed <= 100 ? (sample.clientY - event.clientY) * 1000 / elapsed : 0;
+      cancel();
+      if (distance > 30 || velocity > 500) snap(this.drawerLevel + 1);
+      else if (distance < -30 || velocity < -500) snap(this.drawerLevel - 1);
+    };
+    handle.onlostpointercapture = handle.onpointercancel = event => {
+      if (event.pointerId === drag?.pointerId) cancel();
+    };
+    window.addEventListener("blur", cancel);
+  }
+  setDrawer(id, level = id ? this.drawerLevel || 1 : 0) {
+    this.cancelDrawer();
+    if (id) this.lastPanel = id;
+    this.drawerLevel = level;
+    this.find(".drawer-grip").setAttribute("aria-valuenow", String(level));
+    this.find(".shell").classList.toggle("drawer-full", level === 2);
     this.find(".shell").dataset.drawer = id;
     for (const button of this.drawerButtons)
       button.setAttribute("aria-expanded", String(button.getAttribute("aria-controls") === id));
@@ -267,6 +335,7 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
+    this.find(".drawer-grip").setAttribute("aria-label", this.panelText.navigation);
     this.drawerButtons[0].textContent = this.panelText.layers;
     this.drawerButtons[1].textContent = this.panelText.design;
     this.labelPanes();
@@ -964,6 +1033,8 @@ class Workspace {
     this.closed = true;
     window.removeEventListener("storage", this.refreshShelf);
     window.removeEventListener("beforeunload", this.beforeUnload);
+    this.cancelDrawer();
+    window.removeEventListener("blur", this.cancelDrawer);
     this.compact.removeEventListener("change", this.syncDrawer);
     this.observer.disconnect();
     for (const tab of this.tabs.values()) this.release(tab);

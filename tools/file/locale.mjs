@@ -33,6 +33,7 @@ for (const code of AVAILABLE_LOCALES) {
   const tools = code === "en" ? toolMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/tools.json`).json();
   assert.deepEqual(closeLabels[code].split("|"), [messages.unsavedChanges, messages.saveBeforeClosingDescription, messages.discard, common.cancel]);
+  assert.equal(panelLabels[code].navigation, settings.mobilePanelNavigation);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;
   if (code === "ar") assert.deepEqual(prefs.slice(11), [settings.mirrorInterface, settings.resetToDefault]);

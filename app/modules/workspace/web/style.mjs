@@ -70,10 +70,15 @@ a {display:inline-block;margin:10px 0;color:#164cc4}
 [hidden] {display:none!important}
 @media(max-width:900px){.shell{grid-template-columns:160px minmax(0,1fr) 172px}}
 .drawer {display:none}
-.compact:not(.home,.tour) {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto 0}
-.compact:not(.home,.tour):not([data-drawer=""]) {grid-template-rows:minmax(0,1fr) auto minmax(0,43%)}
+.compact:not(.home,.tour) {grid-template-columns:minmax(0,1fr);--drawer-size:0px;--drawer-bar:64px;
+ grid-template-rows:minmax(0,1fr) var(--drawer-bar) clamp(0px,calc(var(--drawer-height,var(--drawer-size)) - var(--drawer-bar)),calc(100% - var(--drawer-bar) - 36px))}
+.compact:not(.home,.tour):not([data-drawer=""]) {--drawer-size:calc(300vh / 7)}
 .compact:not(.home,.tour) main {grid-area:1/1}
-.compact:not(.home,.tour) .drawer {grid-area:2/1;display:flex;gap:4px;padding:4px;border-top:1px solid #c9cfdb}
+.compact:not(.home,.tour) .drawer {grid-area:2/1;display:flex;gap:4px;position:relative;padding:24px 4px 4px;border-top:1px solid #c9cfdb}
+.compact.drawer-full:not(.home,.tour):not([data-drawer=""]) {--drawer-size:calc(100vh - 94px)}
+.drawer-grip {position:absolute;inset:0 0 auto;height:24px;display:grid;place-items:center;touch-action:none;cursor:ns-resize;outline-offset:-3px}
+.drawer-grip::before {content:"";width:36px;height:4px;border-radius:2px;background:#8993a6}
+@media(pointer:coarse){.compact:not(.home,.tour){--drawer-bar:74px}}
 .compact.mirrored .drawer {flex-direction:row-reverse}
 .drawer button {flex:1;text-align:center;background:white;font-weight:600;overflow-wrap:anywhere}
 .drawer button[aria-expanded=true] {color:#144cc5;background:#e3edff}
@@ -89,4 +94,12 @@ a {display:inline-block;margin:10px 0;color:#164cc4}
 }
 .compact:not(.home,.tour):not([data-drawer="design-panel"]) output.saved {margin:0;overflow-wrap:anywhere}
 .compact:not(.home,.tour):not([data-drawer="design-panel"]) #design-panel > :not(output) {display:none}
+/* At full height the canvas strip cannot fit even one status line. */
+.compact.drawer-full:not(.home,.tour)[data-drawer="layer-panel"]:has(output.error,output.saved) {
+  grid-template-rows:clamp(36px,calc(100% - var(--drawer-height,var(--drawer-size))),100%) var(--drawer-bar) minmax(0,1fr) auto
+}
+.compact.drawer-full:not(.home,.tour)[data-drawer="layer-panel"] #design-panel:has(output.error,output.saved) {
+  grid-area:4/1;max-height:30vh;max-width:100%;margin:0
+}
+.compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
 `;

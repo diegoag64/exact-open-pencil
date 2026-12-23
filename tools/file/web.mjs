@@ -2953,6 +2953,92 @@ async function localizedFiles(browser, engine) {
   }
 }
 
+async function drawerHeight(browser, engine) {
+  const tab = await browser.newPage({ locale: "de", viewport: { width: 390, height: 720 } });
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const grip = tab.getByRole("slider", { name: "Navigation der mobilen Seitenleiste" });
+    const expect = async (level, top) => {
+      assert.equal(await grip.getAttribute("aria-valuenow"), String(level));
+      const box = await grip.boundingBox();
+      assert(Math.abs(box.y - top) < 2, JSON.stringify(box));
+    };
+    const drag = async (dy, cancel = false, slow = false) => {
+      const { x, y } = await grip.boundingBox();
+      await tab.mouse.move(x + 80, y + 8);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 100, y + 8 + dy, { steps: 6 });
+      // Let the velocity sample expire to isolate the distance threshold.
+      if (slow) await tab.waitForTimeout(150);
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+    };
+    await expect(0, 656);
+    await drag(-90, true);
+    await expect(0, 656);
+    await drag(-30, false, true);
+    await expect(0, 656);
+    await drag(-31, false, true);
+    await expect(1, 411);
+    await drag(-90);
+    await expect(2, 94);
+    await drag(90, true);
+    await expect(2, 94);
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function () {
+        IDBObjectStore.prototype.add = add;
+        throw Error("Write cancelled");
+      };
+    });
+    const readable = async selector => {
+      const output = tab.locator(selector);
+      await output.waitFor();
+      assert(await output.evaluate(el => {
+        const box = el.getBoundingClientRect(), panel = el.parentElement.getBoundingClientRect();
+        return box.top >= panel.top && box.bottom <= panel.bottom && box.bottom <= innerHeight &&
+          box.height + 0.5 >= parseFloat(getComputedStyle(el).lineHeight);
+      }), engine + " clipped " + selector);
+    };
+    await tab.getByTestId("save").click();
+    await readable("output.error");
+    assert((await tab.locator("output.error").textContent()).includes("Write cancelled"));
+    assert.equal(await tab.locator('[data-dirty="true"]').count(), 1);
+    await expect(2, 94);
+    await tab.screenshot({ path: capture + "/" + engine + "-drawer-error.png" });
+    if (engine === "chromium") {
+      await tab.getByTestId("save").click();
+      await readable("output.saved");
+      await expect(2, 94);
+    }
+    await tab.locator(".drawer button").last().click();
+    await expect(2, 94);
+    await tab.screenshot({ path: capture + "/" + engine + "-drawer-full.png" });
+    await drag(90);
+    await expect(1, 411);
+    await drag(90);
+    await expect(0, 656);
+    await grip.press("ArrowUp");
+    await expect(1, 411);
+    await tab.locator("#design-panel").waitFor();
+    await grip.press("End");
+    await expect(2, 94);
+    await grip.press("Home");
+    await expect(0, 656);
+    assert.equal(await tab.locator('[data-revision="1"]').count(), 1);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function compactDrawer(browser, engine) {
   for (const locale of ["de", "ar"]) {
     const touch = locale === "ar";
@@ -3312,6 +3398,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await workspaceScenario(browser, engine);
   await compactDrawer(browser, engine);
+  await drawerHeight(browser, engine);
   await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);
