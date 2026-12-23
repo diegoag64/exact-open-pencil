@@ -33,6 +33,8 @@ style Card:
 
 fn part(entry: string, index: number) -> string = match entry.split("|").at(index) { case some(value) => value, case none => "" }
 
+// Only duplicate Mac names have a literal directory. Keep path text out of template expansion.
+fn recentDetail(entry: string, location: string) -> string = part(entry, 2) == "" ? location.split("{id}").join(part(entry, 0)) : part(entry, 2)
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
 type Shortcut = { label: string, keys: string }
@@ -120,6 +122,9 @@ component App:
     else:
       closeAfterLimit = true
       setLimit(draftLimit)
+  state recentLocation = "Browser copy {id}"
+  action setRecentLocation(value: string):
+    recentLocation = value
   state recentList: string[] = []
   action listRecent(value: string):
     recentList = value.split("\n").filter(line => line != "")
@@ -142,7 +147,7 @@ component App:
   state homeQuery = ""
   derive browsing = active == "" || picking
   derive needle = folded(query.trim())
-  derive matches = recentList.filter(entry => folded(part(entry, 1)).includes(needle) || folded(part(entry, 2)).includes(needle))
+  derive matches = recentList.filter(entry => folded(part(entry, 1)).includes(needle) || folded(recentDetail(entry, recentLocation)).includes(needle))
   action search(value: string):
     query = value
     if active == "":
@@ -626,11 +631,11 @@ component App:
             column(gap=8):
               for entry in matches key=entry:
                 row(align-items="center", background-color="panel", border-radius=12):
-                  button(style=[Card], flex=1, min-width=0, min-height=68, padding-top=6, padding-bottom=6, gap=8, padding-left=10, padding-right=6, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
+                  button(style=[Card], flex=1, min-width=0, min-height=56, padding-top=6, padding-bottom=6, gap=8, padding-left=10, padding-right=6, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
                     text("FIG", font-size=11, font-weight=700, color="primary", background-color="panel.field", padding=9, border-radius=6)
                     column(flex=1, min-width=0, gap=4):
                       text(part(entry, 1), text-align="left", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=15, font-weight=600)
-                      text(part(entry, 2), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
-                  button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${part(entry, 2)})`, testId=`forget-${part(entry, 0)}`):
+                      text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
+                  button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

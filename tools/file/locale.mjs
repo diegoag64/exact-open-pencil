@@ -14,6 +14,8 @@ for (const code of AVAILABLE_LOCALES) {
   const common = code === "en" ? commonMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/common.json`).json();
   const recent = recentLabels[code];
+  assert.equal(recent.browserCopy.split("{id}").length, 2);
+  assert(recent.macLocation.trim() && !recent.macLocation.includes("{id}"));
   assert.equal(recent.remove, messages.removeFromRecent);
   assert.equal(recent.heading, messages.recentFiles);
   assert.equal(recent.empty, messages.noRecentFiles);

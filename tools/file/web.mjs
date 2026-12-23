@@ -574,12 +574,15 @@ async function recentRemoval(tab, engine) {
   const remove = byId("forget-1");
   const copies = tab.getByRole("combobox", { name: "Saved copies" });
   await tab.setViewportSize({ width: 320, height: 740 });
-  for (const [code, { remove: action }] of Object.entries(recentLabels)) {
+  async function chooseLanguage(code) {
     await byId("settings-open").click();
     await byId("settings-language").selectOption(code);
     await byId("app-settings-done").click();
+  }
+  for (const [code, { remove: action, browserCopy }] of Object.entries(recentLabels)) {
+    await chooseLanguage(code);
     for (const key of [1, 2]) {
-      const detail = byId("recent-" + key).getByText("Browser copy " + key, { exact: true });
+      const detail = byId("recent-" + key).getByText(browserCopy.replace("{id}", key), { exact: true });
       assert(await detail.evaluate(el => {
         const row = el.closest("button").getBoundingClientRect();
         const box = el.getBoundingClientRect();
@@ -592,14 +595,24 @@ async function recentRemoval(tab, engine) {
       await tab.screenshot({ path: capture + "/" + engine + "-remove-de.png" });
     }
     assert.equal(await remove.innerText(), action);
-    assert.equal(await remove.getAttribute("aria-label"), `${action} — Untitled copy.fig (Browser copy 1)`);
+    assert.equal(await remove.getAttribute("aria-label"), `${action} — Untitled copy.fig (${browserCopy.replace("{id}", "1")})`);
     assert(await remove.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
       el.getBoundingClientRect().right <= innerWidth), code);
   }
+  await chooseLanguage("de");
+  await byId("file-search").fill("browserkopie 1");
+  assert.equal(await byId("recent-2").count(), 0);
+  await byId("recent-1").waitFor();
+  await chooseLanguage("zh-CN");
+  assert.equal(await byId("file-search").inputValue(), "browserkopie 1");
+  await byId("no-matches").waitFor();
+  await byId("clear-search").click();
   await byId("tabbar-new").click();
+  await byId("file-search").fill("浏览器副本 1");
+  assert.equal(await byId("recent-2").count(), 0);
   await byId("recent-1").scrollIntoViewIfNeeded();
   await tab.screenshot({ path: capture + "/" + engine + "-remove.png" });
-  await tab.getByRole("button", { name: "从最近使用中移除 — Untitled copy.fig (Browser copy 1)", exact: true }).click();
+  await tab.getByRole("button", { name: "从最近使用中移除 — Untitled copy.fig (浏览器副本 1)", exact: true }).click();
   await remove.waitFor({ state: "detached" });
   await tab.reload();
   await byId("recent-2").waitFor();

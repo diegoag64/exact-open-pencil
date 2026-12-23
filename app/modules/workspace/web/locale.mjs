@@ -50,6 +50,8 @@ export const recentLabels = {
     heading: "Recent files",
     empty: "No recent files yet",
     remove: "Remove from recent",
+    browserCopy: "Browser copy {id}",
+    macLocation: "On this Mac",
     desktop: "Files you open in the desktop app will appear here.",
     browser: "Save a local copy to find it here."
   },
@@ -57,6 +59,8 @@ export const recentLabels = {
     heading: "الملفات الأخيرة",
     empty: "لا توجد ملفات حديثة بعد",
     remove: "إزالة من الأخيرة",
+    browserCopy: "نسخة المتصفح {id}",
+    macLocation: "على جهاز Mac هذا",
     desktop: "ستظهر هنا الملفات التي تفتحها في تطبيق سطح المكتب.",
     browser: "احفظ نسخة محلية لتجدها هنا."
   },
@@ -64,6 +68,8 @@ export const recentLabels = {
     heading: "Zuletzt verwendete Dateien",
     empty: "Noch keine zuletzt verwendeten Dateien",
     remove: "Aus „Zuletzt verwendet“ entfernen",
+    browserCopy: "Browserkopie {id}",
+    macLocation: "Auf diesem Mac",
     desktop: "Dateien, die du in der Desktop-App öffnest, werden hier angezeigt.",
     browser: "Speichere eine lokale Kopie, um sie hier zu finden."
   },
@@ -71,6 +77,8 @@ export const recentLabels = {
     heading: "Archivos recientes",
     empty: "Aún no hay archivos recientes",
     remove: "Quitar de recientes",
+    browserCopy: "Copia del navegador {id}",
+    macLocation: "En este Mac",
     desktop: "Los archivos que abras en la aplicación de escritorio aparecerán aquí.",
     browser: "Guarda una copia local para encontrarla aquí."
   },
@@ -78,6 +86,8 @@ export const recentLabels = {
     heading: "Fichiers récents",
     empty: "Aucun fichier récent",
     remove: "Retirer des récents",
+    browserCopy: "Copie du navigateur {id}",
+    macLocation: "Sur ce Mac",
     desktop: "Les fichiers ouverts dans l’application de bureau apparaîtront ici.",
     browser: "Enregistrez une copie locale pour la retrouver ici."
   },
@@ -85,6 +95,8 @@ export const recentLabels = {
     heading: "File recenti",
     empty: "Nessun file recente",
     remove: "Rimuovi dai recenti",
+    browserCopy: "Copia del browser {id}",
+    macLocation: "Su questo Mac",
     desktop: "I file aperti nell’app desktop appariranno qui.",
     browser: "Salva una copia locale per ritrovarla qui."
   },
@@ -92,6 +104,8 @@ export const recentLabels = {
     heading: "最近使用したファイル",
     empty: "最近使用したファイルはありません",
     remove: "最近使用した項目から削除",
+    browserCopy: "ブラウザのコピー {id}",
+    macLocation: "このMac内",
     desktop: "デスクトップアプリで開いたファイルがここに表示されます。",
     browser: "ローカルコピーを保存すると、ここに表示されます。"
   },
@@ -99,6 +113,8 @@ export const recentLabels = {
     heading: "최근 파일",
     empty: "최근 파일이 아직 없습니다",
     remove: "최근 목록에서 제거",
+    browserCopy: "브라우저 사본 {id}",
+    macLocation: "이 Mac에 있음",
     desktop: "데스크톱 앱에서 연 파일이 여기에 표시됩니다.",
     browser: "로컬 사본을 저장하면 여기에 표시됩니다."
   },
@@ -106,6 +122,8 @@ export const recentLabels = {
     heading: "Ostatnie pliki",
     empty: "Brak ostatnich plików",
     remove: "Usuń z ostatnich",
+    browserCopy: "Kopia w przeglądarce {id}",
+    macLocation: "Na tym Macu",
     desktop: "Pliki otwarte w aplikacji komputerowej pojawią się tutaj.",
     browser: "Zapisz lokalną kopię, aby znaleźć ją tutaj."
   },
@@ -113,6 +131,8 @@ export const recentLabels = {
     heading: "Arquivos recentes",
     empty: "Ainda não há arquivos recentes",
     remove: "Remover dos recentes",
+    browserCopy: "Cópia do navegador {id}",
+    macLocation: "Neste Mac",
     desktop: "Os arquivos que você abrir no app desktop aparecerão aqui.",
     browser: "Salve uma cópia local para encontrá-la aqui."
   },
@@ -120,6 +140,8 @@ export const recentLabels = {
     heading: "Недавние файлы",
     empty: "Недавних файлов пока нет",
     remove: "Убрать из недавних",
+    browserCopy: "Копия в браузере {id}",
+    macLocation: "На этом Mac",
     desktop: "Файлы, открытые в приложении для компьютера, появятся здесь.",
     browser: "Сохраните локальную копию, чтобы она появилась здесь."
   },
@@ -127,6 +149,8 @@ export const recentLabels = {
     heading: "最近使用的文件",
     empty: "暂无最近使用的文件",
     remove: "从最近使用中移除",
+    browserCopy: "浏览器副本 {id}",
+    macLocation: "在此 Mac 上",
     desktop: "在桌面应用中打开的文件会显示在这里。",
     browser: "保存本地副本后，即可在此处找到它。"
   },

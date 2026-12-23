@@ -70,7 +70,7 @@ final class Board: NSView, NSTextFieldDelegate {
       let url = URL(fileURLWithPath: item.path)
       let label = clean(url.lastPathComponent)
       let peers = (groups[label] ?? []).filter { $0.path != item.path }
-      var detail = "On this Mac"
+      var detail = ""
       if !peers.isEmpty {
         // Reveal only enough of the parent path to distinguish matching names.
         let parts = url.deletingLastPathComponent().pathComponents

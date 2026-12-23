@@ -184,6 +184,7 @@ class Workspace {
     this.events.emit("recentEmpty", empty);
     this.events.emit("recentHint", browser);
     this.events.emit("recentRemove", remove);
+    this.events.emit("recentLocation", recentLabels[code].browserCopy);
   }
   command(name, args = {}) {
     if (name === "setLanguage") {
@@ -465,7 +466,7 @@ class Workspace {
     }
     this.recent = items.filter(item => item.name);
     this.events.emit("recents", this.recent.map(({ key, name }) =>
-      key + "|" + name.replace(/[|\r\n]/g, " ") + "|Browser copy " + key).join("\n"));
+      key + "|" + name.replace(/[|\r\n]/g, " ") + "|").join("\n"));
     const preferred = action === "save" ? key : Number(select.value);
     select.replaceChildren(...list.map((k) => new Option("Copy " + k, k)));
     select.hidden = !list.length;
