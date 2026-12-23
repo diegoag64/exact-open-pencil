@@ -223,6 +223,9 @@ component App:
       homeQuery = value
     else:
       tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, status=t.status, query=value, picker=t.picker) : t)
+  action clearSearch():
+    search("")
+    focus("file-search")
   action newTab():
     drawing-view.newTab(target="board")
   state recentRemove = "Remove from recent"
@@ -760,7 +763,7 @@ component App:
                   ::placeholder
                     color="muted"
               if query != "":
-                button(style=[Card], height=44, color="primary", press=search(""), aria-label=clearLabel, testId="clear-search"):
+                button(style=[Card], height=44, color="primary", press=clearSearch, aria-label=clearLabel, testId="clear-search"):
                   text(clearLabel, font-size=14, font-weight=600)
             if needle != "" && matches.length == 0:
               column(testId="no-matches-panel", background-color="panel", padding=16, border-radius=10):

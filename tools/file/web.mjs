@@ -1505,6 +1505,39 @@ async function tabKeys(browser, engine) {
   }
 }
 
+async function clearSearch(browser, engine) {
+  for (const locale of ["en", "ar"]) {
+    const tab = await browser.newPage({ locale, viewport: { width: 880, height: 780 } });
+    const byId = id => tab.getByTestId(id);
+    const search = byId("file-search"), clear = byId("clear-search");
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      for (const picker of [false, true]) {
+        if (picker) await byId("tabbar-new").click();
+        for (const key of [null, "Enter", "Space"]) {
+          await search.fill(locale === "ar" ? "اختبار" : "test");
+          if (key) await clear.press(key);
+          else await clear.click();
+          await clear.waitFor({ state: "hidden" });
+          assert.equal(await search.inputValue(), "");
+          assert(await search.evaluate(el => el.matches(":focus")), [engine, locale, picker, key].join(" "));
+          await tab.keyboard.type(picker ? "42" : "18");
+          assert.equal(await search.inputValue(), picker ? "42" : "18");
+        }
+      }
+      await byId("home").click();
+      assert.equal(await search.inputValue(), "18");
+      await byId(/^tab-/).click();
+      assert.equal(await search.inputValue(), "42");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function mirrorToolbar(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 320, height: 820 } });
   const byId = id => tab.getByTestId(id);
@@ -2539,6 +2572,7 @@ async function localeSearch(browser, engine) {
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
   await tabKeys(browser, engine);
+  await clearSearch(browser, engine);
   await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);

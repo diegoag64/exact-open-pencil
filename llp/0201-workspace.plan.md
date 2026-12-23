@@ -197,7 +197,9 @@
 
 [Keyboard tab selection](../evidence/0201.md#keyboard-tab-selection) covers directional keys, wrapping, first and last tabs, and focus after selection.
 
-Next in step 2, restore search focus after clearing a query on Home and in pickers. Check keyboard and pointer activation with both text directions. Full document direction, remaining chrome and bidirectional punctuation are still open. WebKit also left focus on the body after pointer opening Settings and pressing Escape. Check Chromium’s search × spacing beside Arabic queries. On Mac, recheck the active tab after shrinking the window while Commands is open and then dismissing it. During keyboard navigation work, check held Enter on mirror reset. A simulated repeat activated the newly focused toggle again in both browsers. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
+[Search focus after Clear](../evidence/0201.md#search-focus-after-clear) covers the separate Clear button on Home and New tab.
+
+Next in step 2, prevent held Enter on mirror reset from activating the newly focused toggle. Check fresh key presses and focus after reset. Full document direction, remaining chrome and bidirectional punctuation are still open. WebKit also left focus on the body after pointer opening Settings and pressing Escape. Check Chromium’s search × spacing beside Arabic queries. On Mac, recheck the active tab after shrinking the window while Commands is open and then dismissing it. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 

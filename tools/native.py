@@ -586,6 +586,20 @@ def verify_tab_keys(product, folder):
         assert ("editor-status Page 1" in result) == (name in ("design", "editor")), trial
 
 
+def verify_clear_search(product, folder):
+    work = folder / "clear-search"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    for language in ["en", "ar"]:
+        (work / "language.txt").write_text(language)
+        for name, opening, clear in [("home", "", "press:clear-search"),
+                                     ("picker", "press:tabbar-new;wait:500;", "focus:clear-search;wait:400;press:clear-search")]:
+            trial = f"welcome-clear-{language}-{name}"
+            launch(product, work, trial, opening + "type:file-search:42;wait:400;" + clear + ";wait:500", "light")
+            report = json.loads((work / (trial + ".json")).read_text())
+            assert report["focused_test_id"] == "file-search" and "42" not in report["texts"], trial
+
+
 def verify_tab_language(product, folder):
     work = folder / "tab-language"
     work.mkdir()
@@ -960,6 +974,7 @@ def verify(product, folder, bun):
     verify_editor_status(product, folder)
     verify_mirror_toolbar(product, folder)
     verify_tab_keys(product, folder)
+    verify_clear_search(product, folder)
     verify_tab_language(product, folder)
     verify_tour_language(product, folder)
     verify_toolbar(product, folder)
