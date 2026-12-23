@@ -19,3 +19,12 @@ graph.createNode("RECTANGLE", page.id, {
 });
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(process.env.GEOMETRY, data);
+
+// Navigation exercises a distinct archive so existing geometry checks stay single-page.
+const second = graph.addPage("Details");
+graph.createNode("RECTANGLE", second.id, {
+  name: "Detail", width: 80, height: 60, fills: [solid(0, 1, 0)],
+});
+const unsupported = graph.addPage("Unsupported");
+graph.createNode("ELLIPSE", unsupported.id, { width: 40, height: 40 });
+await Bun.write(process.env.GEOMETRY + ".pages.fig", (await figFormat.writeDocument(graph)).data);

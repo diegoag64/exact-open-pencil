@@ -2935,7 +2935,84 @@ async function localizedFiles(browser, engine) {
   }
 }
 
+async function pageWorker(browser, engine) {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.goto(origin);
+    const bytes = await readFile(capture + "/geometry.fig.pages.fig");
+    const trace = await tab.evaluate(async data => {
+      const worker = new Worker("/engine/worker.js", { type: "module" });
+      let state;
+      const ask = (op, args = {}) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error(op)), 15000);
+        worker.onerror = e => reject(Error(e.message));
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (data.error) return resolve(data.error);
+          state = data.result;
+          resolve(state);
+        };
+        worker.postMessage({ op, requestId: crypto.randomUUID(), revision: state?.revision, visit: state?.visit, ...args });
+      });
+      try {
+        const start = await ask("open", { name: "Pages.fig", data: new Uint8Array(data).buffer });
+        if (!start.rows) throw Error(String(start));
+        const first = start.rows[1].id;
+        const edge = await ask("previousPage");
+        await ask("apply", { intent: { kind: "select", ids: [first] } });
+        const camera = { x: 10, y: 15, zoom: 2 };
+        await ask("zoomPane", { index: 0, camera });
+        await ask("splitRight");
+        const next = await ask("nextPage");
+        if (!next.rows) throw Error(String(next));
+        const stale = await ask("apply", { visit: 0, intent: { kind: "undo" } });
+        const detail = next.rows[0].id;
+        await ask("apply", { intent: { kind: "select", ids: [detail] } });
+        const failed = await ask("nextPage");
+        const clone = await ask("splitDown");
+        const back = await ask("focusPane", { index: 1 });
+        const previous = await ask("previousPage");
+        const again = await ask("nextPage");
+        const moved = await ask("apply", { intent: { kind: "move", id: detail, x: 90, y: 30 } });
+        await ask("focusPane", { index: 0 });
+        const undone = await ask("apply", { intent: { kind: "undo" } });
+        return {
+          first, detail, label: start.pageName,
+          stopped: edge.page === start.page && !start.hasPreviousPage && start.hasNextPage,
+          destination: [next.pageName, next.rows[0].name, next.images.length, next.dirty, next.revision],
+          counts: next.panePages.map(p => p.rows.length),
+          selections: next.paneSelections, cameras: next.paneCameras, stale, failed,
+          split: clone.panePages.map(p => p.name), retained: back.selection,
+          restored: [previous.page === start.page, previous.paneCameras[1], previous.images.length],
+          revisit: [again.page === next.page, again.images.length, again.selection],
+          positions: [moved, undone].map(s => s.panePages.slice(1).map(p => p.rows[0].x)),
+          clean: !undone.dirty,
+        };
+      } finally {
+        worker.terminate();
+      }
+    }, [...bytes]);
+    const camera = { x: 10, y: 15, zoom: 2 };
+    assert(trace.stopped && trace.clean, engine);
+    assert.deepEqual(trace.destination, ["Details", "Detail", 1, false, 0]);
+    assert.deepEqual(trace.counts, [2, 1]);
+    assert.deepEqual(trace.selections, [[trace.first], []]);
+    assert.deepEqual(trace.cameras, [camera, null]);
+    assert.equal(trace.stale, "Page changed");
+    assert.equal(trace.failed, "Unsupported page contents");
+    assert.deepEqual(trace.split, [trace.label, "Details", "Details"]);
+    assert.deepEqual(trace.retained, [trace.detail]);
+    assert.deepEqual(trace.restored, [true, camera, 0]);
+    assert.deepEqual(trace.revisit, [true, 0, []]);
+    assert.deepEqual(trace.positions, [[90, 90], [0, 0]]);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localeSearch(browser, engine) {
+  await pageWorker(browser, engine);
   await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);

@@ -34,17 +34,19 @@ let archive, graph, session, view, ticket;
 let tree;
 // Until a zoom is chosen the host fits content to its available canvas.
 // Explicit cameras store the world point at the viewport center and an absolute scale.
-const fixedCameras = new WeakSet();
+const fixedCameras = new WeakMap();
+const fixed = (pane, page) => fixedCameras.get(pane)?.has(page);
 function setCamera(pane, camera) {
   if (camera === null) {
-    fixedCameras.delete(pane);
+    fixedCameras.get(pane)?.delete(pane.snapshot().page);
     return;
   }
   const { x, y, zoom } = camera;
   if (!(zoom >= 0.02 && zoom <= 256)) throw Error("Invalid zoom");
   const result = pane.apply(pane.request({ kind: "camera", x, y, zoom }));
   if (result.reason) throw Error(result.reason);
-  fixedCameras.add(pane);
+  if (!fixedCameras.has(pane)) fixedCameras.set(pane, new Set());
+  fixedCameras.get(pane).add(result.page);
 }
 
 const leaves = node => node.children ? node.children.flatMap(leaves) : [node.pane];
@@ -93,13 +95,9 @@ function insertRectangle(editor, page, { name, x, y, width, height }) {
   );
 }
 
-async function open({ name, data }) {
-  if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
-  archive = data === undefined ? null : await openArchive(data);
-  graph = archive ? archive.graph : createDocumentGraph("design", "light");
-  const [page] = graph.getPages();
+function supported(page) {
   const layers = page && graph.getChildren(page.id);
-  if (
+  return !(
     !layers ||
     layers.some(
       (n, i) =>
@@ -110,7 +108,15 @@ async function open({ name, data }) {
         n.width > 4096 ||
         n.height > 4096,
     )
-  ) {
+  );
+}
+
+async function open({ name, data }) {
+  if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
+  archive = data === undefined ? null : await openArchive(data);
+  graph = archive ? archive.graph : createDocumentGraph("design", "light");
+  const [page] = graph.getPages();
+  if (!supported(page)) {
     throw Error("This version supports a first-page frame with top-level rectangles");
   }
   await fonts();
@@ -122,16 +128,25 @@ async function open({ name, data }) {
 // Keep its Core raster in the view across selection, moves and history replay.
 let chapters;
 let chapter = 0;
-async function projection(index = chapter) {
+async function projection(index = chapter, prepared) {
   const state = view.snapshot();
+  const pages = graph.getPages();
+  const position = pages.findIndex(page => page.id === state.page);
+  state.hasPreviousPage = !chapters && position > 0;
+  state.hasNextPage = !chapters && position + 1 < pages.length;
   if (tree) {
     const panes = leaves(tree);
     state.layout = layout(tree);
     state.activePane = panes.indexOf(view);
     const snapshots = panes.map(pane => pane === view ? state : pane.snapshot());
+    if (snapshots.some(snapshot => snapshot.page !== state.page)) {
+      state.panePages = snapshots.map(({ page, rows }) => ({
+        page, rows, name: graph.getNode(page).name, framed: graph.getChildren(page)[0]?.type === "FRAME",
+      }));
+    }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
-    state.paneCameras = panes.map((pane, i) => fixedCameras.has(pane) ? snapshots[i].camera : null);
-  } else if (fixedCameras.has(view)) {
+    state.paneCameras = panes.map((pane, i) => fixed(pane, snapshots[i].page) ? snapshots[i].camera : null);
+  } else if (fixed(view, state.page)) {
     state.paneCameras = [state.camera];
   }
   if (chapters) {
@@ -139,8 +154,17 @@ async function projection(index = chapter) {
     state.dirty = false;
     state.pageName = chapters[index].name;
   }
+  const images = prepared ?? await render(state.rows);
+  for (const image of images) rendered.add(image.id);
+  const framed = graph.getChildren(state.page)[0]?.type === "FRAME";
+  chapter = index;
+  return { ...state, tour: !!chapters, framed: !!chapters || framed, images,
+    pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
+}
+
+async function render(rows) {
   const images = [];
-  for (const row of state.rows) {
+  for (const row of rows) {
     if (rendered.has(row.id)) continue;
     const { data } = await pngFormat.exportContent(
       { graph, target: { scope: "node", nodeId: row.id } },
@@ -151,11 +175,12 @@ async function projection(index = chapter) {
     if (!bounds) throw Error("Layer has no render bounds");
     images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y });
   }
-  for (const image of images) rendered.add(image.id);
-  const framed = graph.getChildren(state.page)[0]?.type === "FRAME";
-  chapter = index;
-  return { ...state, tour: !!chapters, framed: !!chapters || framed, images,
-    pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
+  return images;
+}
+
+function visit(pane, id) {
+  const reply = pane.apply(pane.request({ kind: "page", id }));
+  if (reply.reason) throw Error(reply.reason);
 }
 
 export async function dispatch(message) {
@@ -188,12 +213,27 @@ export async function dispatch(message) {
     return projection();
   }
   if (ticket) throw Error("Save in progress");
-  if (message.revision !== view.snapshot().revision) throw Error("Revision changed");
+  const current = view.snapshot();
+  if (message.revision !== current.revision) throw Error("Revision changed");
+  if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "previousPage" || message.op === "nextPage") {
+    const pages = graph.getPages();
+    const index = pages.findIndex(page => page.id === current.page);
+    const target = pages[index + (message.op === "nextPage" ? 1 : -1)];
+    if (!target) return projection();
+    // Prepare the destination before giving up the current selection and camera.
+    archive?.load(target.id);
+    if (!supported(target)) throw Error("Unsupported page contents");
+    const images = await render(graph.getChildren(target.id));
+    visit(view, target.id);
+    return projection(chapter, images);
+  }
   if (message.op === "splitRight" || message.op === "splitDown") {
     if (tree && leaves(tree).length >= 4) throw Error("Four views already open");
     const id = crypto.randomUUID();
     const second = session.attach(id);
-    if (fixedCameras.has(view)) setCamera(second, view.snapshot().camera);
+    if (second.snapshot().page !== current.page) visit(second, current.page);
+    if (fixed(view, current.page)) setCamera(second, current.camera);
     const branch = { id, down: message.op === "splitDown", children: [{ pane: view }, { pane: second }] };
     tree = tree ? replacePane(tree, view, branch) : branch;
     view = second;
