@@ -732,8 +732,9 @@ final class Board: NSView, NSTextFieldDelegate {
     guard state?.tour != true else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
-  func history(_ kind: String) {
+  func history(_ kind: String, fromPalette: Bool = false) {
     guard (kind == "undo" ? state?.undo : state?.redo) != nil else { return }
+    if fromPalette { window?.makeFirstResponder(self) }
     apply(["kind": kind])
   }
   @objc private func position(_ field: NSTextField) {

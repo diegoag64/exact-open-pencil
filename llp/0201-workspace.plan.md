@@ -81,7 +81,9 @@
 
 [Palette focus after View commands](../evidence/0201.md#palette-focus-after-view-commands) covers returning to the active canvas after splitting or zooming, including at the zoom limit.
 
-Next in step 2, check command palette focus after Undo and Redo, including after switching documents. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Palette focus after history commands](../evidence/0201.md#palette-focus-after-history-commands) covers Undo and Redo by keyboard and pointer, including returning from another document.
+
+Next in step 2, show shortcuts for supported commands in the palette and check them against the keyboard guide. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, the background script `press:view-menu;wait:350;key:<Escape>:53;wait:400` returned an empty `focused_test_id` on both the previous and updated signed builds. Check the foreground first responder after Escape before claiming native focus return.
 

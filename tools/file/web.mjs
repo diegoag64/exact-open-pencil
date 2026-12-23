@@ -466,6 +466,7 @@ async function paletteHistory() {
   await search.fill("ReDo");
   await search.press("Enter");
   assert.equal((await idle(3)).dirty, "true");
+  assert(await canvas().evaluate(el => el.matches(":focus")));
   await page.locator(".layers button").first().click();
   await idle(3);
   const x = page.getByRole("spinbutton").first();
@@ -478,6 +479,7 @@ async function paletteHistory() {
   await search.fill("undo");
   await search.press("Enter");
   assert.equal((await idle(5)).redo, "Move");
+  assert(await canvas().evaluate(el => el.matches(":focus")));
   assert.equal(await x.inputValue(), "16");
   await show(true, true);
   await page.screenshot({ path: capture + "/palette-history.png" });
@@ -492,11 +494,13 @@ async function paletteHistory() {
   await show(true, true);
   await click("palette-redo");
   await idle(6);
+  assert(await canvas().evaluate(el => el.matches(":focus")));
   assert.equal(await x.inputValue(), "77");
   await show(true, false);
   await click("palette-undo");
   await idle(7);
-  await click("undo");
+  assert(await canvas().evaluate(el => el.matches(":focus")));
+  await page.keyboard.press("Control+z");
   assert.equal((await idle(8)).dirty, "false");
   log.push({ stage: "palette-history" });
 }

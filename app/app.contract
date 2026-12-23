@@ -206,12 +206,12 @@ component App:
       let next = (enabledViews.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
       focus(match enabledViews.at(next) { case some(target) => `command-${target}`, case none => "view-menu" })
       preventDefault()
-  action runCommand(id: string):
+  action runCommand(id: string, fromPalette: bool):
     if commands.filter(item => item.enabled).map(item => item.id).includes(id):
       if id == "undo":
-        drawing-view.undo(target="board")
+        drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":
-        drawing-view.redo(target="board")
+        drawing-view.redo(target="board", fromPalette=fromPalette)
       elif id == "zoom-100":
         drawing-view.zoom100(target="board")
       elif id == "zoom-fit":
@@ -291,7 +291,7 @@ component App:
       else:
         paletteOpen = false
         close("palette")
-        runCommand(id)
+        runCommand(id, true)
   action navigateCommands(key: string, event: KeyboardEvent):
     if !event.isComposing:
       if key == "Escape":
@@ -436,12 +436,12 @@ component App:
               text "View"
             column(id="view-actions", keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
               for item, index in viewCommands key=item.id:
-                button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=160, role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
+                button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=160, role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                   text(item.label)
           button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), testId="insert"):
             text "+ Rectangle"
           for item in editCommands key=item.id:
-            button(style=[Tool], press=runCommand(item.id), disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), testId=item.id):
+            button(style=[Tool], press=runCommand(item.id, false), disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), testId=item.id):
               text(item.label)
           button(style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), testId="save"):
             text "Save Copy"

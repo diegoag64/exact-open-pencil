@@ -246,8 +246,10 @@ class Workspace {
     if (name === "saveCopy") return void this.run(() => this.save());
     if (name === "rectangle") {
       this.apply({ kind: "create", name: "Port witness", x: 16, y: 20, width: 80, height: 60 });
-    } else if (this.state[name]) this.apply({ kind: name });
-    else this.notice("Nothing to " + name);
+    } else if (this.state[name]) {
+      if (args.fromPalette) this.activeCanvas().focus();
+      this.apply({ kind: name });
+    } else this.notice("Nothing to " + name);
   }
   ask(worker, message) {
     return new Promise((resolve, reject) => {

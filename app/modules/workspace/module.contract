@@ -10,8 +10,8 @@ module:
     command splitRight() once
     command splitDown() once
     command rectangle() once
-    command undo() once
-    command redo() once
+    command undo(fromPalette: bool) once
+    command redo(fromPalette: bool) once
     command saveCopy() once
     event selected(value: string)
     event removed(value: string)

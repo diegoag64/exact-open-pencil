@@ -57,6 +57,14 @@ def launch(product, folder, trial, script, appearance=None):
     return result.stdout
 
 
+def verify_palette_history(product, folder):
+    history = launch(product, folder, "palette-history", "wait:2500;press:insert;wait:800;"
+                     "press:commands;wait:400;type:command-search:undo;wait:300;key:\r:36;wait:800;"
+                     "press:home;wait:500;press:home-new-design;wait:2000;press:close;wait:800;"
+                     "press:commands;wait:400;press:palette-redo;wait:800;press:undo;wait:1500")
+    assert "palette-history true" in history
+
+
 def verify_palette_focus(product, folder):
     palette = launch(product, folder, "palette", "wait:2500;press:commands;wait:400;type:command-search:split;"
                      "wait:300;key:\uf701:125;wait:150;key:\r:36;wait:650;press:commands;wait:400;"
@@ -245,10 +253,7 @@ def verify(product, folder, bun):
     print("palette-dismiss", dismissed["dialogs_open"], dismissed["focused_test_id"], flush=True)
     assert dismissed["dialogs_open"] == 0 and dismissed["focused_test_id"] == "commands"
     verify_palette_focus(product, folder)
-    history = launch(product, folder, "palette-history", "wait:2500;press:insert;wait:800;"
-                     "press:commands;wait:400;type:command-search:undo;wait:300;key:\r:36;wait:800;"
-                     "press:commands;wait:400;press:palette-redo;wait:800;press:undo;wait:1500")
-    assert "palette-history true" in history
+    verify_palette_history(product, folder)
     verify_view_menu(product, folder)
     menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
                   "wait:450;press:view-menu;wait:250;press:zoom-fit;"

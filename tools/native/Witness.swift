@@ -64,11 +64,16 @@ extension Board {
         layoutSubtreeIfNeeded()
         record("open")
         if trial == "palette-history" {
-          for _ in 0..<900 {
-            if state?.revision == 4 { break }
-            try await Task.sleep(nanoseconds: 10_000_000)
+          for revision in [2, 3, 4] {
+            for _ in 0..<900 {
+              if state?.revision == revision { break }
+              try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            try await settle()
+            guard state?.revision == revision, revision == 4 || window?.firstResponder === self else {
+              throw Failure("Unexpected palette history or focus at revision \(revision)")
+            }
           }
-          try await settle()
           print("palette-history", state?.revision == 4 && state?.dirty == false &&
                 state?.undo == nil && state?.redo != nil && state?.rows.count == 1)
           return

@@ -48,8 +48,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .splitRight: board.split(down: false)
       case .splitDown: board.split(down: true)
       case .rectangle: board.insert()
-      case .undo: board.history("undo")
-      case .redo: board.history("redo")
+      case .undo(let fromPalette): board.history("undo", fromPalette: fromPalette)
+      case .redo(let fromPalette): board.history("redo", fromPalette: fromPalette)
       case .saveCopy: board.saveCopy()
       }
     }
