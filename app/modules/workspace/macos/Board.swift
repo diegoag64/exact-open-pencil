@@ -4,6 +4,51 @@ import UniformTypeIdentifiers
 final class Board: NSView, NSTextFieldDelegate {
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
+  var themeChanged: ((String) -> Void)?
+  private let themeKey = "open-pencil:theme"
+  private var themeSetting = "auto"
+  private var inheritedAppearance: NSAppearance?
+  private var inheritedContentAppearance: NSAppearance?
+  private weak var themedContent: NSView?
+  private weak var themedWindow: NSWindow?
+
+  private func restoreAppearance() {
+    themedWindow?.appearance = inheritedAppearance
+    themedContent?.appearance = inheritedContentAppearance
+    for sheet in themedWindow?.sheets ?? [] {
+      sheet.appearance = inheritedAppearance ?? inheritedContentAppearance
+    }
+    themedContent = nil
+    inheritedContentAppearance = nil
+    themedWindow = nil
+    inheritedAppearance = nil
+  }
+  private func applyAppearance() {
+    guard !closed, let window, themeSetting != "auto" else { restoreAppearance(); return }
+    if themedWindow !== window || themedContent !== window.contentView {
+      restoreAppearance()
+      inheritedAppearance = window.appearance
+      themedWindow = window
+      // Exact can set an explicit appearance on both the window and its content.
+      themedContent = window.contentView
+      inheritedContentAppearance = themedContent?.appearance
+    }
+    let scheme = NSAppearance(named: themeSetting == "dark" ? .darkAqua : .aqua)
+    window.appearance = scheme
+    themedContent?.appearance = scheme
+    for sheet in window.sheets { sheet.appearance = scheme }
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    applyAppearance()
+  }
+  func setTheme(_ value: String) {
+    guard ["auto", "light", "dark"].contains(value) else { return }
+    themeSetting = value
+    recentStore.set(value, forKey: themeKey)
+    applyAppearance()
+    themeChanged?(value)
+  }
   var motionChanged: ((String) -> Void)?
   private let motionKey = "pencil.animations"
   func setMotion(_ value: String) {
@@ -75,6 +120,11 @@ final class Board: NSView, NSTextFieldDelegate {
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed else { return }
+      if let saved = recentStore.string(forKey: themeKey), saved == "dark" || saved == "light" {
+        themeSetting = saved
+        applyAppearance()
+      }
+      themeChanged?(themeSetting)
       motionChanged?(recentStore.string(forKey: motionKey) == "off" ? "off" : "system")
       mirrorInterface = recentStore.string(forKey: mirrorKey) != "off"
       mirrorChanged?(mirrorInterface ? "on" : "off")
@@ -1193,6 +1243,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   func dispose() {
     closed = true
+    restoreAppearance()
     afterEdit = nil
     for tab in tabs.values { tab.engine.close() }
     tabs.removeAll()

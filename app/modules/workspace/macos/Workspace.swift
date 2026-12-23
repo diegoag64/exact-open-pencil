@@ -42,6 +42,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let closing = module.forProperty("closeLabels")?.forProperty(code), closing.isString,
           let toggle = module.forProperty("toggleLabels")?.forProperty(code), toggle.isString,
           let restore = module.forProperty("showUiLabels")?.forProperty(code), restore.isString,
+          let theme = module.forProperty("themeLabels")?.forProperty(code), theme.isString,
           let motion = module.forProperty("motionLabels")?.forProperty(code), motion.isString,
           let preferences = module.forProperty("settingsLabels")?.forProperty(code), preferences.isString,
           let palette = module.forProperty("paletteLabels")?.forProperty(code), palette.isString,
@@ -79,6 +80,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitTourLabels(chapters.toString())
     try? emitWelcomeLabels(onboarding.toString())
     try? emitCloseLabels(closing.toString())
+    try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
     try? emitSettingsLabels(preferences.toString())
     try? emitPaletteLabels(palette.toString())
@@ -112,6 +114,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   override func update(_ props: Props) {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
+    board.themeChanged = { [weak self] value in try? self?.emitTheme(value) }
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
@@ -142,6 +145,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
   }
   override func perform(_ command: Command) throws {
+    if case .setTheme(let value) = command { board.setTheme(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .setMirror(let value) = command { board.setMirror(value); return }
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }

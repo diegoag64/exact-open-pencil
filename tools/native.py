@@ -976,6 +976,45 @@ def verify_mirror_home(product, folder):
             assert (work / "mirror.txt").read_text() == ("off" if name == "picker" else "on")
 
 
+def check_settings_panel(work, trial, dark):
+    # The fixed-size background capture has an empty panel patch at its center.
+    image = work / (trial + "-host.png")
+    patch = work / (trial + "-center.bmp")
+    subprocess.run(["sips", "-c", "1", "1", "-s", "format", "bmp", image, "--out", patch],
+                   stdout=subprocess.DEVNULL, check=True)
+    data = patch.read_bytes()
+    offset = int.from_bytes(data[10:14], "little")
+    rgb = data[offset:offset + 3][::-1]
+    expected = 42 if dark else 255
+    assert len(rgb) == 3 and all(abs(channel - expected) < 8 for channel in rgb), (trial, list(rgb))
+
+
+def verify_theme_preference(product, folder):
+    work = folder / "appearance"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    preference = work / "theme.txt"
+    preference.write_text("invalid")
+    for name, host, change, saved, dark in [
+        ("invalid", "light", "", "invalid", False),
+        ("dark", "light", "dark", "dark", True),
+        ("restart", "light", "", "dark", True),
+        ("light", "dark", "light", "light", False),
+        ("auto", "dark", "auto", "auto", True),
+        ("follow", "light", "", "auto", False),
+    ]:
+        trial = "welcome-appearance-" + name
+        script = "press:settings-open;wait:700"
+        if change:
+            script += ";select:settings-theme:" + change + ";wait:650"
+        launch(product, work, trial, script, host)
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1 and "Theme" in report["texts"], trial
+        assert report["is_dark"] == dark and preference.read_text() == saved, trial
+        check_settings_panel(work, trial, dark)
+
+
 def verify_motion(product, folder):
     work = folder / "motion"
     work.mkdir()
@@ -1212,6 +1251,7 @@ def verify(product, folder, bun):
     verify_mirror_dialogs(product, folder)
     verify_mirror_home(product, folder)
     verify_mirror(product, folder)
+    verify_theme_preference(product, folder)
     verify_motion(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)

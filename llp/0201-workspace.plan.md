@@ -311,7 +311,9 @@
 
 [Mac page backgrounds](../evidence/0201.md#mac-page-backgrounds) covers solid page paints in Mac drawing panes.
 
-Next in step 2, apply the saved appearance to the Mac window and restore the inherited appearance on Auto. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Mac theme preference](../evidence/0201.md#mac-theme-preference) covers the Mac window appearance and persistence.
+
+Next in step 2, restore Auto from General settings with keyboard focus on the theme selector. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
