@@ -1639,6 +1639,37 @@ async function settingsOpener(browser, engine) {
   }
 }
 
+async function saveFocus(browser, engine) {
+  for (const locale of ["fr", "es", "it", "pt-BR", "de", "pl", "ru"]) {
+    const tab = await browser.newPage({ locale, viewport: { width: 1024, height: 820 } });
+    const byId = id => tab.getByTestId(id);
+    const bar = byId("toolbar"), save = byId("save");
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      for (const width of [1024, 880, 710]) {
+        await tab.setViewportSize({ width, height: 820 });
+        await byId("home").focus();
+        await bar.evaluate(el => el.scrollLeft = 0);
+        await byId("insert").press(engine === "webkit" ? "Alt+Tab" : "Tab");
+        await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert(await save.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return el.matches(":focus") && r.x >= -1 && r.right <= innerWidth + 1 &&
+            el.contains(document.elementFromPoint(r.right - 4, r.y + r.height / 2));
+        }), engine + " " + locale + " Save Copy at " + width);
+        if (width === 1024 && locale === "de") await bar.screenshot({ path: capture + "/" + engine + "-save-de.png" });
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function resizeCommands(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 1540, height: 820 } });
   const byId = id => tab.getByTestId(id);
@@ -2751,6 +2782,7 @@ async function localeSearch(browser, engine) {
   await clearSearch(browser, engine);
   await settingsOpener(browser, engine);
   await resizeCommands(browser, engine);
+  await saveFocus(browser, engine);
   await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);

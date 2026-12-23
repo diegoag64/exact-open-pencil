@@ -566,6 +566,8 @@ component App:
   state toolbarFocus = ""
   action markToolbar(value: string):
     toolbarFocus = value
+    if value == "toolbar-save":
+      scrollIntoView("toolbar-save", block="nearest", inline="nearest")
   state paletteOpener = ""
   state returnToCommands = false
   action openCommands(fromButton: bool):

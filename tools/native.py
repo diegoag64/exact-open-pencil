@@ -935,6 +935,19 @@ def verify_short_settings(product, folder):
         assert report["dialogs_open"] == 0 and (work / "limit.txt").read_text() == "10", trial
 
 
+def verify_save_focus(product, folder):
+    work = folder / "save-focus"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    for locale, width in [("de", 1024), ("fr", 880), ("ru", 710)]:
+        (work / "language.txt").write_text(locale)
+        trial = "welcome-save-focus-" + locale
+        launch(product, work, trial, f"resize:{width}:820;wait:400;press:home-new-design;wait:2000;"
+               "focus:home;wait:400;focus:save;wait:500", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["focused_test_id"] == "save" and report["dialogs_open"] == 0, trial
+
+
 def verify_resize_commands(product, folder):
     work = folder / "resize-commands"
     work.mkdir()
@@ -1017,6 +1030,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_resize_commands(product, folder)
+    verify_save_focus(product, folder)
     verify_settings(product, folder)
     verify_short_settings(product, folder)
     verify_mirror_commands(product, folder)
