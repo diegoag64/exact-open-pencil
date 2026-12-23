@@ -30,6 +30,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let label = module.forProperty("searchLabels")?.forProperty(code), label.isString,
           let clear = module.forProperty("clearLabels")?.forProperty(code), clear.isString,
           let empty = module.forProperty("noMatchLabels")?.forProperty(code), empty.isString,
+          let actions = module.forProperty("homeActions")?.forProperty(code)?.toDictionary() as? [String: String],
+          let newDesign = actions["newDesign"], let open = actions["open"],
           let recent = module.forProperty("recentLabels")?.forProperty(code)?.toDictionary() as? [String: String],
           let remove = recent["remove"], let location = recent["macLocation"],
           let heading = recent["heading"], let title = recent["empty"], let hint = recent["desktop"],
@@ -40,6 +42,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
+    try? emitHomeNewLabel(newDesign)
+    try? emitHomeOpenLabel(open)
     try? emitSearchLabel(text)
     try? emitClearLabel(clearText)
     try? emitNoMatchLabel(emptyText)

@@ -989,7 +989,50 @@ async function languageSettings(browser, engine) {
   }
 }
 
+async function localizedActions(browser, engine) {
+  const { homeActions } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  const byId = id => tab.getByTestId(id);
+  const panel = byId("home-actions");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    for (const [code, labels] of Object.entries(homeActions)) {
+      await byId("settings-open").click();
+      await byId("settings-language").selectOption(code);
+      await byId("app-settings-done").click();
+      for (const name of [labels.newDesign, labels.open]) {
+        const action = panel.getByRole("button", { name, exact: true });
+        assert.equal(await action.count(), 1, code + " " + name);
+        assert(await action.evaluate(el => {
+          const box = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+          return box.left >= parent.left && box.right <= parent.right && box.right <= innerWidth &&
+            box.top >= parent.top && box.bottom <= parent.bottom &&
+            el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+        }), code + " " + name);
+      }
+      if (code === "fr") await tab.screenshot({ path: capture + "/" + engine + "-actions.png" });
+    }
+    const ready = tab.locator('[data-revision="0"][aria-busy="false"]');
+    const pending = tab.waitForEvent("filechooser");
+    await panel.getByRole("button", { name: "打开…", exact: true }).click();
+    await (await pending).setFiles(fixture);
+    await ready.waitFor();
+    await byId("document").filter({ hasText: "gold-preview.fig" }).waitFor({ state: "attached" });
+    await byId("tabbar-new").click();
+    await panel.getByRole("button", { name: "新建设计", exact: true }).click();
+    await ready.waitFor();
+    assert.equal(await byId(/^tab-/).count(), 2);
+    await byId("document").filter({ hasText: "Untitled" }).waitFor({ state: "attached" });
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localeSearch(browser, engine) {
+  await localizedActions(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
     [["pt-PT", "en"], null, "Buscar arquivos…"],

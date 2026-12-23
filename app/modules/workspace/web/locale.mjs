@@ -156,6 +156,21 @@ export const recentLabels = {
   },
 };
 
+export const homeActions = {
+  "en": { newDesign: "New design", open: "Open…" },
+  "ar": { newDesign: "تصميم جديد", open: "فتح…" },
+  "de": { newDesign: "Neues Design", open: "Öffnen…" },
+  "es": { newDesign: "Nuevo diseño", open: "Abrir…" },
+  "fr": { newDesign: "Nouveau design", open: "Ouvrir…" },
+  "it": { newDesign: "Nuovo design", open: "Apri…" },
+  "ja": { newDesign: "新しいデザイン", open: "開く…" },
+  "ko": { newDesign: "새 디자인", open: "열기…" },
+  "pl": { newDesign: "Nowy projekt", open: "Otwórz…" },
+  "pt-BR": { newDesign: "Novo design", open: "Abrir…" },
+  "ru": { newDesign: "Новый дизайн", open: "Открыть…" },
+  "zh-CN": { newDesign: "新建设计", open: "打开…" },
+};
+
 function languageScript(tag) {
   try {
     const { language, script } = new Intl.Locale(tag).maximize();

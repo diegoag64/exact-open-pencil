@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { AVAILABLE_LOCALES, LOCALE_DIR_NAMES, LOCALE_LABELS, resolveBrowserLocale } from "./packages/vue/src/i18n/locale.ts";
 import { filesMessageDefaults } from "./packages/vue/src/i18n/messages/files.ts";
 
+import { menuMessageDefaults } from "./packages/vue/src/i18n/messages/menu.ts";
 import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.ts";
 
-const { searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -13,6 +14,10 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/files.json`).json();
   const common = code === "en" ? commonMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/common.json`).json();
+  const menu = code === "en" ? menuMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/menu.json`).json();
+  assert.equal(homeActions[code].newDesign, messages.newDesign);
+  assert.equal(homeActions[code].open, menu.open);
   const recent = recentLabels[code];
   assert.equal(recent.browserCopy.split("{id}").length, 2);
   assert(recent.macLocation.trim() && !recent.macLocation.includes("{id}"));

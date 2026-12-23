@@ -465,6 +465,25 @@ def search_prompt_pixels(work, trial):
     return data[int.from_bytes(data[10:14], "little"):]
 
 
+def verify_home_actions(product, folder):
+    work = folder / "home-actions"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    start = "resize:480:960;wait:400;press:settings-open;wait:450;select:settings-language:fr;wait:450;press:app-settings-done;wait:500"
+    for name, script, expected in [
+        ("labels", start, "Nouveau design"),
+        ("open", start + ";press:home-open;wait:3200", "gold-preview.fig"),
+        ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
+    ]:
+        trial = "welcome-actions-" + name
+        launch(product, work, trial, script, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert any(expected in text for text in report["texts"]), trial
+        if name == "labels":
+            assert "Ouvrir…" in report["texts"] and report["dialogs_open"] == 0
+
+
 def verify_language(product, folder):
     work = folder / "language"
     work.mkdir()
@@ -584,6 +603,7 @@ def verify(product, folder, bun):
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
     verify_language(product, folder)
+    verify_home_actions(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
     verify_palette_close(product, folder)

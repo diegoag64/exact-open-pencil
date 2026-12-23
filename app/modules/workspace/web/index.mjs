@@ -1,4 +1,4 @@
-import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels } from "./locale.mjs";
+import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -176,6 +176,8 @@ class Workspace {
   }
   publishLanguage(code) {
     this.events.emit("language", code);
+    this.events.emit("homeNewLabel", homeActions[code].newDesign);
+    this.events.emit("homeOpenLabel", homeActions[code].open);
     this.events.emit("searchLabel", searchLabels[code]);
     this.events.emit("clearLabel", clearLabels[code]);
     this.events.emit("noMatchLabel", noMatchLabels[code]);
