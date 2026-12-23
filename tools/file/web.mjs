@@ -1511,6 +1511,44 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function helpMenu(browser, engine) {
+  for (const locale of ["en", "ar"]) {
+    const tab = await browser.newPage({ locale, viewport: { width: 860, height: 720 } });
+    const byId = id => tab.getByTestId(id);
+    const focused = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
+    const opener = byId("help-menu");
+    tab.setDefaultTimeout(4000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      await opener.press("Enter");
+      await focused("help-shortcuts");
+      const title = await byId("help-shortcuts").innerText();
+      await tab.keyboard.press("Enter");
+      await focused("shortcuts-done");
+      assert.equal(await byId("palette").getAttribute("aria-label"), title);
+      assert.equal(await byId("help-actions").isVisible(), false);
+      await tab.screenshot({ path: capture + "/" + engine + "-help-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      await focused("help-menu");
+      await opener.click();
+      await byId("help-shortcuts").click();
+      await byId("shortcuts-done").click();
+      await focused("help-menu");
+      await tab.keyboard.press("Control+k");
+      await focused("command-search");
+      await tab.keyboard.press("Escape");
+      await focused("help-menu");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function fileMenu(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1280, height: 780 } });
   const tab = await profile.newPage();
@@ -4754,6 +4792,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await helpMenu(browser, engine);
   await fileMenu(browser, engine);
   await editMenu(browser, engine);
   await launchHistory(browser, engine);

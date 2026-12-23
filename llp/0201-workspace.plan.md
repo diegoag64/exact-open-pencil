@@ -293,7 +293,9 @@
 
 [File menu actions](../evidence/0201.md#file-menu-actions) covers shared menus, eight local file actions and dialog return.
 
-Next in step 2, open keyboard help from the Help menu and restore focus after Escape or Done. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Help menu shortcuts](../evidence/0201.md#help-menu-shortcuts) covers direct keyboard help and return to the Help button.
+
+Next in step 2, open the bundled tour from Help and Commands while preserving the edited design. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
