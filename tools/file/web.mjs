@@ -915,6 +915,45 @@ async function localizedClose(browser, engine) {
   }
 }
 
+async function localizedTour(browser, engine) {
+  const { tourLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 1024, height: 640 } });
+  const byId = id => tab.getByTestId(id);
+  const chapter = title => byId("document").filter({ hasText: title }).waitFor();
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-tour").click();
+    await chapter("1 · Hello");
+    assert.equal(await byId("tour-prev").textContent(), "Précédent");
+    for (const code of ["fr", "de", "ar", "zh-CN"]) {
+      if (code !== "fr") {
+        await byId("settings-open").click();
+        await byId("settings-language").selectOption(code);
+        await byId("app-settings-done").click();
+        await byId("home-tour").click();
+        await chapter("1 · Hello");
+      }
+      const [status, previous, next] = tourLabels[code].split("|");
+      const bar = byId("toolbar");
+      assert.equal(await byId("tour-read-only").textContent(), status);
+      assert.equal(await byId("save").count(), 0);
+      if (code === "fr") await tab.screenshot({ path: capture + "/" + engine + "-tour-fr.png" });
+      await tab.setViewportSize({ width: 320, height: 540 });
+      await bar.getByRole("button", { name: previous, exact: true }).click();
+      await chapter("8 · Yours");
+      await bar.getByRole("button", { name: next, exact: true }).click();
+      await chapter("1 · Hello");
+      await byId("close").click();
+      await byId("file-search").waitFor();
+      assert.equal(await byId("tour-next").count(), 0);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedWelcome(browser, engine) {
   const { welcomeLabels, homeActions } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 320, height: 480 } });
@@ -1005,6 +1044,7 @@ async function localizedLimits(browser, engine) {
 
 async function languageSettings(browser, engine) {
   await localizedWelcome(browser, engine);
+  await localizedTour(browser, engine);
   await localizedLimits(browser, engine);
   await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });

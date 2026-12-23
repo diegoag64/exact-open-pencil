@@ -43,7 +43,10 @@ type EditorCommand = { id: string, group: string, label: string, keys: string, e
 type Tab = { id: string, label: string, query: string, picker: bool }
 
 component App:
-  state welcomeLabels = "Welcome to OpenPencil|Start designing|Continue|Start a new design or open a FIG on this device. Save a copy to keep your changes.|The eight-chapter tour works offline.|Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.|Opening…|The tour couldn’t open. Try again or start designing."
+  state tourLabels = "Read only|Previous|Next"
+  action setTourLabels(value: string):
+    tourLabels = value
+  state welcomeLabels = "Welcome to OpenPencil|Start designing|Continue|Start a new design or open a FIG on this device. Save a copy to keep your changes.|The eight-chapter tour works offline.|Explore eight chapters with Previous and Next. Close the tour to start your own design.|Opening…|The tour couldn’t open. Try again or start designing."
   action setWelcomeLabels(value: string):
     welcomeLabels = value
   derive welcomeTitle = part(welcomeLabels, 0)
@@ -638,11 +641,11 @@ component App:
         button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), testId="close"):
           text(closeTabLabel, white-space="nowrap")
         if historyState == "tour":
-          text("Read only", color="muted", font-size=13)
+          text(part(tourLabels, 0), testId="tour-read-only", white-space="nowrap", color="muted", font-size=13)
           button(style=[Tool], press=previousChapter, testId="tour-prev"):
-            text "Previous"
+            text(part(tourLabels, 1), white-space="nowrap")
           button(style=[Primary], press=nextChapter, testId="tour-next"):
-            text "Next chapter"
+            text(part(tourLabels, 2), white-space="nowrap")
         else:
           if editorAvailable:
             button(style=[Tool], id="commands", testId="commands", aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
@@ -705,4 +708,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

@@ -436,6 +436,27 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
+def verify_tour_language(product, folder):
+    work = folder / "tour-language"
+    work.mkdir()
+    (work / "language.txt").write_text("fr")
+    start = "press:home-tour;wait:4500;press:tour-prev;wait:1800"
+    (work / "welcome.done").touch()
+    for name, script, expected in [
+        ("previous", start, "8 · Yours"),
+        ("next", start + ";press:tour-next;wait:1800", "1 · Hello"),
+        ("home", start + ";press:close;wait:700", "Espace de travail local"),
+    ]:
+        trial = "welcome-chapter-" + name
+        launch(product, work, trial, script, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert any(expected in text for text in report["texts"]), trial
+        if name == "home":
+            assert "Lecture seule" not in report["texts"] and report["focused_test_id"] == "file-search"
+        else:
+            assert {"Lecture seule", "Précédent", "Suivant"} <= set(report["texts"])
+
+
 def verify_toolbar(product, folder):
     for appearance in ["light", "dark"]:
         for state, script, label in [
@@ -664,6 +685,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
+    verify_tour_language(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
     verify_palette_close(product, folder)

@@ -50,7 +50,7 @@ The welcome dialog follows the saved language or your device preferences. Choose
 
 ## Offline demo
 
-Choose **Take the tour** on Home or open [the demo](http://127.0.0.1:8080/demo/) on the local web server. **Next chapter** and **Previous** cycle through eight chapters. The port shows a read-only preview of the bundled OpenPencil design. The interactive instructions inside the artwork refer to features of the original editor. Close the tab to return to your work.
+Choose **Take the tour** on Home or open [the demo](http://127.0.0.1:8080/demo/) on the local web server. **Next** and **Previous** cycle through eight chapters. The read-only indicator and navigation buttons follow your language. Chapter names and artwork stay in the original language. The port shows a read-only preview of the bundled OpenPencil design. The interactive instructions inside the artwork refer to features of the original editor. Close the tab to return to your work.
 
 ## Run the first web workspace
 

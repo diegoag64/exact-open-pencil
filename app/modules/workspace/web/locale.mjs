@@ -294,13 +294,29 @@ export const paletteLabels = {
   ].join("|"),
 };
 
+// Local read-only status, followed by the slide navigation labels.
+export const tourLabels = {
+  "en": "Read only|Previous|Next",
+  "ar": "للقراءة فقط|السابق|التالي",
+  "de": "Schreibgeschützt|Zurück|Weiter",
+  "es": "Solo lectura|Anterior|Siguiente",
+  "fr": "Lecture seule|Précédent|Suivant",
+  "it": "Sola lettura|Indietro|Avanti",
+  "ja": "読み取り専用|前へ|次へ",
+  "ko": "읽기 전용|이전|다음",
+  "pl": "Tylko do odczytu|Wstecz|Dalej",
+  "pt-BR": "Somente leitura|Anterior|Próximo",
+  "ru": "Только чтение|Назад|Далее",
+  "zh-CN": "只读|上一个|下一个"
+};
+
 // The first three fields follow OpenPencil. The rest describe the offline port.
 export const welcomeLabels = {
   "en": [
     "Welcome to OpenPencil|Start designing|Continue",
     "Start a new design or open a FIG on this device. Save a copy to keep your changes.",
     "The eight-chapter tour works offline.",
-    "Explore eight chapters with Previous and Next chapter. Close the tour to start your own design.",
+    "Explore eight chapters with Previous and Next. Close the tour to start your own design.",
     "Opening…",
     "The tour couldn’t open. Try again or start designing.",
   ].join("|"),
@@ -388,7 +404,7 @@ export const welcomeLabels = {
     "欢迎使用 OpenPencil|开始设计|继续",
     "新建设计或打开此设备上的 FIG 文件。请保存副本以保留更改。",
     "共八章的导览可离线使用。",
-    "使用上一章和下一章浏览全部八章。关闭导览即可开始自己的设计。",
+    "使用“上一个”和“下一个”浏览全部八章。关闭导览即可开始自己的设计。",
     "正在打开…",
     "无法打开导览。请重试或开始设计。",
   ].join("|"),
