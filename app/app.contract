@@ -227,12 +227,21 @@ component App:
   state paletteQuery = ""
   state paletteIndex = 0
   state paletteOpen = false
-  derive commandNeedle = paletteQuery.trim().toLowerCase()
-  derive editResults = editCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
-  derive viewResults = viewCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
   state showingShortcuts = false
-  derive helpResults = [EditorCommand(id="help-shortcuts", label="Keyboard Shortcuts", keys="", enabled=editorAvailable)].filter(item => item.label.toLowerCase().includes(commandNeedle) || ["help", "hotkeys", "keys"].includes(commandNeedle))
+  derive helpCommand = EditorCommand(id="help-shortcuts", label="Keyboard Shortcuts", keys="", enabled=editorAvailable)
+  derive catalog = commands.concat([helpCommand])
+  derive searchEntries = catalog.map(item => `${item.id}|${item.label}`).join("\n")
+  state rankedCommands = ""
+  derive matchesByRank = rankedCommands.split("|").filter(id => id != "").map(id => match catalog.filter(item => item.id == id).at(0) { case some(item) => item, case none => helpCommand })
+  derive ordered = paletteQuery.trim() == "" ? catalog : matchesByRank
+  derive editResults = ordered.filter(item => item.id == "undo" || item.id == "redo")
+  derive viewResults = ordered.filter(item => item.id != "undo" && item.id != "redo" && item.id != "help-shortcuts")
+  derive helpResults = ordered.filter(item => item.id == "help-shortcuts")
   derive results = editResults.concat(viewResults).concat(helpResults)
+  action ranked(ids: string):
+    if paletteOpen:
+      rankedCommands = ids
+      scrollIntoView("palette-list", block="start")
   derive editShortcuts = editCommands.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label="Redo (alternate)", keys="Cmd + Y")])
   derive viewShortcuts = viewCommands.filter(item => item.keys != "").map(item => Shortcut(label=item.label, keys=item.keys))
   derive canvasShortcuts = editShortcuts.concat(viewShortcuts)
@@ -248,8 +257,12 @@ component App:
   action searchCommands(value: string):
     paletteQuery = value
     paletteIndex = 0
+    rankedCommands = ""
     if paletteOpen:
-      scrollIntoView("palette-list", block="start")
+      if value.trim() != "":
+        drawing-view.rank(target="board", query=value, entries=searchEntries)
+      else:
+        scrollIntoView("palette-list", block="start")
   state returnToCommands = false
   action openCommands(fromButton: bool):
     if editorAvailable && !closePromptOpen && !paletteOpen:
@@ -484,4 +497,4 @@ component App:
                     text(part(entry, 2), color="muted", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="muted")
-      drawing-view(unsaved=askClose, canSplit=updateSplit, picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

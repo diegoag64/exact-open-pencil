@@ -1,3 +1,4 @@
+import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
@@ -164,6 +165,7 @@ class Workspace {
     this.command("zoomPane", { index, level: scale * (out ? 0.75 : 1.25) });
   }
   command(name, args = {}) {
+    if (name === "rank") return this.events.emit("ranked", rank(args.query, args.entries));
     if (name === "finishWelcome") {
       try { localStorage.setItem(welcomeKey, "done"); } catch {}
       return;

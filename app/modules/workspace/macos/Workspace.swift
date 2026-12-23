@@ -1,4 +1,5 @@
 import AppKit
+import JavaScriptCore
 import ExactAppModules
 
 final class WorkspaceModule: ExactModule {
@@ -9,6 +10,13 @@ final class WorkspaceModule: ExactModule {
 
 private final class Drawing: LocalWorkspace_DrawingView {
   private let board = Board()
+  private lazy var rank: JSValue? = {
+    let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/palette.js")
+    guard let source = try? String(contentsOf: script, encoding: .utf8),
+          let context = JSContext() else { return nil }
+    context.evaluateScript(source)
+    return context.objectForKeyedSubscript("Palette")?.forProperty("rank")
+  }()
   override var view: NSView { board }
   override func update(_ props: Props) {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
@@ -25,10 +33,17 @@ private final class Drawing: LocalWorkspace_DrawingView {
   }
   override func perform(_ command: Command) throws {
     if case .finishWelcome = command { board.finishWelcome(); return }
+    if case .rank(let query, let entries) = command {
+      guard let ids = rank?.call(withArguments: [query, entries])?.toString() else {
+        throw Failure("Command search unavailable")
+      }
+      try emitRanked(ids)
+      return
+    }
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      case .finishWelcome: break
+      case .finishWelcome, .rank: break
       case .activate(let key): board.activate(key)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)

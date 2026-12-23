@@ -33,3 +33,5 @@ module:
     event recentLimit(value: string)
     command setRecentLimit(value: string) once
     event recents(value: string)
+    command rank(query: string, entries: string) once
+    event ranked(ids: string)

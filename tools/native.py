@@ -17,6 +17,9 @@ def package(work, out, test):
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
     bundle(work, assets, test, "mac-host.mjs", "engine.js")
+    web.bundle_palette(app / "modules/workspace/web/palette.mjs")
+    web.bundle_palette(assets / "palette.js", native=True)
+    web.palette_notices(assets)
     if test:
         manifest = app / "app.json"
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
@@ -84,6 +87,18 @@ def verify_view_keys(product, folder):
 def verify_history_keys(product, folder):
     result = launch(product, folder, "history-keys", "wait:5000", "dark")
     assert "history-keys true" in result
+
+
+def verify_palette_ranking(product, folder):
+    launch(product, folder, "ranking", "wait:2500;press:commands;wait:400;"
+           "type:command-search:zoom ot;wait:500", "light")
+    report = json.loads((folder / "ranking.json").read_text())
+    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
+    labels = report["texts"]
+    start = labels.index("View")
+    assert labels[start:start + 7] == [
+        "View", "Zoom Out", "Cmd + −", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
+    ]
 
 
 def verify_palette_hints(product, folder):
@@ -259,6 +274,7 @@ def verify(product, folder, bun):
     verify_close(product, folder)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
+    verify_palette_ranking(product, folder)
     verify_palette_hints(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"

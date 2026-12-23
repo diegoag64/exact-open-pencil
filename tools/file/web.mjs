@@ -665,11 +665,30 @@ const commandHints = [
   ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard Shortcuts"],
 ];
 
+async function checkRanking(tab, engine) {
+  const search = tab.getByTestId("command-search");
+  const options = tab.getByTestId("palette").getByRole("option");
+  // Expected positions from the pinned fuzzySearch, regrouped by Edit, View and Help.
+  for (const [query, indices] of [
+    ["  ZoOm ", [4, 5, 2, 3]], ["zoom ot", [5, 2, 3]], ["zoomout", [5]],
+    ["zoon", []], ["splti", [6, 7]], ["hotkys", [8]], ["help", [8]],
+    ["o", [0, 1, 4, 5, 7, 2, 3, 8]], ["   ", [0, 1, 2, 3, 4, 5, 6, 7, 8]],
+  ]) {
+    await search.fill(query);
+    assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
+    assert(await search.evaluate(el => el.matches(":focus")));
+    if (query === "zoom ot")
+      await tab.getByTestId("palette").screenshot({ path: capture + "/" + engine + "-rank.png" });
+  }
+  await search.fill("");
+}
+
 async function paletteTheme(tab, engine) {
   const byId = id => tab.getByTestId(id);
   const search = byId("command-search");
   await byId("commands").click();
   await search.waitFor();
+  await checkRanking(tab, engine);
   await checkThemes(tab, engine, async (colorScheme, check) => {
     await check(byId("palette"), "backgroundColor", "panel");
     await check(search, "color", "surface");
@@ -759,9 +778,10 @@ async function commandPalette() {
   assert(await search.evaluate(el => el === document.activeElement));
   assert.equal(await options.count(), 9);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), commandHints.slice(2, 6).map(row => row.join("")));
+  assert.deepEqual(await options.allTextContents(), [4, 5, 2, 3].map(i => commandHints[i].join("")));
+  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-in");
   await search.press("ArrowUp");
-  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-out");
+  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-fit");
   await search.fill("missing");
   await search.press("Enter");
   await page.getByTestId("palette-empty").waitFor();
@@ -1244,7 +1264,7 @@ async function wideZoom() {
   assert.equal(await label(), "2%");
   await click("commands");
   const search = page.getByTestId("command-search");
-  await search.fill("Zoom Out");
+  await search.fill("zoom ot");
   await search.press("Enter");
   await page.getByTestId("palette").waitFor({ state: "hidden" });
   assert(await right.evaluate(el => el.matches(":focus")), "Zoom Out lost canvas focus at the floor");

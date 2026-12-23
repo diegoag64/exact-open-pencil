@@ -17,8 +17,22 @@ CLI = SDK / "target/release/exact"
 FIXTURE = "tests/fixtures/gold-preview.fig"
 
 
+def bundle_palette(destination, native=False):
+    # Run the pinned framework-independent search helper on both UI threads.
+    args = ["--format=iife", "--global-name=Palette"] if native else ["--format=esm"]
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", *args,
+                    "--outfile=" + str(destination)], cwd=SOURCE, check=True,
+                   input=(ROOT / "engine/palette.mjs").read_bytes())
+
+
+def palette_notices(folder):
+    shutil.copyfile(SOURCE / "LICENSE", folder / "OpenPencil-LICENSE.txt")
+    shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
+
+
 def build(work, dist, fixed):
     app = shutil.copytree(ROOT / "app", work / "app")
+    bundle_palette(app / "modules/workspace/web/palette.mjs")
     if dist.exists():
         sys.exit("Choose a new output directory")
     for command in [["check", "app.contract"], ["check", "web"], ["test"],
@@ -26,6 +40,7 @@ def build(work, dist, fixed):
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js")
+    palette_notices(engine)
     # Static servers resolve /demo to /demo/. Keep the same root assets.
     (dist / "demo").mkdir()
     index = (dist / "index.html").read_text()
