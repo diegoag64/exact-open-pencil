@@ -15,12 +15,13 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { toggleLabels, showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { tabEdited, toggleLabels, showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
   const messages = code === "en" ? filesMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/files.json`).json();
+  assert.equal(tabEdited[code], code === "en" ? messages.tabEdited.input : messages.tabEdited);
   const common = code === "en" ? commonMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/common.json`).json();
   const menu = code === "en" ? menuMessageDefaults :

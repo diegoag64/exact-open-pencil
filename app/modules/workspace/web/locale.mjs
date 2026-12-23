@@ -943,3 +943,18 @@ export function resolveLocale(languages, saved) {
 export function searchLabel(languages, saved) {
   return searchLabels[resolveLocale(languages, saved)];
 }
+
+export const tabEdited = {
+  "en": "Edited {time}",
+  "ar": "آخر تعديل: {time}",
+  "de": "Zuletzt bearbeitet: {time}",
+  "es": "Última edición: {time}",
+  "fr": "Dernière modification : {time}",
+  "it": "Ultima modifica: {time}",
+  "ja": "最終編集: {time}",
+  "ko": "{time} 편집됨",
+  "pl": "Ostatnia edycja: {time}",
+  "pt-BR": "Última edição: {time}",
+  "ru": "Последнее изменение: {time}",
+  "zh-CN": "最后编辑：{time}"
+};

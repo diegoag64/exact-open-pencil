@@ -1,3 +1,4 @@
+import { tabPreviews } from "./previews.mjs";
 import { toggleLabels, showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -131,6 +132,7 @@ class Workspace {
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
+    this.previews = tabPreviews(this.tabs, root);
     this.panes = [...root.querySelectorAll("section")].map((section, index) => {
       const activate = section.querySelector(".activate");
       activate.onclick = () => this.command("focusPane", { index });
@@ -787,7 +789,7 @@ class Workspace {
       // Only a successful New design consumes the picker, in its existing position.
       const replace = !file && !tour && this.tabs.get(this.active)?.picker;
       const id = replace ? this.active : crypto.randomUUID();
-      this.tabs.set(id, { worker: next, filename, sourceKey, images, state });
+      this.tabs.set(id, { worker: next, filename, sourceKey, images, state, edited: file?.lastModified });
       this.activate(id);
     } catch (error) {
       next?.terminate();
@@ -866,6 +868,7 @@ class Workspace {
     const keys = [...this.tabs.keys()];
     const index = keys.indexOf(id);
     this.release(this.tabs.get(id));
+    this.previews.removed(id);
     this.tabs.delete(id);
     this.events.emit("removed", id);
     if (id === this.active) this.activate(keys[index + 1] ?? keys[index - 1] ?? "");
@@ -992,7 +995,10 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
-    this.tabs.get(this.active).state = state;
+    const tab = this.tabs.get(this.active);
+    if (tab.state.revision !== state.revision) tab.edited = Date.now();
+    tab.state = state;
+    this.previews.updated(this.active);
     this.state = state;
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
@@ -1409,6 +1415,7 @@ class Workspace {
   }
   destroy() {
     this.closed = true;
+    this.previews.destroy();
     document.removeEventListener("mousedown", this.middleClose);
     window.removeEventListener("storage", this.refreshShelf);
     window.removeEventListener("beforeunload", this.beforeUnload);

@@ -1511,6 +1511,69 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function tabPreview(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/), card = byId("tabbar-preview");
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await byId("tabbar-new").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await tabs.first().hover();
+    assert.equal(await card.count(), 0);
+    await card.waitFor();
+    assert.equal(await card.locator("bdi").textContent(), "Untitled.fig");
+    assert(await card.locator("img").evaluate(async image => {
+      await image.decode();
+      const c = document.createElement("canvas").getContext("2d");
+      c.drawImage(image, -252, -142);
+      return c.getImageData(0, 0, 1, 1).data[3] > 0;
+    }));
+    assert.match(await card.locator("small").textContent(), /^Edited /);
+    assert.equal(await tabs.first().getAttribute("aria-description"), await card.locator("small").textContent());
+    await tab.screenshot({ path: capture + "/" + engine + "-preview.png" });
+    const first = await tabs.first().evaluate(el => el.closest('[id^="workspace-tab-"]').getBoundingClientRect().right);
+    const last = await tabs.last().boundingBox();
+    await tab.mouse.move(first + 2, last.y + last.height / 2);
+    await tabs.last().hover();
+    assert.equal(await card.count(), 1);
+    assert.equal(await card.locator("img").count(), 0);
+    assert.equal(await card.locator("small").textContent(), "");
+    assert.equal(await tabs.first().getAttribute("aria-description"), null);
+    assert.equal(await card.locator("bdi").textContent(), "Untitled 2.fig");
+    await byId("tabbar-new").hover();
+    assert.equal(await card.count(), 0);
+    await tabs.first().hover();
+    assert.equal(await card.count(), 0);
+    await card.waitFor();
+    await tab.mouse.down();
+    assert.equal(await card.count(), 0);
+    await tab.mouse.up();
+    await byId("tabbar-new").hover();
+    await byId("home").press("ArrowRight");
+    assert(await tabs.first().evaluate(el => el.matches(":focus")));
+    await card.waitFor();
+    assert.equal(await card.locator("bdi").textContent(), "Untitled.fig");
+    await tab.keyboard.press("Escape");
+    assert.equal(await card.count(), 0);
+    await byId("tabbar-new").click();
+    await tabs.last().hover();
+    await tab.waitForTimeout(350);
+    assert.equal(await card.count(), 0);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function middleClose(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1100, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -4355,6 +4418,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await tabPreview(browser, engine);
   await tabKeys(browser, engine);
   await clearSearch(browser, engine);
   await settingsOpener(browser, engine);
