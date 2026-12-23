@@ -650,7 +650,7 @@ component App:
   action save():
     drawing-view.saveCopy(target="board")
   view:
-    column(keydown=shortcut(false)):
+    column(direction="ltr", keydown=shortcut(false)):
       dialog(id="unsaved", testId="unsaved", aria-label=closeTitle, cancel=cancelClose, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=18, background-color="panel"):
         column(width="100%", box-sizing="border-box", padding=20, gap=12):
           text(closeTitle, role="heading", font-size=23, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))

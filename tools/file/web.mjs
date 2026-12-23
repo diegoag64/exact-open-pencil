@@ -1024,6 +1024,7 @@ async function mirrorEditor(browser, engine) {
         await byId("settings-mirror-interface").click();
         await byId("app-settings-done").click();
       }
+      assert.equal(await style("canvas", "direction"), "ltr");
       for (const selector of ["#layers-heading", "#position-heading", "#design-heading", ".copies-hint", "output"]) {
         assert.equal(await style(selector, "direction"), "rtl", selector);
         assert.equal(await style(selector, "textAlign"), mirrored ? "right" : "left", selector);
@@ -2233,6 +2234,8 @@ async function mirrorSettings(browser, engine) {
   const language = byId("settings-language");
   async function check(on) {
     await mirror.waitFor();
+    assert.equal(await tab.locator("html").getAttribute("lang"), "ar");
+    assert.equal(await tab.locator("html").getAttribute("dir"), on ? "rtl" : "ltr");
     for (const label of ["مخصص…", "أدخل عددًا صحيحًا من 1 إلى 1000."]) {
       const text = byId("settings").getByText(label, { exact: true });
       assert.equal(await text.evaluate(el => getComputedStyle(el).direction), "rtl");
@@ -2333,6 +2336,8 @@ async function languageSettings(browser, engine) {
     for (const [code, label] of Object.entries(searchLabels)) {
       await choice.selectOption(code);
       assert.equal(await saved(), code);
+      assert.equal(await tab.locator("html").getAttribute("lang"), code);
+      assert.equal(await tab.locator("html").getAttribute("dir"), code === "ar" ? "rtl" : "ltr");
       assert.equal(await choice.inputValue(), code);
       assert.equal(await field.getAttribute("aria-label"), label);
       assert.equal(await field.getAttribute("placeholder"), label);

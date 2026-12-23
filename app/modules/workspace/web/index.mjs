@@ -28,6 +28,9 @@ class DocumentFailure extends Error {
 class Workspace {
   constructor({ element, events }) {
     this.events = events;
+    const html = document.documentElement;
+    this.initialLanguage = html.getAttribute("lang");
+    this.initialDirection = html.getAttribute("dir");
     this.tabs = new Map();
     this.active = "";
     this.untitled = 0;
@@ -425,6 +428,8 @@ class Workspace {
   }
   updateTextDirection() {
     const shell = this.find(".shell");
+    document.documentElement.lang = this.language;
+    document.documentElement.dir = this.language === "ar" && this.mirror ? "rtl" : "ltr";
     shell.classList.toggle("arabic", this.language === "ar");
     shell.classList.toggle("mirrored", this.language === "ar" && this.mirror);
   }
@@ -1157,6 +1162,10 @@ class Workspace {
     this.loading?.terminate();
     if (this.url) URL.revokeObjectURL(this.url);
     this.host.remove();
+    for (const [name, value] of [["lang", this.initialLanguage], ["dir", this.initialDirection]]) {
+      if (value == null) document.documentElement.removeAttribute(name);
+      else document.documentElement.setAttribute(name, value);
+    }
   }
 }
 

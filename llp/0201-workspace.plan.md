@@ -249,7 +249,9 @@
 
 [Mobile files](../evidence/0201.md#mobile-files) covers the local menu, chooser, saved copy and fit command.
 
-Next in step 2, publish the active web language and interface direction without reversing the canvas, inputs or already mirrored controls. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Document language](../evidence/0201.md#document-language) covers HTML language, mirroring and canvas direction.
+
+Next in step 2, apply the Follow System and Off motion preferences in Settings. Check language, persistence and changes to reduced motion. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
