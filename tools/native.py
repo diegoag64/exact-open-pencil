@@ -141,7 +141,7 @@ def verify_palette_hints(product, folder):
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
     assert labels[labels.index("File"):labels.index("Keyboard Shortcuts") + 1] == [
-        "File", "New Design", "New Tab",
+        "File", "New Design", "New Tab", "Close Tab",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
         "View", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
         "Zoom In", "Cmd + =", "Zoom Out", "Cmd + −", "Split right", "Cmd + Shift + Backslash",
@@ -178,20 +178,31 @@ def verify_panel(product, folder):
     assert report["dialogs_open"] == 0 and any("Unsaved" in t for t in report["texts"])
 
 
-def verify_close(product, folder):
+def verify_palette_close(product, folder):
+    trial = folder / "palette-close-tab"
+    trial.mkdir()
+    shutil.copy(folder / "gold-preview.fig", trial)
+    (trial / "welcome.done").touch()
+    (trial / "exists.fig").write_bytes(b"untouched")
+    verify_close(product, trial, palette=True)
+
+
+def verify_close(product, folder, palette=False):
+    request = ("press:commands;wait:400;type:command-search:close tab;wait:400;key:\r:36;wait:600"
+               if palette else "press:close;wait:450")
     for appearance in ["light", "dark"]:
         trial = "unsaved-" + appearance
-        launch(product, folder, trial, "wait:2500;press:insert;wait:700;press:close;wait:450", appearance)
+        launch(product, folder, trial, "wait:2500;press:insert;wait:700;" + request, appearance)
         report = json.loads((folder / (trial + ".json")).read_text())
         assert report["is_dark"] == (appearance == "dark")
         assert report["dialogs_open"] == 1 and report["focused_test_id"] == "close-cancel"
         assert "gold-preview.fig" in report["texts"]
     for trial in ["close-panel-cancel", "close-failed", "close-discard", "close-saved"]:
         choice = "close-discard" if trial == "close-discard" else "close-save"
-        launch(product, folder, trial, "wait:2500;press:insert;wait:700;press:close;wait:450;"
-               "press:close-cancel;wait:450;press:close;wait:450;press:" + choice + ";wait:1600")
+        launch(product, folder, trial, f"wait:2500;press:insert;wait:700;{request};"
+               f"press:close-cancel;wait:450;{request};press:{choice};wait:1600")
         report = json.loads((folder / (trial + ".json")).read_text())
-        assert report["dialogs_presented"] == 2 and report["dialogs_open"] == 0
+        assert report["dialogs_presented"] == (4 if palette else 2) and report["dialogs_open"] == 0
         kept = trial in ("close-panel-cancel", "close-failed")
         assert any("Unsaved" in t for t in report["texts"]) == kept
         assert ("No document" in report["texts"]) != kept
@@ -307,6 +318,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
+    verify_palette_close(product, folder)
     verify_command_key(product, folder)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)

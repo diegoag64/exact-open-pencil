@@ -95,7 +95,9 @@
 
 [File commands](../evidence/0201.md#file-commands) covers New Design and New Tab with an unsaved document.
 
-Next in step 2, add Close Tab to the File group and verify Cancel, Discard and Save on an unsaved design. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Close Tab](../evidence/0201.md#close-tab) covers the active document, unsaved changes and reopening a saved copy.
+
+Next in step 2, add local Open… to File. Verify picker cancellation and opening a FIG alongside an unsaved tab. Check the reference result limit as the catalog grows beyond 12 commands. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, the background script `press:view-menu;wait:350;key:<Escape>:53;wait:400` returned an empty `focused_test_id` on both the previous and updated signed builds. Check the foreground first responder after Escape before claiming native focus return.
 

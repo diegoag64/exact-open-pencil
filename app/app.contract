@@ -181,7 +181,8 @@ component App:
   derive editorAvailable = !browsing && historyState != "tour"
   derive fileCommands = [
     EditorCommand(id="new-design", group="File", label="New Design", keys="", enabled=editorAvailable),
-    EditorCommand(id="new-tab", group="File", label="New Tab", keys="", enabled=editorAvailable)
+    EditorCommand(id="new-tab", group="File", label="New Tab", keys="", enabled=editorAvailable),
+    EditorCommand(id="close-tab", group="File", label="Close Tab", keys="", enabled=editorAvailable)
   ]
   derive editCommands = [
     EditorCommand(id="undo", group="Edit", label="Undo", keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
@@ -216,6 +217,8 @@ component App:
         newDesign()
       elif id == "new-tab":
         newTab()
+      elif id == "close-tab":
+        closeActive()
       elif id == "undo":
         drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":
