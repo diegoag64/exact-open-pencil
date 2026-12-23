@@ -421,6 +421,39 @@ def verify_view_escape(product, folder):
         assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
 
 
+def verify_menu_actions(product, folder):
+    menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-fit;"
+                  "wait:450;press:view-menu;wait:250;press:split-right;"
+                  "wait:450;press:view-menu;wait:250;press:split-down;"
+                  "wait:450;press:view-menu;wait:250;press:split-right;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-100;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-in;"
+                  "wait:450;press:view-menu;wait:250;press:zoom-out;wait:1200")
+    assert "menu-roundtrip true" in menu
+
+
+def verify_mirror_view(product, folder):
+    work = folder / "mirror-view"
+    work.mkdir()
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("ar")
+    opening = "wait:2500;press:view-menu;wait:450;key:\uf700:126;wait:400"
+    for mode in ["on", "off"]:
+        (work / "mirror.txt").write_text(mode)
+        trial = "view-ar-" + mode
+        launch(product, work, trial, opening, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["focused_test_id"] == "split-down"
+        assert {"تقسيم إلى اليمين", "تقسيم إلى الأسفل"} <= set(report["texts"])
+    (work / "mirror.txt").write_text("on")
+    launch(product, work, "view-ar-return", opening + ";key:\x1b:53;wait:450")
+    report = json.loads((work / "view-ar-return.json").read_text())
+    assert report["dialogs_open"] == 0 and report["focused_test_id"] == "view-menu"
+    verify_menu_actions(product, work)
+
+
 def verify_view_menu(product, folder):
     show = "press:view-menu;wait:400;"
     splits = "".join(show + "press:split-" + side + ";wait:650;" for side in ["right", "down", "right"])
@@ -892,15 +925,8 @@ def verify(product, folder, bun):
     verify_palette_history(product, folder)
     verify_view_menu(product, folder)
     verify_view_escape(product, folder)
-    menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
-                  "wait:450;press:view-menu;wait:250;press:zoom-fit;"
-                  "wait:450;press:view-menu;wait:250;press:split-right;"
-                  "wait:450;press:view-menu;wait:250;press:split-down;"
-                  "wait:450;press:view-menu;wait:250;press:split-right;"
-                  "wait:450;press:view-menu;wait:250;press:zoom-100;"
-                  "wait:450;press:view-menu;wait:250;press:zoom-in;"
-                  "wait:450;press:view-menu;wait:250;press:zoom-out;wait:1200")
-    assert "menu-roundtrip true" in menu
+    verify_menu_actions(product, folder)
+    verify_mirror_view(product, folder)
     for direction in ["split", "down"]:
         split = launch(product, folder, direction, "wait:8000")
         assert "split-roundtrip true" in split and (folder / (direction + ".png")).is_file()

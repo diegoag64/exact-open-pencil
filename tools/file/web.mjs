@@ -1356,6 +1356,57 @@ async function localizedLimits(browser, engine) {
   }
 }
 
+async function mirrorView(browser, engine) {
+  for (const mirrored of [true, false]) {
+    const tab = await browser.newPage({ locale: "ar", viewport: { width: 1100, height: 780 } });
+    const byId = id => tab.getByTestId(id);
+    const focus = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
+    const menu = byId("view-actions");
+    const open = async () => {
+      await byId("view-menu").press("Enter");
+      await focus("zoom-100");
+    };
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      if (!mirrored) await tab.addInitScript(() => localStorage.setItem("pencil.mirrorInterface", "off"));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await open();
+      const items = menu.getByRole("menuitem");
+      assert.equal(await items.count(), 6);
+      for (const item of await items.all()) {
+        const right = await item.evaluate(el => {
+          const label = el.firstElementChild.getBoundingClientRect(), box = el.getBoundingClientRect();
+          return box.right - label.right < label.left - box.left;
+        });
+        assert.equal(right, mirrored);
+      }
+      await tab.keyboard.press("ArrowUp");
+      await focus("split-down");
+      await menu.screenshot({ path: capture + "/" + engine + "-view-ar-" + mirrored + ".png" });
+      await tab.keyboard.press("Escape");
+      await focus("view-menu");
+      await open();
+      await tab.keyboard.press("ArrowDown");
+      await tab.keyboard.press("ArrowDown");
+      await focus("zoom-in");
+      await tab.keyboard.press("Enter");
+      await tab.getByLabel("تكبير اللوحة وتصغيرها").locator("option:checked").filter({ hasText: "125%" }).waitFor({ state: "attached" });
+      for (const side of ["right", "down"]) {
+        await open();
+        await byId("split-" + side).click();
+        const orientation = side === "right" ? "vertical" : "horizontal";
+        await tab.locator(`[role="separator"][aria-orientation="${orientation}"]`).waitFor();
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function mirrorCommands(browser, engine) {
   for (const mirrored of [true, false]) {
     const tab = await browser.newPage({ locale: "ar", viewport: { width: 900, height: 740 } });
@@ -2166,6 +2217,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
