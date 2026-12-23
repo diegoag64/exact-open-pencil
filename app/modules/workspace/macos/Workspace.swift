@@ -112,13 +112,15 @@ private final class Drawing: LocalWorkspace_DrawingView {
       self?.localize(languages, saved, persist: false)
     }
     board.startRecents()
-    board.picker = { [weak self] id in
+    board.picker = { [weak self] id, focusTab in
       try? self?.emitPicker(id)
-      try? self?.emitSearchFocus(id)
+      if focusTab { try? self?.emitTabFocus(id) }
+      else { try? self?.emitSearchFocus(id) }
     }
-    board.selected = { [weak self] id in
+    board.selected = { [weak self] id, focusTab in
       try? self?.emitSelected(id)
-      if id.isEmpty { try? self?.emitSearchFocus(id) }
+      if focusTab { try? self?.emitTabFocus(id) }
+      else if id.isEmpty { try? self?.emitSearchFocus(id) }
     }
     board.unsaved = { [weak self] value in try? self?.emitUnsaved(value) }
     board.removed = { [weak self] id in try? self?.emitRemoved(id) }
@@ -146,7 +148,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       guard let board else { return }
       switch command {
       case .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
-      case .activate(let key): board.activate(key)
+      case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)
       case .tour: board.tour()

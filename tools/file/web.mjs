@@ -1442,6 +1442,69 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function tabKeys(browser, engine) {
+  for (const [locale, mirrored] of [["en", false], ["ar", true], ["ar", false]]) {
+    const tab = await browser.newPage({ locale, viewport: { width: 1100, height: 780 } });
+    const byId = id => tab.getByTestId(id);
+    const home = byId("home"), tabs = byId(/^tab-/);
+    const next = mirrored ? "ArrowLeft" : "ArrowRight";
+    const previous = mirrored ? "ArrowRight" : "ArrowLeft";
+    const selected = async target => {
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert(await target.evaluate(el => el.matches(':focus[aria-pressed="true"]')), engine + " " + locale);
+    };
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      if (locale === "ar" && !mirrored) {
+        await byId("settings-open").click();
+        await byId("settings-mirror-interface").click();
+        await byId("app-settings-done").click();
+      }
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await byId("tabbar-new").click();
+      const search = byId("file-search");
+      await search.fill("design");
+      await search.press("ArrowLeft");
+      assert.equal(await search.evaluate(el => el.selectionStart), 5);
+      await tabs.last().focus();
+      await tab.keyboard.press(previous);
+      await selected(tabs.first());
+      assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
+      await tab.keyboard.press(previous);
+      await selected(home);
+      await tab.keyboard.press(previous);
+      await selected(tabs.last());
+      assert.equal(await search.inputValue(), "design");
+      await tab.keyboard.press(next);
+      await selected(home);
+      await tab.keyboard.press("Shift+" + next);
+      await selected(home);
+      await tab.keyboard.press(next);
+      await selected(tabs.first());
+      await byId("toolbar").screenshot({ path: capture + "/" + engine + "-keys-" + locale + "-" + mirrored + ".png" });
+      await tab.setViewportSize({ width: 710, height: 780 });
+      for (let i = 0; i < 7; i++) await byId("tabbar-new").click();
+      await home.focus();
+      for (const key of ["End", "Home", "PageDown", "PageUp"]) {
+        await tab.keyboard.press(key);
+        if (key === "Home" || key === "PageUp") await selected(home);
+        else {
+          await selected(tabs.last());
+          await checkSelectedTab(tab, engine);
+        }
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function mirrorToolbar(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 320, height: 820 } });
   const byId = id => tab.getByTestId(id);
@@ -2475,6 +2538,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await tabKeys(browser, engine);
   await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);

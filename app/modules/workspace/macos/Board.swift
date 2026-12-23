@@ -148,7 +148,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   var documentStatus: ((String, Bool) -> Void)?
   var tourStatus: ((String) -> Void)?
-  var picker: ((String) -> Void)?
+  var picker: ((String, Bool) -> Void)?
   private var pickers = Set<String>()
   func newTab() {
     guard !busy, !closed, start == nil else { return }
@@ -158,7 +158,7 @@ final class Board: NSView, NSTextFieldDelegate {
     activate(id)
   }
 
-  var selected: ((String) -> Void)?
+  var selected: ((String, Bool) -> Void)?
   var unsaved: ((String) -> Void)?
   private var pendingClose: (id: String, revision: Int)?
   var removed: ((String) -> Void)?
@@ -632,7 +632,7 @@ final class Board: NSView, NSTextFieldDelegate {
         active = UUID().uuidString
         order.append(active)
       }
-      selected?(active)
+      selected?(active, false)
     }
     pictures = cache
     state = next
@@ -700,7 +700,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
-  func activate(_ id: String) {
+  func activate(_ id: String, focusTab: Bool = false) {
     guard !busy, !closed, start == nil, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
     park()
     let tab = tabs.removeValue(forKey: id)
@@ -711,11 +711,11 @@ final class Board: NSView, NSTextFieldDelegate {
     state = tab?.state
     pictures = tab?.pictures ?? [:]
     filename = tab?.filename ?? ""
-    if pickers.contains(id) { picker?(id) } else { selected?(id) }
+    if pickers.contains(id) { picker?(id, focusTab) } else { selected?(id, focusTab) }
     if let state { present(state) }
     else { showNotice(""); needsLayout = true; needsDisplay = true }
     inspect()
-    if state != nil { window?.makeFirstResponder(self) }
+    if !focusTab && state != nil { window?.makeFirstResponder(self) }
   }
 
   func closeTab() {

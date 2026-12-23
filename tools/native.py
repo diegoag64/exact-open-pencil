@@ -566,6 +566,26 @@ def verify_mirror_toolbar(product, folder):
     assert any("2 · Slots" in label for label in report["texts"])
 
 
+def verify_tab_keys(product, folder):
+    work = folder / "tab-keys"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("ar")
+    opening = ("press:home-new-design;wait:2000;press:insert;wait:800;press:tabbar-new;wait:450;"
+               "type:file-search:42;wait:450;focus:home;wait:400;")
+    left, right = "key:\uf702:123;wait:500;", "key:\uf703:124;wait:500;"
+    for mode, keys, name in [("on", left, "design"), ("on", right, "picker"),
+                             ("off", right * 3, "home"), ("off", left + left, "editor")]:
+        (work / "mirror.txt").write_text(mode)
+        trial = "welcome-keys-" + name
+        result = launch(product, work, trial, opening + keys, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        focus = report["focused_test_id"]
+        assert (focus == "home" if name == "home" else focus.startswith("tab-")), (trial, focus)
+        assert ("42" in report["texts"]) == (name == "picker"), trial
+        assert ("editor-status Page 1" in result) == (name in ("design", "editor")), trial
+
+
 def verify_tab_language(product, folder):
     work = folder / "tab-language"
     work.mkdir()
@@ -939,6 +959,7 @@ def verify(product, folder, bun):
     verify_mirror_editor(product, folder)
     verify_editor_status(product, folder)
     verify_mirror_toolbar(product, folder)
+    verify_tab_keys(product, folder)
     verify_tab_language(product, folder)
     verify_tour_language(product, folder)
     verify_toolbar(product, folder)

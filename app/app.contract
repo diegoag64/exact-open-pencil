@@ -306,7 +306,28 @@ component App:
     if startingTour && value == "tour":
       dismissWelcome()
   action activateTab(id: string):
-    drawing-view.activate(target="board", key=id)
+    drawing-view.activate(target="board", key=id, focusTab=false)
+  action focusActiveTab(value: string):
+    if active == value:
+      if value == "":
+        focus("home")
+      else:
+        focus(`tab-${value}`)
+      revealActiveTab()
+  action navigateTab(id: string, key: string, event: KeyboardEvent):
+    let ids = [""].concat(tabs.map(tab => tab.id))
+    let first = key == "Home" || key == "PageUp"
+    let last = key == "End" || key == "PageDown"
+    if (first || last || key == "ArrowLeft" || key == "ArrowRight") && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey:
+      preventDefault()
+      let previous = (key == "ArrowLeft") != mirrored
+      let next = (ids.indexOf(id) + (previous ? ids.length - 1 : 1)) % ids.length
+      let index = first ? 0 : last ? ids.length - 1 : next
+      let target = match ids.at(index) { case some(value) => value, case none => id }
+      if target == active:
+        focusActiveTab(target)
+      else:
+        drawing-view.activate(target="board", key=target, focusTab=true)
   // Home is pinned before the document and picker tabs.
   action selectAdjacent(previous: bool):
     let ids = [""].concat(tabs.map(tab => tab.id))
@@ -675,7 +696,7 @@ component App:
               text(welcomeMode == "demo" ? part(welcomeLabels, 2) : part(welcomeLabels, 1))
       row(testId="toolbar", resize=resizeToolbar, height=58, overflow="auto", background-color="panel", color="surface"):
         row(flex-direction=(mirrored ? "row-reverse" : "row"), min-width="100%", flex-shrink=0, box-sizing="border-box", height=58, align-items="center", padding-left=18, padding-right=18, gap=10):
-          button(style=[Tool], press=activateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", id="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
+          button(style=[Tool], press=activateTab(""), keydown=navigateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", id="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
             text(homeTabLabel, white-space="nowrap")
           button(style=[Tool], press=chooseFile, testId="open"):
             text(homeOpenLabel, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
@@ -684,7 +705,7 @@ component App:
               if active == "":
                 text(part(tabLabels, 3), testId="document", font-size=13, color="muted")
               for tab in tabs key=tab.id:
-                button(style=[Tool], press=activateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
+                button(style=[Tool], press=activateTab(tab.id), keydown=navigateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
                   text(tab.picker ? pickerTitle : tabTitle(tab.label, tab.status, tabLabels), testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
           button(style=[Tool], press=newTab, testId="tabbar-new", aria-label=pickerTitle):
             text("+", font-size=20)
@@ -758,4 +779,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(footerError=setFooterError, ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

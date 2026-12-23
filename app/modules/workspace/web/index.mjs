@@ -326,7 +326,7 @@ class Workspace {
       this.tabs.set(id, { picker: true });
       return this.activate(id);
     }
-    if (name === "activate") return this.activate(args.key);
+    if (name === "activate") return this.activate(args.key, args.focusTab);
     if (name === "closeTab") return this.closeTab();
     if (name === "resolveClose") return this.resolveClose(args.choice);
     if (name === "tour") return void this.run(() => this.open(null, undefined, true));
@@ -433,7 +433,7 @@ class Workspace {
       this.loading = null;
     }
   }
-  activate(id) {
+  activate(id, focusTab = false) {
     const tab = this.tabs.get(id);
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
@@ -443,7 +443,7 @@ class Workspace {
     if (browsing) this.find(".shell").classList.remove("tour");
     this.events.emit(tab?.picker ? "picker" : "selected", id);
     // Avoid opening the on-screen keyboard over Home or a new file picker.
-    if (changed && browsing && !matchMedia("(pointer: coarse)").matches)
+    if (!focusTab && changed && browsing && !matchMedia("(pointer: coarse)").matches)
       this.events.emit("searchFocus", id);
     delete this.host.dataset.saved;
     if (!browsing) {
@@ -452,7 +452,7 @@ class Workspace {
       this.images = tab.images;
       if (tab.saved !== undefined) this.host.dataset.saved = tab.saved;
       this.update(tab.state);
-      requestAnimationFrame(() => { if (!this.closed && this.active === id) this.activeCanvas().focus(); });
+      if (!focusTab) requestAnimationFrame(() => { if (!this.closed && this.active === id) this.activeCanvas().focus(); });
     } else {
       this.worker = this.state = this.filename = undefined;
       this.images = new Map();
@@ -464,6 +464,7 @@ class Workspace {
       this.notice("");
     }
     this.inspect();
+    if (focusTab) this.events.emit("tabFocus", id);
   }
   closeTab() {
     const id = this.active;
