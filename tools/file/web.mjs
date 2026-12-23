@@ -722,6 +722,57 @@ const commandHints = [
   ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard Shortcuts"],
 ];
 
+async function checkSearchStatus(tab, engine) {
+  const palette = tab.getByTestId("palette");
+  const search = tab.getByTestId("command-search");
+  const empty = palette.getByTestId("palette-empty");
+  // A transient live region can disappear before a screenshot or locator sees it.
+  const monitor = await palette.evaluateHandle(dialog => {
+    let additions = 0;
+    const selector = '[data-testid="palette-empty"][role="status"]';
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType === Node.ELEMENT_NODE && (node.matches(selector) || node.querySelector(selector)))
+          additions++;
+      }
+    });
+    observer.observe(dialog, { childList: true, subtree: true });
+    return { count: () => additions, stop: () => observer.disconnect() };
+  });
+  try {
+    await search.pressSequentially("zoom");
+    await tab.getByTestId("palette-zoom-in").waitFor();
+    await search.fill("");
+    assert.equal(await palette.getByRole("option").count(), 9);
+    assert.equal(await monitor.evaluate(m => m.count()), 0, "Matching prefixes and clearing");
+
+    await search.fill("zoon");
+    await empty.waitFor();
+    assert.equal(await empty.textContent(), "No commands found");
+    assert.equal(await monitor.evaluate(m => m.count()), 1, "Completed empty search");
+    await palette.screenshot({ path: capture + "/" + engine + "-empty.png" });
+    await search.pressSequentially("qqq");
+    for (let i = 0; i < 3; i++) await search.press("Backspace");
+    assert.equal(await search.inputValue(), "zoon");
+    assert.equal(await empty.textContent(), "No commands found");
+    assert.equal(await monitor.evaluate(m => m.count()), 1, "Consecutive misses retain one status");
+    await search.press("Backspace");
+    await tab.getByTestId("palette-zoom-in").waitFor();
+    assert.equal(await empty.count(), 0);
+    await search.fill("");
+    assert.equal(await monitor.evaluate(m => m.count()), 1, "Returning to matches");
+    await search.fill("zoon");
+    await empty.waitFor();
+    assert.equal(await monitor.evaluate(m => m.count()), 2, "A new empty result after matches");
+    await search.fill("");
+    assert.equal(await empty.count(), 0);
+    assert.equal(await palette.getByRole("option").count(), 9);
+  } finally {
+    await monitor.evaluate(m => m.stop());
+    await monitor.dispose();
+  }
+}
+
 async function checkRanking(tab, engine) {
   const search = tab.getByTestId("command-search");
   const options = tab.getByTestId("palette").getByRole("option");
@@ -745,6 +796,7 @@ async function paletteTheme(tab, engine) {
   const search = byId("command-search");
   await byId("commands").click();
   await search.waitFor();
+  await checkSearchStatus(tab, engine);
   await checkRanking(tab, engine);
   await checkThemes(tab, engine, async (colorScheme, check) => {
     await check(byId("palette"), "backgroundColor", "panel");

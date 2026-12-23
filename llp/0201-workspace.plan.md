@@ -89,7 +89,9 @@
 
 [Commands from the inspector](../evidence/0201.md#commands-from-the-inspector) covers web keyboard navigation, dismissal to the originating coordinate field and Undo returning focus to the drawing.
 
-Next in step 2, distinguish pending search from zero matches so the palette only reports an empty result after ranking finishes. Check the status element during typing and clearing. VoiceOver announcements still need a separate check. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Empty command search](../evidence/0201.md#empty-command-search) covers the web status element during typing, consecutive misses and clearing, plus settled macOS results. VoiceOver announcements still need a separate check.
+
+Next in step 2, investigate Cmd+K on macOS from the focused canvas and verify that existing dialogs keep priority. Follow host triage for any SDK limit. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, the background script `press:view-menu;wait:350;key:<Escape>:53;wait:400` returned an empty `focused_test_id` on both the previous and updated signed builds. Check the foreground first responder after Escape before claiming native focus return.
 

@@ -232,6 +232,8 @@ component App:
   derive catalog = commands.concat([helpCommand])
   derive searchEntries = catalog.map(item => `${item.id}|${item.label}`).join("\n")
   state rankedCommands = ""
+  // Keep the last completed empty status mounted while the next query ranks.
+  state showEmptyResults = false
   derive matchesByRank = rankedCommands.split("|").filter(id => id != "").map(id => match catalog.filter(item => item.id == id).at(0) { case some(item) => item, case none => helpCommand })
   derive ordered = paletteQuery.trim() == "" ? catalog : matchesByRank
   derive editResults = ordered.filter(item => item.id == "undo" || item.id == "redo")
@@ -241,6 +243,7 @@ component App:
   action ranked(ids: string):
     if paletteOpen:
       rankedCommands = ids
+      showEmptyResults = ids == ""
       scrollIntoView("palette-list", block="start")
   derive editShortcuts = editCommands.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label="Redo (alternate)", keys="Cmd + Y")])
   derive viewShortcuts = viewCommands.filter(item => item.keys != "").map(item => Shortcut(label=item.label, keys=item.keys))
@@ -258,10 +261,11 @@ component App:
     paletteQuery = value
     paletteIndex = 0
     rankedCommands = ""
-    if paletteOpen:
-      if value.trim() != "":
-        drawing-view.rank(target="board", query=value, entries=searchEntries)
-      else:
+    if paletteOpen && value.trim() != "":
+      drawing-view.rank(target="board", query=value, entries=searchEntries)
+    else:
+      showEmptyResults = false
+      if paletteOpen:
         scrollIntoView("palette-list", block="start")
   state returnToCommands = false
   action openCommands(fromButton: bool):
@@ -355,7 +359,7 @@ component App:
               button(style=[Tool], testId="palette-close", aria-label="Close command palette", press=dismissCommands, background-color="panel.field", color="surface"):
                 text "Close"
             column(flex=1, min-height=0, overflow="auto", gap=4):
-              if results.length == 0:
+              if showEmptyResults:
                 text("No commands found", role="status", testId="palette-empty", padding=16, color="muted", font-size=15)
               else:
                 column(id="palette-list", role="listbox", aria-label="Commands", gap=4):

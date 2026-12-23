@@ -95,10 +95,19 @@ def verify_palette_ranking(product, folder):
     report = json.loads((folder / "ranking.json").read_text())
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
+    assert "No commands found" not in labels
     start = labels.index("View")
     assert labels[start:start + 7] == [
         "View", "Zoom Out", "Cmd + −", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
     ]
+
+
+def verify_palette_empty(product, folder):
+    launch(product, folder, "empty", "wait:2500;press:commands;wait:400;"
+           "type:command-search:zoon;wait:500", "light")
+    report = json.loads((folder / "empty.json").read_text())
+    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
+    assert report["texts"].count("No commands found") == 1
 
 
 def verify_palette_hints(product, folder):
@@ -275,6 +284,7 @@ def verify(product, folder, bun):
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
     verify_palette_ranking(product, folder)
+    verify_palette_empty(product, folder)
     verify_palette_hints(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
