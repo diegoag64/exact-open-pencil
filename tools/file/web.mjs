@@ -658,6 +658,13 @@ async function unsavedTheme(tab, engine) {
   await tab.setViewportSize(viewport);
 }
 
+const commandHints = [
+  ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
+  ["Zoom to 100%", "Cmd + 0"], ["Zoom to Fit", "Shift + 1"],
+  ["Zoom In", "Cmd + ="], ["Zoom Out", "Cmd + −"],
+  ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard Shortcuts"],
+];
+
 async function paletteTheme(tab, engine) {
   const byId = id => tab.getByTestId(id);
   const search = byId("command-search");
@@ -670,6 +677,11 @@ async function paletteTheme(tab, engine) {
     await check(search, "color", "muted", "::placeholder");
     await check(byId("palette-close"), "backgroundColor", "panel-field");
     await check(byId("palette-undo"), "color", "muted");
+    const options = byId("palette").getByRole("option");
+    assert.deepEqual(await options.allTextContents(), commandHints.map(row => row.join("")));
+    assert(await options.evaluateAll(rows => rows.every(row =>
+      row.getBoundingClientRect().right <= row.parentElement.getBoundingClientRect().right + 1)));
+    await check(byId("palette-redo").getByText("Cmd + Shift + Z"), "backgroundColor", "panel-field");
     await check(byId("palette-zoom-100"), "backgroundColor", "hover");
     await search.press("ArrowDown");
     await check(byId("palette-zoom-100"), "backgroundColor", "panel");
@@ -683,7 +695,10 @@ async function paletteTheme(tab, engine) {
     const guide = await byId("shortcut-list").innerText();
     const [canvasKeys, paletteKeys] = guide.split("Command palette");
     assert(canvasKeys.includes("Canvas focused") && canvasKeys.includes("Cmd + Y"));
-    assert(canvasKeys.includes("Split right"), "Split right belongs under Canvas focused");
+    for (const [label, keys] of commandHints) {
+      if (keys) assert(canvasKeys.replace(/\s+/g, " ").includes(label + " " + keys), label);
+      else assert(!canvasKeys.includes(label));
+    }
     assert(paletteKeys.trimStart().startsWith("Open commands (web)"));
     await check(byId("shortcuts-done"), "backgroundColor", "accent");
     await check(byId("shortcuts-done"), "color", "on-accent");
@@ -714,6 +729,9 @@ async function keyboardHelp() {
   assert.equal(await search.inputValue(), "");
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 360 });
+  await search.fill("split");
+  const split = page.getByTestId("palette-split-right");
+  assert(await split.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
   await search.fill("help");
   await click("palette-help-shortcuts");
   const bounds = await dialog.boundingBox();
@@ -741,7 +759,7 @@ async function commandPalette() {
   assert(await search.evaluate(el => el === document.activeElement));
   assert.equal(await options.count(), 9);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), ["Zoom to 100%", "Zoom to Fit", "Zoom In", "Zoom Out"]);
+  assert.deepEqual(await options.allTextContents(), commandHints.slice(2, 6).map(row => row.join("")));
   await search.press("ArrowUp");
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-out");
   await search.fill("missing");

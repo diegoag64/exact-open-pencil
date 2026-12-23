@@ -86,6 +86,19 @@ def verify_history_keys(product, folder):
     assert "history-keys true" in result
 
 
+def verify_palette_hints(product, folder):
+    launch(product, folder, "hints", "wait:2500;press:commands;wait:650", "light")
+    report = json.loads((folder / "hints.json").read_text())
+    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
+    labels = report["texts"]
+    assert labels[labels.index("Edit"):labels.index("Keyboard Shortcuts") + 1] == [
+        "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
+        "View", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
+        "Zoom In", "Cmd + =", "Zoom Out", "Cmd + −", "Split right", "Cmd + Shift + Backslash",
+        "Split down", "Help", "Keyboard Shortcuts",
+    ]
+
+
 def verify_shortcuts(product, folder):
     show = "wait:2500;press:commands;wait:400;type:command-search:keyboard;wait:300;key:\r:36;wait:450"
     for appearance in ["light", "dark"]:
@@ -246,6 +259,7 @@ def verify(product, folder, bun):
     verify_close(product, folder)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
+    verify_palette_hints(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
            "wait:300;key:\x1b:53;wait:500")

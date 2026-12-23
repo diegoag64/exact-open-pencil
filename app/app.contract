@@ -37,7 +37,7 @@ fn part(entry: string, index: number) -> string = match entry.split("|").at(inde
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
 type Shortcut = { label: string, keys: string }
-type EditorCommand = { id: string, label: string, enabled: bool }
+type EditorCommand = { id: string, label: string, keys: string, enabled: bool }
 
 type Tab = { id: string, label: string, query: string }
 
@@ -180,16 +180,16 @@ component App:
     splitEnabled = value
   derive editorAvailable = !browsing && historyState != "tour"
   derive editCommands = [
-    EditorCommand(id="undo", label="Undo", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
-    EditorCommand(id="redo", label="Redo", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
+    EditorCommand(id="undo", label="Undo", keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
+    EditorCommand(id="redo", label="Redo", keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
   derive viewCommands = [
-    EditorCommand(id="zoom-100", label="Zoom to 100%", enabled=editorAvailable),
-    EditorCommand(id="zoom-fit", label="Zoom to Fit", enabled=editorAvailable),
-    EditorCommand(id="zoom-in", label="Zoom In", enabled=editorAvailable),
-    EditorCommand(id="zoom-out", label="Zoom Out", enabled=editorAvailable),
-    EditorCommand(id="split-right", label="Split right", enabled=editorAvailable && splitEnabled),
-    EditorCommand(id="split-down", label="Split down", enabled=editorAvailable && splitEnabled)
+    EditorCommand(id="zoom-100", label="Zoom to 100%", keys="Cmd + 0", enabled=editorAvailable),
+    EditorCommand(id="zoom-fit", label="Zoom to Fit", keys="Shift + 1", enabled=editorAvailable),
+    EditorCommand(id="zoom-in", label="Zoom In", keys="Cmd + =", enabled=editorAvailable),
+    EditorCommand(id="zoom-out", label="Zoom Out", keys="Cmd + −", enabled=editorAvailable),
+    EditorCommand(id="split-right", label="Split right", keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
+    EditorCommand(id="split-down", label="Split down", keys="", enabled=editorAvailable && splitEnabled)
   ]
   derive commands = editCommands.concat(viewCommands)
   derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
@@ -231,18 +231,11 @@ component App:
   derive editResults = editCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
   derive viewResults = viewCommands.filter(item => item.label.toLowerCase().includes(commandNeedle))
   state showingShortcuts = false
-  derive helpResults = [EditorCommand(id="help-shortcuts", label="Keyboard Shortcuts", enabled=editorAvailable)].filter(item => item.label.toLowerCase().includes(commandNeedle) || ["help", "hotkeys", "keys"].includes(commandNeedle))
+  derive helpResults = [EditorCommand(id="help-shortcuts", label="Keyboard Shortcuts", keys="", enabled=editorAvailable)].filter(item => item.label.toLowerCase().includes(commandNeedle) || ["help", "hotkeys", "keys"].includes(commandNeedle))
   derive results = editResults.concat(viewResults).concat(helpResults)
-  derive canvasShortcuts = [
-    Shortcut(label="Undo", keys="Cmd + Z"),
-    Shortcut(label="Redo", keys="Cmd + Shift + Z"),
-    Shortcut(label="Redo (alternate)", keys="Cmd + Y"),
-    Shortcut(label="Zoom In", keys="Cmd + ="),
-    Shortcut(label="Zoom Out", keys="Cmd + −"),
-    Shortcut(label="Zoom to 100%", keys="Cmd + 0"),
-    Shortcut(label="Zoom to Fit", keys="Shift + 1"),
-    Shortcut(label="Split right", keys="Cmd + Shift + Backslash")
-  ]
+  derive editShortcuts = editCommands.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label="Redo (alternate)", keys="Cmd + Y")])
+  derive viewShortcuts = viewCommands.filter(item => item.keys != "").map(item => Shortcut(label=item.label, keys=item.keys))
+  derive canvasShortcuts = editShortcuts.concat(viewShortcuts)
   derive paletteShortcuts = [
     Shortcut(label="Open commands (web)", keys="Cmd + K"),
     Shortcut(label="Navigate", keys="↑  ↓"),
@@ -325,7 +318,7 @@ component App:
               text "Cancel"
             button(style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="primary", color="on.primary", press=answerClose("save"), testId="close-save"):
               text "Save"
-      dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? "Keyboard Shortcuts" : "Command palette"), cancel=cancelCommands, width=520, max-width="92vw", height=524, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
+      dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? "Keyboard Shortcuts" : "Command palette"), cancel=cancelCommands, width=520, max-width="92vw", height=584, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
         if showingShortcuts:
           column(width="100%", height="100%", box-sizing="border-box", padding=18, gap=12):
             row(align-items="center", gap=8):
@@ -356,9 +349,13 @@ component App:
                   for item, index in results key=item.id:
                     if index == 0 || index == editResults.length || item.id == "help-shortcuts":
                       text(item.id == "help-shortcuts" ? "Help" : index < editResults.length ? "Edit" : "View", font-size=13, font-weight=600, color="muted", padding-left=12)
-                    button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
-                      text(item.label)
-            text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="muted", font-size=13, padding-left=12)
+                    button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
+                      text(item.label, flex=1, text-align="left")
+                      if item.keys != "":
+                        text(item.keys, padding="4px 8px", background-color="panel.field", border-radius=6, font-size=13, font-weight=600)
+            column(gap=4, padding-left=12):
+              text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="muted", font-size=13)
+              text("Canvas shortcuts use Ctrl instead of Cmd on Windows and Linux.", color="muted", font-size=13)
       dialog(id="settings", testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
           text("General settings", role="heading", font-weight=700, font-size=24, color="surface")

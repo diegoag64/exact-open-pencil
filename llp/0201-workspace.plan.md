@@ -51,7 +51,7 @@
 
 [View command registry](../evidence/0201.md#view-command-registry) covers the six View commands. Contract derives the menu, keyboard order and dispatch guard from the same entries. The providers still handle canvas shortcuts and enforce document and pane constraints.
 
-[Command palette](../evidence/0201.md#command-palette) covers label search, availability, execution and dismissal for the six View actions. [Shortcut checks](../evidence/0201.md#palette-shortcut-and-focus-return) cover ordinary editor clicks and dismissal after opening from View. The first search uses a case-insensitive substring. Source fuzzy ranking, other groups, page navigation, shortcut hints, native Cmd+K and full accessibility checks remain open.
+[Command palette](../evidence/0201.md#command-palette) covers label search, availability, execution and dismissal for the six View actions. [Shortcut checks](../evidence/0201.md#palette-shortcut-and-focus-return) cover ordinary editor clicks and dismissal after opening from View. The first search uses a case-insensitive substring. Source fuzzy ranking, other groups, page navigation, native Cmd+K and full accessibility checks remain open.
 
 [Shared history commands](../evidence/0201.md#shared-history-commands) covers Undo and Redo in the toolbar and command palette. Both read the active document’s history. The palette groups Edit before View and skips disabled items during keyboard navigation. [Short-window checks](../evidence/0201.md#reopening-a-scrolled-palette) verify the selected row is visible on reopening and [when changing the query](../evidence/0201.md#filtering-a-scrolled-palette).
 
@@ -83,7 +83,9 @@
 
 [Palette focus after history commands](../evidence/0201.md#palette-focus-after-history-commands) covers Undo and Redo by keyboard and pointer, including returning from another document.
 
-Next in step 2, show shortcuts for supported commands in the palette and check them against the keyboard guide. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Palette shortcut hints](../evidence/0201.md#palette-shortcut-hints) covers the seven supported canvas bindings and their correspondence with the keyboard guide.
+
+Next in step 2, compare command search with the pinned fuzzy search and port ranking for the current command set. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, the background script `press:view-menu;wait:350;key:<Escape>:53;wait:400` returned an empty `focused_test_id` on both the previous and updated signed builds. Check the foreground first responder after Escape before claiming native focus return.
 
