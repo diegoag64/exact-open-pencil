@@ -11,7 +11,7 @@ import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.t
 import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/commands.ts";
 import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
-const { viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -29,6 +29,12 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/commands.json`).json();
   const tools = code === "en" ? toolMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/tools.json`).json();
+  const file = fileLabels[code].split("|");
+  assert.equal(file.length, 8);
+  assert.deepEqual(file.slice(0, 7), [menu.file, menu.edit, menu.help, menu.closeTab,
+    menu.selectPreviousTab, menu.selectNextTab, menu.settings]);
+  assert(file[7].trim() && !fileLabels[code].includes("\n"));
+  if (code !== "en") assert.notEqual(file[7], "Save Copy");
   assert.deepEqual(viewLabels[code].split("|"), [menu.view, commands.zoomTo100, commands.zoomToFit,
     menu.zoomIn, menu.zoomOut, menu.splitRight, menu.splitDown]);
   assert(!viewLabels[code].includes("\n"));

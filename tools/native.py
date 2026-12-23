@@ -277,7 +277,7 @@ def verify_palette_hints(product, folder):
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
     assert labels[labels.index("File"):labels.index("↑ ↓  Navigate     Enter  Run     Esc  Close")] == [
-        "File", "New Design", "New Tab", "Open…", "Save Copy", "Close Tab", "Select Previous Tab", "Select Next Tab", "Settings…",
+        "File", "New design", "New tab", "Open…", "Save Copy", "Close tab", "Select previous tab", "Select next tab", "Settings…",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
         "View", "Zoom to 100%", "Cmd + 0", "Zoom to fit", "Shift + 1",
     ]
@@ -480,6 +480,7 @@ def verify_home_actions(product, folder):
         ("tour", "press:tabbar-new;wait:450;press:home-tour;wait:4500;press:tour-next;wait:1800", "2 · Slots"),
         ("open", start + ";press:home-open;wait:3200", "gold-preview.fig"),
         ("toolbar", "press:open;wait:3200;press:insert;wait:900;press:close;wait:600", "gold-preview.fig"),
+        ("files", "press:open;wait:3200;press:commands;wait:500", "Enregistrer une copie"),
         ("view", "press:open;wait:3200;press:view-menu;wait:450;key:\uf701:125;wait:400", "Affichage"),
         ("history", "press:open;wait:3200;press:insert;wait:900;press:undo;wait:850;press:redo;wait:900", "Unsaved"),
         ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
@@ -492,6 +493,9 @@ def verify_home_actions(product, folder):
             assert "Espace de travail local" in report["texts"]
             assert {"Paramètres", "Faites la visite"} <= set(report["texts"]), trial
             assert "Ouvrir…" in report["texts"] and report["dialogs_open"] == 0
+        if name == "files":
+            assert {"Fichier", "Édition", "Affichage", "Fermer l’onglet", "Paramètres…"} <= set(report["texts"])
+            assert report["texts"].count("Enregistrer une copie") == 2
         if name == "view":
             assert {"Zoom 100 %", "Ajuster à l'écran", "Diviser à droite"} <= set(report["texts"])
             assert report["focused_test_id"] == "zoom-fit"
@@ -501,7 +505,10 @@ def verify_home_actions(product, folder):
             assert {"Ouvrir…", "Fermer"} <= set(report["texts"])
             assert report["dialogs_open"] == 1 and report["focused_test_id"] == "close-cancel"
         if name == "tabs":
-            assert report["texts"].count("Nowa karta") == 4, report["texts"]
+            # The mounted command palette also contains a New tab action.
+            toolbar = report["texts"][report["texts"].index("Strona główna"):report["texts"].index("+")]
+            assert toolbar.count("Nowa karta") == 3, toolbar
+            assert "Nowa karta" in report["texts"][report["texts"].index("Pencil"):]
         if name in ("labels", "picker"):
             assert "Accueil" in report["texts"]
             assert "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil." in report["texts"]

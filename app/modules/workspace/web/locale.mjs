@@ -225,6 +225,22 @@ export const viewLabels = {
   "zh-CN": "视图|缩放到 100%|适应屏幕|放大|缩小|向右拆分|向下拆分",
 };
 
+// The last field describes the port’s local Save Copy action. Other fields use menu messages.
+export const fileLabels = {
+  "en": "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy",
+  "ar": "ملف|تحرير|مساعدة|إغلاق علامة التبويب|تحديد علامة التبويب السابقة|تحديد علامة التبويب التالية|الإعدادات…|حفظ نسخة",
+  "de": "Datei|Bearbeiten|Hilfe|Tab schließen|Vorheriger Tab|Nächster Tab|Einstellungen…|Kopie speichern",
+  "es": "Archivo|Editar|Ayuda|Cerrar pestaña|Pestaña anterior|Pestaña siguiente|Ajustes…|Guardar una copia",
+  "fr": "Fichier|Édition|Aide|Fermer l’onglet|Onglet précédent|Onglet suivant|Paramètres…|Enregistrer une copie",
+  "it": "File|Modifica|Aiuto|Chiudi scheda|Scheda precedente|Scheda successiva|Impostazioni…|Salva una copia",
+  "ja": "ファイル|編集|ヘルプ|タブを閉じる|前のタブを選択|次のタブを選択|設定…|コピーを保存",
+  "ko": "파일|편집|도움말|탭 닫기|이전 탭 선택|다음 탭 선택|설정…|사본 저장",
+  "pl": "Plik|Edycja|Pomoc|Zamknij kartę|Poprzednia karta|Następna karta|Ustawienia…|Zapisz kopię",
+  "pt-BR": "Arquivo|Editar|Ajuda|Fechar aba|Selecionar aba anterior|Selecionar próxima aba|Configurações…|Salvar uma cópia",
+  "ru": "Файл|Правка|Справка|Закрыть вкладку|Предыдущая вкладка|Следующая вкладка|Настройки…|Сохранить копию",
+  "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本",
+};
+
 export const editLabels = {
   "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo" },
   "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة" },

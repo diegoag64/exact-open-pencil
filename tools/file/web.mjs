@@ -398,7 +398,7 @@ async function paletteFiles(tab, engine) {
   assert.equal(await x.inputValue(), "83");
   await byId("commands").click();
   await search.fill("new");
-  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New Design", "New Tab"]);
+  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New design", "New tab"]);
   await byId("palette-new-tab").click();
   await byId("file-search").waitFor();
   assert(await byId("file-search").evaluate(el => el.matches(":focus")));
@@ -1189,7 +1189,58 @@ async function narrowViewSearch(browser, engine) {
   }
 }
 
+async function localizedFiles(browser, engine) {
+  // Like paletteClose, use a disposable profile for IndexedDB File writes in WebKit.
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "fr-FR", viewport: { width: 1280, height: 800 },
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const palette = byId("palette");
+  const search = byId("command-search");
+  const run = async (label, id) => {
+    await byId("commands").click();
+    await search.fill(label);
+    assert.equal(await search.getAttribute("aria-activedescendant"), "choice-" + id);
+    await search.press("Enter");
+  };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await byId("commands").click();
+    assert.equal(await byId("save").textContent(), "Enregistrer une copie");
+    assert.deepEqual((await palette.getByRole("option").allTextContents()).slice(0, 8),
+      ["Nouveau design", "Nouvel onglet", "Ouvrir…", "Enregistrer une copie", "Fermer l’onglet",
+       "Onglet précédent", "Onglet suivant", "Paramètres…"]);
+    for (const heading of ["Fichier", "Édition", "Affichage"])
+      assert(await palette.getByText(heading, { exact: true }).isVisible());
+    await palette.screenshot({ path: capture + "/" + engine + "-files-fr.png" });
+    await search.fill("keyboard");
+    await palette.getByText("Aide", { exact: true }).waitFor();
+    await search.press("Escape");
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await run("Enregistrer une copie", "save-copy");
+    await tab.getByText("Copy saved · revision 1").waitFor();
+    await run("Paramètres", "settings");
+    await byId("settings-language").selectOption("de");
+    await byId("app-settings-done").click();
+    assert.equal(await byId("save").textContent(), "Kopie speichern");
+    await run("Tab schließen", "close-tab");
+    await byId("recent-1").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "false");
+    assert.equal(await tab.locator("[data-page]").getAttribute("data-children"), "4242:1");
+  } finally {
+    await profile.close();
+  }
+}
+
 async function localeSearch(browser, engine) {
+  await localizedFiles(browser, engine);
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
@@ -1649,8 +1700,8 @@ async function unsavedTheme(tab, engine) {
 }
 
 const commandHints = [
-  ["New Design"], ["New Tab"], ["Open…"], ["Save Copy"], ["Close Tab"],
-  ["Select Previous Tab"], ["Select Next Tab"], ["Settings…"],
+  ["New design"], ["New tab"], ["Open…"], ["Save Copy"], ["Close tab"],
+  ["Select previous tab"], ["Select next tab"], ["Settings…"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
   ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],

@@ -296,15 +296,19 @@ component App:
   action updateSplit(value: bool):
     splitEnabled = value
   derive editorAvailable = !browsing && historyState != "tour"
+  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy"
+  action setFileLabels(value: string):
+    fileLabels = value
+  derive saveCopyLabel = part(fileLabels, 7)
   derive fileCommands = [
-    EditorCommand(id="new-design", group="File", label="New Design", keys="", enabled=editorAvailable),
-    EditorCommand(id="new-tab", group="File", label="New Tab", keys="", enabled=editorAvailable),
-    EditorCommand(id="open", group="File", label="Open…", keys="", enabled=editorAvailable),
-    EditorCommand(id="save-copy", group="File", label="Save Copy", keys="", enabled=editorAvailable),
-    EditorCommand(id="close-tab", group="File", label="Close Tab", keys="", enabled=editorAvailable),
-    EditorCommand(id="previous-tab", group="File", label="Select Previous Tab", keys="", enabled=editorAvailable),
-    EditorCommand(id="next-tab", group="File", label="Select Next Tab", keys="", enabled=editorAvailable),
-    EditorCommand(id="settings", group="File", label="Settings…", keys="", enabled=editorAvailable)
+    EditorCommand(id="new-design", group="File", label=homeNewLabel, keys="", enabled=editorAvailable),
+    EditorCommand(id="new-tab", group="File", label=pickerTitle, keys="", enabled=editorAvailable),
+    EditorCommand(id="open", group="File", label=homeOpenLabel, keys="", enabled=editorAvailable),
+    EditorCommand(id="save-copy", group="File", label=saveCopyLabel, keys="", enabled=editorAvailable),
+    EditorCommand(id="close-tab", group="File", label=part(fileLabels, 3), keys="", enabled=editorAvailable),
+    EditorCommand(id="previous-tab", group="File", label=part(fileLabels, 4), keys="", enabled=editorAvailable),
+    EditorCommand(id="next-tab", group="File", label=part(fileLabels, 5), keys="", enabled=editorAvailable),
+    EditorCommand(id="settings", group="File", label=part(fileLabels, 6), keys="", enabled=editorAvailable)
   ]
   state rectangleLabel = "Rectangle"
   state undoLabel = "Undo"
@@ -524,7 +528,7 @@ component App:
                 column(id="palette-list", role="listbox", aria-label="Commands", gap=4):
                   for item, index in results key=item.id:
                     if index == 0 || index == fileResults.length || index == fileResults.length + editResults.length || item.group == "Help":
-                      text(item.group == "View" ? viewTitle : item.group, font-size=13, font-weight=600, color="muted", padding-left=12)
+                      text(item.group == "View" ? viewTitle : part(fileLabels, item.group == "File" ? 0 : item.group == "Edit" ? 1 : 2), font-size=13, font-weight=600, color="muted", padding-left=12)
                     button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height="auto", min-height=40, padding-top=3, padding-bottom=3, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
                       text(item.label, flex=1, min-width=0, overflow-wrap="anywhere", text-align="left")
                       if item.keys != "":
@@ -634,7 +638,7 @@ component App:
             button(style=[Tool], press=runCommand(item.id, false), disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), testId=item.id):
               text(item.label, white-space="nowrap")
           button(style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), testId="save"):
-            text "Save Copy"
+            text(saveCopyLabel, white-space="nowrap")
       if browsing:
         column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="canvas", align-items="center"):
           column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
@@ -680,4 +684,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
