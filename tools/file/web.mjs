@@ -2953,6 +2953,84 @@ async function localizedFiles(browser, engine) {
   }
 }
 
+async function mobileFiles(browser, engine) {
+  for (const locale of ["de", "ar"]) {
+    const touch = locale === "ar";
+    const tab = await browser.newPage({ locale, hasTouch: touch, viewport: { width: 360, height: 720 } });
+    tab.setDefaultTimeout(4500);
+    const { fileLabels, homeActions, homeIntro, viewLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+    const byId = id => tab.getByTestId(id);
+    const label = fileLabels[locale].split("|");
+    const hud = tab.locator(".mobile-history");
+    const button = hud.getByRole("button", { name: label[0], exact: true });
+    const menu = hud.getByRole("menu", { name: label[0], exact: true });
+    const item = id => menu.locator('[data-action="' + id + '"]');
+    const press = control => touch ? control.tap() : control.press("Enter");
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", e => errors.push(e.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      await press(byId("insert"));
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await press(button);
+      await menu.waitFor();
+      assert.deepEqual(await menu.getByRole("menuitem").allTextContents(),
+        [homeIntro[locale].newTab, homeActions[locale].open, label[7], viewLabels[locale].split("|")[2]]);
+      assert(await item("new-tab").evaluate(el => el.matches(":focus")));
+      await tab.keyboard.press("ArrowUp");
+      assert(await item("zoom-fit").evaluate(el => el.matches(":focus")));
+      await tab.screenshot({ path: capture + "/" + engine + "-mobile-file-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      assert(await button.evaluate(el => el.matches(":focus")));
+      await tab.keyboard.down("Enter");
+      await item("new-tab").waitFor();
+      await tab.keyboard.down("Enter");
+      await tab.keyboard.up("Enter");
+      assert(await item("new-tab").evaluate(el => el.matches(":focus")));
+      await tab.keyboard.press("Control+k");
+      await byId("command-search").waitFor();
+      await tab.keyboard.press("Escape");
+      await tab.locator(".mobile-file:focus").waitFor();
+      await button.click();
+      await button.click();
+      await menu.waitFor({ state: "hidden" });
+      await press(tab.locator(".drawer button").first());
+      const zoom = tab.locator(".single-zoom select");
+      const percent = zoom.locator("option:checked");
+      await zoom.selectOption("2");
+      await percent.filter({ hasText: "200%" }).waitFor({ state: "attached" });
+      await press(button);
+      await press(item("zoom-fit"));
+      await percent.filter({ hasText: "100%" }).waitFor({ state: "attached" });
+      await press(button);
+      const chooser = tab.waitForEvent("filechooser");
+      await press(item("open"));
+      await (await chooser).setFiles([]);
+      await menu.waitFor({ state: "hidden" });
+      assert.equal(await tab.locator('[data-dirty="true"]').count(), 1);
+      if (engine === "chromium") {
+        await press(button);
+        await press(item("save-copy"));
+        await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+      }
+      await press(button);
+      await press(item("new-tab"));
+      await byId("home-open").waitFor();
+      await byId("close").click();
+      await tab.locator('[data-revision="1"]').waitFor();
+      await press(button);
+      await tab.setViewportSize({ width: 900, height: 720 });
+      await tab.locator("canvas:focus").waitFor();
+      await menu.waitFor({ state: "hidden" });
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function mobileHistory(browser, engine) {
   for (const locale of ["de", "ar"]) {
     const touch = locale === "ar";
@@ -3460,6 +3538,7 @@ async function localeSearch(browser, engine) {
   await compactDrawer(browser, engine);
   await drawerHeight(browser, engine);
   await mobileHistory(browser, engine);
+  await mobileFiles(browser, engine);
   await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);

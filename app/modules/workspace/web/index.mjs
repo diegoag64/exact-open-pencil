@@ -53,6 +53,17 @@ class Workspace {
               <path d="M9 5 3 11l6 6M4 11h10a6 6 0 0 1 6 6v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
+          <button class="mobile-file" popovertarget="mobile-files" aria-haspopup="menu" aria-controls="mobile-files" aria-expanded="false">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <div popover="auto" id="mobile-files" role="menu">
+            <button role="menuitem" tabindex="-1" data-action="new-tab"></button>
+            <button role="menuitem" tabindex="-1" data-action="open"></button>
+            <button role="menuitem" tabindex="-1" data-action="save-copy"></button>
+            <button role="menuitem" tabindex="-1" data-action="zoom-fit"></button>
+          </div>
         </div>
         <main>
           ${Array.from({ length: 4 }, (_, index) => `
@@ -98,7 +109,8 @@ class Workspace {
       };
       return { section, activate, zoom, canvas: section.querySelector("canvas") };
     });
-    this.mobileHistory = [...root.querySelectorAll(".mobile-history button")];
+    this.bindFileMenu();
+    this.mobileHistory = [...root.querySelectorAll(".mobile-history > button[data-action]")];
     for (const button of this.mobileHistory) {
       button.onkeydown = event => {
         if (event.key === "Enter" && event.repeat) event.preventDefault();
@@ -113,7 +125,10 @@ class Workspace {
     this.bindDrawerHandle();
     this.shortWindow = matchMedia("(height < 420px)");
     this.syncHistory = () => {
-      if (this.shortWindow.matches && this.mobileHistory.includes(root.activeElement)) this.activeCanvas().focus();
+      if (this.shortWindow.matches && root.activeElement?.closest(".mobile-history")) {
+        this.closeFileMenu();
+        this.activeCanvas().focus();
+      }
       shell.classList.toggle("short", this.shortWindow.matches);
     };
     this.shortWindow.addEventListener("change", this.syncHistory);
@@ -122,7 +137,10 @@ class Workspace {
     this.syncDrawer = () => {
       const focus = root.activeElement;
       const panel = focus?.closest("aside");
-      if (!this.compact.matches && focus?.closest(".drawer,.mobile-history")) this.activeCanvas().focus();
+      if (!this.compact.matches && focus?.closest(".drawer,.mobile-history")) {
+        this.closeFileMenu();
+        this.activeCanvas().focus();
+      }
       this.setDrawer(this.compact.matches && panel ? panel.id : "");
       shell.classList.toggle("compact", this.compact.matches);
     };
@@ -215,6 +233,57 @@ class Workspace {
     });
     this.observer = new ResizeObserver(() => this.paint());
     for (const { canvas } of this.panes) this.observer.observe(canvas);
+  }
+  bindFileMenu() {
+    const trigger = this.find(".mobile-file");
+    const menu = this.find("#mobile-files");
+    const items = [...menu.querySelectorAll("button")];
+    const close = (restore = false) => {
+      if (!menu.matches(":popover-open")) return;
+      menu.hidePopover();
+      if (restore) trigger.focus();
+    };
+    this.closeFileMenu = close;
+    const open = index => {
+      if (!menu.matches(":popover-open")) menu.showPopover();
+      items.at(index).focus();
+    };
+    trigger.onclick = event => {
+      event.preventDefault();
+      if (menu.matches(":popover-open")) close(true);
+      else open(0);
+    };
+    // Enter may still be held when opening or returning from the menu.
+    const heldEnter = event => event.key === "Enter" && event.repeat;
+    trigger.onkeydown = event => {
+      if (heldEnter(event)) return event.preventDefault();
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        open(event.key === "ArrowUp" ? -1 : 0);
+      }
+    };
+    menu.onbeforetoggle = event => trigger.setAttribute("aria-expanded", String(event.newState === "open"));
+    menu.onkeydown = event => {
+      if (heldEnter(event)) return event.preventDefault();
+      if (!event.isComposing && event.key.toLowerCase() === "k" && event.ctrlKey !== event.metaKey &&
+          !event.altKey && !event.shiftKey) {
+        close(true);
+        return; // The Contract shortcut opens Commands from the restored trigger.
+      }
+      const i = items.indexOf(event.target);
+      const positions = { ArrowDown: (i + 1) % items.length, ArrowUp: i === 0 ? -1 : i - 1, Home: 0, End: -1 };
+      if (event.key === "Escape" || event.key === "Tab") {
+        close(true);
+        if (event.key === "Tab") return;
+      } else if (Object.hasOwn(positions, event.key)) items.at(positions[event.key]).focus();
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    for (const item of items) item.onclick = () => {
+      close(true);
+      this.events.emit("mobileCommand", item.dataset.action);
+    };
   }
   bindDrawerHandle() {
     const shell = this.find(".shell");
@@ -386,6 +455,12 @@ class Workspace {
     for (const option of copies.options) option.text = this.copyOption(option.value);
     if (this.savedRevision !== undefined) this.showSaved(this.savedRevision);
     this.events.emit("language", code);
+    const file = fileLabels[code].split("|");
+    this.find(".mobile-file").setAttribute("aria-label", file[0]);
+    this.find("#mobile-files").setAttribute("aria-label", file[0]);
+    const labelsById = { "new-tab": homeIntro[code].newTab, open: homeActions[code].open,
+      "save-copy": file[7], "zoom-fit": viewLabels[code].split("|")[2] };
+    for (const item of this.find("#mobile-files").children) item.textContent = labelsById[item.dataset.action];
     this.events.emit("homeNewLabel", homeActions[code].newDesign);
     this.events.emit("tabLabels", tabLabels[code]);
     this.events.emit("tourLabels", tourLabels[code]);
@@ -593,7 +668,10 @@ class Workspace {
     const tab = this.tabs.get(id);
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
-    if (changed) this.setDrawer("");
+    if (changed) {
+      this.closeFileMenu();
+      this.setDrawer("");
+    }
     this.active = id;
     const browsing = !tab || tab.picker === true;
     this.find(".shell").classList.toggle("home", browsing);

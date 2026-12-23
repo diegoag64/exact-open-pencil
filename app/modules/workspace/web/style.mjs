@@ -76,7 +76,15 @@ a {display:inline-block;margin:10px 0;color:#164cc4}
   }
   .compact.mirrored .mobile-history {flex-direction:row-reverse}
   .compact:not(.home,.tour,.drawer-full,.short) main {margin-top:48px}
-.mobile-history button {width:44px;height:44px;padding:0;text-align:center;display:grid;place-items:center;background:white}
+.mobile-history > button {width:44px;height:44px;padding:0;text-align:center;display:grid;place-items:center;background:white}
+.mobile-file {margin-left:auto}
+.mirrored .mobile-file {margin:0 auto 0 0}
+#mobile-files {position:fixed;inset:108px 8px auto auto;margin:0;width:min(224px,95vw);max-height:calc(100vh - 120px);padding:6px;color:#202634;background:white;border:1px solid #c9cfdb;border-radius:12px;box-shadow:0 6px 24px #18244126}
+.mirrored #mobile-files {inset:108px auto auto 8px}
+#mobile-files button {width:100%;min-height:44px;background:white;overflow-wrap:anywhere}
+#mobile-files button:is(:focus,:hover) {background:#e3edff;color:#144cc5}
+.arabic #mobile-files button {direction:rtl}
+.mirrored #mobile-files button {text-align:right}
 .mobile-history button[aria-disabled=true] {color:#808899;cursor:default}
 .mobile-history button[aria-disabled=false]:hover {background:#e3edff}
 .mobile-history button[data-action=redo] svg,.mirrored .mobile-history button[data-action=undo] svg {transform:scaleX(-1)}
