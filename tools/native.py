@@ -118,6 +118,17 @@ def verify_search(product, folder):
             assert "No recent files" in cleared["texts"] and "Clear" not in cleared["texts"]
 
 
+def verify_recent_theme(product, folder):
+    for appearance in ["light", "dark"]:
+        for place, target in [("home", "home"), ("new", "tabbar-new")]:
+            trial = "recent-" + place + "-" + appearance
+            launch(product, folder, trial, "wait:2500;press:" + target + ";wait:500", appearance)
+            report = json.loads((folder / (trial + ".json")).read_text())
+            assert report["is_dark"] == (appearance == "dark")
+            assert ("New tab" if place == "new" else "Local workspace") in report["texts"]
+            assert "gold-preview.fig" in report["texts"] and "Remove" in report["texts"]
+
+
 def verify(product, folder, bun):
     original = folder / "gold-preview.fig"
     shutil.copy(SOURCE / FIXTURE, original)
@@ -135,6 +146,7 @@ def verify(product, folder, bun):
     picker = json.loads((folder / "welcome-picker.json").read_text())
     assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
     verify_search(product, folder)
+    verify_recent_theme(product, folder)
     launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
     assert (folder / "limit.txt").read_text() == "25"
     launch(product, folder, "welcome-limit-return", "press:settings-open;wait:400")

@@ -2,6 +2,7 @@ forma pencil
 
 // OpenPencil interface roles, light first and dark second.
 theme
+  canvas = light-dark(#f3f4f6, #1e1e1e)
   panel = light-dark(#ffffff, #2a2a2a)
   input = light-dark(#ffffff, #1e1e1e)
   panel.field = light-dark(#f0f1f3, #383838)

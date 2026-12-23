@@ -27,8 +27,8 @@ style Card:
   padding-left=20
   padding-right=20
   height=68
-  background-color="#ffffff"
-  color="#182238"
+  background-color="panel"
+  color="surface"
   cursor="pointer"
 
 fn part(entry: string, index: number) -> string = match entry.split("|").at(index) { case some(value) => value, case none => "" }
@@ -436,45 +436,45 @@ component App:
           button(style=[Primary], press=save, disabled=browsing, testId="save"):
             text "Save Copy"
       if browsing:
-        column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="#f2f4f8", align-items="center"):
+        column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="canvas", align-items="center"):
           column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
             row(align-items="center", gap=10):
-              box(width=18, height=18, border-radius=5, background-color="#285df6")
-              text("Pencil", flex=1, font-size=21, font-weight=700, color="#182238")
+              box(width=18, height=18, border-radius=5, background-color="accent")
+              text("Pencil", flex=1, font-size=21, font-weight=700, color="surface")
               button(style=[Card], height=38, press=showSettings, testId="settings-open"):
-                text("Settings", font-size=14, font-weight=600, color="#2452cf")
-            row(background-color="#192c55", border-radius=18, padding=32, align-items="center", gap=28):
+                text("Settings", font-size=14, font-weight=600, color="primary")
+            row(testId="home-actions", background-color="panel", border-radius=18, padding=32, align-items="center", gap=28):
               column(flex=1, gap=10):
-                text(picking ? "New tab" : "Local workspace", font-weight=700, font-size=32, color="#ffffff")
-                text("Start a blank design or open a FIG from this device.", font-size=15, color="#c5d5f6")
-              button(style=[Card], height=46, press=newDesign, testId="home-new-design"):
+                text(picking ? "New tab" : "Local workspace", font-weight=700, font-size=32, color="surface")
+                text("Start a blank design or open a FIG from this device.", font-size=15, color="muted")
+              button(style=[Card], height=46, background-color="primary", color="on.primary", press=newDesign, testId="home-new-design"):
                 text("+  New design", font-size=15, font-weight=650)
-              button(style=[Card], height=46, background-color="#314978", press=chooseFile, testId="home-open"):
-                text("Open file", font-size=15, font-weight=600, color="#ffffff")
+              button(style=[Card], height=46, background-color="panel.field", press=chooseFile, testId="home-open"):
+                text("Open file", font-size=15, font-weight=600, color="surface")
             row(align-items="center"):
-              text("Recent files", flex=1, font-size=20, font-weight=650, color="#182238")
+              text("Recent files", flex=1, font-size=20, font-weight=650, color="surface")
               button(style=[Card], height=38, press=tour, testId="home-tour"):
-                text("Take the tour", font-size=14, font-weight=600, color="#2452cf")
+                text("Take the tour", font-size=14, font-weight=600, color="primary")
             row(align-items="center", gap=10):
               input(id="file-search", type="search", testId="file-search", aria-label="Search files…", placeholder="Search files…", value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
                 ::placeholder
                   color="muted"
               if query != "":
-                button(style=[Card], height=44, background-color="panel", color="primary", press=search(""), testId="clear-search"):
+                button(style=[Card], height=44, color="primary", press=search(""), testId="clear-search"):
                   text("Clear", font-size=14, font-weight=600)
             if needle != "" && matches.length == 0:
               text("No matching files", testId="no-matches", background-color="panel", color="muted", padding=16, border-radius=10, font-size=15)
             elif recentList.length == 0:
-              column(background-color="#ffffff", border-radius=12, padding=32, gap=8):
-                text("No recent files", font-size=16, font-weight=600, color="#182238")
-                text("Save a local copy to find it here.", font-size=14, color="#54637c")
+              column(testId="recent-empty", background-color="panel", border-radius=12, padding=32, gap=8):
+                text("No recent files", font-size=16, font-weight=600, color="surface")
+                text("Save a local copy to find it here.", font-size=14, color="muted")
             column(gap=8):
               for entry in matches key=entry:
-                row(align-items="center", background-color="#ffffff", border-radius=12):
+                row(align-items="center", background-color="panel", border-radius=12):
                   button(style=[Card], flex=1, min-width=0, gap=16, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
-                    text("FIG", font-size=11, font-weight=700, color="#2452cf", background-color="#e9efff", padding=9, border-radius=6)
+                    text("FIG", font-size=11, font-weight=700, color="primary", background-color="panel.field", padding=9, border-radius=6)
                     text(part(entry, 1), text-align="left", flex=1, min-width=0, white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=15, font-weight=600)
-                    text(part(entry, 2), color="#52617b", font-size=13)
+                    text(part(entry, 2), color="muted", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
-                    text("Remove", font-size=13, color="#52617b")
+                    text("Remove", font-size=13, color="muted")
       drawing-view(unsaved=askClose, canSplit=updateSplit, picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

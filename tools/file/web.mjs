@@ -372,6 +372,42 @@ async function clearGlyph(tab, field) {
   assert.equal(await field.inputValue(), "");
 }
 
+async function homeTheme(tab, engine, place, populated) {
+  const byId = id => tab.getByTestId(id);
+  const home = byId("recent-files-home");
+  const footer = tab.locator(".shell.home");
+  await checkThemes(tab, engine, async (scheme, check) => {
+    await check(home, "backgroundColor", "canvas");
+    await check(footer, "backgroundColor", "canvas");
+    await check(home.getByText("Pencil", { exact: true }), "color", "surface");
+    await check(byId("home-actions"), "backgroundColor", "panel");
+    await check(home.getByText(place === "new" ? "New tab" : "Local workspace"), "color", "surface");
+    await check(home.getByText(/Start a blank design/), "color", "muted");
+    await check(byId("home-new-design"), "backgroundColor", "primary");
+    await check(byId("home-new-design"), "color", "on-primary");
+    await check(byId("home-open"), "backgroundColor", "panel-field");
+    await check(home.getByText("Settings"), "color", "primary");
+    await check(home.getByText("Take the tour"), "color", "primary");
+    await check(home.getByText("Recent files", { exact: true }), "color", "surface");
+    if (populated) {
+      const row = byId("recent-1");
+      await check(row, "backgroundColor", "panel");
+      await check(row, "color", "surface");
+      await check(row.getByText("FIG", { exact: true }), "backgroundColor", "panel-field");
+      await check(row.getByText("Browser copy 1"), "color", "muted");
+      await check(byId("forget-1").getByText("Remove"), "color", "muted");
+      await check(footer.getByLabel("Saved copies"), "backgroundColor", "panel");
+      await check(footer.getByRole("link", { name: "Download FIG" }), "color", "primary");
+    } else {
+      await check(byId("recent-empty"), "backgroundColor", "panel");
+      await check(home.getByText("No recent files"), "color", "surface");
+      await check(home.getByText(/Save a local copy/), "color", "muted");
+    }
+    const state = populated ? "recents" : "empty";
+    await tab.screenshot({ path: capture + "/" + engine + "-" + place + "-" + state + "-" + scheme + ".png" });
+  });
+}
+
 async function fileSearchTheme(tab, engine) {
   const field = tab.getByTestId("file-search");
   const clear = tab.getByTestId("clear-search");
@@ -381,6 +417,7 @@ async function fileSearchTheme(tab, engine) {
       await tab.getByTestId("tabbar-new").click();
       assert(await field.evaluate(el => el === document.activeElement));
     }
+    await homeTheme(tab, engine, place, false);
     await checkThemes(tab, engine, async (scheme, check) => {
       await check(field, "backgroundColor", "input");
       await check(field, "borderTopColor", "border");
@@ -1417,6 +1454,7 @@ try {
   await page.getByTestId("recent-4").waitFor();
   assert.equal(await page.getByTestId("view-menu").count(), 0);
   assert.equal(await page.getByTestId("commands").count(), 0);
+  await homeTheme(page, "chromium", "home", true);
   await page.screenshot({ path: capture + "/home.png" });
   const search = page.getByRole("searchbox", { name: "Search files…" });
   await search.fill("missing");
@@ -1426,6 +1464,8 @@ try {
   assert.equal(await search.inputValue(), "");
   assert.ok(await page.getByTestId("save").isDisabled());
   assert.ok(await page.getByTestId("insert").isDisabled());
+  await homeTheme(page, "chromium", "new", true);
+  log.push({ stage: "home-theme" });
   await search.fill("  GoLD  ");
   await page.getByTestId("recent-1").waitFor();
   assert.equal(await page.getByTestId(/^recent-\d+$/).count(), 1);

@@ -28,12 +28,14 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .tour aside {display:none}
 .tour aside:last-child:has(output.error) {display:block;position:absolute;bottom:0}
 .tour aside:last-child > :not(output) {display:none}
-.home {display:block;background:#f2f4f8}
+/* The drawing module owns the Home footer outside the Contract tree. */
+.home {display:block;color-scheme:light dark;background:light-dark(#f3f4f6,#1e1e1e);color:light-dark(#1f2328,#f0f0f0)}
 .home main,.home aside:first-child,.home aside > :is(header,strong,h3,small,.fields){display:none}
 .home aside {display:flex;height:100%;align-items:center;gap:16px;padding:0 6%;justify-content:flex-end}
-.home output {flex:1}
-.home select {width:auto;max-width:35%}
-.home a {white-space:nowrap}
+.home output {flex:1;color:light-dark(#5f6673,#a6a6a6)}
+.home output.error {color:light-dark(#b91c1c,#fa8585)}
+.home select {background:light-dark(#ffffff,#2a2a2a);width:auto;max-width:35%}
+.home a {color:light-dark(#1d4ed8,#60a5fa);white-space:nowrap}
 button,input,select {font:inherit;color:inherit;background:#f2f4f7;border:0;border-radius:6px;padding:8px;min-width:0;max-width:100%}
 button {cursor:pointer;text-align:left}
 button:hover {background:#e9eef8}

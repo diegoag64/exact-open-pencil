@@ -415,9 +415,17 @@ final class Board: NSView, NSTextFieldDelegate {
   func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
 
   override func draw(_ dirtyRect: NSRect) {
+    guard let state else {
+      // Match the Forma canvas behind the Home footer.
+      let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      let canvas = dark ? NSColor(srgbRed: 30/255, green: 30/255, blue: 30/255, alpha: 1)
+                        : NSColor(srgbRed: 243/255, green: 244/255, blue: 246/255, alpha: 1)
+      canvas.setFill()
+      bounds.fill()
+      return
+    }
     NSColor.windowBackgroundColor.setFill()
     bounds.fill()
-    guard let state else { return }
     if !panes.isEmpty {
       NSColor.separatorColor.setFill()
       for d in dividers { d.bar.fill() }
