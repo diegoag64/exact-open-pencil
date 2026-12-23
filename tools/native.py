@@ -935,6 +935,20 @@ def verify_short_settings(product, folder):
         assert report["dialogs_open"] == 0 and (work / "limit.txt").read_text() == "10", trial
 
 
+def verify_resize_commands(product, folder):
+    work = folder / "resize-commands"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    design = "press:home-new-design;wait:2000;"
+    for language in ["pl", "ar"]:
+        (work / "language.txt").write_text(language)
+        trial = "welcome-resize-" + language
+        launch(product, work, trial, design + ("press:tabbar-new;wait:450;" + design) * 2 +
+               "press:commands;wait:500;resize:710:820;wait:550;key:\x1b:53;wait:650", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 0 and report["focused_test_id"] == "commands", trial
+
+
 def verify_settings(product, folder):
     launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
     assert (folder / "limit.txt").read_text() == "25"
@@ -1002,6 +1016,7 @@ def verify(product, folder, bun):
     assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
     verify_search(product, folder)
     verify_recent_theme(product, folder)
+    verify_resize_commands(product, folder)
     verify_settings(product, folder)
     verify_short_settings(product, folder)
     verify_mirror_commands(product, folder)

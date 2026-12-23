@@ -232,12 +232,16 @@ component App:
     homeTitle = value
   action resizeToolbar(width: number, height: number):
     if mirrored && !settingsOpen && !paletteOpen:
-      revealActiveTab()
+      if focusedTab != "":
+        revealTabButton(focusedTab)
+      else:
+        revealActiveTab()
+      if toolbarFocus != "":
+        scrollIntoView(toolbarFocus, block="nearest", inline="nearest")
+  action revealTabButton(id: string):
+    scrollIntoView(id == "home" ? "home" : `tab-${id}`, block="nearest", inline="nearest")
   action revealActiveTab():
-    if active == "":
-      scrollIntoView("home", block="nearest", inline="nearest")
-    else:
-      scrollIntoView(`tab-${active}`, block="nearest", inline="nearest")
+    revealTabButton(destinationTab)
   action setPickerTitle(value: string):
     pickerTitle = value
     revealActiveTab()
@@ -328,6 +332,9 @@ component App:
     elif editorAvailable && returnToCommands:
       focus("commands")
       scrollIntoView("commands", block="nearest", inline="nearest")
+    elif editorAvailable && paletteOpener != "":
+      scrollIntoView(paletteOpener, block="nearest", inline="nearest")
+    paletteOpener = ""
   state historyState = "none"
   action selectTab(value: string):
     pendingSearchFocus = false
@@ -556,12 +563,17 @@ component App:
       showEmptyResults = false
       if paletteOpen:
         scrollIntoView("palette-list", block="start")
+  state toolbarFocus = ""
+  action markToolbar(value: string):
+    toolbarFocus = value
+  state paletteOpener = ""
   state returnToCommands = false
   action openCommands(fromButton: bool):
     if editorAvailable && !closePromptOpen && !settingsOpen && !paletteOpen:
       showingShortcuts = false
       dialogTab = focusedTab
-      returnToCommands = fromButton
+      paletteOpener = toolbarFocus
+      returnToCommands = fromButton || toolbarFocus == "commands"
       searchCommands("")
       paletteOpen = true
       showModal("palette")
@@ -581,6 +593,9 @@ component App:
   action dismissCommands():
     paletteOpen = false
     close("palette")
+    // Preserve a focused tab when the shortcut came from the tab strip.
+    if editorAvailable:
+      revealTabButton(returnToCommands || dialogTab == "" ? destinationTab : dialogTab)
     restoreDialogFocus()
   action chooseCommand(id: string):
     if paletteOpen && choices.includes(id):
@@ -748,7 +763,7 @@ component App:
         row(flex-direction=(mirrored ? "row-reverse" : "row"), min-width="100%", flex-shrink=0, box-sizing="border-box", height=58, align-items="center", padding-left=18, padding-right=18, gap=10):
           button(style=[Tool], press=activateTab(""), keydown=navigateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", id="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
             text(homeTabLabel, white-space="nowrap")
-          button(style=[Tool], press=chooseFile, testId="open"):
+          button(style=[Tool], press=chooseFile, id="toolbar-open", focus=markToolbar("toolbar-open"), blur=markToolbar(""), testId="open"):
             text(homeOpenLabel, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
           row(flex=1, width=0, height=54, min-width=(tabs.length > 0 ? 160 : 0), overflow="auto"):
             row(flex-direction=(mirrored ? "row-reverse" : "row"), min-width="100%", flex-shrink=0, gap=6, align-items="center"):
@@ -757,9 +772,9 @@ component App:
               for tab in tabs key=tab.id:
                 button(style=[Tool], press=activateTab(tab.id), keydown=navigateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
                   text(tab.picker ? pickerTitle : tabTitle(tab.label, tab.status, tabLabels), testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
-          button(style=[Tool], press=newTab, testId="tabbar-new", aria-label=pickerTitle):
+          button(style=[Tool], press=newTab, id="toolbar-tabbar-new", focus=markToolbar("toolbar-tabbar-new"), blur=markToolbar(""), testId="tabbar-new", aria-label=pickerTitle):
             text("+", font-size=20)
-          button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), testId="close"):
+          button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), id="toolbar-close", focus=markToolbar("toolbar-close"), blur=markToolbar(""), testId="close"):
             text(closeTabLabel, white-space="nowrap")
           if historyState == "tour":
             text(part(tourLabels, 0), testId="tour-read-only", white-space="nowrap", color="muted", font-size=13)
@@ -769,20 +784,20 @@ component App:
               text(part(tourLabels, 2), white-space="nowrap")
           else:
             if editorAvailable:
-              button(style=[Tool], id="commands", testId="commands", aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
+              button(style=[Tool], id="commands", testId="commands", focus=markToolbar("commands"), blur=markToolbar(""), aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
                 text(commandsLabel, white-space="nowrap")
-              button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
+              button(style=[Tool], id="view-menu", focus=markToolbar("view-menu"), blur=markToolbar(""), testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
                 text(viewTitle, white-space="nowrap")
               column(id="view-actions", cancel=cancelView, keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label=viewTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
                 for item, index in viewCommands key=item.id:
                   button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                     text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
-            button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), testId="insert"):
+            button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), id="toolbar-insert", focus=markToolbar("toolbar-insert"), blur=markToolbar(""), testId="insert"):
               text(`+ ${rectangleLabel}`, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
             for item in editCommands key=item.id:
-              button(style=[Tool], press=runCommand(item.id, false), disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), testId=item.id):
+              button(style=[Tool], press=runCommand(item.id, false), disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), id=`toolbar-${item.id}`, focus=markToolbar(`toolbar-${item.id}`), blur=markToolbar(""), testId=item.id):
                 text(item.label, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
-            button(style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), testId="save"):
+            button(style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), id="toolbar-save", focus=markToolbar("toolbar-save"), blur=markToolbar(""), testId="save"):
               text(saveCopyLabel, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
       if browsing:
         column(testId="recent-files-home", height=(footerError ? "calc(100vh - 178px)" : "calc(100vh - 114px)"), overflow="auto", background-color="canvas", align-items="center"):

@@ -1639,6 +1639,68 @@ async function settingsOpener(browser, engine) {
   }
 }
 
+async function resizeCommands(browser, engine) {
+  const tab = await browser.newPage({ locale: "ar", viewport: { width: 1540, height: 820 } });
+  const byId = id => tab.getByTestId(id);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    for (let i = 0; i < 3; i++) {
+      if (i) await byId("tabbar-new").click();
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    }
+    const commands = byId("commands");
+    for (const [width, language, opener] of [
+      [320, null, "view-menu"], [320, null, "commands"], [320, null, "selected"], [710], [320, "pl"],
+      [710, null, "selected"], [320, null, "selected"], [710, null, "commands"], [710, null, "view-menu"],
+      [710, null, "tabbar-new"], [710, null, "canvas"], [710], [320, "ar"],
+    ]) {
+      await tab.setViewportSize({ width: 1540, height: 820 });
+      const active = byId(/^tab-/).last();
+      const trigger = opener === "selected" ? active :
+        opener === "canvas" ? tab.locator("canvas").first() : byId(opener ?? "commands");
+      if (opener === "selected") await byId("home").press("End");
+      if (opener) await trigger.press("Control+k");
+      else await commands.click();
+      await byId("command-search").waitFor();
+      await tab.setViewportSize({ width, height: 820 });
+      if (language) {
+        await byId("palette-settings").click();
+        await byId("settings-language").selectOption(language);
+      }
+      await tab.keyboard.press("Escape");
+      await byId("palette").waitFor({ state: "hidden" });
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (width === 320 && (opener === "view-menu" || opener === "commands")) {
+        // A resize notification may arrive after the dialog has closed.
+        await tab.setViewportSize({ width: 321, height: 820 });
+        await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert(await trigger.evaluate(el => el.matches(":focus") && el.getBoundingClientRect().left >= -1 &&
+          el.getBoundingClientRect().right <= innerWidth + 1), engine + " resize focus " + opener);
+        continue;
+      }
+      // A translated title may exceed the strip. Keep its visible portion selected.
+      assert(await active.evaluate(el => {
+        const rect = el.getBoundingClientRect(), strip = el.parentElement.parentElement.getBoundingClientRect();
+        const left = Math.max(0, strip.left), right = Math.min(innerWidth, strip.right);
+        const visible = Math.min(right, rect.right) - Math.max(left, rect.left);
+        return el.matches('[aria-pressed="true"]') && visible >= Math.min(rect.width, right - left) - 1 &&
+          el.contains(document.elementFromPoint((left + right) / 2, rect.y + rect.height / 2));
+      }), engine + " active tab at " + width);
+      if (opener === "commands") await byId("toolbar").screenshot({ path: capture + "/" + engine + "-resize-pl.png" });
+      assert(await trigger.evaluate(el => el.matches(":focus")), engine + " focus " + opener);
+      if (opener === "canvas" || opener === "selected") continue;
+      const button = await trigger.boundingBox();
+      assert(button.x >= -1 && button.x + button.width <= width + 1, [engine, opener, width].join(" "));
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function mirrorToolbar(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 320, height: 820 } });
   const byId = id => tab.getByTestId(id);
@@ -2688,6 +2750,7 @@ async function localeSearch(browser, engine) {
   await tabKeys(browser, engine);
   await clearSearch(browser, engine);
   await settingsOpener(browser, engine);
+  await resizeCommands(browser, engine);
   await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);
