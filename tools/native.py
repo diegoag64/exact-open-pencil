@@ -123,7 +123,7 @@ def verify_palette_ranking(product, folder):
     assert "No commands found" not in labels
     start = labels.index("View")
     assert labels[start:start + 7] == [
-        "View", "Zoom Out", "Cmd + −", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
+        "View", "Zoom out", "Cmd + −", "Zoom to 100%", "Cmd + 0", "Zoom to fit", "Shift + 1",
     ]
 
 
@@ -279,7 +279,7 @@ def verify_palette_hints(product, folder):
     assert labels[labels.index("File"):labels.index("↑ ↓  Navigate     Enter  Run     Esc  Close")] == [
         "File", "New Design", "New Tab", "Open…", "Save Copy", "Close Tab", "Select Previous Tab", "Select Next Tab", "Settings…",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
-        "View", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
+        "View", "Zoom to 100%", "Cmd + 0", "Zoom to fit", "Shift + 1",
     ]
 
 
@@ -480,6 +480,7 @@ def verify_home_actions(product, folder):
         ("tour", "press:tabbar-new;wait:450;press:home-tour;wait:4500;press:tour-next;wait:1800", "2 · Slots"),
         ("open", start + ";press:home-open;wait:3200", "gold-preview.fig"),
         ("toolbar", "press:open;wait:3200;press:insert;wait:900;press:close;wait:600", "gold-preview.fig"),
+        ("view", "press:open;wait:3200;press:view-menu;wait:450;key:\uf701:125;wait:400", "Affichage"),
         ("history", "press:open;wait:3200;press:insert;wait:900;press:undo;wait:850;press:redo;wait:900", "Unsaved"),
         ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
     ]:
@@ -491,6 +492,9 @@ def verify_home_actions(product, folder):
             assert "Espace de travail local" in report["texts"]
             assert {"Paramètres", "Faites la visite"} <= set(report["texts"]), trial
             assert "Ouvrir…" in report["texts"] and report["dialogs_open"] == 0
+        if name == "view":
+            assert {"Zoom 100 %", "Ajuster à l'écran", "Diviser à droite"} <= set(report["texts"])
+            assert report["focused_test_id"] == "zoom-fit"
         if name == "history":
             assert {"Annuler", "Rétablir"} <= set(report["texts"])
         if name == "toolbar":

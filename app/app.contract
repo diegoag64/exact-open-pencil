@@ -319,13 +319,17 @@ component App:
     EditorCommand(id="undo", group="Edit", label=undoLabel, keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
     EditorCommand(id="redo", group="Edit", label=redoLabel, keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
+  state viewLabels = "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down"
+  action setViewLabels(value: string):
+    viewLabels = value
+  derive viewTitle = part(viewLabels, 0)
   derive viewCommands = [
-    EditorCommand(id="zoom-100", group="View", label="Zoom to 100%", keys="Cmd + 0", enabled=editorAvailable),
-    EditorCommand(id="zoom-fit", group="View", label="Zoom to Fit", keys="Shift + 1", enabled=editorAvailable),
-    EditorCommand(id="zoom-in", group="View", label="Zoom In", keys="Cmd + =", enabled=editorAvailable),
-    EditorCommand(id="zoom-out", group="View", label="Zoom Out", keys="Cmd + −", enabled=editorAvailable),
-    EditorCommand(id="split-right", group="View", label="Split right", keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
-    EditorCommand(id="split-down", group="View", label="Split down", keys="", enabled=editorAvailable && splitEnabled)
+    EditorCommand(id="zoom-100", group="View", label=part(viewLabels, 1), keys="Cmd + 0", enabled=editorAvailable),
+    EditorCommand(id="zoom-fit", group="View", label=part(viewLabels, 2), keys="Shift + 1", enabled=editorAvailable),
+    EditorCommand(id="zoom-in", group="View", label=part(viewLabels, 3), keys="Cmd + =", enabled=editorAvailable),
+    EditorCommand(id="zoom-out", group="View", label=part(viewLabels, 4), keys="Cmd + −", enabled=editorAvailable),
+    EditorCommand(id="split-right", group="View", label=part(viewLabels, 5), keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
+    EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
   ]
   derive commands = fileCommands.concat(editCommands).concat(viewCommands)
   derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
@@ -520,9 +524,9 @@ component App:
                 column(id="palette-list", role="listbox", aria-label="Commands", gap=4):
                   for item, index in results key=item.id:
                     if index == 0 || index == fileResults.length || index == fileResults.length + editResults.length || item.group == "Help":
-                      text(item.group, font-size=13, font-weight=600, color="muted", padding-left=12)
-                    button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
-                      text(item.label, flex=1, text-align="left")
+                      text(item.group == "View" ? viewTitle : item.group, font-size=13, font-weight=600, color="muted", padding-left=12)
+                    button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height="auto", min-height=40, padding-top=3, padding-bottom=3, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
+                      text(item.label, flex=1, min-width=0, overflow-wrap="anywhere", text-align="left")
                       if item.keys != "":
                         text(item.keys, padding="4px 8px", background-color="panel.field", border-radius=6, font-size=13, font-weight=600)
             column(gap=4, padding-left=12):
@@ -619,10 +623,10 @@ component App:
             button(style=[Tool], id="commands", testId="commands", aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
               text "Commands"
             button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
-              text "View"
-            column(id="view-actions", cancel=cancelView, keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+              text(viewTitle, white-space="nowrap")
+            column(id="view-actions", cancel=cancelView, keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label=viewTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
               for item, index in viewCommands key=item.id:
-                button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=160, role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
+                button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=218, role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                   text(item.label)
           button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), testId="insert"):
             text(`+ ${rectangleLabel}`, white-space="nowrap")
@@ -676,4 +680,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

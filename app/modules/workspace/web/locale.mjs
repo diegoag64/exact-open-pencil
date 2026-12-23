@@ -208,6 +208,23 @@ export const homeIntro = {
   },
 };
 
+// One Contract event keeps the View title and its six command labels together.
+// The catalog check verifies the field order and separators used by part().
+export const viewLabels = {
+  "en": "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down",
+  "ar": "عرض|تكبير/تصغير إلى 100%|تكبير/تصغير للملاءمة|تكبير|تصغير|تقسيم إلى اليمين|تقسيم إلى الأسفل",
+  "de": "Ansicht|Zoom 100 %|Einpassen|Vergrößern|Verkleinern|Nach rechts teilen|Nach unten teilen",
+  "es": "Ver|Zoom 100 %|Ajustar a pantalla|Ampliar|Reducir|Dividir a la derecha|Dividir hacia abajo",
+  "fr": "Affichage|Zoom 100 %|Ajuster à l'écran|Zoom avant|Zoom arrière|Diviser à droite|Diviser vers le bas",
+  "it": "Visualizza|Zoom 100%|Adatta allo schermo|Ingrandisci|Riduci|Dividi a destra|Dividi in basso",
+  "ja": "表示|100%にズーム|画面に合わせる|拡大|縮小|右に分割|下に分割",
+  "ko": "보기|100%로 확대/축소|화면에 맞춤|확대|축소|오른쪽으로 분할|아래로 분할",
+  "pl": "Widok|Zoom 100%|Dopasuj do ekranu|Powiększ|Pomniejsz|Podziel w prawo|Podziel w dół",
+  "pt-BR": "Visualizar|Zoom para 100%|Ajustar zoom|Aumentar zoom|Diminuir zoom|Dividir à direita|Dividir abaixo",
+  "ru": "Вид|Масштаб 100%|Вписать в экран|Увеличить|Уменьшить|Разделить вправо|Разделить вниз",
+  "zh-CN": "视图|缩放到 100%|适应屏幕|放大|缩小|向右拆分|向下拆分",
+};
+
 export const editLabels = {
   "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo" },
   "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة" },

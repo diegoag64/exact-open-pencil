@@ -1126,17 +1126,33 @@ async function localizedToolbar(browser, engine) {
     await revision(4);
     await tab.getByLabel("Drawing").press("Control+y");
     await revision(5);
+    assert.equal(await byId("view-menu").textContent(), "Affichage");
+    await button("Affichage").press("Enter");
+    const menu = tab.getByRole("menu", { name: "Affichage" });
+    await menu.waitFor();
+    assert.deepEqual(await menu.getByRole("menuitem").allTextContents(),
+      ["Zoom 100 %", "Ajuster à l'écran", "Zoom avant", "Zoom arrière", "Diviser à droite", "Diviser vers le bas"]);
+    await tab.keyboard.press("ArrowDown");
+    await tab.locator('[data-testid="zoom-fit"]:focus').waitFor();
+    await menu.screenshot({ path: capture + "/" + engine + "-view-fr.png" });
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-testid="view-menu"]:focus').waitFor();
     await byId("commands").click();
     await byId("command-search").fill("keyboard");
     await byId("palette-help-shortcuts").click();
     await byId("shortcuts-done").waitFor();
     const list = byId("shortcut-list");
+    assert.equal(await list.getByText("Diviser à droite", { exact: true }).count(), 1);
     assert.equal(await list.getByText("Annuler", { exact: true }).count(), 1);
     const redoKeys = await list.getByText("Rétablir", { exact: true })
       .evaluateAll(labels => labels.map(label => label.nextElementSibling.textContent));
     assert.deepEqual(redoKeys, ["Cmd + Shift + Z", "Cmd + Y"]);
     await byId("shortcuts-done").click();
     await bar.screenshot({ path: capture + "/" + engine + "-toolbar-fr.png" });
+    await byId("commands").click();
+    await byId("command-search").fill("Diviser à droite");
+    await byId("palette-split-right").click();
+    await tab.getByRole("separator", { name: "Resize views" }).waitFor();
     await button("Fermer").click();
     await byId("close-cancel").click();
     assert((await byId("document").textContent()).includes("gold-preview.fig"));
@@ -1149,7 +1165,32 @@ async function localizedToolbar(browser, engine) {
   }
 }
 
+async function narrowViewSearch(browser, engine) {
+  for (const [locale, label] of [["de", "Nach rechts teilen"], ["es", "Dividir a la derecha"]]) {
+    const tab = await browser.newPage({ locale, viewport: { width: 320, height: 740 } });
+    const byId = id => tab.getByTestId(id);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await byId("commands").click();
+      await byId("command-search").fill(label);
+      const split = byId("palette-split-right");
+      await split.waitFor();
+      assert(await split.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), locale);
+      await split.screenshot({ path: capture + "/" + engine + "-split-" + locale + ".png" });
+      await split.click();
+      await tab.getByRole("separator", { name: "Resize views" }).waitFor();
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function localeSearch(browser, engine) {
+  await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
   await languageSettings(browser, engine);
@@ -1611,8 +1652,8 @@ const commandHints = [
   ["New Design"], ["New Tab"], ["Open…"], ["Save Copy"], ["Close Tab"],
   ["Select Previous Tab"], ["Select Next Tab"], ["Settings…"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
-  ["Zoom to 100%", "Cmd + 0"], ["Zoom to Fit", "Shift + 1"],
-  ["Zoom In", "Cmd + ="], ["Zoom Out", "Cmd + −"],
+  ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
+  ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
   ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard Shortcuts"],
 ];
 
@@ -1840,7 +1881,7 @@ async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
   await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
   const items = tab.getByRole("menuitem");
   assert.deepEqual(await items.allTextContents(),
-    ["Zoom to 100%", "Zoom to Fit", "Zoom In", "Zoom Out", "Split right", "Split down"]);
+    ["Zoom to 100%", "Zoom to fit", "Zoom in", "Zoom out", "Split right", "Split down"]);
   for (const id of ids) assert.equal(await tab.getByTestId(id).isEnabled(), enabled.includes(id));
   const menu = tab.getByTestId("view-actions");
   await checkThemes(tab, engine, async (scheme, check) => {
@@ -2165,8 +2206,8 @@ async function paneZoom(revision) {
   await choose(right, "fit");
   const fitted = await label(right);
   await choose(right, "0.5");
-  for (const [name, expected] of [["Zoom to 100%", "100%"], ["Zoom In", "125%"],
-                                  ["Zoom Out", "94%"], ["Zoom to Fit", fitted]]) {
+  for (const [name, expected] of [["Zoom to 100%", "100%"], ["Zoom in", "125%"],
+                                  ["Zoom out", "94%"], ["Zoom to fit", fitted]]) {
     await viewAction(name);
     await idle(revision);
     assert.equal(await label(left), "200%");
@@ -2261,7 +2302,7 @@ async function wideZoom() {
   await page.getByTestId("command-search").fill("zoom out");
   await click("palette-zoom-out");
   await page.getByTestId("palette").waitFor({ state: "hidden" });
-  assert(await right.evaluate(el => el.matches(":focus")), "Zoom Out lost canvas focus below the zoom floor");
+  assert(await right.evaluate(el => el.matches(":focus")), "Zoom out lost canvas focus below the zoom floor");
   await page.keyboard.press("Control+-");
   assert.deepEqual(await idle(3), before);
   assert.equal(await label(), "1%");
@@ -2277,7 +2318,7 @@ async function wideZoom() {
   await search.fill("zoom ot");
   await search.press("Enter");
   await page.getByTestId("palette").waitFor({ state: "hidden" });
-  assert(await right.evaluate(el => el.matches(":focus")), "Zoom Out lost canvas focus at the floor");
+  assert(await right.evaluate(el => el.matches(":focus")), "Zoom out lost canvas focus at the floor");
   assert.equal(await label(), "2%");
   log.push({ stage: "wide-zoom" });
 }
@@ -2479,7 +2520,7 @@ try {
   await page.keyboard.press("Escape");
   await page.getByTestId("view-actions").waitFor({ state: "hidden" });
   await page.locator('[data-testid="view-menu"]:focus').waitFor();
-  await viewAction("Zoom to Fit");
+  await viewAction("Zoom to fit");
   assert.deepEqual(await idle(0), initial);
   assert.equal(await zoomLabel("right"), fit);
   await page.getByRole("button", { name: "Close right view" }).click();
