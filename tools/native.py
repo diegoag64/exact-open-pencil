@@ -83,6 +83,13 @@ def verify_panel(product, folder):
 
 
 def verify_close(product, folder):
+    for appearance in ["light", "dark"]:
+        trial = "unsaved-" + appearance
+        launch(product, folder, trial, "wait:2500;press:insert;wait:700;press:close;wait:450", appearance)
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["is_dark"] == (appearance == "dark")
+        assert report["dialogs_open"] == 1 and report["focused_test_id"] == "close-cancel"
+        assert "gold-preview.fig" in report["texts"]
     for trial in ["close-panel-cancel", "close-failed", "close-discard", "close-saved"]:
         choice = "close-discard" if trial == "close-discard" else "close-save"
         launch(product, folder, trial, "wait:2500;press:insert;wait:700;press:close;wait:450;"

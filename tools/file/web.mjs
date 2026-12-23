@@ -181,6 +181,12 @@ async function webkitTour() {
     assert.ok(await field.evaluate(el => el === document.activeElement));
     await tab.getByTestId("close").click();
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("close").click();
+    await unsavedTheme(tab, "webkit");
+    await tab.getByTestId("close-discard").click();
+    await tab.getByTestId("home-new-design").waitFor();
     console.log("Passed WebKit", engine.version(), "direct demo, next chapter and new design");
   } finally {
     await engine.close();
@@ -313,7 +319,7 @@ async function paletteHistory() {
   log.push({ stage: "palette-history" });
 }
 
-async function paletteTheme(tab, engine) {
+async function checkThemes(tab, engine, inspect) {
   // Read the pinned OpenPencil theme independently of the Forma mapping.
   const css = await readFile(source + "/packages/theme/src/tokens.css", "utf8");
   const [base, overrides] = css.split("html[data-theme='light'] {");
@@ -323,10 +329,6 @@ async function paletteTheme(tab, engine) {
   );
   const dark = tokens(base.split("@theme {")[1]);
   const light = { ...dark, ...tokens(overrides) };
-  const byId = id => tab.getByTestId(id);
-  const search = byId("command-search");
-  await byId("commands").click();
-  await search.waitFor();
   for (const [colorScheme, colors] of [["light", light], ["dark", dark]]) {
     await tab.emulateMedia({ colorScheme });
     await tab.waitForFunction(scheme => matchMedia("(prefers-color-scheme: " + scheme + ")").matches, colorScheme);
@@ -334,6 +336,48 @@ async function paletteTheme(tab, engine) {
       const actual = await locator.evaluate((el, [key, pseudo]) => getComputedStyle(el, pseudo)[key], [property, pseudo]);
       assert.equal(actual, colors[role], engine + " " + colorScheme + " " + role + " " + locator);
     };
+    await inspect(colorScheme, check);
+  }
+  await tab.emulateMedia({ colorScheme: null });
+}
+
+async function unsavedTheme(tab, engine) {
+  const byId = id => tab.getByTestId(id);
+  const dialog = byId("unsaved");
+  await dialog.waitFor();
+  await checkThemes(tab, engine, async (scheme, check) => {
+    await check(dialog, "backgroundColor", "panel");
+    await check(dialog.getByText("Save changes?", { exact: true }), "color", "surface");
+    await check(byId("closing-name"), "color", "surface");
+    await check(dialog.getByText(/Save creates a new copy/), "color", "muted");
+    await check(byId("close-discard"), "color", "muted");
+    await check(byId("close-discard"), "backgroundColor", "panel");
+    await check(byId("close-cancel"), "color", "surface");
+    await check(byId("close-cancel"), "borderTopColor", "border");
+    await check(byId("close-save"), "backgroundColor", "primary");
+    await check(byId("close-save"), "color", "on-primary");
+    assert(await byId("close-cancel").evaluate(el => el === document.activeElement));
+    await tab.screenshot({ path: capture + "/" + engine + "-unsaved-" + scheme + ".png" });
+  });
+  const viewport = tab.viewportSize();
+  await tab.setViewportSize({ width: 320, height: 360 });
+  const bounds = await dialog.boundingBox();
+  let right = bounds.x + 19;
+  for (const id of ["close-discard", "close-cancel", "close-save"]) {
+    const button = await byId(id).boundingBox();
+    assert(button.x >= right && button.y + button.height <= bounds.y + bounds.height - 19, id);
+    right = button.x + button.width;
+  }
+  assert(right <= bounds.x + bounds.width - 19);
+  await tab.setViewportSize(viewport);
+}
+
+async function paletteTheme(tab, engine) {
+  const byId = id => tab.getByTestId(id);
+  const search = byId("command-search");
+  await byId("commands").click();
+  await search.waitFor();
+  await checkThemes(tab, engine, async (colorScheme, check) => {
     await check(byId("palette"), "backgroundColor", "panel");
     await check(search, "color", "surface");
     await check(search, "borderTopColor", "border");
@@ -355,8 +399,7 @@ async function paletteTheme(tab, engine) {
     await tab.screenshot({ path: capture + "/" + engine + "-guide-" + colorScheme + ".png" });
     await byId("shortcuts-done").click();
     if (colorScheme === "light") await byId("commands").click();
-  }
-  await tab.emulateMedia({ colorScheme: null });
+  });
 }
 
 async function keyboardHelp() {
@@ -1195,6 +1238,8 @@ try {
   }
   await checkModalShortcuts();
   assert.deepEqual(await idle(15), restored);
+  await unsavedTheme(page, "chromium");
+  log.push({ stage: "unsaved-theme" });
   await page.screenshot({ path: capture + "/unsaved.png" });
   await page.keyboard.press("Escape");
   await page.getByTestId("unsaved").waitFor({ state: "hidden" });

@@ -10,3 +10,5 @@ theme
   hover = light-dark(#eef1f5, #353535)
   accent = #2563eb  scheme=fixed
   on.accent = #ffffff  scheme=fixed
+  primary = light-dark(#1d4ed8, #60a5fa)
+  on.primary = light-dark(#ffffff, #1f2328)
