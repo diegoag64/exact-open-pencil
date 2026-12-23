@@ -235,7 +235,9 @@
 
 [History focus](../evidence/0201.md#history-focus) covers the web fallback, Mac palette regression and outstanding Mac Tab behavior.
 
-Next in step 2, check that a Mac page key immediately after Undo or Redo runs once that edit succeeds. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Mac history and page keys](../evidence/0201.md#mac-history-and-page-keys) covers pending page changes after Mac history actions.
+
+Next in step 2, run the step 3 workspace scenario across two files with splits, numeric edits, undo and dirty close. Record outstanding focus, accessibility and host gaps before closing the plan. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

@@ -666,6 +666,17 @@ extension Board {
           state?.pageName == "Details", state?.revision == 0 else { throw Failure("Unsupported page") }
     insert()
     try await settle()
+    // Issue navigation in the same event turn as each history command.
+    guard shortcut() else { throw Failure("Page undo shortcut") }
+    try await page(false)
+    guard state?.page == first, state?.revision == 2, state?.dirty == false else {
+      throw Failure("Page Up lost during Undo")
+    }
+    guard shortcut(flags: [.command, .shift]) else { throw Failure("Page redo shortcut") }
+    try await page(true)
+    guard state?.pageName == "Details", state?.revision == 3, state?.rows.count == 2 else {
+      throw Failure("Page Down lost during Redo")
+    }
     let file = folder.appendingPathComponent("pages-copy.fig")
     save(to: file)
     try await settle()

@@ -183,8 +183,9 @@ final class Board: NSView, NSTextFieldDelegate {
   private(set) var closed = false
   private var pictures = [String: (NSImage, CGPoint)]()
   private var editingPosition = false
+  private var applyingHistory = false
   private var pendingPosition: CGPoint?
-  private var afterPosition: (() -> Void)?
+  private var afterEdit: (() -> Void)?
   private var start: CGPoint?
   private var preview: CGRect?
   private let title = NSTextField(labelWithString: "Open a FIG to start")
@@ -660,6 +661,11 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func changePage(next: Bool) {
+    // A page key can arrive before the worker returns the new history cursor.
+    if applyingHistory {
+      if afterEdit == nil { afterEdit = { [weak self] in self?.changePage(next: next) } }
+      return
+    }
     paneCommand(next ? "nextPage" : "previousPage", index: state?.activePane ?? 0)
   }
 
@@ -686,7 +692,7 @@ final class Board: NSView, NSTextFieldDelegate {
       var followUp: (() -> Void)?
       do {
         try await action()
-        followUp = onSuccess ?? afterPosition
+        followUp = onSuccess ?? afterEdit
       } catch is UnsupportedPage {
         if !closed { showNotice(operationLabels["page"] ?? "This page has unsupported layers.", key: "page") }
       } catch {
@@ -695,7 +701,8 @@ final class Board: NSView, NSTextFieldDelegate {
       busy = false
       pendingPosition = nil
       editingPosition = false
-      afterPosition = nil
+      applyingHistory = false
+      afterEdit = nil
       if !closed {
         if let state { publishHistory(state) }
         inspect()
@@ -833,7 +840,7 @@ final class Board: NSView, NSTextFieldDelegate {
       window?.makeFirstResponder(self)
     }
     if editingPosition {
-      if afterPosition == nil { afterPosition = command }
+      if afterEdit == nil { afterEdit = command }
     } else if !busy && !closed {
       command()
     }
@@ -922,6 +929,8 @@ final class Board: NSView, NSTextFieldDelegate {
   func history(_ kind: String, fromPalette: Bool = false) {
     guard (kind == "undo" ? state?.undo : state?.redo) != nil else { return }
     if fromPalette { window?.makeFirstResponder(self) }
+    guard !busy, !closed, start == nil else { return }
+    applyingHistory = true
     apply(["kind": kind])
   }
   @objc private func position(_ field: NSTextField) {
@@ -1055,7 +1064,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   func dispose() {
     closed = true
-    afterPosition = nil
+    afterEdit = nil
     for tab in tabs.values { tab.engine.close() }
     tabs.removeAll()
     paths.removeAll()
