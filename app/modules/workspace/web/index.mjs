@@ -245,7 +245,7 @@ class Workspace {
       this.file.value = "";
       if (file) this.command("openSelected", { file });
     };
-    this.moves = [];
+    this.pendingEdits = [];
     this.fields.forEach((field, index) => {
       const axis = index ? "y" : "x";
       field.onblur = () => { if (this.draft?.field === field) this.draft = null; };
@@ -263,7 +263,7 @@ class Workspace {
         const value = field.valueAsNumber;
         if (!row || !Number.isFinite(value)) return this.inspect();
         if (this.editing) {
-          this.moves.push({ id: row.id, axis, value });
+          this.pendingEdits.push({ id: row.id, axis, value });
           return;
         }
         if (this.busy) return this.inspect();
@@ -474,7 +474,7 @@ class Workspace {
     } catch (error) {
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
-      this.moves.length = 0;
+      this.pendingEdits.length = 0;
       this.afterEdit = undefined;
       this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
@@ -728,7 +728,11 @@ class Workspace {
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
-    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && (name === "undo" || name === "redo")) {
+      if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
+      return;
+    }
+    if (this.editing && ["openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -955,8 +959,15 @@ class Workspace {
     return this.run(async () => {
       await this.applyOnce(intent, request);
       // Rebase each committed axis on the last reply before running the queued command.
-      while (this.moves.length && !this.closed) {
-        const { id, axis, value } = this.moves.shift();
+      while (this.pendingEdits.length && !this.closed) {
+        const { id, axis, value, history, fromPalette } = this.pendingEdits.shift();
+        if (history) {
+          if (this.state[history]) {
+            if (fromPalette && !this.draft) this.activeCanvas().focus();
+            await this.applyOnce({ kind: history });
+          }
+          continue;
+        }
         const row = this.selected();
         if (row?.id === id && row[axis] !== value) {
           await this.applyOnce({ kind: "move", id, x: row.x, y: row.y, [axis]: value });
@@ -1146,7 +1157,7 @@ class Workspace {
       field.disabled = (this.busy && !this.editing) || !row || (this.state.framed && row === this.state.rows[0]);
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
       const axis = index ? "y" : "x";
-      const pending = this.moves.findLast(move => move.axis === axis && move.id === row?.id);
+      const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
       field.value = pending?.value ?? row?.[axis] ?? "";
     });
   }

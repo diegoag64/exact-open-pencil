@@ -307,7 +307,9 @@
 
 [Web page backgrounds](../evidence/0201.md#web-page-backgrounds) covers per-pane solid paint, split page visits and appearance changes.
 
-Next in step 2, apply a pending Undo before later web coordinate commits. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Coordinate history order](../evidence/0201.md#coordinate-history-order) covers a history command between two queued field edits.
+
+Next in step 2, display the saved page color behind each Mac drawing pane. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

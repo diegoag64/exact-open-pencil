@@ -1517,7 +1517,7 @@ async function queuedCoordinates(browser, engine) {
   const fields = tab.locator('input[type="number"]');
   const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
   const values = async (x, y) => assert.deepEqual(await fields.evaluateAll(nodes => nodes.map(node => node.valueAsNumber)), [x, y], engine);
-  async function holdMove() {
+  async function holdMove(typeY = true) {
     await tab.evaluate(() => {
       window.resumeMove = null;
       const post = Worker.prototype.postMessage;
@@ -1529,7 +1529,7 @@ async function queuedCoordinates(browser, engine) {
     await fields.first().fill("77");
     await fields.last().focus();
     await tab.waitForFunction(() => !!window.resumeMove);
-    await fields.last().fill("61");
+    if (typeY) await fields.last().fill("61");
   }
   tab.setDefaultTimeout(5000);
   try {
@@ -1563,6 +1563,18 @@ async function queuedCoordinates(browser, engine) {
     await byId("undo").click();
     await ready(8);
     await values(77, 20);
+    await byId("undo").click();
+    await ready(9);
+    await holdMove(false);
+    await byId("undo").click();
+    await fields.last().fill("61");
+    await fields.last().blur();
+    await tab.evaluate(() => window.resumeMove());
+    await ready(12);
+    await values(16, 61);
+    await byId("undo").click();
+    await ready(13);
+    await values(16, 20);
   } finally {
     await tab.close();
   }
