@@ -123,6 +123,8 @@
 
 [Recent files translations](../evidence/0201.md#recent-files-translations) covers the heading, empty title and host-specific guidance on Home and New tab.
 
-Next in step 2, translate the removal action and its accessible name for recent entries. Preserve the file name and distinguishing detail. Check that removal keeps the saved file. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Removing recent files](../evidence/0201.md#removing-recent-files) covers the translated action, its accessible name, wrapping duplicate-file details and preservation of saved copies.
+
+Next in step 2, translate the browser copy and Mac location labels. Keep duplicate names distinguishable and update visible details, search and accessible names together when the locale changes. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

@@ -49,72 +49,84 @@ export const recentLabels = {
   "en": {
     heading: "Recent files",
     empty: "No recent files yet",
+    remove: "Remove from recent",
     desktop: "Files you open in the desktop app will appear here.",
     browser: "Save a local copy to find it here."
   },
   "ar": {
     heading: "الملفات الأخيرة",
     empty: "لا توجد ملفات حديثة بعد",
+    remove: "إزالة من الأخيرة",
     desktop: "ستظهر هنا الملفات التي تفتحها في تطبيق سطح المكتب.",
     browser: "احفظ نسخة محلية لتجدها هنا."
   },
   "de": {
     heading: "Zuletzt verwendete Dateien",
     empty: "Noch keine zuletzt verwendeten Dateien",
+    remove: "Aus „Zuletzt verwendet“ entfernen",
     desktop: "Dateien, die du in der Desktop-App öffnest, werden hier angezeigt.",
     browser: "Speichere eine lokale Kopie, um sie hier zu finden."
   },
   "es": {
     heading: "Archivos recientes",
     empty: "Aún no hay archivos recientes",
+    remove: "Quitar de recientes",
     desktop: "Los archivos que abras en la aplicación de escritorio aparecerán aquí.",
     browser: "Guarda una copia local para encontrarla aquí."
   },
   "fr": {
     heading: "Fichiers récents",
     empty: "Aucun fichier récent",
+    remove: "Retirer des récents",
     desktop: "Les fichiers ouverts dans l’application de bureau apparaîtront ici.",
     browser: "Enregistrez une copie locale pour la retrouver ici."
   },
   "it": {
     heading: "File recenti",
     empty: "Nessun file recente",
+    remove: "Rimuovi dai recenti",
     desktop: "I file aperti nell’app desktop appariranno qui.",
     browser: "Salva una copia locale per ritrovarla qui."
   },
   "ja": {
     heading: "最近使用したファイル",
     empty: "最近使用したファイルはありません",
+    remove: "最近使用した項目から削除",
     desktop: "デスクトップアプリで開いたファイルがここに表示されます。",
     browser: "ローカルコピーを保存すると、ここに表示されます。"
   },
   "ko": {
     heading: "최근 파일",
     empty: "최근 파일이 아직 없습니다",
+    remove: "최근 목록에서 제거",
     desktop: "데스크톱 앱에서 연 파일이 여기에 표시됩니다.",
     browser: "로컬 사본을 저장하면 여기에 표시됩니다."
   },
   "pl": {
     heading: "Ostatnie pliki",
     empty: "Brak ostatnich plików",
+    remove: "Usuń z ostatnich",
     desktop: "Pliki otwarte w aplikacji komputerowej pojawią się tutaj.",
     browser: "Zapisz lokalną kopię, aby znaleźć ją tutaj."
   },
   "pt-BR": {
     heading: "Arquivos recentes",
     empty: "Ainda não há arquivos recentes",
+    remove: "Remover dos recentes",
     desktop: "Os arquivos que você abrir no app desktop aparecerão aqui.",
     browser: "Salve uma cópia local para encontrá-la aqui."
   },
   "ru": {
     heading: "Недавние файлы",
     empty: "Недавних файлов пока нет",
+    remove: "Убрать из недавних",
     desktop: "Файлы, открытые в приложении для компьютера, появятся здесь.",
     browser: "Сохраните локальную копию, чтобы она появилась здесь."
   },
   "zh-CN": {
     heading: "最近使用的文件",
     empty: "暂无最近使用的文件",
+    remove: "从最近使用中移除",
     desktop: "在桌面应用中打开的文件会显示在这里。",
     browser: "保存本地副本后，即可在此处找到它。"
   },

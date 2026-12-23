@@ -568,6 +568,45 @@ async function paletteSave(tab, engine) {
   }
 }
 
+async function recentRemoval(tab, engine) {
+  const { recentLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const byId = id => tab.getByTestId(id);
+  const remove = byId("forget-1");
+  const copies = tab.getByRole("combobox", { name: "Saved copies" });
+  await tab.setViewportSize({ width: 320, height: 740 });
+  for (const [code, { remove: action }] of Object.entries(recentLabels)) {
+    await byId("settings-open").click();
+    await byId("settings-language").selectOption(code);
+    await byId("app-settings-done").click();
+    for (const key of [1, 2]) {
+      const detail = byId("recent-" + key).getByText("Browser copy " + key, { exact: true });
+      assert(await detail.evaluate(el => {
+        const row = el.closest("button").getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.bottom <= row.bottom &&
+          el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+      }), code + " must show copy " + key);
+    }
+    if (code === "de") {
+      await byId("recent-1").scrollIntoViewIfNeeded();
+      await tab.screenshot({ path: capture + "/" + engine + "-remove-de.png" });
+    }
+    assert.equal(await remove.innerText(), action);
+    assert.equal(await remove.getAttribute("aria-label"), `${action} — Untitled copy.fig (Browser copy 1)`);
+    assert(await remove.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+      el.getBoundingClientRect().right <= innerWidth), code);
+  }
+  await byId("tabbar-new").click();
+  await byId("recent-1").scrollIntoViewIfNeeded();
+  await tab.screenshot({ path: capture + "/" + engine + "-remove.png" });
+  await tab.getByRole("button", { name: "从最近使用中移除 — Untitled copy.fig (Browser copy 1)", exact: true }).click();
+  await remove.waitFor({ state: "detached" });
+  await tab.reload();
+  await byId("recent-2").waitFor();
+  assert.equal(await byId("recent-1").count(), 0);
+  assert.equal(await copies.getByRole("option").count(), 2);
+}
+
 async function dialogReturn(browserType, engine, hasTouch) {
   const profile = await browserType.launchPersistentContext("", { hasTouch, viewport: { width: 1200, height: 800 } });
   try {
@@ -699,6 +738,7 @@ async function paletteClose(browserType, engine) {
     assert.equal(await x.inputValue(), "92");
     assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "false");
     await paletteSave(tab, engine);
+    await recentRemoval(tab, engine);
   } finally {
     await profile.close();
   }
@@ -1312,7 +1352,7 @@ async function homeTheme(tab, engine, place, populated) {
       await check(row, "color", "surface");
       await check(row.getByText("FIG", { exact: true }), "backgroundColor", "panel-field");
       await check(row.getByText("Browser copy 1"), "color", "muted");
-      await check(byId("forget-1").getByText("Remove"), "color", "muted");
+      await check(byId("forget-1").getByText("Remove from recent"), "color", "muted");
       await check(footer.getByLabel("Saved copies"), "backgroundColor", "panel");
       await check(footer.getByRole("link", { name: "Download FIG" }), "color", "primary");
     } else {

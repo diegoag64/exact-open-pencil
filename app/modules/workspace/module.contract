@@ -32,6 +32,7 @@ module:
     event recentHeading(value: string)
     event recentEmpty(value: string)
     event recentHint(value: string)
+    event recentRemove(value: string)
     event searchFocus(value: string)
     command newTab() once
     command newDesign() once

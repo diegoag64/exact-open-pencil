@@ -386,7 +386,19 @@ def verify_recent_theme(product, folder):
             report = json.loads((folder / (trial + ".json")).read_text())
             assert report["is_dark"] == (appearance == "dark")
             assert ("New tab" if place == "new" else "Local workspace") in report["texts"]
-            assert "gold-preview.fig" in report["texts"] and "Remove" in report["texts"]
+            assert "gold-preview.fig" in report["texts"] and "Remove from recent" in report["texts"]
+
+    trial = "recent-remove-language"
+    launch(product, folder, trial, "wait:2500;press:tabbar-new;wait:500;press:settings-open;"
+           "wait:450;select:settings-language:de;wait:450;press:app-settings-done;wait:500", "light")
+    texts = json.loads((folder / (trial + ".json")).read_text())["texts"]
+    assert {"gold-preview.fig", "On this Mac", "Aus „Zuletzt verwendet“ entfernen"}.issubset(texts)
+    trial = "welcome-long-folders"
+    launch(product, folder, trial, "resize:640:960;wait:600", "light")
+    texts = json.loads((folder / (trial + ".json")).read_text())["texts"]
+    assert texts.count("Same.fig") == 2
+    assert all("Project" * 25 + suffix in texts for suffix in "AB")
+    (folder / "language.txt").unlink()
 
 
 def verify_view_escape(product, folder):

@@ -27,7 +27,6 @@ style Card:
   border-radius=12
   padding-left=20
   padding-right=20
-  height=68
   background-color="panel"
   color="surface"
   cursor="pointer"
@@ -152,6 +151,9 @@ component App:
       tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, query=value) : t)
   action newTab():
     drawing-view.newTab(target="board")
+  state recentRemove = "Remove from recent"
+  action setRecentRemove(value: string):
+    recentRemove = value
   state recentHeading = "Recent files"
   state recentEmpty = "No recent files yet"
   state recentHint = "Save a local copy to find it here."
@@ -624,10 +626,11 @@ component App:
             column(gap=8):
               for entry in matches key=entry:
                 row(align-items="center", background-color="panel", border-radius=12):
-                  button(style=[Card], flex=1, min-width=0, gap=16, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
+                  button(style=[Card], flex=1, min-width=0, min-height=68, padding-top=6, padding-bottom=6, gap=8, padding-left=10, padding-right=6, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
                     text("FIG", font-size=11, font-weight=700, color="primary", background-color="panel.field", padding=9, border-radius=6)
-                    text(part(entry, 1), text-align="left", flex=1, min-width=0, white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=15, font-weight=600)
-                    text(part(entry, 2), color="muted", font-size=13)
-                  button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
-                    text("Remove", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+                    column(flex=1, min-width=0, gap=4):
+                      text(part(entry, 1), text-align="left", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=15, font-weight=600)
+                      text(part(entry, 2), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
+                  button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${part(entry, 2)})`, testId=`forget-${part(entry, 0)}`):
+                    text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

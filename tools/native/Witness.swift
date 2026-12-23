@@ -15,7 +15,14 @@ private final class TestRecents {
   }
   func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil-locale" ? language : preference) }
   private var paths: [String] = []
-  func stringArray(forKey key: String) -> [String]? { paths }
+  func stringArray(forKey key: String) -> [String]? {
+    if ProcessInfo.processInfo.environment["TRIAL"] == "welcome-long-folders" {
+      let prefix = String(repeating: "Project", count: 25)
+      return ["A", "B"].map { marker.deletingLastPathComponent()
+        .appendingPathComponent(prefix + $0).appendingPathComponent("Same.fig").path }
+    }
+    return paths
+  }
   func set(_ value: [String], forKey key: String) { paths = value }
 }
 

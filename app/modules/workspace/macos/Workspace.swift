@@ -31,6 +31,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let clear = module.forProperty("clearLabels")?.forProperty(code), clear.isString,
           let empty = module.forProperty("noMatchLabels")?.forProperty(code), empty.isString,
           let recent = module.forProperty("recentLabels")?.forProperty(code)?.toDictionary() as? [String: String],
+          let remove = recent["remove"],
           let heading = recent["heading"], let title = recent["empty"], let hint = recent["desktop"],
           let clearText = clear.toString(), let emptyText = empty.toString(),
           let text = label.toString(), !persist || code == saved else {
@@ -45,6 +46,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitRecentHeading(heading)
     try? emitRecentEmpty(title)
     try? emitRecentHint(hint)
+    try? emitRecentRemove(remove)
   }
   override var view: NSView { board }
   override func update(_ props: Props) {

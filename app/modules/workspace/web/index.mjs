@@ -179,10 +179,11 @@ class Workspace {
     this.events.emit("searchLabel", searchLabels[code]);
     this.events.emit("clearLabel", clearLabels[code]);
     this.events.emit("noMatchLabel", noMatchLabels[code]);
-    const { heading, empty, browser } = recentLabels[code];
+    const { heading, empty, browser, remove } = recentLabels[code];
     this.events.emit("recentHeading", heading);
     this.events.emit("recentEmpty", empty);
     this.events.emit("recentHint", browser);
+    this.events.emit("recentRemove", remove);
   }
   command(name, args = {}) {
     if (name === "setLanguage") {
