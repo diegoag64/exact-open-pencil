@@ -17,6 +17,25 @@ private final class Drawing: LocalWorkspace_DrawingView {
     context.evaluateScript(source)
     return context.objectForKeyedSubscript("Palette")?.forProperty("rank")
   }()
+  private lazy var localeModule: JSValue? = {
+    let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/locale.js")
+    guard let source = try? String(contentsOf: script, encoding: .utf8),
+          let context = JSContext() else { return nil }
+    context.evaluateScript(source)
+    return context.objectForKeyedSubscript("PencilLocale")
+  }()
+  private func localize(_ languages: [String], _ saved: String, persist: Bool) {
+    guard let module = localeModule,
+          let code = module.forProperty("resolveLocale")?.call(withArguments: [languages, saved])?.toString(),
+          let label = module.forProperty("searchLabels")?.forProperty(code), label.isString,
+          let text = label.toString(), !persist || code == saved else {
+      try? emitLanguage("unavailable")
+      return
+    }
+    if persist { board.saveLanguage(code) }
+    try? emitLanguage(code)
+    try? emitSearchLabel(text)
+  }
   override var view: NSView { board }
   override func update(_ props: Props) {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
@@ -24,14 +43,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusHome = { [weak self] in try? self?.emitSearchFocus("") }
     board.localize = { [weak self] languages, saved in
-      let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/locale.js")
-      guard let source = try? String(contentsOf: script, encoding: .utf8),
-            let context = JSContext() else { return }
-      context.evaluateScript(source)
-      if let label = context.objectForKeyedSubscript("PencilLocale")?.forProperty("searchLabel")?
-        .call(withArguments: [languages, saved])?.toString() {
-        try? self?.emitSearchLabel(label)
-      }
+      self?.localize(languages, saved, persist: false)
     }
     board.startRecents()
     board.picker = { [weak self] id in
@@ -49,6 +61,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.status = { [weak self] text in try? self?.emitStatus(text) }
   }
   override func perform(_ command: Command) throws {
+    if case .setLanguage(let value) = command { localize([], value, persist: true); return }
     if case .finishWelcome = command { board.finishWelcome(); return }
     if case .setRecentLimit(let value) = command { board.setRecentLimit(value); return }
     if case .rank(let query, let entries) = command {
@@ -61,7 +74,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      case .finishWelcome, .setRecentLimit, .rank: break
+      case .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key): board.activate(key)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)

@@ -805,7 +805,81 @@ async function startupRaces(browser, engine) {
   }
 }
 
+async function languageSettings(browser, engine) {
+  const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const field = byId("file-search");
+  const choice = byId("settings-language");
+  const saved = () => tab.evaluate(() => localStorage.getItem("open-pencil-locale"));
+  const { searchLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await field.fill("draft");
+    await byId("settings-open").click();
+    const names = JSON.parse(await readFile(capture + "/languages.json", "utf8"));
+    assert.deepEqual(await choice.locator("option:enabled").evaluateAll(options =>
+      options.map(option => [option.value, option.label])), Object.entries(names));
+    assert.equal(await choice.inputValue(), "fr");
+    assert.equal(await saved(), null);
+    await byId("custom-limit").fill("37");
+    for (const [code, label] of Object.entries(searchLabels)) {
+      await choice.selectOption(code);
+      assert.equal(await saved(), code);
+      assert.equal(await choice.inputValue(), code);
+      assert.equal(await field.getAttribute("aria-label"), label);
+      assert.equal(await field.getAttribute("placeholder"), label);
+      assert.equal(await field.inputValue(), "draft");
+      assert.equal(await byId("custom-limit").inputValue(), "37");
+    }
+    await choice.selectOption("pt-BR");
+    await tab.screenshot({ path: capture + "/" + engine + "-language.png" });
+    await tab.keyboard.press("Escape");
+    assert.equal(await field.inputValue(), "draft");
+    await byId("clear-search").click();
+    assert.equal(await field.getAttribute("placeholder"), searchLabels["pt-BR"]);
+    await tab.reload();
+    await byId("settings-open").click();
+    assert.equal(await choice.inputValue(), "pt-BR");
+    assert.equal(await field.getAttribute("placeholder"), searchLabels["pt-BR"]);
+    assert.equal(await byId("custom-limit").inputValue(), "10");
+    await tab.evaluate(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key !== "open-pencil-locale") return write.call(this, key, value);
+        throw new DOMException("Storage full", "QuotaExceededError");
+      };
+    });
+    await choice.selectOption("de");
+    await tab.getByText("Could not save language.").waitFor();
+    assert.equal(await saved(), "pt-BR");
+    assert.equal(await choice.inputValue(), "de");
+    assert.equal(await field.getAttribute("placeholder"), searchLabels.de);
+    await byId("app-settings-done").click();
+    await byId("settings-open").click();
+    assert.equal(await tab.getByText("Could not save language.").count(), 0);
+    assert.equal(await choice.inputValue(), "de");
+    await choice.selectOption("fr");
+    assert.equal(await field.getAttribute("placeholder"), searchLabels.fr);
+    assert.equal(await saved(), "pt-BR");
+    await tab.reload();
+    await byId("settings-open").click();
+    assert.equal(await choice.inputValue(), "pt-BR");
+    assert.equal(await field.getAttribute("placeholder"), searchLabels["pt-BR"]);
+    await choice.selectOption("de");
+    assert.equal(await saved(), "de");
+    await byId("app-settings-done").click();
+    await byId("tabbar-new").click();
+    assert.equal(await field.getAttribute("placeholder"), searchLabels.de);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localeSearch(browser, engine) {
+  await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
     [["pt-PT", "en"], null, "Buscar arquivos…"],
     [["zh-TW", "fr-CA"], "fr-FR", "Rechercher des fichiers…"],

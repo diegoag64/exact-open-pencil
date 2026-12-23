@@ -1,8 +1,9 @@
-import { searchLabel } from "./locale.mjs";
+import { resolveLocale, searchLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
+const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
 const recentKey = "pencil.recent";
 const minZoom = 0.02;
@@ -117,9 +118,9 @@ class Workspace {
     queueMicrotask(() => {
       if (this.closed) return;
       let saved;
-      try { saved = localStorage.getItem("open-pencil-locale"); } catch {}
+      try { saved = localStorage.getItem(languageKey); } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
-      this.events.emit("searchLabel", searchLabel(languages, saved));
+      this.publishLanguage(resolveLocale(languages, saved));
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
       if (!done) this.events.emit("welcome", demo ? "demo" : "home");
@@ -173,7 +174,18 @@ class Workspace {
     }
     this.command("zoomPane", { index, level: scale * (out ? 0.75 : 1.25) });
   }
+  publishLanguage(code) {
+    this.events.emit("language", code);
+    this.events.emit("searchLabel", searchLabels[code]);
+  }
   command(name, args = {}) {
+    if (name === "setLanguage") {
+      if (!Object.hasOwn(searchLabels, args.value)) return;
+      this.publishLanguage(args.value);
+      try { localStorage.setItem(languageKey, args.value); }
+      catch { this.events.emit("language", "unavailable"); }
+      return;
+    }
     if (name === "rank") return this.events.emit("ranked", rank(args.query, args.entries));
     if (name === "finishWelcome") {
       try { localStorage.setItem(welcomeKey, "done"); } catch {}

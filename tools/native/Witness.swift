@@ -7,12 +7,13 @@ private final class TestRecents {
   }
   func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: marker.path) }
   func set(_ value: Bool, forKey key: String) { try? Data(key.utf8).write(to: marker) }
+  private var language: URL { marker.deletingLastPathComponent().appendingPathComponent("language.txt") }
   private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
   func string(forKey key: String) -> String? {
-    if key == "open-pencil-locale" { return ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
+    if key == "open-pencil-locale" { return (try? String(contentsOf: language, encoding: .utf8)) ?? ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
     return try? String(contentsOf: preference, encoding: .utf8)
   }
-  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: preference) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil-locale" ? language : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? { paths }
   func set(_ value: [String], forKey key: String) { paths = value }

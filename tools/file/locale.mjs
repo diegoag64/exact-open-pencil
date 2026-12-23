@@ -1,6 +1,6 @@
 // Run from the disposable OpenPencil checkout, with the port module passed by path.
 import assert from "node:assert/strict";
-import { AVAILABLE_LOCALES, LOCALE_DIR_NAMES, resolveBrowserLocale } from "./packages/vue/src/i18n/locale.ts";
+import { AVAILABLE_LOCALES, LOCALE_DIR_NAMES, LOCALE_LABELS, resolveBrowserLocale } from "./packages/vue/src/i18n/locale.ts";
 import { filesMessageDefaults } from "./packages/vue/src/i18n/messages/files.ts";
 
 const { searchLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
@@ -24,4 +24,5 @@ for (const languages of cases) {
   assert.equal(resolveLocale(languages), expected, languages.join(","));
   assert.equal(resolveLocale(languages, "pt-br"), expected);
 }
+await Bun.write(process.env.LANGUAGE_OPTIONS, JSON.stringify(LOCALE_LABELS));
 console.log("Locale parity", cases.length, "language lists,", AVAILABLE_LOCALES.length, "catalogs");

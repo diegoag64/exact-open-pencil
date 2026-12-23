@@ -427,6 +427,81 @@ def verify_toolbar(product, folder):
             assert any(label in text for text in report["texts"]), trial
 
 
+def search_prompt_pixels(work, trial):
+    # The host report omits placeholders. Compare the text inside the field,
+    # excluding the focus ring and insertion point, at the probe's 1540 × 960 size.
+    image = work / (trial + "-host.png")
+    width = int.from_bytes(image.read_bytes()[16:20], "big")
+    scale, extra = divmod(width, 1540)
+    assert scale and not extra, width
+    crop = work / (trial + "-prompt.bmp")
+    subprocess.run(["sips", "-c", str(25 * scale), str(160 * scale), "--cropOffset",
+                    str(383 * scale), str(334 * scale), "-s", "format", "bmp", image, "--out", crop],
+                   stdout=subprocess.DEVNULL, check=True)
+    data = crop.read_bytes()
+    return data[int.from_bytes(data[10:14], "little"):]
+
+
+def verify_language(product, folder):
+    work = folder / "language"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    launch(product, work, "welcome-language",
+           "type:file-search:draft;press:settings-open;wait:400;type:custom-limit:37;"
+           "select:settings-language:pt-BR;wait:400;press:app-settings-done;wait:450", "light")
+    result = json.loads((work / "welcome-language.json").read_text())
+    assert result["dialogs_open"] == 0 and "draft" in result["texts"] and "No matching files" in result["texts"]
+    assert result["focused_test_id"] == "file-search"
+    assert (work / "language.txt").read_text() == "pt-BR"
+    assert (work / "limit.txt").read_text() == "37"
+    (work / "language.txt").write_text("en")
+    launch(product, work, "welcome-language-before", "wait:450", "light")
+    launch(product, work, "welcome-language-clear",
+           "type:file-search:draft;press:settings-open;wait:450;select:settings-language:pt-BR;"
+           "wait:450;press:app-settings-done;wait:500;press:clear-search;wait:500", "light")
+    launch(product, work, "welcome-language-return", "wait:450", "light")
+    assert json.loads((work / "welcome-language-clear.json").read_text())["focused_test_id"] == "file-search"
+    before = search_prompt_pixels(work, "welcome-language-before")
+    cleared = search_prompt_pixels(work, "welcome-language-clear")
+    relaunched = search_prompt_pixels(work, "welcome-language-return")
+    # Focus changes glyph antialiasing. Bound the difference relative to the English control.
+    def distance(pixels):
+        assert len(pixels) == len(relaunched)
+        return sum(abs(a - b) for a, b in zip(pixels, relaunched))
+    assert 4 * distance(cleared) < distance(before), "stale search placeholder after Clear"
+    launch(product, work, "welcome-language-settings", "press:settings-open;wait:450", "dark")
+    reopened = json.loads((work / "welcome-language-settings.json").read_text())
+    assert reopened["dialogs_open"] == 1 and "Showing up to 37 files on Home and New tabs." in reopened["texts"]
+
+    for name, start, end, focus in [
+        ("escape", "press:tabbar-new;wait:550;type:file-search:draft", "key:\x1b:53", "file-search"),
+        ("home", "focus:home", "press:app-settings-done", "home"),
+    ]:
+        (work / "language.txt").write_text("en")
+        trial = "welcome-language-" + name
+        launch(product, work, trial, start + ";wait:250;press:settings-open;wait:450;"
+               "select:settings-language:de;wait:450;" + end + ";wait:650", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert (work / "language.txt").read_text() == "de"
+        assert report["dialogs_open"] == 0 and report["focused_test_id"] == focus, trial
+        if name == "escape":
+            assert "draft" in report["texts"] and "No matching files" in report["texts"]
+
+    for name, start, end in [
+        ("home", "focus:file-search;wait:300", "press:app-settings-done"),
+        ("new-tab", "press:tabbar-new;wait:900", "key:\x1b:53"),
+    ]:
+        (work / "language.txt").write_text("en")
+        trial = "welcome-focus-language-design-" + name
+        launch(product, work, trial, start + ";press:home-new-design;wait:2500;"
+               "press:commands;wait:600;type:command-search:settings;wait:600;key:\r:36;wait:900;"
+               "select:settings-language:de;wait:500;" + end + ";wait:900", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert (work / "language.txt").read_text() == "de"
+        assert report["dialogs_presented"] == 2 and report["dialogs_open"] == 0, trial
+        assert report["focused_test_id"] == "commands", trial
+
+
 def verify_settings(product, folder):
     launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
     assert (folder / "limit.txt").read_text() == "25"
@@ -480,6 +555,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
+    verify_language(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
     verify_palette_close(product, folder)

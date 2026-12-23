@@ -69,6 +69,14 @@ component App:
   state limit = "10"
   state draftLimit = "10"
   state limitError = ""
+  state language = "en"
+  state languageError = false
+  action chooseLanguage(value: string):
+    drawing-view.setLanguage(target="board", value=value)
+  action receiveLanguage(value: string):
+    languageError = value == "unavailable"
+    if value != "unavailable":
+      language = value
   state settingsOpen = false
   action dismissSettings():
     settingsOpen = false
@@ -95,7 +103,13 @@ component App:
     limitError = ""
   action setLimit(value: string):
     drawing-view.setRecentLimit(target="board", value=value.trim())
+  state searchFocused = false
+  action markSearch(value: bool):
+    searchFocused = value
+  state settingsFromSearch = false
   action showSettings():
+    settingsFromSearch = searchFocused
+    languageError = false
     editLimit(limit)
     settingsOpen = true
     showModal("settings")
@@ -140,6 +154,9 @@ component App:
     drawing-view.newTab(target="board")
   state searchLabel = "Search files…"
   action setSearchLabel(value: string):
+    // A new prompt replaces the field the dialog would normally refocus.
+    if settingsOpen && settingsFromSearch && searchLabel != value:
+      pendingSearchFocus = true
     searchLabel = value
   state pendingSearchFocus = false
   action pick(value: string):
@@ -183,6 +200,8 @@ component App:
     if value == "":
       title = "No document"
     else:
+      // Removing the native search field can skip its blur event.
+      searchFocused = false
       if !tabs.map(t => t.id).includes(value):
         tabs = tabs.concat([Tab(id=value, label="Opening", query="")])
   action removeTab(value: string):
@@ -449,9 +468,26 @@ component App:
             column(gap=4, padding-left=12):
               text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="muted", font-size=13)
               text("Canvas shortcuts use Ctrl instead of Cmd on Windows and Linux.", color="muted", font-size=13)
-      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="panel"):
+      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label="General settings", width=440, max-width="92vw", height=404, max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
           text("General settings", role="heading", font-weight=700, font-size=24, color="surface")
+          row(align-items="center", gap=12):
+            text("Language", color="surface", font-size=16, font-weight=600)
+            select(value=language, change=chooseLanguage, testId="settings-language", aria-label="Language", flex=1, min-width=0, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
+              option "English" value="en"
+              option "العربية" value="ar"
+              option "Deutsch" value="de"
+              option "Español" value="es"
+              option "Français" value="fr"
+              option "Italiano" value="it"
+              option "日本語" value="ja"
+              option "한국어" value="ko"
+              option "Polski" value="pl"
+              option "Português (Brasil)" value="pt-BR"
+              option "Русский" value="ru"
+              option "中文（简体）" value="zh-CN"
+          if languageError:
+            text("Could not save language.", role="alert", color="error", font-size=14)
           column(gap=6):
             text("Number of recent files", font-size=16, font-weight=600, color="surface")
             text(`Showing up to ${limit} files on Home and New tabs.`, font-size=14, color="muted")
@@ -556,9 +592,10 @@ component App:
               button(style=[Card], height=38, press=tour, testId="home-tour"):
                 text("Take the tour", font-size=14, font-weight=600, color="primary")
             row(align-items="center", gap=10):
-              input(id="file-search", type="search", testId="file-search", aria-label=searchLabel, placeholder=searchLabel, value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
-                ::placeholder
-                  color="muted"
+              for prompt in [searchLabel] key=prompt:
+                input(id="file-search", type="search", testId="file-search", aria-label=searchLabel, placeholder=prompt, focus=markSearch(true), blur=markSearch(false), value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
+                  ::placeholder
+                    color="muted"
               if query != "":
                 button(style=[Card], height=44, color="primary", press=search(""), testId="clear-search"):
                   text("Clear", font-size=14, font-weight=600)
@@ -577,4 +614,4 @@ component App:
                     text(part(entry, 2), color="muted", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, searchLabel=setSearchLabel, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

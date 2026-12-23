@@ -88,7 +88,8 @@ def verify(dist, bun, native=None):
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
     subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
-                   env={**os.environ, "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
+                   env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
+                        "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
     subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,

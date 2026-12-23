@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 final class Board: NSView, NSTextFieldDelegate {
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
+  private let languageKey = "open-pencil-locale"
+  func saveLanguage(_ code: String) {
+    recentStore.set(code, forKey: languageKey)
+  }
   var localize: (([String], String) -> Void)?
   var focusHome: (() -> Void)?
   func finishWelcome() {
@@ -43,7 +47,7 @@ final class Board: NSView, NSTextFieldDelegate {
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed else { return }
-      localize?(Locale.preferredLanguages, recentStore.string(forKey: "open-pencil-locale") ?? "")
+      localize?(Locale.preferredLanguages, recentStore.string(forKey: languageKey) ?? "")
       limitChanged?(String(recentLimit))
       publishRecents()
       if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
