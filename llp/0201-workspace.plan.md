@@ -199,7 +199,9 @@
 
 [Search focus after Clear](../evidence/0201.md#search-focus-after-clear) covers the separate Clear button on Home and New tab.
 
-Next in step 2, prevent held Enter on mirror reset from activating the newly focused toggle. Check fresh key presses and focus after reset. Full document direction, remaining chrome and bidirectional punctuation are still open. WebKit also left focus on the body after pointer opening Settings and pressing Escape. Check Chromium’s search × spacing beside Arabic queries. On Mac, recheck the active tab after shrinking the window while Commands is open and then dismissing it. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
+[Holding Enter on mirror reset](../evidence/0201.md#holding-enter-on-mirror-reset) covers repeated activation and release in Settings.
+
+Next in step 2, restore focus after pointer opening Settings on Home and in a picker. Check Escape, Done, language changes and the custom field. Full document direction, remaining chrome and bidirectional punctuation are still open. Check Chromium’s search × spacing beside Arabic queries. On Mac, recheck the active tab after shrinking the window while Commands is open and then dismissing it. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 

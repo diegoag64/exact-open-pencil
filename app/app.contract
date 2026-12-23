@@ -98,6 +98,10 @@ component App:
     if settingsFromSearch && browsing:
       pendingSearchFocus = true
     drawing-view.setMirror(target="board", value=(value ? "on" : "off"))
+  // Reset moves focus here while Enter may still be held.
+  action guardMirrorRepeat(key: string, event: KeyboardEvent):
+    if key == "Enter" && event.repeat:
+      preventDefault()
   action resetMirror():
     setMirror(true)
     focus("mirror-toggle")
@@ -643,7 +647,7 @@ component App:
               option "中文（简体）" value="zh-CN"
           if language == "ar":
             column(gap=6):
-              button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), id="mirror-toggle", testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
+              button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), keydown=guardMirrorRepeat, id="mirror-toggle", testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
                 text(mirrorInterface ? `✓  ${part(settingsLabels, 11)}` : part(settingsLabels, 11))
               if !mirrorInterface:
                 button(style=[Tool], justify-content="center", press=resetMirror, testId="settings-mirror-reset", background-color="panel.field", color="surface", height=36):

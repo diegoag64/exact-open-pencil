@@ -1899,6 +1899,15 @@ async function mirrorSettings(browser, engine) {
     await tab.reload();
     await byId("settings-open").click();
     await check(false);
+    await reset.focus();
+    await tab.keyboard.down("Enter");
+    await check(true);
+    assert(await mirror.evaluate(el => el.matches(":focus")));
+    await tab.keyboard.down("Enter");
+    await check(true);
+    await tab.keyboard.up("Enter");
+    await mirror.press("Enter");
+    await check(false);
     await reset.press("Enter");
     await check(true);
     assert(await mirror.evaluate(el => el.matches(":focus")));
