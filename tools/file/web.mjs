@@ -3100,6 +3100,12 @@ async function mobileFiles(browser, engine) {
       await menu.waitFor();
       assert.deepEqual(await menu.getByRole("menuitem").allTextContents(),
         [homeIntro[locale].newTab, homeActions[locale].open, label[7], viewLabels[locale].split("|")[2]]);
+      for (const size of ["", "150%"]) {
+        await tab.evaluate(value => { document.documentElement.style.fontSize = value; }, size);
+        const fonts = await menu.getByRole("menuitem").evaluateAll(items => items.map(el => getComputedStyle(el).fontSize));
+        assert.deepEqual(fonts, Array(4).fill("13px"), engine + " " + locale + " " + (size || "default"));
+      }
+      await tab.evaluate(() => { document.documentElement.style.fontSize = ""; });
       assert(await item("new-tab").evaluate(el => el.matches(":focus")));
       await tab.keyboard.press("ArrowUp");
       assert(await item("zoom-fit").evaluate(el => el.matches(":focus")));

@@ -9,7 +9,7 @@ aside { min-width:0;padding:18px 14px;overflow:auto }
 .shell:not(.home,.tour) aside input {padding-block:calc(8em / 12)}
 header { font-weight:650; margin:0 0 12px }
 h3 {font-size:calc(11em / 13);font-weight:650;letter-spacing:1px;text-transform:uppercase;color:#637089;margin:24px 0 9px}
-main,.home aside,.drawer {font-size:13px}
+main,.home aside,.drawer,.mobile-history {font-size:13px}
 main { min-width:0;min-height:0;background-color:#e9ebef;background-image:radial-gradient(#cdd1d8 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
 main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
 .pair {display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--tracks)}

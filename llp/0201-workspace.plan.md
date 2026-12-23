@@ -253,7 +253,7 @@
 
 [Motion preference](../evidence/0201.md#motion-preference) covers the preference and web policy.
 
-[Interface scale](../evidence/0201.md#interface-scale) covers web panel layout and pointer deltas under root font changes.
+[Interface scale](../evidence/0201.md#interface-scale) covers web panel layout, pointer deltas and compact File menu text under root font changes.
 
 Next in step 2, expose the four interface sizes on web, persist and reset them, and preserve user font defaults. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
