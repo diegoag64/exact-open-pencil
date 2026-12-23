@@ -160,16 +160,33 @@ def verify_palette_adjacent(product, folder):
         assert any("gold-preview.fig" in t and "Unsaved" in t for t in report["texts"])
 
 
+def verify_palette_save(product, folder):
+    trial = folder / "palette-save"
+    trial.mkdir()
+    original = trial / "gold-preview.fig"
+    shutil.copy(folder / original.name, original)
+    (trial / "welcome.done").touch()
+    result = launch(product, trial, "palette-save",
+                    "wait:2500;press:insert;wait:800;press:commands;wait:400;"
+                    "type:command-search:save;wait:400;key:\r:36;wait:2200;"
+                    "press:commands;wait:400;press:palette-save-copy;wait:4000", "light")
+    assert "kept dirty" in result and "reopened copy" in result
+    assert original.read_bytes() == (folder / original.name).read_bytes()
+    report = json.loads((trial / "palette-save.json").read_text())
+    assert report["dialogs_open"] == 0
+    assert any("saved.fig" in t and "Saved" in t for t in report["texts"])
+
+
 def verify_palette_hints(product, folder):
     launch(product, folder, "hints", "wait:2500;press:commands;wait:650", "light")
     report = json.loads((folder / "hints.json").read_text())
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
     assert labels[labels.index("File"):labels.index("↑ ↓  Navigate     Enter  Run     Esc  Close")] == [
-        "File", "New Design", "New Tab", "Open…", "Close Tab", "Select Previous Tab", "Select Next Tab",
+        "File", "New Design", "New Tab", "Open…", "Save Copy", "Close Tab", "Select Previous Tab", "Select Next Tab",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
         "View", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
-        "Zoom In", "Cmd + =", "Zoom Out", "Cmd + −",
+        "Zoom In", "Cmd + =",
     ]
 
 
@@ -192,9 +209,28 @@ def verify_shortcuts(product, folder):
     assert closed["dialogs_open"] == 0 and closed["focused_test_id"] == "commands"
 
 
+def verify_command_panels(product, folder):
+    for name, action in [
+        ("save-click", "press:palette-save-copy"),
+        ("save-enter", "type:command-search:save;wait:350;key:\r:36"),
+        ("open-click", "press:palette-open"),
+        ("open-enter", "type:command-search:open;wait:350;key:\r:36"),
+        ("toolbar", "press:save"),
+    ]:
+        trial = "commands-panel-" + name
+        palette = "" if name == "toolbar" else "press:commands;wait:500;"
+        output = launch(product, folder, trial, "wait:2500;press:insert;wait:750;"
+                        + palette + action + ";wait:5000")
+        assert ("outgoing sheet " + ("true" if palette else "false")) in output, trial
+        assert "panel kind correct true" in output and "cancel preserved edit true" in output, trial
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 0 and any("Unsaved" in t for t in report["texts"])
+
+
 def verify_panel(product, folder):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     (folder / "welcome.done").touch()
+    verify_command_panels(product, folder)
     output = launch(product, folder, "close-real-panel",
                     "wait:2500;press:insert;wait:700;press:close;wait:500;press:close-save;wait:4000")
     assert "save panel attached" in output and "panel cancelled true" in output
@@ -351,6 +387,7 @@ def verify(product, folder, bun):
     verify_palette_files(product, folder)
     verify_palette_open(product, folder)
     verify_palette_adjacent(product, folder)
+    verify_palette_save(product, folder)
     verify_palette_hints(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
@@ -480,7 +517,7 @@ def shadow(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check-panel", action="store_true", help="open and cancel a real save sheet in the foreground")
+    mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
     args = parser.parse_args()
     out = args.build

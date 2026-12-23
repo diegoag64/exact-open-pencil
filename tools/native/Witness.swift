@@ -21,7 +21,39 @@ extension Board {
   }
   private var trial: String { ProcessInfo.processInfo.environment["TRIAL"]! }
 
+  private func observePanel(opening: Bool) {
+    guard let window else { return }
+    print("outgoing sheet", window.attachedSheet != nil)
+    let id = active
+    Task { @MainActor in
+      for _ in 0..<130 {
+        if let panel = window.attachedSheet as? NSSavePanel, panel.isVisible {
+          print("panel kind correct", (panel is NSOpenPanel) == opening)
+          panel.cancel(nil)
+          for _ in 0..<60 where window.attachedSheet === panel {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+          }
+          print("cancel preserved edit", window.attachedSheet == nil && active == id &&
+                state?.revision == 1 && state?.dirty == true)
+          return
+        }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+      }
+    }
+  }
+
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if trial.hasPrefix("commands-panel-"), let window {
+      chooseSaveURL(window, completion: completion)
+      return
+    }
+    if trial == "palette-save" {
+      let marker = folder.appendingPathComponent("retry")
+      let retry = FileManager.default.fileExists(atPath: marker.path)
+      if !retry { FileManager.default.createFile(atPath: marker.path, contents: nil) }
+      completion(folder.appendingPathComponent(retry ? "saved.fig" : "gold-preview.fig"))
+      return
+    }
     if trial == "close-real-panel", let window {
       chooseSaveURL(window) { url in
         print("panel cancelled", url == nil)
@@ -44,6 +76,11 @@ extension Board {
   }
 
   func testOpen() {
+    if trial.hasPrefix("commands-panel-"), state != nil {
+      observePanel(opening: true)
+      choose()
+      return
+    }
     if trial == "palette-open" || trial == "palette-cancel", state != nil {
       print("picker requested")
       if trial == "palette-open" { open(folder.appendingPathComponent("other.fig")) }
@@ -704,8 +741,32 @@ extension Board {
   }
 
   func testSave() {
+    if trial.hasPrefix("commands-panel-") {
+      observePanel(opening: false)
+      saveCopy()
+      return
+    }
     Task { @MainActor in
       do {
+        if trial == "palette-save" {
+          let id = active
+          let retry = FileManager.default.fileExists(atPath: folder.appendingPathComponent("retry").path)
+          saveCopy()
+          try await settle()
+          guard active == id, state?.revision == 1, state?.dirty == !retry else {
+            throw Failure("Unexpected save state")
+          }
+          if retry {
+            open(folder.appendingPathComponent("saved.fig"))
+            try await settle()
+            guard active != id, state?.revision == 0, state?.dirty == false,
+                  state?.rows.last?.id == "4242:1" else { throw Failure("Missing saved edit") }
+            print("reopened copy")
+          } else {
+            print("kept dirty")
+          }
+          return
+        }
         if trial == "keyboard" {
           save(to: folder.appendingPathComponent("draft.txt"))
           try await settle()

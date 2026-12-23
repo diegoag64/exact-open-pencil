@@ -583,19 +583,28 @@ final class Board: NSView, NSTextFieldDelegate {
           !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
     if choice == "discard" { removeTab(at: index) }
     guard choice == "save" else { return }
-    // Exact schedules endSheet after the dialog action. AppKit can silently
-    // drop a save panel presented before the outgoing sheet detaches.
-    Task { @MainActor [weak self, weak window] in
+    if state?.dirty == true { saveCopy(closeAfter: true) }
+  }
+
+  // Exact schedules endSheet after the dialog action. AppKit can silently drop
+  // a new file panel if the palette or close prompt is still attached.
+  private func presentFilePanel(_ present: @escaping @MainActor (Board, NSWindow) -> Void) {
+    guard !closed, !busy, let window else { return }
+    guard let outgoing = window.attachedSheet else {
+      present(self, window)
+      return
+    }
+    let id = active
+    let revision = state?.revision
+    Task { @MainActor [weak self, weak window, weak outgoing] in
       guard let window else { return }
-      let outgoing = window.attachedSheet
       while let outgoing, window.attachedSheet === outgoing {
         guard self?.closed == false, window.isVisible else { return }
         try? await Task.sleep(nanoseconds: 20_000_000)
       }
-      guard let self, !self.closed, self.window === window, window.attachedSheet == nil,
-            self.active == pending.id, self.state?.revision == pending.revision,
-            self.state?.dirty == true else { return }
-      self.saveCopy(closeAfter: true)
+      guard let self, !self.closed, !self.busy, self.window === window, window.isVisible,
+            window.attachedSheet == nil, self.active == id, self.state?.revision == revision else { return }
+      present(self, window)
     }
   }
 
@@ -609,12 +618,13 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func choose() {
-    guard !busy, let window else { return }
-    let panel = NSOpenPanel()
-    panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
-    panel.beginSheetModal(for: window) { [weak self] result in
-      guard let self, result == .OK, let url = panel.url else { return }
-      self.open(url)
+    presentFilePanel { board, window in
+      let panel = NSOpenPanel()
+      panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
+      panel.beginSheetModal(for: window) { [weak board] result in
+        guard let board, result == .OK, let url = panel.url else { return }
+        board.open(url)
+      }
     }
   }
   func open(_ url: URL) {
@@ -668,13 +678,15 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func saveCopy(closeAfter: Bool = false) {
-    guard state?.tour != true else { return }
-    guard !busy, let state, let window else { return }
+    guard let state, !state.tour else { return }
     let id = active
     let revision = state.revision
-    chooseSaveURL(window) { [weak self] url in
-      guard let self, let url, self.active == id, self.state?.revision == revision else { return }
-      self.save(to: url, closeAfter: closeAfter)
+    presentFilePanel { board, window in
+      guard !closeAfter || board.state?.dirty == true else { return }
+      board.chooseSaveURL(window) { [weak board] url in
+        guard let board, let url, board.active == id, board.state?.revision == revision else { return }
+        board.save(to: url, closeAfter: closeAfter)
+      }
     }
   }
 

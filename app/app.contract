@@ -189,6 +189,7 @@ component App:
     EditorCommand(id="new-design", group="File", label="New Design", keys="", enabled=editorAvailable),
     EditorCommand(id="new-tab", group="File", label="New Tab", keys="", enabled=editorAvailable),
     EditorCommand(id="open", group="File", label="Open…", keys="", enabled=editorAvailable),
+    EditorCommand(id="save-copy", group="File", label="Save Copy", keys="", enabled=editorAvailable),
     EditorCommand(id="close-tab", group="File", label="Close Tab", keys="", enabled=editorAvailable),
     EditorCommand(id="previous-tab", group="File", label="Select Previous Tab", keys="", enabled=editorAvailable),
     EditorCommand(id="next-tab", group="File", label="Select Next Tab", keys="", enabled=editorAvailable)
@@ -228,6 +229,8 @@ component App:
         newTab()
       elif id == "open":
         chooseFile()
+      elif id == "save-copy":
+        save()
       elif id == "close-tab":
         closeActive()
       elif id == "previous-tab" || id == "next-tab":
