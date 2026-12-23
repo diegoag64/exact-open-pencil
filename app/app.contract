@@ -454,7 +454,7 @@ component App:
     EditorCommand(id="undo", group="Edit", label=undoLabel, keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
     EditorCommand(id="redo", group="Edit", label=redoLabel, keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
-  state viewLabels = "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down"
+  state viewLabels = "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down|Previous page|Next page"
   action setViewLabels(value: string):
     viewLabels = value
   derive viewTitle = part(viewLabels, 0)
@@ -463,6 +463,8 @@ component App:
     EditorCommand(id="zoom-fit", group="View", label=part(viewLabels, 2), keys="Shift + 1", enabled=editorAvailable),
     EditorCommand(id="zoom-in", group="View", label=part(viewLabels, 3), keys="Cmd + =", enabled=editorAvailable),
     EditorCommand(id="zoom-out", group="View", label=part(viewLabels, 4), keys="Cmd + −", enabled=editorAvailable),
+    EditorCommand(id="previous-page", group="View", label=part(viewLabels, 7), keys="Page Up", enabled=editorAvailable),
+    EditorCommand(id="next-page", group="View", label=part(viewLabels, 8), keys="Page Down", enabled=editorAvailable),
     EditorCommand(id="split-right", group="View", label=part(viewLabels, 5), keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
     EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
   ]
@@ -512,6 +514,10 @@ component App:
         drawing-view.zoomIn(target="board")
       elif id == "zoom-out":
         drawing-view.zoomOut(target="board")
+      elif id == "previous-page":
+        drawing-view.previousPage(target="board")
+      elif id == "next-page":
+        drawing-view.nextPage(target="board")
       elif id == "split-right":
         drawing-view.splitRight(target="board")
       elif id == "split-down":

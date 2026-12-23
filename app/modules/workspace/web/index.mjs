@@ -316,7 +316,7 @@ class Workspace {
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
-    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
+    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -360,9 +360,13 @@ class Workspace {
       return;
     }
     if (name === "previousPage" || name === "nextPage") {
-      if ((name === "nextPage" ? this.state.hasNextPage : this.state.hasPreviousPage))
-        return this.apply(null, { op: name, revision: this.state.revision });
-      return;
+      // A boundary is a no-op. Keep the worker free for the next key.
+      const available = name === "nextPage" ? this.state.hasNextPage : this.state.hasPreviousPage;
+      if (!available) return this.activeCanvas().focus();
+      const id = this.active;
+      return void this.apply(null, { op: name, revision: this.state.revision }).then(() => {
+        if (!this.closed && this.active === id) this.activeCanvas().focus();
+      });
     }
     if (["splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
       const zooming = name === "zoomPane";

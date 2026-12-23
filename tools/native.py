@@ -460,7 +460,7 @@ def verify_view_menu(product, folder):
     for appearance in ["light", "dark"]:
         for state, script, expected in [
             ("open", show + "key:\uf701:125", "zoom-fit"),
-            ("cap", splits + show + "key:\uf700:126", "zoom-out"),
+            ("cap", splits + show + "key:\uf700:126", "next-page"),
         ]:
             trial = "view-" + state + "-" + appearance
             launch(product, folder, trial, "wait:2500;" + script + ";wait:400", appearance)
@@ -479,6 +479,13 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.pages.fig").rename(work / "gold-preview.fig")
     result = launch(product, work, "page-visits", "wait:8500", "light")
     assert "page-visits passed" in result, result
+    menu = "wait:2700;press:view-menu;wait:350;press:next-page;wait:800"
+    result = launch(product, work, "page-menu", menu, "light")
+    assert "editor-status Details" in result, result
+    result = launch(product, work, "page-palette",
+                    menu + ";press:commands;wait:500;type:command-search:Previous page;"
+                    "wait:500;press:palette-previous-page;wait:850", "light")
+    assert "editor-status Page 1" in result, result
 
 
 def verify_pane_labels(product, folder):

@@ -380,6 +380,10 @@ final class Board: NSView, NSTextFieldDelegate {
       if !splitting && !(0..<(state.paneSelections?.count ?? 1)).contains(index) { return }
       if splitting && (state.paneSelections?.count ?? 1) >= 4 { return }
       if (op == "focusPane" || op == "closePane") && state.activePane == nil { return }
+      if (op == "previousPage" && !state.hasPreviousPage) || (op == "nextPage" && !state.hasNextPage) {
+        self.window?.makeFirstResponder(self)
+        return
+      }
       var message: [String: Any] = ["op": op, "revision": state.revision, "visit": state.visit, "index": index]
       if let ids { message["ids"] = ids }
       if op == "zoomPane" {
@@ -653,6 +657,10 @@ final class Board: NSView, NSTextFieldDelegate {
     if next.tour { historyState?("tour"); return }
     historyState?(next.undo != nil ? (next.redo != nil ? "both" : "undo") :
                   (next.redo != nil ? "redo" : "none"))
+  }
+
+  func changePage(next: Bool) {
+    paneCommand(next ? "nextPage" : "previousPage", index: state?.activePane ?? 0)
   }
 
   func split(down: Bool) {
@@ -943,10 +951,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
     if flags.isEmpty, event.keyCode == 116 || event.keyCode == 121 {
-      let next = event.keyCode == 121
-      if next ? state.hasNextPage : state.hasPreviousPage {
-        paneCommand(next ? "nextPage" : "previousPage", index: state.activePane ?? 0)
-      }
+      changePage(next: event.keyCode == 121)
     } else if flags == [.command, .shift], event.keyCode == 42, (state.paneSelections?.count ?? 1) < 4 {
       split(down: false)
     } else if (flags == [.command] || flags == [.shift]), event.keyCode == 29 || event.keyCode == 18 {

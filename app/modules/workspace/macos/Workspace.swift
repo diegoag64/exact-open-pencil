@@ -160,6 +160,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .forget(let token): board.forget(token)
       case .choose: board.choose()
       case .zoom100: board.zoomActive(to: 1)
+      case .previousPage: board.changePage(next: false)
+      case .nextPage: board.changePage(next: true)
       case .zoomFit: board.zoomActive(to: nil)
       case .zoomIn: board.stepZoom(out: false)
       case .zoomOut: board.stepZoom(out: true)

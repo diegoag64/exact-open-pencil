@@ -8,6 +8,8 @@ module:
     event canSplit(value: bool)
     command zoom100() once
     command zoomFit() once
+    command previousPage() once
+    command nextPage() once
     command zoomIn() once
     command zoomOut() once
     command splitRight() once

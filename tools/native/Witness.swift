@@ -616,7 +616,9 @@ extension Board {
         context: nil, characters: character, charactersIgnoringModifiers: character,
         isARepeat: false, keyCode: down ? 121 : 116)!
       guard window.firstResponder === self else { throw Failure("Canvas lost focus") }
+      let atStart = !down && state?.hasPreviousPage == false
       window.sendEvent(event)
+      if atStart && busy { throw Failure("Page boundary started a request") }
       try await settle()
     }
     window.makeFirstResponder(self)
