@@ -154,7 +154,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      case .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .setInterfaceScale, .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)

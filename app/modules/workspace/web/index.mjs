@@ -1,8 +1,10 @@
-import { motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
+const scaleKey = "pencil.interfaceScale";
+const sizes = ["100", "110", "125", "150"];
 const mirrorKey = "pencil.mirrorInterface";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
@@ -29,6 +31,8 @@ class Workspace {
   constructor({ element, events }) {
     this.events = events;
     const html = document.documentElement;
+    this.initialScale = html.getAttribute("data-interface-scale");
+    this.initialFontSize = html.style.fontSize;
     this.initialMotion = html.getAttribute("data-motion");
     this.motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
     this.updateMotion = () => {
@@ -233,6 +237,9 @@ class Workspace {
       try { saved = localStorage.getItem(languageKey); } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
       try { this.motionOff = localStorage.getItem("pencil.animations") === "off"; } catch {}
+      let scale;
+      try { scale = localStorage.getItem(scaleKey); } catch {}
+      this.applyScale(sizes.includes(scale) ? scale : "100");
       this.updateMotion();
       this.events.emit("motion", this.motionOff ? "off" : "system");
       let mirror;
@@ -483,6 +490,8 @@ class Workspace {
     this.events.emit("tourLabels", tourLabels[code]);
     this.events.emit("welcomeLabels", welcomeLabels[code]);
     this.events.emit("closeLabels", closeLabels[code]);
+    const percent = new Intl.NumberFormat(code, { style: "percent" });
+    this.events.emit("scaleLabels", [...scaleLabels[code], ...sizes.map(value => percent.format(Number(value) / 100))].join("|"));
     this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
@@ -513,7 +522,20 @@ class Workspace {
     this.events.emit("recentRemove", remove);
     this.events.emit("recentLocation", recentLabels[code].browserCopy);
   }
+  applyScale(value) {
+    const html = document.documentElement;
+    html.dataset.interfaceScale = value;
+    html.style.fontSize = value === "100" ? this.initialFontSize : value + "%";
+    this.events.emit("interfaceScale", value);
+  }
   command(name, args = {}) {
+    if (name === "setInterfaceScale") {
+      if (!sizes.includes(args.value)) return;
+      this.applyScale(args.value);
+      try { localStorage.setItem(scaleKey, args.value); }
+      catch { this.events.emit("interfaceScale", "unavailable"); }
+      return;
+    }
     if (name === "setMotion") {
       if (args.value !== "off" && args.value !== "system") return;
       this.motionOff = args.value === "off";
@@ -1184,7 +1206,8 @@ class Workspace {
     if (this.url) URL.revokeObjectURL(this.url);
     this.host.remove();
     this.motionQuery.removeEventListener("change", this.updateMotion);
-    for (const [name, value] of [["data-motion", this.initialMotion], ["lang", this.initialLanguage], ["dir", this.initialDirection]]) {
+    document.documentElement.style.fontSize = this.initialFontSize;
+    for (const [name, value] of [["data-interface-scale", this.initialScale], ["data-motion", this.initialMotion], ["lang", this.initialLanguage], ["dir", this.initialDirection]]) {
       if (value == null) document.documentElement.removeAttribute(name);
       else document.documentElement.setAttribute(name, value);
     }

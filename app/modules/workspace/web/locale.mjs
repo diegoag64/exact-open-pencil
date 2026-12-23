@@ -770,6 +770,21 @@ export const closeLabels = {
   "zh-CN": "未保存的更改|如果不保存就关闭，更改将丢失。|不保存|取消"
 };
 
+export const scaleLabels = {
+  "en": ["Interface size", "Reset to default"],
+  "ar": ["حجم الواجهة", "إعادة التعيين إلى الافتراضي"],
+  "de": ["Oberflächengröße", "Auf Standard zurücksetzen"],
+  "es": ["Tamaño de la interfaz", "Restablecer valores predeterminados"],
+  "fr": ["Taille de l’interface", "Rétablir les valeurs par défaut"],
+  "it": ["Dimensione dell’interfaccia", "Ripristina predefiniti"],
+  "ja": ["インターフェースのサイズ", "デフォルトに戻す"],
+  "ko": ["인터페이스 크기", "기본값으로 재설정"],
+  "pl": ["Rozmiar interfejsu", "Przywróć domyślne"],
+  "pt-BR": ["Tamanho da interface", "Restaurar padrão"],
+  "ru": ["Размер интерфейса", "Сбросить по умолчанию"],
+  "zh-CN": ["界面大小", "恢复默认"]
+};
+
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
   "ar": "الحركات|اتباع النظام|إيقاف",

@@ -255,7 +255,9 @@
 
 [Interface scale](../evidence/0201.md#interface-scale) covers web panel layout, pointer deltas and compact File menu text under root font changes.
 
-Next in step 2, expose the four interface sizes on web, persist and reset them, and preserve user font defaults. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Web size preference](../evidence/0201.md#web-size-preference) covers localized web Settings, restart, reset and failed storage.
+
+Next in step 2, keep the drawing at its screen position across web interface size changes and verify pointer coordinates. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

@@ -2226,6 +2226,88 @@ async function mirrorHome(browser, engine) {
   }
 }
 
+async function sizeSettings(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
+  tab.setDefaultTimeout(5000);
+  const byId = id => tab.getByTestId(id);
+  const control = byId("settings-scale");
+  const reset = byId("settings-scale-reset");
+  const { scaleLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const check = async value => {
+    await tab.locator('html[data-interface-scale="' + value + '"]').waitFor();
+    assert.equal(await control.inputValue(), value);
+    assert.equal(await reset.count(), value === "100" ? 0 : 1);
+  };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").click();
+    await check("100");
+    await tab.setViewportSize({ width: 320, height: 720 });
+    await control.selectOption("150");
+    for (const [locale, [title, restore]] of Object.entries(scaleLabels)) {
+      await byId("settings-language").selectOption(locale);
+      const format = new Intl.NumberFormat(locale, { style: "percent" });
+      assert.equal(await control.getAttribute("aria-label"), title);
+      assert.deepEqual(await control.locator("option:enabled").allTextContents(),
+        [1, 1.1, 1.25, 1.5].map(n => format.format(n)));
+      assert.equal(await reset.innerText(), restore);
+      await check("150");
+      assert(await control.evaluate(el => el.clientWidth >= 96 && el.parentElement.scrollWidth <= el.parentElement.clientWidth), locale);
+      if (locale === "it")
+        await byId("settings").screenshot({ path: capture + "/" + engine + "-size-it.png" });
+    }
+    await tab.setViewportSize({ width: 1280, height: 800 });
+    await control.selectOption("125");
+    await byId("settings-language").selectOption("en");
+    await byId("settings").screenshot({ path: capture + "/" + engine + "-size.png" });
+    await byId("app-settings-done").click();
+    await tab.reload();
+    await byId("settings-open").click();
+    await check("125");
+    await byId("app-settings-done").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await board.waitFor();
+    const selected = await board.getAttribute("data-selection");
+    for (const value of ["125", "110", "150", "100"]) {
+      if (value !== "125") {
+        await tab.keyboard.press("Control+k");
+        await byId("command-search").fill("settings");
+        await byId("command-search").press("Enter");
+        if (value === "100") {
+          await reset.press("Enter");
+          assert(await control.evaluate(el => el.matches(":focus")));
+          assert.equal(await tab.evaluate(() => document.documentElement.style.fontSize), "");
+        } else await control.selectOption(value);
+        await check(value);
+        await byId("app-settings-done").click();
+      }
+      assert(Math.abs((await tab.locator("#layer-panel").boundingBox()).width - 210 * Number(value) / 100) < 1);
+      assert.equal(await board.getAttribute("data-selection"), selected);
+      assert.equal(await tab.locator(".single-zoom select option:checked").textContent(), "100%");
+    }
+    assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.interfaceScale")), "100");
+    await tab.evaluate(() => localStorage.setItem("pencil.interfaceScale", "999"));
+    await tab.reload();
+    await byId("settings-open").click();
+    await check("100");
+    await tab.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
+    await control.selectOption("110");
+    await byId("scale-error").waitFor();
+    await check("110");
+    await tab.reload();
+    await byId("settings-open").click();
+    await check("100");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
@@ -3687,6 +3769,7 @@ async function localeSearch(browser, engine) {
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
   await motionSettings(browser, engine);
+  await sizeSettings(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [

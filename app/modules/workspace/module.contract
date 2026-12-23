@@ -34,6 +34,9 @@ module:
     event picker(value: string)
     command setLanguage(value: string) once
     event language(value: string)
+    event scaleLabels(value: string)
+    event interfaceScale(value: string)
+    command setInterfaceScale(value: string) once
     event motion(value: string)
     event motionLabels(value: string)
     command setMotion(value: string) once
