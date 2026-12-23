@@ -661,7 +661,7 @@ class Workspace {
     if (name === "closeTab") return this.closeTab();
     if (name === "closeInactive") {
       const tab = this.tabs.get(args.key);
-      if (args.key !== this.active && (tab?.picker || tab?.state?.dirty === false)) this.removeTab(args.key);
+      if (args.key !== this.active && tab) this.closeTab(args.key);
       return;
     }
     if (name === "resolveClose") return this.resolveClose(args.choice);
@@ -826,22 +826,23 @@ class Workspace {
     this.inspect();
     if (focusTab) this.events.emit("tabFocus", id);
   }
-  closeTab() {
-    const id = this.active;
-    if (!id) return;
-    if (this.state?.dirty) {
-      this.pendingClose = { id, revision: this.state.revision };
-      return this.events.emit("unsaved", this.filename);
+  closeTab(id = this.active) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    if (tab.state?.dirty) {
+      this.pendingClose = { id, owner: this.active, revision: tab.state.revision };
+      return this.events.emit("unsaved", tab.filename);
     }
     this.removeTab(id);
   }
   resolveClose(choice) {
     const pending = this.pendingClose;
     this.pendingClose = null;
-    if (!pending || pending.id !== this.active || pending.revision !== this.state?.revision) return;
+    const tab = this.tabs.get(pending?.id);
+    if (!tab?.state?.dirty || pending.owner !== this.active || pending.revision !== tab.state.revision) return;
     if (choice === "discard") return this.removeTab(pending.id);
     if (choice === "save") return void this.run(async () => {
-      await this.save();
+      await this.save(pending.id);
       if (!this.closed && this.active === pending.id && this.state.revision === pending.revision && !this.state.dirty)
         this.removeTab(pending.id);
     });
@@ -882,13 +883,15 @@ class Workspace {
       this.update(state);
     }, !request);
   }
-  async save() {
+  async save(id = this.active) {
+    const tab = this.tabs.get(id);
+    const background = id !== this.active;
     // A language switch while the worker serializes must not rename this copy.
-    const name = this.filename.replace(/\.fig$/i, "") + savePanelLabels(this.language).suffix + ".fig";
-    const { revision, data } = await this.ask(this.worker, {
+    const name = tab.filename.replace(/\.fig$/i, "") + savePanelLabels(this.language).suffix + ".fig";
+    const { revision, data } = await this.ask(tab.worker, {
       op: "save",
-      visit: this.state.visit,
-      revision: this.state.revision,
+      visit: tab.state.visit,
+      revision: tab.state.revision,
     });
     let key;
     try {
@@ -896,16 +899,25 @@ class Workspace {
     } catch (error) {
       throw new DocumentFailure("write", error);
     } finally {
-      if (!this.closed)
-        this.update(
-          await this.ask(this.worker, { op: "ack", revision, written: key !== undefined }),
-        );
+      if (!this.closed) {
+        const ack = await this.ask(tab.worker, { op: "ack", revision, written: key !== undefined });
+        if (!background) this.update(ack);
+        else tab.state = ack;
+      }
     }
     if (this.closed) return;
-    this.tabs.get(this.active).saved = revision;
-    this.host.dataset.saved = revision;
+    if (background) {
+      if (tab.state.revision !== revision || tab.state.dirty) throw new DocumentFailure("write");
+      this.removeTab(id);
+    } else {
+      tab.saved = revision;
+      this.host.dataset.saved = revision;
+    }
     await this.changeRecent(key, "save");
-    if (!this.closed) this.showSaved(revision);
+    if (this.closed) return;
+    if (!background) this.showSaved(revision);
+    else if (this.state) this.showRevision();
+    else this.notice("");
   }
   async changeRecent(key, action) {
     // Serialize read-modify-write across windows. Passive refreshes never publish stale orders.

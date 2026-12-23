@@ -1511,6 +1511,63 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function inactiveDirty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1240, height: 800 } });
+  const tab = await profile.newPage();
+  tab.setDefaultTimeout(6000);
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/), dismiss = byId(/^dismiss-/);
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    for (let i = 1; i <= 2; i++) {
+      if (i === 2) await byId("tabbar-new").click();
+      await byId("home-new-design").click();
+      await ready(0);
+      for (let n = 1; n <= i; n++) {
+        await byId("insert").click();
+        await ready(n);
+      }
+    }
+    const selected = await tabs.last().getAttribute("data-testid");
+    const prompt = async () => {
+      await dismiss.click();
+      await byId("unsaved").waitFor();
+      assert.match(await byId("unsaved").textContent(), /Untitled\.fig/);
+      assert.equal(await byId(selected).getAttribute("aria-pressed"), "true");
+    };
+    await prompt();
+    await byId("close-cancel").click();
+    assert.equal(await tabs.count(), 2);
+    await prompt();
+    await abortNextCopy(tab);
+    await byId("close-save").click();
+    await tab.getByText(/Write cancelled/).waitFor();
+    await ready(2);
+    assert.equal(await tabs.count(), 2);
+    await prompt();
+    await byId("close-save").click();
+    await dismiss.waitFor({ state: "detached" });
+    await ready(2);
+    assert.equal(await byId(selected).getAttribute("aria-pressed"), "true");
+    assert.equal(await tab.locator("[data-dirty]").getAttribute("data-dirty"), "true");
+    await byId("home").click();
+    await byId("recent-1").click();
+    await ready(0);
+    assert.equal(await tab.locator("[data-page]").getAttribute("data-nodes"), "3");
+    await dismiss.click();
+    await byId("close-discard").click();
+    await dismiss.waitFor({ state: "detached" });
+    assert.equal(await tabs.count(), 1);
+    assert.match(await byId("document").textContent(), /Untitled copy\.fig/);
+  } finally {
+    await profile.close();
+  }
+}
+
 async function inactiveTabs(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1100, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -1543,7 +1600,7 @@ async function inactiveTabs(browser, engine) {
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     await byId("tabbar-new").click();
-    assert.equal(await dismiss.count(), 0);
+    assert.equal(await dismiss.count(), 1);
     await tabs.first().click();
     await tab.locator("canvas:focus").waitFor();
     await dismiss.click();
@@ -4243,6 +4300,7 @@ async function localeSearch(browser, engine) {
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
   await inactiveTabs(browser, engine);
+  await inactiveDirty(browser, engine);
   await tabKeys(browser, engine);
   await clearSearch(browser, engine);
   await settingsOpener(browser, engine);

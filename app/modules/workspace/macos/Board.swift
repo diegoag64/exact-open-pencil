@@ -169,7 +169,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   var selected: ((String, Bool) -> Void)?
   var unsaved: ((String) -> Void)?
-  private var pendingClose: (id: String, revision: Int)?
+  private var pendingClose: (id: String, revision: Int, owner: String)?
   var removed: ((String) -> Void)?
   var canSplit: ((Bool) -> Void)?
   var historyState: ((String) -> Void)?
@@ -831,7 +831,7 @@ final class Board: NSView, NSTextFieldDelegate {
   func closeTab() {
     guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
-      pendingClose = (active, state.revision)
+      pendingClose = (active, state.revision, active)
       unsaved?(filename)
       return
     }
@@ -841,11 +841,12 @@ final class Board: NSView, NSTextFieldDelegate {
   func resolveClose(_ choice: String) {
     let pending = pendingClose
     pendingClose = nil
-    guard let pending, active == pending.id, state?.revision == pending.revision,
-          !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
+    guard let pending, active == pending.owner, !busy, !closed, start == nil,
+          let index = order.firstIndex(of: pending.id) else { return }
+    let target = pending.id == active ? state : tabs[pending.id]?.state
+    guard target?.revision == pending.revision, target?.dirty == true else { return }
     if choice == "discard" { removeTab(at: index) }
-    guard choice == "save" else { return }
-    if state?.dirty == true { saveCopy(closeAfter: true) }
+    if choice == "save" { saveCopy(closeAfter: true, target: pending.id) }
   }
 
   // Exact schedules endSheet after the dialog action. AppKit can silently drop
@@ -872,8 +873,13 @@ final class Board: NSView, NSTextFieldDelegate {
 
   func closeInactive(_ id: String) {
     guard !busy, !closed, start == nil, resizing == nil, id != active,
-          pickers.contains(id) || tabs[id]?.state.dirty == false,
+          pickers.contains(id) || tabs[id] != nil,
           let index = order.firstIndex(of: id) else { return }
+    if let tab = tabs[id], tab.state.dirty {
+      pendingClose = (id, tab.state.revision, active)
+      unsaved?(tab.filename)
+      return
+    }
     removeTab(at: index)
   }
 
@@ -948,15 +954,18 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
-  func saveCopy(closeAfter: Bool = false) {
-    guard let state, !state.tour else { return }
-    let id = active
-    let revision = state.revision
+  func saveCopy(closeAfter: Bool = false, target: String? = nil) {
+    let id = target ?? active
+    let owner = active
+    guard let snapshot = id == owner ? state : tabs[id]?.state, !snapshot.tour else { return }
+    let name = id == owner ? filename : tabs[id]?.filename ?? ""
     presentFilePanel { board, window in
-      guard !closeAfter || board.state?.dirty == true else { return }
-      board.chooseSaveURL(window) { [weak board] url in
-        guard let board, let url, board.active == id, board.state?.revision == revision else { return }
-        board.save(to: url, closeAfter: closeAfter)
+      guard !closeAfter || snapshot.dirty else { return }
+      board.chooseSaveURL(window, name: name) { [weak board] url in
+        guard let board, let url, board.active == owner else { return }
+        let current = id == owner ? board.state : board.tabs[id]?.state
+        guard current?.revision == snapshot.revision else { return }
+        board.save(to: url, closeAfter: closeAfter, target: id)
       }
     }
   }
@@ -974,11 +983,11 @@ final class Board: NSView, NSTextFieldDelegate {
   var savePanel = SavePanelLabels(prompt: "Save Copy", suffix: " copy",
                                   message: "Choose a new filename. Existing files cannot be replaced.")
 
-  private func chooseSaveURL(_ window: NSWindow, completion: @escaping (URL?) -> Void) {
+  private func chooseSaveURL(_ window: NSWindow, name: String? = nil, completion: @escaping (URL?) -> Void) {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
     panel.allowsOtherFileTypes = false
-    panel.nameFieldStringValue = savePanel.suggestion(for: filename)
+    panel.nameFieldStringValue = savePanel.suggestion(for: name ?? filename)
     panel.prompt = savePanel.prompt
     panel.message = savePanel.message
     panel.beginSheetModal(for: window) { result in
@@ -986,17 +995,22 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
-  func save(to url: URL, closeAfter: Bool = false) {
+  func save(to url: URL, closeAfter: Bool = false, target: String? = nil) {
     guard url.pathExtension.lowercased() == "fig" else {
       showNotice(operationLabels["suffix"] ?? "Choose a filename ending in .fig.", key: "suffix")
       return
     }
-    guard let state, let engine else { return }
-    let id = active
+    let id = target ?? active
+    let background = id != active
+    guard let state = background ? tabs[id]?.state : self.state,
+          let engine = background ? tabs[id]?.engine : self.engine else { return }
     run(onSuccess: { [weak self] in
-      guard closeAfter, let self, self.active == id, self.state?.revision == state.revision,
-            self.state?.dirty == false else { return }
-      self.closeTab()
+      guard closeAfter, let self else { return }
+      if background {
+        if let state = self.state { self.showRevision(state) } else { self.showNotice("") }
+      } else if self.active == id, self.state?.revision == state.revision, self.state?.dirty == false {
+        self.closeTab()
+      }
     }) { [self] in
       let copy: Copy = try await engine.request(["op": "save", "revision": state.revision, "visit": state.visit])
       guard !closed else { return }
@@ -1006,7 +1020,14 @@ final class Board: NSView, NSTextFieldDelegate {
       let ack: Snapshot = try await engine.request(["op": "ack", "revision": copy.revision,
                                                     "written": failure == nil])
       guard !closed else { return }
-      try show(ack)
+      if background {
+        guard failure == nil, ack.revision == state.revision, !ack.dirty else {
+          throw failure ?? Failure("Copy not acknowledged")
+        }
+        if let index = order.firstIndex(of: id) { removeTab(at: index) }
+      } else {
+        try show(ack)
+      }
       if let failure { throw failure }
       remember(url)
     }

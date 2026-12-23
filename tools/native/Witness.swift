@@ -496,6 +496,25 @@ extension Board {
           print("commands-key true")
           return
         }
+        if trial.hasPrefix("inactive-") {
+          insert()
+          try await settle()
+          let dirty = active
+          newDesign()
+          try await settle()
+          let owner = active
+          var asked = ""
+          unsaved = { asked = $0 }
+          closeInactive(dirty)
+          guard asked == "gold-preview.fig", active == owner else { throw Failure("Wrong prompt") }
+          let action = String(trial.dropFirst("inactive-".count))
+          resolveClose(action == "failed" ? "save" : action)
+          try await settle()
+          let kept = action == "failed" || action == "cancel"
+          print("inactive-dirty", active == owner && state?.revision == 0 && order.contains(dirty) == kept &&
+            (!kept || tabs[dirty]?.state.dirty == true))
+          return
+        }
         if trial == "inactive" {
           let document = active
           newTab()
@@ -514,7 +533,6 @@ extension Board {
           try await settle()
           let dirty = active
           activate("")
-          closeInactive(dirty)
           print("inactive", active.isEmpty && tabs[dirty]?.state.dirty == true && order == [dirty])
           return
         }

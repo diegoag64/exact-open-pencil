@@ -27,7 +27,10 @@ def package(work, out, test):
         manifest = app / "app.json"
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
         board = module / "Board.swift"
-        board.write_text(board.read_text().replace("chooseSaveURL(window) {", "testSaveURL {")
+        call = "chooseSaveURL(window, name: name) {"
+        if board.read_text().count(call) != 1:
+            raise RuntimeError("Expected one save panel call to replace in the test board")
+        board.write_text(board.read_text().replace(call, "testSaveURL {")
                          .replace("var failure: Error?", "try await holdDialogSave()\n      var failure: Error?")
                          .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
         provider = module / "Workspace.swift"
@@ -1128,6 +1131,23 @@ def verify(product, folder, bun):
     verify_mirror_editor(product, folder)
     verify_editor_status(product, folder)
     verify_mirror_toolbar(product, folder)
+    for choice in ["cancel", "discard", "save", "failed"]:
+        work = folder / ("inactive-" + choice)
+        work.mkdir()
+        shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+        (work / "welcome.done").touch()
+        if choice == "failed":
+            (work / "closed.fig").write_bytes(b"keep")
+        assert "inactive-dirty true" in launch(product, work, "inactive-" + choice, "wait:6500", "light")
+        if choice == "failed":
+            assert (work / "closed.fig").read_bytes() == b"keep"
+        elif choice == "save":
+            # Reopen through the test provider to distinguish the target from the blank owner.
+            shutil.copy(work / "closed.fig", work / "gold-preview.fig")
+            report = launch(product, work, "reopened-inactive", "wait:3000")
+            assert '"nodes":"2370"' in report and '"x":16' in report and '"y":20' in report
+        else:
+            assert not (work / "closed.fig").exists()
     assert "inactive true" in launch(product, folder, "inactive", "wait:6000", "light")
     verify_tab_keys(product, folder)
     verify_clear_search(product, folder)
