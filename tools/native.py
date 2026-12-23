@@ -481,6 +481,23 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
+def verify_workspace_scenario(product, folder):
+    work = folder / "workspace-scenario"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("de")
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    geometry = work / "Plan.fig"
+    subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    script = ("wait:4800;press:undo;wait:1000;press:close;wait:550;press:close-cancel;"
+              "wait:500;press:close;wait:550;press:close-discard;wait:900")
+    result = launch(product, work, "workspace-scenario", script, "light")
+    assert "workspace scenario passed" in result, result
+    report = json.loads((work / "workspace-scenario.json").read_text())
+    assert report["dialogs_presented"] == 2 and report["dialogs_open"] == 0, report
+
+
 def verify_page_visits(product, folder):
     work = folder / "page-visits"
     work.mkdir()
@@ -1075,6 +1092,7 @@ def verify(product, folder, bun):
     verify_mirror(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
+    verify_workspace_scenario(product, folder)
     verify_page_visits(product, folder)
     verify_pane_labels(product, folder)
     verify_mirror_editor(product, folder)

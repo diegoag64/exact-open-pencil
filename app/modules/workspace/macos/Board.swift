@@ -831,6 +831,7 @@ final class Board: NSView, NSTextFieldDelegate {
       catch { tabs.removeValue(forKey: active); filename = previous; throw error }
       if let path { paths[active] = path; remember(path) }
       engine = next
+      if path != nil { window?.makeFirstResponder(self) }
     }
   }
 

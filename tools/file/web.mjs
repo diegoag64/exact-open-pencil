@@ -2953,6 +2953,97 @@ async function localizedFiles(browser, engine) {
   }
 }
 
+async function workspaceScenario(browser, engine) {
+  for (const [locale, touch] of [["de", false], ["ar", true]]) {
+    const tab = await browser.newPage({ locale, hasTouch: touch, reducedMotion: "reduce",
+      viewport: { width: touch ? 940 : 1180, height: 760 } });
+    tab.setDefaultTimeout(6500);
+    const { closeLabels, fileLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+    const byId = id => tab.getByTestId(id);
+    const press = id => touch ? byId(id).tap() : byId(id).press("Enter");
+    const first = "Map.fig", second = "Plan.fig";
+    const idle = n => tab.locator(`[aria-busy="false"][data-revision="${n}"]`);
+    const history = async (undo, redo) => {
+      assert.equal(await byId("undo").isEnabled(), undo);
+      assert.equal(await byId("redo").isEnabled(), redo);
+      assert(await byId("view-menu").isEnabled());
+    };
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", e => errors.push(e.message));
+      await tab.goto(origin + "/?tab=missing#stale");
+      await byId("home-open").waitFor({ state: "attached" });
+      await press("welcome-skip");
+      for (const name of [first, second]) {
+        const picker = tab.waitForEvent("filechooser");
+        await press(name === first ? "home-open" : "open");
+        await (await picker).setFiles({ name, mimeType: "application/octet-stream",
+          buffer: await readFile(capture + "/geometry.fig.pages.fig") });
+        await byId("document").filter({ hasText: name }).waitFor();
+        await idle(0).waitFor();
+        await tab.locator("canvas:focus").waitFor();
+        await history(false, false);
+      }
+      await press("view-menu");
+      await press("split-right");
+      await tab.locator("canvas").nth(1).waitFor();
+      await press("insert");
+      await idle(1).waitFor();
+      if (!touch) assert(await byId("insert").evaluate(el => el.matches(":focus")));
+      await history(true, false);
+      const field = tab.getByRole("spinbutton").first();
+      await field.fill("79");
+      await field.press("Enter");
+      await idle(2).waitFor();
+      assert.equal(await field.inputValue(), "79");
+      assert(await field.evaluate(el => el.matches(":focus")));
+      await press("undo");
+      await idle(3).waitFor();
+      if (!touch) assert(await byId("undo").evaluate(el => el.matches(":focus")));
+      await history(true, true);
+      assert.equal(await field.inputValue(), "16");
+      assert.equal(await idle(3).getAttribute("data-dirty"), "true");
+      await press("close");
+      const [title, warning, discard, cancel] = closeLabels[locale].split("|");
+      const dialog = tab.getByRole("dialog", { name: title, exact: true });
+      await dialog.waitFor();
+      assert(await byId("close-cancel").evaluate(el => el.matches(":focus")));
+      const tree = await dialog.ariaSnapshot();
+      for (const text of [second, warning, discard, cancel, fileLabels[locale].split("|")[7]])
+        assert(tree.includes(text), engine + " missing " + text);
+      for (const name of [discard, cancel, fileLabels[locale].split("|")[7]])
+        assert.equal(await dialog.getByRole("button", { name, exact: true }).count(), 1);
+      assert(await byId("close-cancel").evaluate(el => el.matches(":focus")));
+      assert((await byId("unsaved").innerText()).includes(second));
+      await tab.screenshot({ path: capture + "/" + engine + "-workspace-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      await byId("close-cancel").waitFor({ state: "hidden" });
+      await history(true, true);
+      assert.equal(await tab.locator("canvas").count(), 2);
+      await press("close");
+      await press("close-discard");
+      await byId("document").filter({ hasText: first }).waitFor();
+      await idle(0).waitFor();
+      await tab.locator("canvas:focus").waitFor();
+      assert.equal(await tab.locator("canvas").count(), 1);
+      assert.equal(await idle(0).getAttribute("data-dirty"), "false");
+      await history(false, false);
+      await tab.goto(origin + "/demo/");
+      await byId("tour-next").waitFor();
+      await tab.goBack();
+      assert.equal(tab.url(), origin + "/?tab=missing#stale");
+      await byId("tour-next").waitFor({ state: "hidden" });
+      // A browser cache may restore the clean document or reload Home.
+      await byId("home-open").or(byId("document")).first().waitFor();
+      assert.equal(await tab.locator('[data-dirty="true"]').count(), 0);
+      await tab.goForward();
+      await byId("tour-next").waitFor();
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function pageCanvas(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     viewport: { width: 1360, height: 760 }, locale: "en-US",
@@ -3142,6 +3233,7 @@ async function pageWorker(browser, engine) {
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
+  await workspaceScenario(browser, engine);
   await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);

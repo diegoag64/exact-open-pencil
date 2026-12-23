@@ -309,6 +309,7 @@ extension Board {
           print("menu-roundtrip true")
           return
         }
+        if trial == "workspace-scenario" { try await testWorkspace(); return }
         if trial == "page-visits" { try await testPages(); return }
         if trial == "split" || trial == "down" { try await testSplit(down: trial == "down"); return }
         if trial == "tour" {
@@ -605,6 +606,44 @@ extension Board {
         print("second-disposed", other.closed && other.state == nil)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func testWorkspace() async throws {
+    let first = active
+    guard state?.undo == nil, state?.dirty == false else { throw Failure("First document") }
+    open(folder.appendingPathComponent("Plan.fig"))
+    try await settle()
+    let second = active
+    guard second != first, order == [first, second], state?.undo == nil else {
+      throw Failure("Second document")
+    }
+    guard window?.firstResponder === self else { throw Failure("Open focus") }
+    split(down: false)
+    try await settle()
+    insert()
+    try await settle()
+    guard panes.count == 2, state?.activePane == 1, state?.revision == 1 else {
+      throw Failure("Split insertion")
+    }
+    try type("79", into: xField)
+    guard xField.currentEditor() != nil else { throw Failure("Inspector focus") }
+    // The toolbar action commits the field before undoing the move.
+    for _ in 0..<900 where state?.revision != 3 {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    try await settle()
+    guard state?.selected?.x == 16, state?.dirty == true, state?.redo != nil,
+          state?.undo != nil, state?.revision == 3 else { throw Failure("Inspector undo") }
+    for _ in 0..<900 where active == second {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    try await settle()
+    guard order == [first], active == first, state?.revision == 0,
+          state?.dirty == false, state?.undo == nil, state?.redo == nil,
+          state?.layout == nil, window?.firstResponder === self else {
+      throw Failure("Restore clean tab")
+    }
+    print("workspace scenario passed")
   }
 
   private func testPages() async throws {
