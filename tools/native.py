@@ -55,6 +55,18 @@ def launch(product, folder, trial, script):
     return result.stdout
 
 
+def verify_shortcuts(product, folder):
+    show = "wait:2500;press:commands;wait:400;type:command-search:keyboard;wait:300;key:\r:36;wait:450"
+    launch(product, folder, "shortcuts", show)
+    report = json.loads((folder / "shortcuts.json").read_text())
+    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "shortcuts-done"
+    for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Shift + Backslash", "Esc"]:
+        assert text in report["texts"], text
+    launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
+    closed = json.loads((folder / "shortcuts-return.json").read_text())
+    assert closed["dialogs_open"] == 0 and closed["focused_test_id"] == "commands"
+
+
 def verify_panel(product, folder):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     (folder / "welcome.done").touch()
@@ -114,6 +126,7 @@ def verify(product, folder, bun):
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
     verify_close(product, folder)
+    verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
            "wait:300;key:\x1b:53;wait:500")
     dismissed = json.loads((folder / "palette-close.json").read_text())

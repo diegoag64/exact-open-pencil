@@ -236,18 +236,18 @@ async function shortPalette() {
   await page.setViewportSize({ width: 1800, height: 440 });
   await click("commands");
   await search.press("ArrowUp");
-  await checkSelection("split-down");
+  await checkSelection("help-shortcuts");
   await search.press("Escape");
   await click("commands");
   await page.screenshot({ path: capture + "/short-palette.png" });
   await checkSelection("undo");
   await search.press("ArrowUp");
-  await checkSelection("split-down");
+  await checkSelection("help-shortcuts");
   await search.press("o");
   await checkSelection("undo");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
   await search.press("ArrowUp");
-  await checkSelection("split-down");
+  await checkSelection("help-shortcuts");
   await search.press("Backspace");
   await checkSelection("undo");
   await search.fill("missing");
@@ -312,6 +312,44 @@ async function paletteHistory() {
   log.push({ stage: "palette-history" });
 }
 
+async function keyboardHelp() {
+  const search = page.getByTestId("command-search");
+  const dialog = page.getByRole("dialog", { name: "Keyboard Shortcuts" });
+  await click("commands");
+  await search.fill("  KeYbOaRd ");
+  assert.equal(await page.getByRole("option", { selected: true }).textContent(), "Keyboard Shortcuts");
+  await search.press("Enter");
+  await dialog.waitFor();
+  await page.locator('[data-testid="shortcuts-done"]:focus').waitFor();
+  const list = page.getByTestId("shortcut-list");
+  for (const key of ["Cmd + Z", "Cmd + Shift + Z", "Cmd + =", "Cmd + −", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
+    assert(await list.getByText(key, { exact: true }).isVisible(), key);
+  await page.screenshot({ path: capture + "/shortcuts.png" });
+  await page.keyboard.press("Control+k");
+  assert(await dialog.isVisible());
+  await page.keyboard.press("Escape");
+  await page.locator('[data-testid="commands"]:focus').waitFor();
+  await click("commands");
+  assert.equal(await search.inputValue(), "");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 360 });
+  await search.fill("help");
+  await click("palette-help-shortcuts");
+  const bounds = await dialog.boundingBox();
+  assert(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+  await page.keyboard.press("Tab");
+  assert(await list.evaluate(el => el === document.activeElement && el.scrollWidth <= el.clientWidth));
+  await page.keyboard.press("End");
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="shortcut-list"]');
+    return el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  });
+  await page.setViewportSize(viewport);
+  await click("shortcuts-done");
+  await page.locator('[data-testid="commands"]:focus').waitFor();
+  log.push({ stage: "keyboard-help" });
+}
+
 async function commandPalette() {
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const search = palette.getByRole("searchbox", { name: "Search commands" });
@@ -320,7 +358,7 @@ async function commandPalette() {
   await page.keyboard.press("Control+k");
   await search.waitFor();
   assert(await search.evaluate(el => el === document.activeElement));
-  assert.equal(await options.count(), 8);
+  assert.equal(await options.count(), 9);
   await search.fill("  ZoOm ");
   assert.deepEqual(await options.allTextContents(), ["Zoom to 100%", "Zoom to Fit", "Zoom In", "Zoom Out"]);
   await search.press("ArrowUp");
@@ -903,6 +941,8 @@ try {
   }
   log.push({ stage: "open", ...initial, painted });
   await page.screenshot({ path: capture + "/open.png" });
+  await keyboardHelp();
+  assert.deepEqual(await idle(0), initial);
   await commandPalette();
   assert.deepEqual(await idle(0), initial);
   await splitFromView("right");
