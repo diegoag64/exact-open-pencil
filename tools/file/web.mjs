@@ -2374,6 +2374,62 @@ async function scaleAnchor(browser, engine) {
   }
 }
 
+async function layerScroll(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 600 } });
+  const byId = id => tab.getByTestId(id);
+  const panel = tab.locator("#layer-panel");
+  const choose = async size => {
+    await tab.keyboard.press("Control+k");
+    await byId("command-search").fill("settings");
+    await byId("command-search").press("Enter");
+    await byId("settings-scale").selectOption(size);
+    await byId("app-settings-done").click();
+    await byId("settings").waitFor({ state: "hidden" });
+  };
+  const visible = () => panel.evaluate(el => {
+    const top = el.getBoundingClientRect().top;
+    for (const button of el.querySelectorAll(".layers button")) {
+      const box = button.getBoundingClientRect();
+      if (box.top <= top && box.bottom > top)
+        return { id: button.dataset.layer, fraction: (top - box.top) / box.height };
+    }
+  });
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    for (let i = 1; i <= 36; i++) {
+      await byId("insert").click();
+      await tab.locator(`[data-revision="${i}"][aria-busy="false"]`).waitFor();
+    }
+    const selected = tab.locator('.layers [aria-pressed="true"]');
+    const id = await selected.getAttribute("data-layer");
+    await panel.evaluate(el => {
+      const row = el.querySelectorAll(".layers button")[9].getBoundingClientRect();
+      el.scrollTop += row.top - el.getBoundingClientRect().top + 0.4 * row.height;
+    });
+    const before = await visible();
+    assert(before?.id && before.fraction > 0.35 && before.fraction < 0.45);
+    for (const value of ["150", "125", "100"]) {
+      await choose(value);
+      const after = await visible();
+      assert.equal(after?.id, before.id, engine + " " + value);
+      assert(Math.abs(after.fraction - before.fraction) < 0.05);
+      assert.equal(await selected.getAttribute("data-layer"), id);
+    }
+    await choose("150");
+    await panel.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await choose("100");
+    assert(await panel.evaluate(el => el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 1));
+  } finally {
+    await tab.close();
+  }
+}
+
 async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
@@ -3837,6 +3893,7 @@ async function localeSearch(browser, engine) {
   await motionSettings(browser, engine);
   await sizeSettings(browser, engine);
   await scaleAnchor(browser, engine);
+  await layerScroll(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [

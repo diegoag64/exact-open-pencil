@@ -530,9 +530,19 @@ class Workspace {
       const { x, y } = pane.canvas.getBoundingClientRect();
       return { x: x + pane.left, y: y + pane.top, scale: pane.scale };
     });
+    // Layer rows are uniform. Measure from the first row because the panel
+    // also scrolls the page title, zoom control and section heading.
+    const panel = tab && this.find("#layer-panel");
+    const first = panel?.querySelector(".layers button");
+    const before = first?.getBoundingClientRect();
+    const position = before?.height ? (panel.getBoundingClientRect().top - before.top) / before.height : -1;
     html.dataset.interfaceScale = value;
     html.style.fontSize = value === "100" ? this.initialFontSize : value + "%";
     if (tab) {
+      if (position >= 0) {
+        const after = first.getBoundingClientRect();
+        panel.scrollTop += after.top - panel.getBoundingClientRect().top + position * after.height;
+      }
       tab.anchors = origins.map(({ x, y, scale }, index) => {
         const box = this.panes[index].canvas.getBoundingClientRect();
         return { left: x - box.x, top: y - box.y, scale, width: box.width, height: box.height };
