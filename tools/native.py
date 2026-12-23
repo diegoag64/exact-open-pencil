@@ -464,6 +464,7 @@ def verify_editor_status(product, folder):
     switch = ("press:commands;wait:400;press:palette-settings;wait:650;"
               "select:settings-language:de;wait:500;press:app-settings-done;wait:600")
     for name, script, expected in [
+        ("panel", "", "Revision 0 · 2,369 nodes"),
         ("operation", "", "Révision 1 · 2\u202f370 nœuds"),
         ("open", "", "Révision 0 · 2\u202f369 nœuds"),
         ("switch", switch, "Revision 0 · 2.369 Knoten"),
@@ -471,6 +472,14 @@ def verify_editor_status(product, folder):
     ]:
         (work / "language.txt").write_text("fr")
         result = launch(product, work, "revision-" + name, "wait:3000;" + script + ";wait:300", "light")
+        if name == "panel":
+            for text in ["save-panel fr Enregistrer une copie gold-preview copie.fig Choisissez un nouveau nom de fichier. Les fichiers existants ne peuvent pas être remplacés.",
+                         "save-panel de Kopie speichern gold-preview Kopie.fig Wähle einen neuen Dateinamen.",
+                         "save-panel ja コピーを保存 gold-previewのコピー.fig 新しいファイル名を指定してください。",
+                         "save-name ja Résumé.v2のコピー.fig",
+                         "save-panel en Save Copy gold-preview copy.fig Choose a new filename. Existing files cannot be replaced."]:
+                assert text in result, result
+            assert "probe failure" not in result
         if name == "operation":
             for text in ["working-fr Traitement en cours…", "working-de Wird verarbeitet…",
                          "finished-de Page 1 · Revision 0 · 2.369 Knoten",

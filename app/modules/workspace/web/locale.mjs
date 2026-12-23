@@ -345,6 +345,27 @@ export const panelLabels = {
   "zh-CN": {"layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+// The Mac port saves a separate FIG and refuses to overwrite an existing file.
+const savePanelText = {
+  en: [" copy", "Choose a new filename. Existing files cannot be replaced."],
+  ar: [" نسخة", "اختر اسمًا جديدًا للملف. لا يمكن استبدال الملفات الموجودة."],
+  de: [" Kopie", "Wähle einen neuen Dateinamen. Vorhandene Dateien können nicht ersetzt werden."],
+  es: [" copia", "Elige un nombre de archivo nuevo. No se pueden reemplazar los archivos existentes."],
+  fr: [" copie", "Choisissez un nouveau nom de fichier. Les fichiers existants ne peuvent pas être remplacés."],
+  it: [" copia", "Scegli un nuovo nome per il file. I file esistenti non possono essere sostituiti."],
+  ja: ["のコピー", "新しいファイル名を指定してください。既存のファイルは上書きできません。"],
+  ko: [" 사본", "새 파일 이름을 선택하세요. 기존 파일을 덮어쓸 수 없습니다."],
+  pl: [" kopia", "Wybierz nową nazwę pliku. Nie można zastąpić istniejących plików."],
+  "pt-BR": [" cópia", "Escolha um novo nome de arquivo. Não é possível substituir arquivos existentes."],
+  ru: [" копия", "Выберите новое имя файла. Существующие файлы нельзя заменить."],
+  "zh-CN": [" 副本", "请选择新的文件名。不能覆盖已有文件。"],
+};
+
+export function savePanelLabels(code) {
+  const [suffix, message] = savePanelText[code];
+  return { prompt: fileLabels[code].split("|")[7], suffix, message };
+}
+
 // Local messages for pending document operations and Mac save validation.
 export const operationLabels = {
   en: { working: "Working…", suffix: "Choose a filename ending in .fig." },

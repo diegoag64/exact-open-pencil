@@ -816,13 +816,26 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
+  struct SavePanelLabels {
+    let prompt: String
+    let suffix: String
+    let message: String
+
+    func suggestion(for filename: String) -> String {
+      let stem = filename.lowercased().hasSuffix(".fig") ? String(filename.dropLast(4)) : filename
+      return stem + suffix + ".fig"
+    }
+  }
+  var savePanel = SavePanelLabels(prompt: "Save Copy", suffix: " copy",
+                                  message: "Choose a new filename. Existing files cannot be replaced.")
+
   private func chooseSaveURL(_ window: NSWindow, completion: @escaping (URL?) -> Void) {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
     panel.allowsOtherFileTypes = false
-    panel.nameFieldStringValue = String(filename.dropLast(4)) + " copy.fig"
-    panel.prompt = "Save New Copy"
-    panel.message = "Choose a new filename. Existing files cannot be replaced."
+    panel.nameFieldStringValue = savePanel.suggestion(for: filename)
+    panel.prompt = savePanel.prompt
+    panel.message = savePanel.message
     panel.beginSheetModal(for: window) { result in
       completion(result == .OK ? panel.url : nil)
     }

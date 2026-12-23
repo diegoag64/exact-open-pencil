@@ -163,6 +163,16 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "revision-panel" {
+          let original = filename
+          for code in ["fr", "de", "ja", "en"] {
+            if code != "fr" { localize?([], code) }
+            print("save-panel", code, savePanel.prompt, savePanel.suggestion(for: filename), savePanel.message)
+            print("save-name", code, savePanel.suggestion(for: "Résumé.v2.FIG"))
+          }
+          guard filename == original, !busy, state?.dirty == false else { throw Failure("Changed source") }
+          return
+        }
         if trial == "revision-operation" {
           run { [self] in
             print("working-fr", notice.stringValue)

@@ -14,7 +14,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { operationLabels, paneNames, panelLabels, editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -49,6 +49,10 @@ for (const code of AVAILABLE_LOCALES) {
   assert.equal(file.length, 8);
   assert.deepEqual(file.slice(0, 7), [menu.file, menu.edit, menu.help, menu.closeTab,
     menu.selectPreviousTab, menu.selectNextTab, menu.settings]);
+  const savePanel = savePanelLabels(code);
+  assert.equal(savePanel.prompt, file[7]);
+  assert.ok(savePanel.message.trim() && savePanel.suffix.trim());
+  assert.doesNotMatch(savePanel.suffix, /[/:.]/);
   assert(file[7].trim() && !fileLabels[code].includes("\n"));
   if (code !== "en") assert.notEqual(file[7], "Save Copy");
   assert.deepEqual(viewLabels[code].split("|"), [menu.view, commands.zoomTo100, commands.zoomToFit,

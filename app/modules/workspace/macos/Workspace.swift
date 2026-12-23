@@ -30,6 +30,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let label = module.forProperty("searchLabels")?.forProperty(code), label.isString,
           let clear = module.forProperty("clearLabels")?.forProperty(code), clear.isString,
           let empty = module.forProperty("noMatchLabels")?.forProperty(code), empty.isString,
+          let panel = module.forProperty("savePanelLabels")?.call(withArguments: [code])?.toDictionary() as? [String: String],
+          let prompt = panel["prompt"], let suffix = panel["suffix"], let message = panel["message"],
           let operations = module.forProperty("operationLabels")?.forProperty(code)?.toDictionary() as? [String: String],
           let intro = module.forProperty("homeIntro")?.forProperty(code)?.toDictionary() as? [String: String],
           let homeTab = intro["home"],
@@ -55,6 +57,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       try? emitLanguage("unavailable")
       return
     }
+    board.savePanel = .init(prompt: prompt, suffix: suffix, message: message)
     board.operationLabels = operations
     let names = module.forProperty("paneNames")
     board.paneNames = { path in
