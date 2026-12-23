@@ -2472,6 +2472,47 @@ async function sidebarWidths(browser, engine) {
   }
 }
 
+async function savedSidebars(browser, engine) {
+  const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const layoutKey = "open-pencil:editor-layout";
+  const widthsKey = "open-pencil:editor-sidebar-widths";
+  const saved = { widths: [22, null], layout: [22, 58, 20] };
+  const check = async (layout, widths, left, right, scale = "100") => {
+    await tab.evaluate(([layoutKey, widthsKey, layout, widths, scale]) => {
+      for (const [key, value] of [[layoutKey, layout], [widthsKey, widths]]) {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
+      }
+      localStorage.setItem("pencil.interfaceScale", scale);
+    }, [layoutKey, widthsKey, layout, widths, scale]);
+    await tab.reload();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    for (const [id, expected] of [["#layer-panel", left], ["#design-panel", right]]) {
+      const box = await tab.locator(id).boundingBox();
+      assert(Math.abs(box.width - expected) < 1, engine + " " + id + " " + box.width + " expected " + expected);
+    }
+  };
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await check(saved.layout, saved, 281.6, 281.6, "110");
+    await check(saved.layout, saved, 281.6, 256);
+    await check([22, 53, 25], saved, 281.6, 320);
+    await check(null, saved, 281.6, 256);
+    await check([5, 51, 44], null, 128, 384);
+    await check([5, 51, 44], null, 360, 448, "150");
+    await check("{", { ...saved, widths: ["22", null] }, 230.4, 256);
+    await check([21, 55, 24], "invalid", 268.8, 307.2);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
@@ -3937,6 +3978,7 @@ async function localeSearch(browser, engine) {
   await scaleAnchor(browser, engine);
   await layerScroll(browser, engine);
   await sidebarWidths(browser, engine);
+  await savedSidebars(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [

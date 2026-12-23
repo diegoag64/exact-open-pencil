@@ -5,15 +5,18 @@ export const style = `
    Keep the unscaled share when typed CSS division is unavailable. */
 .shell {
   --left:18%; --right:clamp(10%,16em,30%);
-  display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right);
+  --minimum:10%; --maximum:30%;
+  display:grid;grid-template-columns:
+    clamp(var(--minimum),var(--saved-left,var(--left)),var(--maximum))
+    minmax(0,1fr)
+    clamp(var(--minimum),var(--saved-right,var(--right)),var(--maximum));
   height:100%;background:white
 }
 @supports (width:calc(18% * (1em / 16px))) {
   .shell {--left:clamp(10%,calc(18% * (1em / 16px)),30%)}
 }
 .shell.scaled {
-  --minimum:min(35%,15em);
-  grid-template-columns:max(var(--minimum),var(--left)) minmax(0,1fr) max(var(--minimum),var(--right))
+  --minimum:min(35%,15em); --maximum:35%;
 }
 aside { min-width:0;padding:18px 14px;overflow:auto }
 .shell:not(.home,.tour) aside {font-size:.8125em;padding:calc(18em / 13) calc(14em / 13)}

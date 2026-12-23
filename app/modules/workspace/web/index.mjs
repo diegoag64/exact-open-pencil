@@ -3,6 +3,24 @@ import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
+const layoutKey = "open-pencil:editor-layout";
+const widthsKey = "open-pencil:editor-sidebar-widths";
+function readLayout() {
+  const read = key => {
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+  };
+  const valid = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+  const layout = read(layoutKey);
+  const saved = read(widthsKey);
+  // Stable releases write the whole layout. Only trust the per-side preferences
+  // while their snapshot still agrees with that record, or it is missing.
+  if (valid(saved?.layout) && Object.keys(saved).length === 2 &&
+      Array.isArray(saved.widths) && saved.widths.length === 2 &&
+      saved.widths.every(value => value === null || Number.isFinite(value)) &&
+      (!valid(layout) || layout.every((value, index) => value === saved.layout[index])))
+    return saved.widths;
+  return valid(layout) ? [layout[0], layout[2]] : [null, null];
+}
 const scaleKey = "pencil.interfaceScale";
 const sizes = ["100", "110", "125", "150"];
 const mirrorKey = "pencil.mirrorInterface";
@@ -50,6 +68,10 @@ class Workspace {
     this.documentErrors = { ...documentErrors.en, page: operationLabels.en.page };
     this.host = document.createElement("div");
     this.host.style.height = "100%";
+    this.sidebarWidths = readLayout();
+    this.sidebarWidths.forEach((width, index) => {
+      if (width !== null) this.host.style.setProperty(index ? "--saved-right" : "--saved-left", width + "%");
+    });
     // Resolve rem outside the shadow tree. WebKit can otherwise retain the
     // previous panel sizes after the document font changes.
     this.host.style.fontSize = "1rem";
