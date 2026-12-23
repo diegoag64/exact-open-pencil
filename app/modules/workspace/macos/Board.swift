@@ -9,6 +9,7 @@ final class Board: NSView, NSTextFieldDelegate {
     recentStore.set(code, forKey: languageKey)
   }
   var localize: (([String], String) -> Void)?
+  var focusToolbar: ((String) -> Void)?
   var focusHome: (() -> Void)?
   func finishWelcome() {
     recentStore.set(true, forKey: welcomeKey)
@@ -205,6 +206,37 @@ final class Board: NSView, NSTextFieldDelegate {
   private let closes = (0..<4).map { _ in NSButton(title: "×", target: nil, action: nil) }
   private let zoomMenus = (0..<4).map { _ in NSPopUpButton(frame: .zero, pullsDown: true) }
   private let minZoom: CGFloat = 0.02
+  private final class SplitHandle: NSView {
+    var down = false
+    var adjust: ((Int) -> Bool)?
+    override var acceptsFirstResponder: Bool { !isHidden }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func draw(_ dirtyRect: NSRect) {
+      if window?.firstResponder === self {
+        NSColor.keyboardFocusIndicatorColor.setFill()
+        bounds.fill()
+      }
+    }
+    override func mouseDown(with event: NSEvent) { superview?.mouseDown(with: event) }
+    override func mouseDragged(with event: NSEvent) { superview?.mouseDragged(with: event) }
+    override func mouseUp(with event: NSEvent) { superview?.mouseUp(with: event) }
+    override func accessibilityPerformIncrement() -> Bool { adjust?(5) ?? false }
+    override func accessibilityPerformDecrement() -> Bool { adjust?(-5) ?? false }
+    override func keyDown(with event: NSEvent) {
+      if let board = superview as? Board, board.traverseDividers(event, from: self) { return }
+      guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else {
+        super.keyDown(with: event)
+        return
+      }
+      switch event.keyCode {
+      case down ? 126 : 123: _ = accessibilityPerformDecrement()
+      case down ? 125 : 124: _ = accessibilityPerformIncrement()
+      default: super.keyDown(with: event)
+      }
+    }
+  }
+  private let handles = (0..<3).map { _ in SplitHandle(frame: .zero) }
   private struct Divider {
     let id: String
     let down: Bool
@@ -269,6 +301,12 @@ final class Board: NSView, NSTextFieldDelegate {
         control.menu?.addItem(item)
       }
       addSubview(control)
+    }
+    for handle in handles {
+      handle.isHidden = true
+      handle.setAccessibilityElement(true)
+      handle.setAccessibilityRole(.splitter)
+      addSubview(handle)
     }
     xField.nextKeyView = yField
     setAccessibilityLabel("Drawing")
@@ -348,6 +386,32 @@ final class Board: NSView, NSTextFieldDelegate {
         let cut = (span < a + b ? span * a / (a + b) : min(span - b, max(a, desired))).rounded()
         let (first, rest) = area.divided(atDistance: cut, from: edge)
         let (bar, second) = rest.divided(atDistance: 6, from: edge)
+        let handle = handles[dividers.count]
+        let side = path.joined(separator: " ")
+        if paneLabels[side] == nil { paneLabels[side] = paneNames?(side) }
+        handle.frame = bar
+        handle.down = down
+        handle.isHidden = false
+        handle.setAccessibilityLabel(paneLabels[side]?["resize"] ?? "Resize views")
+        handle.setAccessibilityOrientation(down ? .horizontal : .vertical)
+        // Report the rendered split, including minimum sizes of nested children.
+        let percent = Int((100 * cut / max(1, span)).rounded())
+        let lower = min(percent, max(20, Int((100 * a / max(1, span)).rounded(.up))))
+        let upper = max(percent, min(80, Int((100 * (span - b) / max(1, span)).rounded(.down))))
+        handle.setAccessibilityMinValue(lower)
+        handle.setAccessibilityMaxValue(upper)
+        handle.setAccessibilityValue(percent)
+        handle.setAccessibilityEnabled(lower < upper)
+        handle.adjust = { [weak self, weak handle] step in
+          guard let self, let handle, !handle.isHiddenOrHasHiddenAncestor, !self.busy else { return false }
+          let value = min(upper, max(lower, percent + step))
+          guard value != percent else { return false }
+          self.ratios[id] = CGFloat(value) / 100
+          self.needsLayout = true
+          self.layoutSubtreeIfNeeded()
+          NSAccessibility.post(element: handle, notification: .valueChanged)
+          return true
+        }
         dividers.append(Divider(id: id, down: down, area: area, bar: bar))
         place(children[0], in: first, path: path + [down ? "top" : "left"])
         place(children[1], in: second, path: path + [down ? "bottom" : "right"])
@@ -387,7 +451,14 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    defer { window?.invalidateCursorRects(for: self) }
+    defer {
+      for handle in handles.dropFirst(dividers.count) where !handle.isHidden {
+        if window?.firstResponder === handle { window?.makeFirstResponder(self) }
+        handle.isHidden = true
+        handle.adjust = nil
+      }
+      window?.invalidateCursorRects(for: self)
+    }
     panes.removeAll()
     dividers.removeAll()
     let count = state?.paneSelections?.count ?? 0
@@ -840,7 +911,21 @@ final class Board: NSView, NSTextFieldDelegate {
     return true
   }
 
+  // Exact traverses the workspace as one view. Keep its internal Tab stops local.
+  private func traverseDividers(_ event: NSEvent, from view: NSView) -> Bool {
+    guard event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
+          let window, window.firstResponder === view, !dividers.isEmpty else { return false }
+    let backwards = event.modifierFlags.contains(.shift)
+    if view === self && backwards { return false }
+    let next = (handles.firstIndex(where: { $0 === view }) ?? -1) + (backwards ? -1 : 1)
+    if next < 0 { window.makeFirstResponder(self) }
+    else if next < dividers.count { window.makeFirstResponder(handles[next]) }
+    else { focusToolbar?(active) }
+    return true
+  }
+
   override func keyDown(with event: NSEvent) {
+    if traverseDividers(event, from: self) { return }
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
     } else if !viewShortcut(event) {

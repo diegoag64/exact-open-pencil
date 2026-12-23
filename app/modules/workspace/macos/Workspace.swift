@@ -99,6 +99,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
+    board.focusToolbar = { [weak self] id in try? self?.emitToolbarFocus(id) }
     board.focusHome = { [weak self] in try? self?.emitSearchFocus("") }
     board.localize = { [weak self] languages, saved in
       self?.localize(languages, saved, persist: false)

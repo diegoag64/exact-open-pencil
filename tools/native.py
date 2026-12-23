@@ -450,6 +450,7 @@ def verify_pane_labels(product, folder):
                     "press:commands;wait:400;press:palette-settings;wait:700;"
                     "select:settings-language:de;wait:500;press:app-settings-done;wait:700", "light")
     assert "drawing Zeichnung" in nested, nested
+    assert "divider Ansichtsgrößen ändern · rechts" in nested, nested
     for path in ["links", "rechts, oben", "rechts, unten"]:
         assert f"pane Ansicht aktivieren · {path} Ansicht schließen · {path}" in nested, nested
         assert f"zoom Ansicht zoomen · {path} Einpassen" in nested, nested
@@ -783,6 +784,7 @@ def verify(product, folder, bun):
         split = launch(product, folder, direction, "wait:8000")
         assert "split-roundtrip true" in split and (folder / (direction + ".png")).is_file()
     assert "zoom-roundtrip true" in split and (folder / "zoom.png").is_file()
+    assert "divider-controls true" in split
     assert "nested-roundtrip true" in split and (folder / "nested.png").is_file()
     marker.unlink()
     launch(product, folder, "welcome-tour", "press:welcome-tour;wait:4500;press:tour-next;wait:2000")

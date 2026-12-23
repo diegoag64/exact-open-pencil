@@ -31,6 +31,9 @@ extension Board {
     print("editor-status", notice.stringValue)
     guard trial.hasPrefix("pane-labels") else { return }
     print("drawing", accessibilityLabel() ?? "")
+    for handle in handles where !handle.isHidden {
+      print("divider", handle.accessibilityLabel() ?? "")
+    }
     for i in zoomMenus.indices where !zoomMenus[i].isHidden {
       print("zoom", zoomMenus[i].accessibilityLabel() ?? "", zoomMenus[i].item(at: 1)?.title ?? "")
       if !headers[i].isHidden {
@@ -571,14 +574,15 @@ extension Board {
 
   private func testSplit(down: Bool) async throws {
     guard let window else { throw Failure("Missing split window") }
-    func fire(_ type: NSEvent.EventType, _ point: CGPoint) {
+    func fire(_ type: NSEvent.EventType, _ point: CGPoint, target: NSView? = nil) {
       let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      let receiver = target ?? self
       switch type {
-      case .leftMouseDown: mouseDown(with: event)
-      case .leftMouseDragged: mouseDragged(with: event)
-      default: mouseUp(with: event)
+      case .leftMouseDown: receiver.mouseDown(with: event)
+      case .leftMouseDragged: receiver.mouseDragged(with: event)
+      default: receiver.mouseUp(with: event)
       }
     }
     func clickPane(_ index: Int, _ box: CGRect) {
@@ -616,10 +620,10 @@ extension Board {
     let first = CGPoint(x: divider.midX, y: divider.midY)
     let last = CGPoint(x: first.x + (down ? 0 : 90), y: first.y + (down ? 90 : 0))
     guard let content = window.contentView, let parent = content.superview,
-          content.hitTest(parent.convert(convert(first, to: nil), from: nil)) === self else { throw Failure("Divider hit another view") }
-    fire(.leftMouseDown, first)
-    fire(.leftMouseDragged, last)
-    fire(.leftMouseUp, last)
+          content.hitTest(parent.convert(convert(first, to: nil), from: nil)) === handles[0] else { throw Failure("Divider hit another view") }
+    fire(.leftMouseDown, first, target: handles[0])
+    fire(.leftMouseDragged, last, target: handles[0])
+    fire(.leftMouseUp, last, target: handles[0])
     try await settle()
     guard (down ? divider.midY - first.y : divider.midX - first.x) > 85 else { throw Failure("Divider did not move") }
     let resized = divider
@@ -676,6 +680,60 @@ extension Board {
             state?.paneSelections == [[layer.id], [], [], []],
             headers[3].accessibilityLabel() == "Activate right bottom view" else { throw Failure("Nested split") }
       try checkHeaders(1)
+      let root = handles[0], right = handles[2]
+      func arrow(_ code: UInt16, _ text: String) {
+        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+      }
+      let initial = dividers.map { $0.bar }
+      guard root.accessibilityRole() == .splitter, root.accessibilityOrientation() == .vertical,
+            root.accessibilityLabel() == "Resize views", right.accessibilityLabel() == "Resize right views",
+            right.accessibilityOrientation() == .horizontal, window.makeFirstResponder(root) else {
+        throw Failure("Missing split controls")
+      }
+      func tab(_ reverse: Bool = false) {
+        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: reverse ? [.shift] : [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!)
+      }
+      window.makeFirstResponder(self)
+      tab()
+      guard window.firstResponder === root else { throw Failure("Cannot tab to divider") }
+      tab(true)
+      guard window.firstResponder === self else { throw Failure("Cannot return to canvas") }
+      tab()
+      arrow(124, "\u{f703}")
+      guard dividers[0].bar.midX > initial[0].midX, root.accessibilityValue() as? Int == 55,
+            root.accessibilityPerformDecrement() else {
+        throw Failure("Divider horizontal key")
+      }
+      tab()
+      tab()
+      guard window.firstResponder === right else { throw Failure("Cannot tab to nested divider") }
+      arrow(125, "\u{f701}")
+      guard dividers[2].bar.midY > initial[2].midY, dividers[1].bar == initial[1],
+            right.accessibilityValue() as? Int == 55 else { throw Failure("Divider vertical key") }
+      if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
+        cacheDisplay(in: bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("divider-focus.png"))
+      }
+      for _ in 0..<10 { _ = right.accessibilityPerformIncrement() }
+      guard right.accessibilityValue() as? Int == 80, !right.accessibilityPerformIncrement() else {
+        throw Failure("Upper divider limit")
+      }
+      for _ in 0..<15 { _ = right.accessibilityPerformDecrement() }
+      guard right.accessibilityValue() as? Int == 20, !right.accessibilityPerformDecrement() else {
+        throw Failure("Lower divider limit")
+      }
+      for _ in 0..<6 { _ = right.accessibilityPerformIncrement() }
+      guard dividers.map({ $0.bar }) == initial, state?.activePane == 1 else { throw Failure("Divider restore") }
+      tab()
+      try await Task.sleep(nanoseconds: 150_000_000)
+      let toolbar = window.firstResponder as? NSView
+      print("after-dividers", toolbar?.accessibilityLabel() ?? "", toolbar?.accessibilityIdentifier() ?? "")
+      guard toolbar?.accessibilityLabel() == "Commands" else { throw Failure("Cannot tab to Commands") }
+      print("divider-controls true")
       let bar = dividers[2].bar
       let point = CGPoint(x: bar.midX, y: bar.midY)
       fire(.leftMouseDown, point)
@@ -696,8 +754,12 @@ extension Board {
       guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("No nested capture") }
       cacheDisplay(in: bounds, to: image)
       try image.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("nested.png"))
+      guard window.makeFirstResponder(right) else { throw Failure("Divider focus") }
       closes[1].performClick(nil)
       try await settle()
+      guard window.firstResponder === self, right.isHidden, !right.accessibilityPerformIncrement() else {
+        throw Failure("Stale divider after close")
+      }
       try checkHeaders(2)
       guard panes.count == 3, dividers[1].bar.midY > point.y + 55, state?.selected?.id == layer.id else {
         throw Failure("Inactive close changed active view")

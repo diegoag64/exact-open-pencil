@@ -57,6 +57,7 @@ module:
     event recentRemove(value: string)
     event recentLocation(value: string)
     event searchFocus(value: string)
+    event toolbarFocus(value: string)
     command newTab() once
     command newDesign() once
     command reopen(token: string) once

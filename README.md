@@ -20,7 +20,7 @@ The first checkpoint is a file a second editor can read. Open `gold-preview.fig`
 
 Open a local design and choose **View → Split right** for side-by-side canvases or **View → Split down** for stacked canvases. With the drawing focused, use Cmd + Shift + Backslash on macOS or Ctrl + Shift + Backslash on other web platforms to split right. Repeat either command in the active view to open up to four views. The new view starts active with an empty selection. Click a layer in either canvas to activate that view and select the layer in one click. Click the view header to switch without changing its selection. Each view remembers its own selection. Edits, Undo and Save Copy belong to the document.
 
-Drag a divider to resize the views on either side of it. On web you can also focus the divider and use Left/Right for side-by-side views or Up/Down for stacked views. Use **×** to close one view. Closing the active view activates the first remaining view. The toolbar’s **Close** closes the document tab.
+Drag a divider to resize the views on either side of it. On Mac, press Tab from the canvas to reach the dividers. Tab after the last divider moves to Commands. On either platform, focus a divider and use Left/Right for side-by-side views or Up/Down for stacked views. Each press moves the divider by five percentage points until it reaches a size limit. Use **×** to close one view. Closing the active view activates the first remaining view. The toolbar’s **Close** closes the document tab.
 
 With the canvas focused, press Cmd+Z to undo and Cmd+Shift+Z or Cmd+Y to redo. Use Ctrl on other web platforms. Each design keeps its own history across tab switches. When a text field has focus, the field handles these keys.
 
