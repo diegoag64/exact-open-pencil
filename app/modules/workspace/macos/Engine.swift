@@ -23,7 +23,17 @@ struct PaneCamera: Decodable {
   let x, y, zoom: CGFloat
 }
 
+struct PagePaint: Decodable {
+  let r, g, b: CGFloat
+  // Match the editor's opaque page clear without changing the file's alpha.
+  func background(_ profile: String?) -> NSColor {
+    if profile == "display-p3" { return NSColor(displayP3Red: r, green: g, blue: b, alpha: 1) }
+    return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+  }
+}
+
 struct PanePage: Decodable {
+  let pageColor: PagePaint
   let name: String
   let rows: [Layer]
 }
@@ -32,6 +42,8 @@ struct Snapshot: Decodable {
   let visit: Int
   let hasPreviousPage, hasNextPage: Bool
   let panePages: [PanePage]?
+  let pageColor: PagePaint
+  let colorSpace: String?
   func layers(in index: Int) -> [Layer] { panePages?[index].rows ?? rows }
   let metrics: [String: Int]?
   let revision, nodes: Int

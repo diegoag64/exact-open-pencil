@@ -816,6 +816,22 @@ extension Board {
     let right = try pixel(1, CGPoint(x: detail.box.midX, y: detail.box.midY))
     guard left.redComponent - max(left.greenComponent, left.blueComponent) > 0.3,
           right.greenComponent - max(right.redComponent, right.blueComponent) > 0.3 else { throw Failure("Wrong page raster") }
+    func background(_ index: Int) throws -> NSColor {
+      let box = panes[index].bounds
+      guard let color = rep.colorAt(x: Int((box.minX + 8) * ratio), y: Int((box.minY + 8) * ratio))?.usingColorSpace(.sRGB)
+      else { throw Failure("No page background") }
+      return color
+    }
+    let yellow = try background(0), cyan = try background(1)
+    // AppKit's display cache converts through the host profile. Check channel separation
+    // as for the artwork above, and check the source paint before display conversion.
+    guard let pages = state?.panePages, pages.count == 2,
+          pages[0].pageColor.r == 1, pages[0].pageColor.g == 1, pages[0].pageColor.b == 0,
+          pages[1].pageColor.r == 0, pages[1].pageColor.g == 1, pages[1].pageColor.b == 1,
+          pages[1].pageColor.background(state?.colorSpace).alphaComponent == 1,
+          min(yellow.redComponent, yellow.greenComponent) - yellow.blueComponent > 0.3,
+          min(cyan.greenComponent, cyan.blueComponent) - cyan.redComponent > 0.3
+    else { throw Failure("Wrong split page backgrounds: \(yellow), \(cyan)") }
     // A click on the inactive pane must select its own rectangle.
     paneCommand("focusPane", index: 0)
     try await settle()

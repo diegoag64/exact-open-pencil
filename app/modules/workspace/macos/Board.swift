@@ -670,6 +670,8 @@ final class Board: NSView, NSTextFieldDelegate {
     for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(rect: pane.bounds).addClip()
+      (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
+      pane.bounds.fill()
       let selection = state.paneSelections?[index] ?? state.selection
       for row in state.layers(in: index) {
         guard let (image, offset) = pictures[row.id] else { continue }
@@ -686,10 +688,12 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       NSGraphicsContext.restoreGraphicsState()
     }
-    if panelsHidden {
+    if panelsHidden || state.tour {
       // Both the button bezel and label are translucent over the drawing.
       NSColor.windowBackgroundColor.withAlphaComponent(1).setFill()
-      NSBezierPath(roundedRect: restorePanels.frame, xRadius: 6, yRadius: 6).fill()
+      if !restorePanels.isHidden {
+        NSBezierPath(roundedRect: restorePanels.frame, xRadius: 6, yRadius: 6).fill()
+      }
       if !notice.stringValue.isEmpty {
         NSBezierPath(roundedRect: notice.frame.insetBy(dx: -6, dy: -4), xRadius: 6, yRadius: 6).fill()
       }

@@ -455,6 +455,15 @@ def verify_tour_command(product, folder):
         report = json.loads((folder / (trial + ".json")).read_text())
         if name == "menu":
             assert any("2 · Slots" in text for text in report["texts"])
+            # Sample the caption's left padding over the dark tour page in Light.
+            image = folder / (trial + "-host.png")
+            scale = int.from_bytes(image.read_bytes()[16:20], "big") // 1540
+            patch = folder / "caption.bmp"
+            subprocess.run(["sips", "-c", "1", "1", "--cropOffset", str(78 * scale), str(17 * scale),
+                            "-s", "format", "bmp", image, "--out", patch], stdout=subprocess.DEVNULL, check=True)
+            data = patch.read_bytes()
+            offset = int.from_bytes(data[10:14], "little")
+            assert min(data[offset:offset + 3]) > 200, "Dark caption backing in Light"
         else:
             assert "Revision 2" in result, trial
 
