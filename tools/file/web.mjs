@@ -805,7 +805,43 @@ async function startupRaces(browser, engine) {
   }
 }
 
+async function localeSearch(browser, engine) {
+  for (const [languages, saved, label] of [
+    [["pt-PT", "en"], null, "Buscar arquivos…"],
+    [["zh-TW", "fr-CA"], "fr-FR", "Rechercher des fichiers…"],
+    [["zh-SG"], null, "搜索文件…"],
+    [["en"], "ar", "البحث في الملفات…"],
+    [["nl"], null, "Search files…"],
+    [[], null, "Buscar archivos…"],
+  ]) {
+    const tab = await browser.newPage({ locale: "es-MX", viewport: { width: 1200, height: 800 } });
+    try {
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.route("**/*", localOnly);
+      await tab.addInitScript(({ languages, saved }) => {
+        Object.defineProperty(navigator, "languages", { value: languages });
+        localStorage.setItem("pencil.welcome.v1", "done");
+        if (saved) localStorage.setItem("open-pencil-locale", saved);
+      }, { languages, saved });
+      await tab.goto(origin);
+      const search = tab.getByTestId("file-search");
+      await tab.locator('[data-testid="file-search"]:focus').waitFor();
+      assert.equal(await search.getAttribute("placeholder"), label);
+      assert.equal(await search.getAttribute("aria-label"), label);
+      if (languages[0] === "pt-PT")
+        await tab.screenshot({ path: capture + "/" + engine + "-locale.png" });
+      await tab.getByTestId("tabbar-new").click();
+      await tab.getByTestId("document").filter({ hasText: "New tab" }).waitFor();
+      assert.equal(await search.getAttribute("placeholder"), label);
+      assert.equal(await search.getAttribute("aria-label"), label);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function homeFocus(browser, engine) {
+  await localeSearch(browser, engine);
   await startupRaces(browser, engine);
   for (const hasTouch of [false, true]) {
     const tab = await browser.newPage({ hasTouch, viewport: { width: 1200, height: 800 } });

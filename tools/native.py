@@ -19,6 +19,9 @@ def package(work, out, test):
     bundle(work, assets, test, "mac-host.mjs", "engine.js")
     web.bundle_palette(app / "modules/workspace/web/palette.mjs")
     web.bundle_palette(assets / "palette.js", native=True)
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", module.parent / "web/locale.mjs",
+                    "--bundle", "--format=iife", "--global-name=PencilLocale",
+                    "--outfile=" + str(assets / "locale.js")], check=True)
     web.palette_notices(assets)
     if test:
         manifest = app / "app.json"

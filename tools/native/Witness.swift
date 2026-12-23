@@ -8,7 +8,10 @@ private final class TestRecents {
   func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: marker.path) }
   func set(_ value: Bool, forKey key: String) { try? Data(key.utf8).write(to: marker) }
   private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
-  func string(forKey key: String) -> String? { try? String(contentsOf: preference, encoding: .utf8) }
+  func string(forKey key: String) -> String? {
+    if key == "open-pencil-locale" { return ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
+    return try? String(contentsOf: preference, encoding: .utf8)
+  }
   func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? { paths }

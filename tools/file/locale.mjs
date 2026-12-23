@@ -1,0 +1,27 @@
+// Run from the disposable OpenPencil checkout, with the port module passed by path.
+import assert from "node:assert/strict";
+import { AVAILABLE_LOCALES, LOCALE_DIR_NAMES, resolveBrowserLocale } from "./packages/vue/src/i18n/locale.ts";
+import { filesMessageDefaults } from "./packages/vue/src/i18n/messages/files.ts";
+
+const { searchLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
+for (const code of AVAILABLE_LOCALES) {
+  const dir = LOCALE_DIR_NAMES[code];
+  const messages = code === "en" ? filesMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/files.json`).json();
+  assert.equal(searchLabels[code], messages.searchFiles);
+  assert.equal(resolveLocale(["fr-CA", "en"], code), code);
+}
+
+const cases = [
+  ...AVAILABLE_LOCALES.map(code => [code]), [], ["nl-NL"], ["bad_tag", "de-AT"],
+  ["en-US", "it"], ["fr-CA", "pt-PT"], ["pt"], ["pt-PT"], ["zh"], ["ZH-cn"],
+  ["zh-SG"], ["zh-Hans-HK"], ["zh-TW", "fr-CA"], ["zh-Hant"], ["ar-EG"],
+  ["ko-KR"], ["es-MX"], ["ja-JP"], ["it-IT", "en-US"], ["ru-Latn", "pl-PL"],
+];
+for (const languages of cases) {
+  const expected = resolveBrowserLocale(languages);
+  assert.equal(resolveLocale(languages), expected, languages.join(","));
+  assert.equal(resolveLocale(languages, "pt-br"), expected);
+}
+console.log("Locale parity", cases.length, "language lists,", AVAILABLE_LOCALES.length, "catalogs");

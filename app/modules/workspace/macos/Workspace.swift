@@ -23,6 +23,16 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusHome = { [weak self] in try? self?.emitSearchFocus("") }
+    board.localize = { [weak self] languages, saved in
+      let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/locale.js")
+      guard let source = try? String(contentsOf: script, encoding: .utf8),
+            let context = JSContext() else { return }
+      context.evaluateScript(source)
+      if let label = context.objectForKeyedSubscript("PencilLocale")?.forProperty("searchLabel")?
+        .call(withArguments: [languages, saved])?.toString() {
+        try? self?.emitSearchLabel(label)
+      }
+    }
     board.startRecents()
     board.picker = { [weak self] id in
       try? self?.emitPicker(id)

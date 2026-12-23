@@ -1,3 +1,4 @@
+import { searchLabel } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -115,6 +116,10 @@ class Workspace {
     const demo = /^\/demo\/?$/.test(location.pathname);
     queueMicrotask(() => {
       if (this.closed) return;
+      let saved;
+      try { saved = localStorage.getItem("open-pencil-locale"); } catch {}
+      const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
+      this.events.emit("searchLabel", searchLabel(languages, saved));
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
       if (!done) this.events.emit("welcome", demo ? "demo" : "home");

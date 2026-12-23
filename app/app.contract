@@ -138,6 +138,9 @@ component App:
       tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, query=value) : t)
   action newTab():
     drawing-view.newTab(target="board")
+  state searchLabel = "Search files…"
+  action setSearchLabel(value: string):
+    searchLabel = value
   state pendingSearchFocus = false
   action pick(value: string):
     pendingSearchFocus = false
@@ -553,7 +556,7 @@ component App:
               button(style=[Card], height=38, press=tour, testId="home-tour"):
                 text("Take the tour", font-size=14, font-weight=600, color="primary")
             row(align-items="center", gap=10):
-              input(id="file-search", type="search", testId="file-search", aria-label="Search files…", placeholder="Search files…", value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
+              input(id="file-search", type="search", testId="file-search", aria-label=searchLabel, placeholder=searchLabel, value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
                 ::placeholder
                   color="muted"
               if query != "":
@@ -574,4 +577,4 @@ component App:
                     text(part(entry, 2), color="muted", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, searchLabel=setSearchLabel, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
