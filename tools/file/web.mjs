@@ -1511,6 +1511,85 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function editMenu(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const menu = byId("edit-actions"), opener = byId("edit-menu");
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const focused = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
+  tab.setDefaultTimeout(4000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    assert.equal(await opener.count(), 0);
+    await byId("home-new-design").click();
+    await ready(0);
+    await opener.press("Enter");
+    await menu.waitFor();
+    assert.equal(await menu.getAttribute("aria-label"), "Edit");
+    assert(await byId("edit-undo").isDisabled());
+    assert(await byId("edit-redo").isDisabled());
+    await tab.keyboard.press("Escape");
+    await focused("edit-menu");
+    for (const n of [1, 2]) {
+      await byId("insert").click();
+      await ready(n);
+    }
+    await opener.press("Enter");
+    await focused("edit-undo");
+    await tab.keyboard.press("ArrowDown");
+    await focused("edit-undo");
+    await tab.keyboard.press("Enter");
+    await menu.waitFor({ state: "hidden" });
+    await ready(3);
+    await opener.press("Enter");
+    await focused("edit-undo");
+    await tab.keyboard.press("ArrowUp");
+    await focused("edit-redo");
+    await tab.screenshot({ path: capture + "/" + engine + "-edit-menu.png" });
+    await tab.keyboard.press("Enter");
+    await ready(4);
+    await opener.click();
+    assert(await byId("edit-redo").isDisabled());
+    await byId("edit-undo").click();
+    await ready(5);
+    await opener.press("Enter");
+    await focused("edit-undo");
+    await tab.keyboard.press("Control+k");
+    await focused("command-search");
+    assert.equal(await menu.isVisible(), false);
+    await tab.keyboard.press("Escape");
+    await focused("commands");
+    // Reopen while the final Undo is pending. Its reply disables the focused item.
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (...args) {
+        Worker.prototype.postMessage = post;
+        window.resumeHistory = () => post.apply(this, args);
+      };
+    });
+    await opener.press("Enter");
+    await focused("edit-undo");
+    await tab.keyboard.press("Enter");
+    await tab.waitForFunction(() => !!window.resumeHistory);
+    await opener.press("Enter");
+    await focused("edit-undo");
+    await tab.evaluate(() => window.resumeHistory());
+    await ready(6);
+    await focused("edit-redo");
+    await tab.keyboard.press("Escape");
+    await focused("edit-menu");
+    await opener.press("Enter");
+    await focused("edit-redo");
+    await tab.keyboard.press("Enter");
+    await ready(7);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function launchHistory(browser, engine) {
   const tab = await browser.newPage({ locale: "en" });
   const byId = id => tab.getByTestId(id);
@@ -4608,6 +4687,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await editMenu(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
   await tabOverflow(browser, engine);

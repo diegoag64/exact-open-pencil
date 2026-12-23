@@ -272,8 +272,8 @@ component App:
     revealToolbarFocus()
   action revealToolbarFocus():
     if !settingsOpen && !paletteOpen:
-      if focusedViewItem != "":
-        scrollIntoView("view-menu", block="nearest", inline="center")
+      if focusedMenuItem != "":
+        scrollIntoView(enabledEdits.includes(focusedMenuItem) ? "edit-menu" : "view-menu", block="nearest", inline="center")
       else:
         revealTabButton(focusedTab == "" ? destinationTab : focusedTab)
         if toolbarFocus != "":
@@ -398,7 +398,10 @@ component App:
   // The Mac host does not report Tab and first-responder changes on buttons.
   action webHistoryChanged(value: string):
     let target = toolbarFocus == "toolbar-undo" && value == "redo" ? "toolbar-redo" : toolbarFocus == "toolbar-redo" && value == "undo" ? "toolbar-undo" : ""
+    let replacement = focusedMenuItem == "undo" && value == "redo" ? "command-redo" : focusedMenuItem == "redo" && value == "undo" ? "command-undo" : ""
     historyChanged(value)
+    if replacement != "" && !browsing && !paletteOpen && !settingsOpen && !closePromptOpen:
+      focus(replacement)
     if target != "" && !browsing && !paletteOpen && !settingsOpen && !closePromptOpen:
       focus(target)
       scrollIntoView(target, block="nearest", inline="nearest")
@@ -510,7 +513,7 @@ component App:
     if paletteOpen && toggleAvailable != value && highlighted != "":
       paletteChoice = highlighted
     toggleAvailable = value
-    if !value && focusedViewItem == "toggle-ui":
+    if !value && focusedMenuItem == "toggle-ui":
       focus("command-zoom-100")
   state viewLabels = "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down|Previous page|Next page"
   action setViewLabels(value: string):
@@ -528,22 +531,25 @@ component App:
     EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
   ].filter(item => item.label != "")
   derive commands = fileCommands.concat(editCommands).concat(viewCommands)
+  derive editTitle = part(fileLabels, 1)
+  derive enabledEdits = editCommands.filter(item => item.enabled).map(item => item.id)
   derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
-  state focusedViewItem = ""
-  action markViewItem(id: string):
-    focusedViewItem = id
-  action cancelView():
+  state focusedMenuItem = ""
+  action markMenuItem(id: string):
+    focusedMenuItem = id
+  action cancelMenu(menu: string):
     preventDefault()
-    hidePopover("view-actions")
-    focus("view-menu")
-    scrollIntoView("view-menu", block="nearest", inline="nearest")
-  action moveInView(id: string, key: string):
+    hidePopover(`${menu}-actions`)
+    focus(`${menu}-menu`)
+    scrollIntoView(`${menu}-menu`, block="nearest", inline="nearest")
+  action moveInMenu(menu: string, id: string, key: string):
+    let enabled = menu == "edit" ? enabledEdits : enabledViews
     if key == "Escape":
-      cancelView()
-    elif (key == "ArrowUp" || key == "ArrowDown") && enabledViews.length > 0:
-      let count = enabledViews.length
-      let next = (enabledViews.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
-      focus(match enabledViews.at(next) { case some(target) => `command-${target}`, case none => "view-menu" })
+      cancelMenu(menu)
+    elif (key == "ArrowUp" || key == "ArrowDown") && enabled.length > 0:
+      let count = enabled.length
+      let next = (enabled.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
+      focus(match enabled.at(next) { case some(target) => `command-${target}`, case none => `${menu}-menu` })
       preventDefault()
   action runMobileCommand(id: string):
     runCommand(id, false)
@@ -657,14 +663,14 @@ component App:
       showModal("palette")
       focus("command-search")
       scrollIntoView("palette-list", block="start")
-  action shortcut(fromMenu: bool, key: string, event: KeyboardEvent):
+  action shortcut(menu: string, key: string, event: KeyboardEvent):
     if editorAvailable && !closePromptOpen && !settingsOpen && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
       preventDefault()
       // A hidden popover item cannot regain focus when the palette closes.
-      if fromMenu:
+      if menu != "":
         stopPropagation()
-        hidePopover("view-actions")
-      openCommands(fromMenu)
+        hidePopover(`${menu}-actions`)
+      openCommands(menu != "")
   action cancelCommands():
     preventDefault()
     dismissCommands()
@@ -706,7 +712,7 @@ component App:
   action save():
     drawing-view.saveCopy(target="board")
   view:
-    column(direction="ltr", keydown=shortcut(false)):
+    column(direction="ltr", keydown=shortcut("")):
       dialog(id="unsaved", testId="unsaved", aria-label=closeTitle, cancel=cancelClose, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=18, background-color="panel"):
         column(width="100%", box-sizing="border-box", padding=20, gap=12):
           text(closeTitle, role="heading", font-size=23, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
@@ -892,11 +898,17 @@ component App:
             if editorAvailable:
               button(style=[Tool], id="commands", testId="commands", focus=markToolbar("commands"), blur=markToolbar(""), aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
                 text(commandsLabel, white-space="nowrap")
+              button(style=[Tool], id="edit-menu", focus=markToolbar("edit-menu"), blur=markToolbar(""), testId="edit-menu", aria-haspopup="menu", popovertarget="edit-actions"):
+                text(editTitle, white-space="nowrap")
+              column(id="edit-actions", cancel=cancelMenu("edit"), keydown=shortcut("edit"), testId="edit-actions", popover="auto", role="menu", aria-label=editTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+                for item in editCommands key=item.id:
+                  button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(enabledEdits.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu("edit", item.id), press=runCommand(item.id, false), testId=`edit-${item.id}`, popovertarget="edit-actions", popovertargetaction="hide"):
+                    text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
               button(style=[Tool], id="view-menu", focus=markToolbar("view-menu"), blur=markToolbar(""), testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
                 text(viewTitle, white-space="nowrap")
-              column(id="view-actions", cancel=cancelView, keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label=viewTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+              column(id="view-actions", cancel=cancelMenu("view"), keydown=shortcut("view"), testId="view-actions", popover="auto", role="menu", aria-label=viewTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
                 for item, index in viewCommands key=item.id:
-                  button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
+                  button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInMenu("view", item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                     text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), id="toolbar-insert", focus=markToolbar("toolbar-insert"), blur=markToolbar(""), testId="insert"):
               text(`+ ${rectangleLabel}`, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))

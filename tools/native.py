@@ -426,6 +426,24 @@ def verify_recent_theme(product, folder):
     (folder / "language.txt").unlink()
 
 
+def verify_edit_menu(product, folder):
+    opened = "wait:2500;press:insert;wait:800;press:edit-menu;wait:450;"
+    undo = opened + "press:edit-undo;wait:850;"
+    for name, script, revision, dialogs, focus in [
+        ("undo", opened, 1, 1, "edit-undo"),
+        ("redo", undo + "press:edit-menu;wait:450;", 2, 1, "edit-redo"),
+        ("escape", opened + "key:\x1b:53;wait:500", 1, 0, "edit-menu"),
+        ("roundtrip", undo + "press:edit-menu;wait:450;press:edit-redo;wait:850", 3, 0, None),
+    ]:
+        trial = "edit-menu-" + name
+        result = launch(product, folder, trial, script, "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert "Revision " + str(revision) in result, trial
+        assert report["dialogs_open"] == dialogs, trial
+        if focus:
+            assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
+
+
 def verify_view_escape(product, folder):
     show = "press:view-menu;wait:450;"
     move = "key:\uf701:125;wait:300;"
@@ -1183,6 +1201,7 @@ def verify(product, folder, bun):
     verify_palette_focus(product, folder)
     verify_palette_history(product, folder)
     verify_view_menu(product, folder)
+    verify_edit_menu(product, folder)
     verify_view_escape(product, folder)
     verify_menu_actions(product, folder)
     verify_mirror_view(product, folder)
