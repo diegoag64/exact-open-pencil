@@ -24,7 +24,7 @@ Drag a divider to resize the views on either side of it. On web you can also foc
 
 Choose **Commands** in a local design to search Undo, Redo, the six View actions and Keyboard Shortcuts. The Edit group uses the same history as the toolbar. Switching tabs shows the active document’s available actions. On the web, press Cmd+K or Ctrl+K anywhere in the design. Type part of a command name, use the arrow keys to highlight a result and press Enter to run it. Escape closes the palette. Disabled results stay visible.
 
-Search for **keyboard**, **help**, **hotkeys** or **keys** and choose **Keyboard Shortcuts** for the offline guide. Press Tab from Done to scroll the list with the keyboard in a short browser window. Done or Escape closes the guide. The palette, guide and unsaved changes prompt follow the system’s light or dark appearance. The rest of the workspace still uses its original colors.
+Search for **keyboard**, **help**, **hotkeys** or **keys** and choose **Keyboard Shortcuts** for the offline guide. Press Tab from Done to scroll the list with the keyboard in a short browser window. Done or Escape closes the guide. The palette, guide, unsaved changes prompt and file search controls follow the system’s light or dark appearance. The rest of the workspace still uses its original colors.
 
 Use **View** to zoom the active canvas to 100%, fit the page, zoom in or zoom out. At four panes you can still zoom while both split commands are disabled.
 

@@ -187,6 +187,7 @@ async function webkitTour() {
     await unsavedTheme(tab, "webkit");
     await tab.getByTestId("close-discard").click();
     await tab.getByTestId("home-new-design").waitFor();
+    await fileSearchTheme(tab, "webkit");
     console.log("Passed WebKit", engine.version(), "direct demo, next chapter and new design");
   } finally {
     await engine.close();
@@ -339,6 +340,69 @@ async function checkThemes(tab, engine, inspect) {
     await inspect(colorScheme, check);
   }
   await tab.emulateMedia({ colorScheme: null });
+}
+
+// Chromium paints its own clear glyph inside the search field. The control can
+// still accept clicks when it is white on white, so check the actual pixels too.
+async function clearGlyph(tab, field) {
+  const image = await field.screenshot({ scale: "css" });
+  const point = await tab.evaluate(async encoded => {
+    const img = new Image();
+    img.src = "data:image/png;base64," + encoded;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    // Inspect the trailing interior, away from the border and short query.
+    const x = img.width - 40, y = Math.floor(img.height / 2) - 10;
+    const { data } = ctx.getImageData(x, y, 32, 20);
+    let ink = 0, sumX = 0, sumY = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.abs(data[i + 1] - data[1]) < 80) continue;
+      ink++;
+      sumX += (i / 4) % 32;
+      sumY += Math.floor(i / 128);
+    }
+    return ink >= 8 ? { x: x + sumX / ink, y: y + sumY / ink } : null;
+  }, image.toString("base64"));
+  assert(point, "visible Chromium clear glyph");
+  await field.click({ position: point });
+  assert.equal(await field.inputValue(), "");
+}
+
+async function fileSearchTheme(tab, engine) {
+  const field = tab.getByTestId("file-search");
+  const clear = tab.getByTestId("clear-search");
+  const empty = tab.getByTestId("no-matches");
+  for (const place of ["home", "new"]) {
+    if (place === "new") {
+      await tab.getByTestId("tabbar-new").click();
+      assert(await field.evaluate(el => el === document.activeElement));
+    }
+    await checkThemes(tab, engine, async (scheme, check) => {
+      await check(field, "backgroundColor", "input");
+      await check(field, "borderTopColor", "border");
+      await check(field, "color", "surface");
+      await check(field, "color", "muted", "::placeholder");
+      await field.fill("missing");
+      await check(clear, "backgroundColor", "panel");
+      await check(clear, "color", "primary");
+      await check(empty, "color", "muted");
+      await check(empty, "backgroundColor", "panel");
+      await tab.screenshot({ path: capture + "/" + engine + "-search-" + place + "-" + scheme + ".png" });
+      if (engine === "chromium") {
+        await clearGlyph(tab, field);
+        await empty.waitFor({ state: "hidden" });
+        await field.fill("missing");
+      }
+      await clear.click();
+      assert.equal(await field.inputValue(), "");
+      await empty.waitFor({ state: "hidden" });
+    });
+  }
+  await tab.getByTestId("close").click();
 }
 
 async function unsavedTheme(tab, engine) {
@@ -908,6 +972,8 @@ try {
   await page.reload();
   await page.getByTestId("home-new-design").waitFor();
   assert.equal(await welcome.isVisible(), false);
+  await fileSearchTheme(page, "chromium");
+  log.push({ stage: "file-search-theme" });
   await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
   await page.reload();
   await welcome.waitFor();

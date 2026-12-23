@@ -456,12 +456,14 @@ component App:
               button(style=[Card], height=38, press=tour, testId="home-tour"):
                 text("Take the tour", font-size=14, font-weight=600, color="#2452cf")
             row(align-items="center", gap=10):
-              input(id="file-search", type="search", testId="file-search", aria-label="Search files…", placeholder="Search files…", value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="#d3dae7", border-radius=10, background-color="#ffffff", color="#182238", font-size=15)
+              input(id="file-search", type="search", testId="file-search", aria-label="Search files…", placeholder="Search files…", value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
+                ::placeholder
+                  color="muted"
               if query != "":
-                button(style=[Card], height=44, press=search(""), testId="clear-search"):
-                  text("Clear", font-size=14, color="#2452cf")
+                button(style=[Card], height=44, background-color="panel", color="primary", press=search(""), testId="clear-search"):
+                  text("Clear", font-size=14, font-weight=600)
             if needle != "" && matches.length == 0:
-              text("No matching files", testId="no-matches", color="#52617b", font-size=15)
+              text("No matching files", testId="no-matches", background-color="panel", color="muted", padding=16, border-radius=10, font-size=15)
             elif recentList.length == 0:
               column(background-color="#ffffff", border-radius=12, padding=32, gap=8):
                 text("No recent files", font-size=16, font-weight=600, color="#182238")

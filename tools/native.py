@@ -103,6 +103,21 @@ def verify_close(product, folder):
         assert (folder / "closed.fig").exists() == (trial == "close-saved")
 
 
+def verify_search(product, folder):
+    for appearance in ["light", "dark"]:
+        for place, opening in [("home", ""), ("new", "press:tabbar-new;wait:450;")]:
+            trial = "welcome-search-" + place + "-" + appearance
+            search = opening + "type:file-search:missing;wait:400"
+            launch(product, folder, trial, search, appearance)
+            report = json.loads((folder / (trial + ".json")).read_text())
+            assert report["is_dark"] == (appearance == "dark")
+            assert ("New tab" if place == "new" else "Local workspace") in report["texts"]
+            assert "No matching files" in report["texts"] and "Clear" in report["texts"]
+            launch(product, folder, trial + "-clear", search + ";press:clear-search;wait:400", appearance)
+            cleared = json.loads((folder / (trial + "-clear.json")).read_text())
+            assert "No recent files" in cleared["texts"] and "Clear" not in cleared["texts"]
+
+
 def verify(product, folder, bun):
     original = folder / "gold-preview.fig"
     shutil.copy(SOURCE / FIXTURE, original)
@@ -119,6 +134,7 @@ def verify(product, folder, bun):
     launch(product, folder, "welcome-picker", "press:tabbar-new;wait:500")
     picker = json.loads((folder / "welcome-picker.json").read_text())
     assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
+    verify_search(product, folder)
     launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
     assert (folder / "limit.txt").read_text() == "25"
     launch(product, folder, "welcome-limit-return", "press:settings-open;wait:400")
