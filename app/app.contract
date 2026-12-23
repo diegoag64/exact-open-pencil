@@ -143,6 +143,9 @@ component App:
     settingsOpen = false
     close("settings")
     revealActiveTab()
+    if settingsOpener != "" && browsing && !pendingSearchFocus:
+      focus(settingsOpener)
+    settingsOpener = ""
     restoreDialogFocus()
   action cancelSettings():
     preventDefault()
@@ -151,6 +154,7 @@ component App:
   action receiveLimit(value: string):
     if value == "invalid" || value == "unavailable":
       limitError = value
+      scrollIntoView("limit-feedback", block="nearest")
     else:
       limit = value
       draftLimit = value
@@ -167,8 +171,10 @@ component App:
   action markSearch(value: bool):
     searchFocused = value
   state settingsFromSearch = false
+  state settingsOpener = ""
   // WebKit leaves a clicked button unfocused when the dialog records its opener.
   action openHomeSettings():
+    settingsOpener = searchFocused ? "file-search" : focusedTab == "" ? "settings-open" : focusedTab == "home" ? "home" : `tab-${focusedTab}`
     if !searchFocused && focusedTab == "":
       focus("settings-open")
     showSettings()
@@ -180,6 +186,9 @@ component App:
     showModal("settings")
     if editorAvailable:
       focus("settings-done")
+    else:
+      focus("settings-language")
+      scrollIntoView("settings-body", block="start")
   action doneSettings():
     if draftLimit == limit:
       dismissSettings()
@@ -659,53 +668,55 @@ component App:
             column(gap=4, padding-left=(mirrored ? 0 : 12), padding-right=(mirrored ? 12 : 0)):
               text(`↑ ↓  ${navigateLabel}     Enter  ${runLabel}     Esc  ${closeTabLabel}`, color="muted", font-size=13, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
               text(modifierHint, color="muted", font-size=13, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
-      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label=settingsTitle, width=440, max-width="92vw", height=(language == "ar" ? 510 : 404), max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
-        column(padding=18, gap=12, box-sizing="border-box", min-height="100%", width="100%"):
-          text(settingsTitle, role="heading", font-weight=700, font-size=24, color="surface", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-          row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=12):
-            text(languageLabel, color="surface", font-size=16, font-weight=600, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-            select(value=language, change=chooseLanguage, testId="settings-language", aria-label=languageLabel, flex=1, min-width=0, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
-              option "English" value="en"
-              option "العربية" value="ar"
-              option "Deutsch" value="de"
-              option "Español" value="es"
-              option "Français" value="fr"
-              option "Italiano" value="it"
-              option "日本語" value="ja"
-              option "한국어" value="ko"
-              option "Polski" value="pl"
-              option "Português (Brasil)" value="pt-BR"
-              option "Русский" value="ru"
-              option "中文（简体）" value="zh-CN"
-          if language == "ar":
-            column(gap=6):
-              button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), keydown=guardMirrorRepeat, id="mirror-toggle", testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
-                text(mirrorInterface ? `✓  ${part(settingsLabels, 11)}` : part(settingsLabels, 11))
-              if !mirrorInterface:
-                button(style=[Tool], justify-content="center", press=resetMirror, testId="settings-mirror-reset", background-color="panel.field", color="surface", height=36):
-                  text(part(settingsLabels, 12))
-              if mirrorError:
-                text(part(settingsLabels, 10), role="alert", testId="mirror-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-          if languageError:
-            text(part(settingsLabels, 9), role="alert", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-          column(gap=6):
-            text(limitLabel, font-size=16, font-weight=600, color="surface", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-            text(part(settingsLabels, 7).split("{count}").join(limit), font-size=14, color="muted", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-          row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=8):
-            for count in ["10", "25", "50", "100"] key=count:
-              button(style=[Tool], flex=1, padding-left=4, padding-right=4, justify-content="center", height=36, background-color=(limit == count ? "primary" : "panel.field"), color=(limit == count ? "on.primary" : "surface"), aria-label=count, aria-pressed=(limit == count), press=setLimit(count), testId=`limit-${count}`):
-                text(limit == count ? `✓  ${count}` : count)
-          text(part(settingsLabels, 2), color="surface", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-          row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=10, align-items="center"):
-            input(testId="custom-limit", background-color="input", aria-label=limitLabel, value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="border", border-radius=8, color="surface", font-size=15)
-            button(style=[Tool], background-color="panel.field", color="surface", height=38, press=setLimit(draftLimit), testId="apply-limit"):
-              text(part(settingsLabels, 4))
-          column(flex-grow=1):
-            if limitError != "":
-              text(limitError == "invalid" ? limitRange : part(settingsLabels, 10), role="alert", testId="limit-error", font-size=14, color="error", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-            else:
-              text(limitRange, font-size=14, color="muted", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-          row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=10, flex-wrap="wrap", justify-content="flex-end"):
+      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label=settingsTitle, width=440, max-width="92vw", height=(language == "ar" ? 510 : 464), max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
+        column(height="100%", width="100%", box-sizing="border-box"):
+          column(flex=1, min-height=0, overflow="auto"):
+            column(id="settings-body", padding=18, gap=12, flex-shrink=0, width="100%", box-sizing="border-box"):
+              text(settingsTitle, role="heading", font-weight=700, font-size=24, color="surface", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+              row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=12):
+                text(languageLabel, color="surface", font-size=16, font-weight=600, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                select(id="settings-language", value=language, change=chooseLanguage, testId="settings-language", aria-label=languageLabel, flex=1, min-width=0, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
+                  option "English" value="en"
+                  option "العربية" value="ar"
+                  option "Deutsch" value="de"
+                  option "Español" value="es"
+                  option "Français" value="fr"
+                  option "Italiano" value="it"
+                  option "日本語" value="ja"
+                  option "한국어" value="ko"
+                  option "Polski" value="pl"
+                  option "Português (Brasil)" value="pt-BR"
+                  option "Русский" value="ru"
+                  option "中文（简体）" value="zh-CN"
+              if language == "ar":
+                column(gap=6):
+                  button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), keydown=guardMirrorRepeat, id="mirror-toggle", testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
+                    text(mirrorInterface ? `✓  ${part(settingsLabels, 11)}` : part(settingsLabels, 11))
+                  if !mirrorInterface:
+                    button(style=[Tool], justify-content="center", press=resetMirror, testId="settings-mirror-reset", background-color="panel.field", color="surface", height=36):
+                      text(part(settingsLabels, 12))
+                  if mirrorError:
+                    text(part(settingsLabels, 10), role="alert", testId="mirror-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+              if languageError:
+                text(part(settingsLabels, 9), role="alert", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+              column(gap=6):
+                text(limitLabel, font-size=16, font-weight=600, color="surface", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                text(part(settingsLabels, 7).split("{count}").join(limit), font-size=14, color="muted", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+              row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=8):
+                for count in ["10", "25", "50", "100"] key=count:
+                  button(style=[Tool], flex=1, padding-left=4, padding-right=4, justify-content="center", height=36, background-color=(limit == count ? "primary" : "panel.field"), color=(limit == count ? "on.primary" : "surface"), aria-label=count, aria-pressed=(limit == count), press=setLimit(count), testId=`limit-${count}`):
+                    text(limit == count ? `✓  ${count}` : count)
+              text(part(settingsLabels, 2), color="surface", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+              row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=10, align-items="center"):
+                input(testId="custom-limit", background-color="input", aria-label=limitLabel, value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="border", border-radius=8, color="surface", font-size=15)
+                button(style=[Tool], background-color="panel.field", color="surface", height=38, press=setLimit(draftLimit), testId="apply-limit"):
+                  text(part(settingsLabels, 4))
+              column(id="limit-feedback", flex-grow=1):
+                if limitError != "":
+                  text(limitError == "invalid" ? limitRange : part(settingsLabels, 10), role="alert", testId="limit-error", font-size=14, color="error", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                else:
+                  text(limitRange, font-size=14, color="muted", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+          row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=10, flex-wrap="wrap", justify-content="flex-end", flex-shrink=0, padding-left=18, padding-right=18, padding-top=8, padding-bottom=14):
             button(style=[Tool], background-color="panel.field", color="surface", height=40, press=setLimit("10"), testId="reset-limit"):
               text(part(settingsLabels, 8))
             button(style=[Tool], background-color="primary", color="on.primary", height=40, press=doneSettings, id="settings-done", testId="app-settings-done"):

@@ -916,6 +916,25 @@ def verify_language(product, folder):
         assert report["focused_test_id"] == "commands", trial
 
 
+def verify_short_settings(product, folder):
+    work = folder / "short-settings"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    for locale, mirror in [("de", "on"), ("ar", "on"), ("ar", "off")]:
+        (work / "language.txt").write_text(locale)
+        (work / "mirror.txt").write_text(mirror)
+        opening = "resize:320:420;wait:400;press:settings-open;wait:500;"
+        invalid = opening + "type:custom-limit:1001;wait:400;press:app-settings-done;wait:500"
+        trial = f"welcome-footer-{locale}-{mirror}"
+        launch(product, work, trial, invalid, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1 and "1001" in report["texts"], trial
+        launch(product, work, trial + "-reset",
+               invalid + ";press:reset-limit;wait:400;press:app-settings-done;wait:500", "light")
+        report = json.loads((work / (trial + "-reset.json")).read_text())
+        assert report["dialogs_open"] == 0 and (work / "limit.txt").read_text() == "10", trial
+
+
 def verify_settings(product, folder):
     launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
     assert (folder / "limit.txt").read_text() == "25"
@@ -984,6 +1003,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
+    verify_short_settings(product, folder)
     verify_mirror_commands(product, folder)
     verify_mirror_dialogs(product, folder)
     verify_mirror_home(product, folder)

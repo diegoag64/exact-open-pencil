@@ -205,7 +205,9 @@
 
 [Search direction](../evidence/0201.md#search-direction) covers the Home, picker and Commands fields, the cancel control and directional editing.
 
-Next in step 2, keep Reset and Done reachable in narrow Settings dialogs. Check German at 320 px, Arabic in both layouts, validation errors and keyboard access. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, recheck the active tab after shrinking the window while Commands is open and then dismissing it. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Settings footer](../evidence/0201.md#settings-footer) covers scrolling, validation and persistent actions.
+
+Next in step 2, keep the active tab and Commands reachable after resizing and dismissing a dialog. Check overflow in both directions and after language changes. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 

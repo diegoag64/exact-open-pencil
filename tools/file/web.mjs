@@ -1390,6 +1390,59 @@ async function localizedWelcome(browser, engine) {
   }
 }
 
+async function checkSettingsControl(control, context) {
+  assert(await control.evaluate(el => {
+    const rect = el.getBoundingClientRect(), dialog = el.closest("dialog").getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    return rect.width > 0 && rect.height > 0 && rect.left >= dialog.left && rect.right <= dialog.right &&
+      [rect.top + 2, rect.bottom - 2].every(y => el.contains(document.elementFromPoint(x, y)));
+  }), context);
+}
+
+async function shortSettings(browser, engine) {
+  const tab = await browser.newPage({ locale: "de", viewport: { width: 320, height: 420 } });
+  const byId = id => tab.getByTestId(id);
+  const reset = byId("reset-limit"), done = byId("app-settings-done");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").press("Enter");
+    await byId("settings").waitFor();
+    assert(await byId("settings-language").evaluate(el => el.matches(":focus")), engine + " initial Settings");
+    await tab.setViewportSize({ width: 320, height: 320 });
+    await byId("custom-limit").fill("1001");
+    await done.click();
+    await byId("limit-error").waitFor();
+    await tab.keyboard.press("Escape");
+    await byId("settings-open").press("Enter");
+    await byId("settings").waitFor();
+    assert(await byId("settings-language").evaluate(el => el.matches(":focus")), engine + " reopened Settings");
+    await checkSettingsControl(byId("settings-language"), engine + " language");
+    await tab.setViewportSize({ width: 320, height: 420 });
+    for (const mode of ["de", "ar", "off"]) {
+      if (mode === "ar") await byId("settings-language").selectOption("ar");
+      if (mode === "off") await byId("settings-mirror-interface").click();
+      const context = engine + " " + mode;
+      await checkSettingsControl(reset, context + " reset");
+      await checkSettingsControl(done, context + " done");
+      await byId("custom-limit").fill("1001");
+      await done.click();
+      await byId("limit-error").waitFor();
+      await checkSettingsControl(byId("limit-error"), context + " error");
+      await checkSettingsControl(reset, context + " reset after error");
+      await checkSettingsControl(done, context + " done after error");
+      await reset.press("Enter");
+      assert.equal(await byId("custom-limit").inputValue(), "10");
+    }
+    await done.press("Enter");
+    await tab.locator('[data-testid="settings-open"]:focus').waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedLimits(browser, engine) {
   const { settingsLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 320, height: 640 } });
@@ -1416,6 +1469,8 @@ async function localizedLimits(browser, engine) {
       for (const label of [custom, apply, done, reset, summary.replace("{count}", "10")])
         assert(await dialog.getByText(label, { exact: true }).isVisible(), code + " " + label);
       assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), code);
+      for (const id of ["reset-limit", "app-settings-done"])
+        await checkSettingsControl(byId(id), engine + " " + code + " " + id);
       if (code === "fr") await dialog.screenshot({ path: capture + "/" + engine + "-limits-fr.png" });
     }
     await draft.fill("37");
@@ -1557,13 +1612,15 @@ async function settingsOpener(browser, engine) {
       await byId("app-settings-done").click();
       await tab.locator('[data-testid="settings-open"]:focus').waitFor();
       await search.fill("draft");
-      for (const opener of ["pointer", "keyboard", "home", "file-search"]) {
+      const openers = ["pointer", "keyboard", "home", "file-search"];
+      if (picker) openers.push("picker");
+      for (const opener of openers) {
         for (const cancel of [true, false]) {
           let expected = settings;
           if (opener === "pointer") await settings.click();
           else if (opener === "keyboard") await settings.press("Enter");
           else {
-            expected = byId(opener);
+            expected = opener === "picker" ? byId(/^tab-/) : byId(opener);
             await expected.focus();
             await settings.evaluate(el => el.click());
           }
@@ -1983,6 +2040,7 @@ async function languageSettings(browser, engine) {
   await localizedPanels(browser, engine);
   await localizedPanes(browser, engine);
   await localizedLimits(browser, engine);
+  await shortSettings(browser, engine);
   await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
