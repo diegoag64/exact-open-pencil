@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 final class Board: NSView, NSTextFieldDelegate {
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
+  var mirrorChanged: ((String) -> Void)?
+  private let mirrorKey = "pencil.mirrorInterface"
+  func setMirror(_ value: String) {
+    guard value == "on" || value == "off" else { return }
+    recentStore.set(value, forKey: mirrorKey)
+    mirrorChanged?(value)
+  }
   private let languageKey = "open-pencil-locale"
   func saveLanguage(_ code: String) {
     recentStore.set(code, forKey: languageKey)
@@ -48,6 +55,7 @@ final class Board: NSView, NSTextFieldDelegate {
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed else { return }
+      mirrorChanged?(recentStore.string(forKey: mirrorKey) == "off" ? "off" : "on")
       localize?(Locale.preferredLanguages, recentStore.string(forKey: languageKey) ?? "")
       limitChanged?(String(recentLimit))
       publishRecents()

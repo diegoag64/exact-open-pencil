@@ -611,6 +611,32 @@ def verify_home_actions(product, folder):
             assert "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil." in report["texts"]
 
 
+def verify_mirror(product, folder):
+    work = folder / "mirror"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("ar")
+    for name, steps, enabled in [
+        ("default", "", True),
+        ("off", "press:settings-mirror-interface;wait:400;select:settings-language:en;"
+                "wait:400;select:settings-language:ar;wait:400", False),
+        ("restart", "", False),
+        ("reset", "press:settings-mirror-reset;wait:400", True),
+        ("restored", "", True),
+    ]:
+        trial = "welcome-mirror-" + name
+        launch(product, work, trial, "press:settings-open;wait:550;" + steps, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1
+        assert any("عكس اتجاه الواجهة" in text for text in report["texts"])
+        if name == "reset":
+            assert report["focused_test_id"] == "settings-mirror-interface", report["focused_test_id"]
+        assert ("إعادة التعيين إلى الافتراضي" in report["texts"]) != enabled
+        if name != "default":
+            assert (work / "mirror.txt").read_text() == ("on" if enabled else "off")
+        assert (work / "language.txt").read_text() == "ar"
+
+
 def verify_language(product, folder):
     work = folder / "language"
     work.mkdir()
@@ -752,6 +778,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
+    verify_mirror(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
     verify_pane_labels(product, folder)

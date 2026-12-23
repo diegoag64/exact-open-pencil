@@ -1356,6 +1356,56 @@ async function localizedLimits(browser, engine) {
   }
 }
 
+async function mirrorSettings(browser, engine) {
+  const tab = await browser.newPage({ locale: "ar", viewport: { width: 900, height: 740 } });
+  const byId = id => tab.getByTestId(id);
+  const mirror = byId("settings-mirror-interface");
+  const reset = byId("settings-mirror-reset");
+  const language = byId("settings-language");
+  async function check(on) {
+    await mirror.waitFor();
+    assert.equal(await mirror.getAttribute("aria-pressed"), String(on));
+    assert.equal(await reset.count(), on ? 0 : 1);
+    for (const [a, b] of [["limit-10", "limit-100"], ["custom-limit", "apply-limit"],
+                          ["reset-limit", "app-settings-done"]]) {
+      assert.equal((await byId(a).boundingBox()).x > (await byId(b).boundingBox()).x, on, a);
+    }
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").click();
+    await check(true);
+    await byId("settings").screenshot({ path: capture + "/" + engine + "-mirror.png" });
+    await mirror.press("Space");
+    await check(false);
+    await language.selectOption("en");
+    assert.equal(await mirror.count(), 0);
+    await language.selectOption("ar");
+    await check(false);
+    await byId("app-settings-done").click();
+    await tab.reload();
+    await byId("settings-open").click();
+    await check(false);
+    await reset.press("Enter");
+    await check(true);
+    assert(await mirror.evaluate(el => el.matches(":focus")));
+    await tab.reload();
+    await byId("settings-open").click();
+    await check(true);
+    await tab.evaluate(() => {
+      Storage.prototype.setItem = () => { throw new Error("Storage unavailable"); };
+    });
+    await mirror.click();
+    await check(false);
+    await byId("mirror-error").waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function languageSettings(browser, engine) {
   await localizedWelcome(browser, engine);
   await localizedTour(browser, engine);
@@ -1932,6 +1982,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await mirrorSettings(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
     [["pt-PT", "en"], null, "Buscar arquivos…"],

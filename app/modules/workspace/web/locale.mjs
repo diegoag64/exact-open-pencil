@@ -780,6 +780,7 @@ export const settingsLabels = {
   "ar": [
     "اللغة|عدد الملفات الأخيرة|مخصص…|أدخل عددًا صحيحًا من 1 إلى 1000.|تطبيق|تم",
     "الإعدادات العامة|الرئيسية وعلامات التبويب الجديدة · الحد {count}|إعادة الضبط إلى 10|تعذر حفظ اللغة.|تعذر حفظ هذا الإعداد على هذا الجهاز.",
+    "عكس اتجاه الواجهة|إعادة التعيين إلى الافتراضي",
   ].join("|"),
   "de": [
     "Sprache|Anzahl zuletzt verwendeter Dateien|Benutzerdefiniert…|Gib eine ganze Zahl zwischen 1 und 1000 ein.|Anwenden|Fertig",

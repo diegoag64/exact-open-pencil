@@ -8,12 +8,14 @@ private final class TestRecents {
   func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: marker.path) }
   func set(_ value: Bool, forKey key: String) { try? Data(key.utf8).write(to: marker) }
   private var language: URL { marker.deletingLastPathComponent().appendingPathComponent("language.txt") }
+  private var mirror: URL { marker.deletingLastPathComponent().appendingPathComponent("mirror.txt") }
   private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
   func string(forKey key: String) -> String? {
+    if key == "pencil.mirrorInterface" { return try? String(contentsOf: mirror, encoding: .utf8) }
     if key == "open-pencil-locale" { return (try? String(contentsOf: language, encoding: .utf8)) ?? ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
     return try? String(contentsOf: preference, encoding: .utf8)
   }
-  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil-locale" ? language : preference) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? {
     if ProcessInfo.processInfo.environment["TRIAL"] == "welcome-long-folders" {

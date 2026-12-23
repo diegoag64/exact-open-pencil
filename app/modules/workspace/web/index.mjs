@@ -3,6 +3,7 @@ import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
+const mirrorKey = "pencil.mirrorInterface";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
 const recentKey = "pencil.recent";
@@ -130,6 +131,9 @@ class Workspace {
       let saved;
       try { saved = localStorage.getItem(languageKey); } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
+      let mirror;
+      try { mirror = localStorage.getItem(mirrorKey); } catch {}
+      this.events.emit("mirror", mirror === "off" ? "off" : "on");
       this.publishLanguage(resolveLocale(languages, saved));
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
@@ -256,6 +260,13 @@ class Workspace {
     this.events.emit("recentLocation", recentLabels[code].browserCopy);
   }
   command(name, args = {}) {
+    if (name === "setMirror") {
+      if (args.value !== "off" && args.value !== "on") return;
+      try { localStorage.setItem(mirrorKey, args.value); }
+      catch { this.events.emit("mirror", "unavailable"); return; }
+      this.events.emit("mirror", args.value);
+      return;
+    }
     if (name === "setLanguage") {
       if (!Object.hasOwn(searchLabels, args.value)) return;
       this.publishLanguage(args.value);

@@ -103,6 +103,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   override func update(_ props: Props) {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
+    board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusToolbar = { [weak self] id in try? self?.emitToolbarFocus(id) }
     board.focusHome = { [weak self] in try? self?.emitSearchFocus("") }
@@ -129,6 +130,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
   }
   override func perform(_ command: Command) throws {
+    if case .setMirror(let value) = command { board.setMirror(value); return }
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }
     if case .finishWelcome = command { board.finishWelcome(); return }
     if case .setRecentLimit(let value) = command { board.setRecentLimit(value); return }
@@ -142,7 +144,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      case .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key): board.activate(key)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)

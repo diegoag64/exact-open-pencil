@@ -35,7 +35,8 @@ for (const code of AVAILABLE_LOCALES) {
   assert.deepEqual(closeLabels[code].split("|"), [messages.unsavedChanges, messages.saveBeforeClosingDescription, messages.discard, common.cancel]);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;
-  assert.equal(prefs.length, 11);
+  if (code === "ar") assert.deepEqual(prefs.slice(11), [settings.mirrorInterface, settings.resetToDefault]);
+  else assert.equal(prefs.length, 11);
   assert.deepEqual(prefs.slice(0, 6), [menu.language, settings.recentFilesLimit, settings.recentFilesLimitCustom,
     range.replace("{min}", "1").replace("{max}", "1000"), common.apply, common.done]);
   assert(prefs.every(label => label.trim()));
