@@ -919,11 +919,17 @@ class Workspace {
   }
   async decode(state) {
     const images = new Map();
-    for (const { id, data, dx, dy } of state.images) {
-      const bitmap = await createImageBitmap(new Blob([data], { type: "image/png" }));
-      images.set(id, { bitmap, dx, dy });
+    try {
+      for (const { id, data, dx, dy } of state.images) {
+        const bitmap = await createImageBitmap(new Blob([data], { type: "image/png" }));
+        images.set(id, { bitmap, dx, dy });
+      }
+      return images;
+    } catch (error) {
+      // The tab owns this batch only after every image decodes.
+      for (const { bitmap } of images.values()) bitmap.close();
+      throw error;
     }
-    return images;
   }
   apply(intent, request) {
     return this.run(async () => {
@@ -934,7 +940,12 @@ class Workspace {
         requestId: crypto.randomUUID(),
         intent,
       });
-      for (const [id, image] of await this.decode(state)) this.images.set(id, image);
+      const images = await this.decode(state);
+      if (this.closed) {
+        for (const { bitmap } of images.values()) bitmap.close();
+        return;
+      }
+      for (const [id, image] of images) this.images.set(id, image);
       const tab = this.tabs.get(this.active);
       if (tab?.anchors && request) {
         if (request.op === "zoomPane") delete tab.anchors[request.index];

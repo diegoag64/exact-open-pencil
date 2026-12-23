@@ -1511,6 +1511,93 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function closedDocuments(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const counts = () => tab.evaluate(() => window.resources());
+  async function open() {
+    const pending = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await pending).setFiles(fixture);
+  }
+  tab.setDefaultTimeout(10000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await tab.evaluate(() => {
+      const workers = new Set(), bitmaps = new Set();
+      const retired = [];
+      window.retainedWorkers = () => retired.filter(ref => ref.deref()).length;
+      window.resources = () => [workers.size, bitmaps.size];
+      window.Worker = class extends window.Worker {
+        constructor(...args) {
+          super(...args);
+          workers.add(this);
+          if (window.failDecode) this.addEventListener("message", ({ data }) => {
+            data.result.images.push({ id: "corrupt", data: new Uint8Array([0]) });
+          }, { once: true });
+        }
+        terminate() {
+          super.terminate();
+          workers.delete(this);
+          retired.push(new WeakRef(this));
+        }
+      };
+      const create = window.createImageBitmap.bind(window);
+      window.createImageBitmap = async (...args) => {
+        const bitmap = await create(...args);
+        bitmaps.add(bitmap);
+        return bitmap;
+      };
+      const close = ImageBitmap.prototype.close;
+      ImageBitmap.prototype.close = function () {
+        close.call(this);
+        bitmaps.delete(this);
+      };
+    });
+    await byId("home-new-design").click();
+    await ready(0);
+    await byId("insert").click();
+    await ready(1);
+    assert.deepEqual(await counts(), [1, 1]);
+    for (let i = 0; i < 3; i++) {
+      await open();
+      await ready(0);
+      assert.deepEqual(await counts(), [2, 2]);
+      await byId("close").click();
+      await ready(1);
+      assert.deepEqual(await counts(), [1, 1]);
+    }
+    await tab.evaluate(() => { window.failDecode = true; });
+    await open();
+    await tab.getByText(/Could not open FIG/).first().waitFor();
+    await ready(1);
+    assert.deepEqual(await counts(), [1, 1], engine + " partial decode");
+    await byId("undo").click();
+    await ready(2);
+    await byId("close").click();
+    await byId("home-new-design").waitFor();
+    assert.deepEqual(await counts(), [0, 0]);
+    if (engine === "chromium") {
+      const cdp = await tab.context().newCDPSession(tab);
+      try {
+        for (let pass = 0; pass < 5; pass++) {
+          await cdp.send("HeapProfiler.collectGarbage");
+          if (!await tab.evaluate(() => window.retainedWorkers())) break;
+        }
+        assert.equal(await tab.evaluate(() => window.retainedWorkers()), 0);
+      } finally {
+        await cdp.detach();
+      }
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function tabOverflow(browser, engine) {
   for (const locale of ["en", "ar"]) {
     const tab = await browser.newPage({ locale, reducedMotion: "reduce", viewport: { width: 990, height: 780 } });
@@ -4470,6 +4557,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await closedDocuments(browser, engine);
   await tabOverflow(browser, engine);
   await tabPreview(browser, engine);
   await tabKeys(browser, engine);
