@@ -63,6 +63,8 @@ fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").
 type Shortcut = { label: string, keys: string }
 type EditorCommand = { id: string, group: string, label: string, keys: string, enabled: bool }
 
+type CommandMenu = { id: string, title: string, items: EditorCommand[], enabled: string[] }
+
 type Tab = { id: string, label: string, status: string, query: string, picker: bool }
 
 component App:
@@ -273,7 +275,7 @@ component App:
   action revealToolbarFocus():
     if !settingsOpen && !paletteOpen:
       if focusedMenuItem != "":
-        scrollIntoView(enabledEdits.includes(focusedMenuItem) ? "edit-menu" : "view-menu", block="nearest", inline="center")
+        scrollIntoView(enabledFiles.includes(focusedMenuItem) ? "file-menu" : enabledEdits.includes(focusedMenuItem) ? "edit-menu" : "view-menu", block="nearest", inline="center")
       else:
         revealTabButton(focusedTab == "" ? destinationTab : focusedTab)
         if toolbarFocus != "":
@@ -373,6 +375,8 @@ component App:
       focus("commands")
       scrollIntoView("commands", block="nearest", inline="nearest")
     elif editorAvailable && paletteOpener != "":
+      if paletteOpener == "file-menu":
+        focus("file-menu")
       scrollIntoView(paletteOpener, block="nearest", inline="nearest")
     paletteOpener = ""
   state historyState = "none"
@@ -439,13 +443,17 @@ component App:
       let next = (ids.indexOf(active) + (previous ? ids.length - 1 : 1)) % ids.length
       activateTab(match ids.at(next) { case some(id) => id, case none => active })
   action closeActive():
-    drawing-view.closeTab(target="board")
+    drawing-view.closeTab(target="board", fromMenu=false)
   state closeLabels = "Unsaved changes|Your changes will be discarded if you close without saving.|Don’t Save|Cancel"
   action setCloseLabels(value: string):
     closeLabels = value
   derive closeTitle = part(closeLabels, 0)
   state closingName = ""
   state closePromptOpen = false
+  state closeFromFile = false
+  action askFileClose(value: string):
+    closeFromFile = true
+    askClose(value)
   action askClose(value: string):
     closePromptOpen = true
     closingName = value
@@ -454,6 +462,10 @@ component App:
   action answerClose(choice: string):
     closePromptOpen = false
     close("unsaved")
+    if closeFromFile && choice == "cancel" && editorAvailable:
+      focus("file-menu")
+      scrollIntoView("file-menu", block="nearest", inline="nearest")
+    closeFromFile = false
     drawing-view.resolveClose(target="board", choice=choice)
   action cancelClose():
     preventDefault()
@@ -531,9 +543,14 @@ component App:
     EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
   ].filter(item => item.label != "")
   derive commands = fileCommands.concat(editCommands).concat(viewCommands)
-  derive editTitle = part(fileLabels, 1)
+  derive enabledFiles = fileCommands.filter(item => item.enabled).map(item => item.id)
   derive enabledEdits = editCommands.filter(item => item.enabled).map(item => item.id)
   derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
+  derive menus = [
+    CommandMenu(id="file", title=part(fileLabels, 0), items=fileCommands, enabled=enabledFiles),
+    CommandMenu(id="edit", title=part(fileLabels, 1), items=editCommands, enabled=enabledEdits),
+    CommandMenu(id="view", title=viewTitle, items=viewCommands, enabled=enabledViews)
+  ]
   state focusedMenuItem = ""
   action markMenuItem(id: string):
     focusedMenuItem = id
@@ -543,7 +560,7 @@ component App:
     focus(`${menu}-menu`)
     scrollIntoView(`${menu}-menu`, block="nearest", inline="nearest")
   action moveInMenu(menu: string, id: string, key: string):
-    let enabled = menu == "edit" ? enabledEdits : enabledViews
+    let enabled = menu == "file" ? enabledFiles : menu == "edit" ? enabledEdits : enabledViews
     if key == "Escape":
       cancelMenu(menu)
     elif (key == "ArrowUp" || key == "ArrowDown") && enabled.length > 0:
@@ -551,6 +568,17 @@ component App:
       let next = (enabled.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
       focus(match enabled.at(next) { case some(target) => `command-${target}`, case none => `${menu}-menu` })
       preventDefault()
+  action chooseMenuItem(menu: string, id: string):
+    if menu == "file":
+      hidePopover("file-actions")
+      focus("file-menu")
+      if id == "settings":
+        returnToCommands = false
+        paletteOpener = "file-menu"
+    if id == "close-tab":
+      drawing-view.closeTab(target="board", fromMenu=true)
+    else:
+      runCommand(id, false)
   action runMobileCommand(id: string):
     runCommand(id, false)
   action runCommand(id: string, fromPalette: bool):
@@ -898,18 +926,13 @@ component App:
             if editorAvailable:
               button(style=[Tool], id="commands", testId="commands", focus=markToolbar("commands"), blur=markToolbar(""), aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
                 text(commandsLabel, white-space="nowrap")
-              button(style=[Tool], id="edit-menu", focus=markToolbar("edit-menu"), blur=markToolbar(""), testId="edit-menu", aria-haspopup="menu", popovertarget="edit-actions"):
-                text(editTitle, white-space="nowrap")
-              column(id="edit-actions", cancel=cancelMenu("edit"), keydown=shortcut("edit"), testId="edit-actions", popover="auto", role="menu", aria-label=editTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
-                for item in editCommands key=item.id:
-                  button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(enabledEdits.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu("edit", item.id), press=runCommand(item.id, false), testId=`edit-${item.id}`, popovertarget="edit-actions", popovertargetaction="hide"):
-                    text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
-              button(style=[Tool], id="view-menu", focus=markToolbar("view-menu"), blur=markToolbar(""), testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
-                text(viewTitle, white-space="nowrap")
-              column(id="view-actions", cancel=cancelMenu("view"), keydown=shortcut("view"), testId="view-actions", popover="auto", role="menu", aria-label=viewTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
-                for item, index in viewCommands key=item.id:
-                  button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInMenu("view", item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
-                    text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+              for menu in menus key=menu.id:
+                button(style=[Tool], id=`${menu.id}-menu`, focus=markToolbar(`${menu.id}-menu`), blur=markToolbar(""), testId=`${menu.id}-menu`, aria-haspopup="menu", popovertarget=`${menu.id}-actions`):
+                  text(menu.title, white-space="nowrap")
+                column(id=`${menu.id}-actions`, cancel=cancelMenu(menu.id), keydown=shortcut(menu.id), testId=`${menu.id}-actions`, popover="auto", role="menu", aria-label=menu.title, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+                  for item in menu.items key=item.id:
+                    button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
+                      text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), id="toolbar-insert", focus=markToolbar("toolbar-insert"), blur=markToolbar(""), testId="insert"):
               text(`+ ${rectangleLabel}`, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
             for item in editCommands key=item.id:
@@ -968,4 +991,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(tabOverflow=setTabOverflow, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(tabOverflow=setTabOverflow, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

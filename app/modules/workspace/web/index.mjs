@@ -719,7 +719,7 @@ class Workspace {
       return this.activate(id);
     }
     if (name === "activate") return this.activate(args.key, args.focusTab);
-    if (name === "closeTab") return this.closeTab();
+    if (name === "closeTab") return this.closeTab(this.active, args.fromMenu);
     if (name === "closeInactive") {
       const tab = this.tabs.get(args.key);
       if (args.key !== this.active && tab) this.closeTab(args.key);
@@ -887,12 +887,12 @@ class Workspace {
     this.inspect();
     if (focusTab) this.events.emit("tabFocus", id);
   }
-  closeTab(id = this.active) {
+  closeTab(id, fromMenu = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
     if (tab.state?.dirty) {
       this.pendingClose = { id, owner: this.active, revision: tab.state.revision };
-      return this.events.emit("unsaved", tab.filename);
+      return this.events.emit(fromMenu ? "menuUnsaved" : "unsaved", tab.filename);
     }
     this.removeTab(id);
   }

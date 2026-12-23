@@ -1511,6 +1511,64 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function fileMenu(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1280, height: 780 } });
+  const tab = await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const menu = byId("file-actions"), opener = byId("file-menu");
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const focused = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
+  const choose = async id => {
+    await opener.click();
+    await byId("file-" + id).click();
+    await menu.waitFor({ state: "hidden" });
+  };
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await ready(0);
+    await opener.press("Enter");
+    await focused("file-new-design");
+    assert.equal(await menu.getAttribute("aria-label"), "File");
+    await tab.keyboard.press("ArrowUp");
+    await focused("file-settings");
+    await tab.screenshot({ path: capture + "/" + engine + "-file-menu.png" });
+    await tab.keyboard.press("Enter");
+    await focused("app-settings-done");
+    await tab.keyboard.press("Escape");
+    await focused("file-menu");
+    await byId("insert").click();
+    await ready(1);
+    await choose("close-tab");
+    await focused("close-cancel");
+    await tab.keyboard.press("Escape");
+    await focused("file-menu");
+    await choose("new-design");
+    await ready(0);
+    await choose("previous-tab");
+    await ready(1);
+    await choose("save-copy");
+    await tab.getByText("Copy saved · revision 1").waitFor();
+    await choose("next-tab");
+    await ready(0);
+    await choose("new-tab");
+    await focused("file-search");
+    await byId("close").click();
+    await ready(0);
+    const pending = tab.waitForEvent("filechooser");
+    await choose("open");
+    await (await pending).setFiles(fixture);
+    await byId("document").filter({ hasText: "gold-preview.fig" }).waitFor();
+    assert.equal(await byId(/^tab-/).count(), 3);
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editMenu(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -1756,6 +1814,13 @@ async function tabOverflow(browser, engine) {
       await arrow.filter({ hasText: rtl ? "‹" : "›" }).waitFor();
       const [back, max] = await position();
       assert(Math.abs(back - (rtl ? max : 0)) <= 2);
+      await tabs.first().hover();
+      await byId("tabbar-preview").waitFor();
+      await tab.locator("#workspace-tabs").evaluate(strip => {
+        const row = strip.parentElement;
+        row.scrollLeft = row.scrollWidth / 2 - row.clientWidth / 2;
+      });
+      await byId("tabbar-preview").waitFor({ state: "detached" });
       await tabs.last().hover();
       await byId("home").press(locale === "ar" ? "ArrowLeft" : "ArrowRight");
       await byId("tabbar-preview").waitFor();
@@ -1781,7 +1846,7 @@ async function tabOverflow(browser, engine) {
 }
 
 async function tabPreview(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1540, height: 780 } });
   const byId = id => tab.getByTestId(id);
   const tabs = byId(/^tab-/), card = byId("tabbar-preview");
   tab.setDefaultTimeout(5000);
@@ -1797,6 +1862,8 @@ async function tabPreview(browser, engine) {
     await byId("tabbar-new").click();
     await byId("home-new-design").click();
     await tab.locator("canvas:focus").waitFor();
+    // Hovering either tab must not scroll the strip. Scroll dismisses the card.
+    assert.equal(await byId("tabbar-scroll").count(), 0);
     await tabs.first().hover();
     assert.equal(await card.count(), 0);
     await card.waitFor();
@@ -4687,6 +4754,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await fileMenu(browser, engine);
   await editMenu(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);

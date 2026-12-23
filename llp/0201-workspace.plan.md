@@ -291,7 +291,9 @@
 
 [Edit menu history](../evidence/0201.md#edit-menu-history) covers shared Undo and Redo availability, keyboard navigation and focus return.
 
-Next in step 2, expose supported File actions from the same registry as Commands and verify their routing and focus. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[File menu actions](../evidence/0201.md#file-menu-actions) covers shared menus, eight local file actions and dialog return.
+
+Next in step 2, open keyboard help from the Help menu and restore focus after Escape or Done. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

@@ -426,6 +426,22 @@ def verify_recent_theme(product, folder):
     (folder / "language.txt").unlink()
 
 
+def verify_file_menu(product, folder):
+    show = "press:file-menu;wait:450;"
+    dismiss = "key:\x1b:53;wait:600"
+    for name, script, dialogs, focus in [
+        ("open", show, 1, "file-new-design"),
+        ("settings", show + "press:file-settings;wait:500;" + dismiss, 0, "file-menu"),
+        ("cancel", "press:insert;wait:850;" + show + "press:file-close-tab;wait:500;" + dismiss, 0, "file-menu"),
+        ("picker", show + "press:file-new-tab;wait:800", 0, "file-search"),
+    ]:
+        trial = "file-menu-" + name
+        launch(product, folder, trial, "wait:2500;" + script, "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == dialogs, trial
+        assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
+
+
 def verify_edit_menu(product, folder):
     opened = "wait:2500;press:insert;wait:800;press:edit-menu;wait:450;"
     undo = opened + "press:edit-undo;wait:850;"
@@ -1201,6 +1217,7 @@ def verify(product, folder, bun):
     verify_palette_focus(product, folder)
     verify_palette_history(product, folder)
     verify_view_menu(product, folder)
+    verify_file_menu(product, folder)
     verify_edit_menu(product, folder)
     verify_view_escape(product, folder)
     verify_menu_actions(product, folder)

@@ -828,11 +828,11 @@ final class Board: NSView, NSTextFieldDelegate {
     if !focusTab && state != nil { window?.makeFirstResponder(self) }
   }
 
-  func closeTab() {
+  func closeTab(prompt: ((String) -> Void)? = nil) {
     guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
       pendingClose = (active, state.revision, active)
-      unsaved?(filename)
+      (prompt ?? unsaved)?(filename)
       return
     }
     removeTab(at: index)

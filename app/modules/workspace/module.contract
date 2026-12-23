@@ -30,7 +30,8 @@ module:
     event tabOverflow(value: string)
     command scrollTabs() once
     event tabFocus(value: string)
-    command closeTab() once
+    command closeTab(fromMenu: bool) once
+    event menuUnsaved(value: string)
     command closeInactive(key: string) once
     event unsaved(value: string)
     command resolveClose(choice: string) once
