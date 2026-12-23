@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { AVAILABLE_LOCALES, LOCALE_DIR_NAMES, LOCALE_LABELS, resolveBrowserLocale } from "./packages/vue/src/i18n/locale.ts";
 import { filesMessageDefaults } from "./packages/vue/src/i18n/messages/files.ts";
 
+import { settingsMessageDefaults } from "./packages/vue/src/i18n/messages/settings.ts";
+import { aiMessageDefaults } from "./packages/vue/src/i18n/messages/ai.ts";
 import { menuMessageDefaults } from "./packages/vue/src/i18n/messages/menu.ts";
 import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.ts";
 
@@ -16,6 +18,12 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/common.json`).json();
   const menu = code === "en" ? menuMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/menu.json`).json();
+  const settings = code === "en" ? settingsMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/settings.json`).json();
+  const ai = code === "en" ? aiMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/ai.json`).json();
+  assert.equal(homeActions[code].settings, settings.title);
+  assert.equal(homeActions[code].tour, ai.aiSetupWelcomeTourTitle);
   assert.equal(homeActions[code].newDesign, messages.newDesign);
   assert.equal(homeActions[code].open, menu.open);
   const recent = recentLabels[code];

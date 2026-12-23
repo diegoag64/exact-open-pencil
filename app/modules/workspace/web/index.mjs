@@ -178,6 +178,8 @@ class Workspace {
     this.events.emit("language", code);
     this.events.emit("homeNewLabel", homeActions[code].newDesign);
     this.events.emit("homeOpenLabel", homeActions[code].open);
+    this.events.emit("homeSettingsLabel", homeActions[code].settings);
+    this.events.emit("homeTourLabel", homeActions[code].tour);
     this.events.emit("searchLabel", searchLabels[code]);
     this.events.emit("clearLabel", clearLabels[code]);
     this.events.emit("noMatchLabel", noMatchLabels[code]);

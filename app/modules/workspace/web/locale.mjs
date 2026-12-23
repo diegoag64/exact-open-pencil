@@ -157,18 +157,18 @@ export const recentLabels = {
 };
 
 export const homeActions = {
-  "en": { newDesign: "New design", open: "Open…" },
-  "ar": { newDesign: "تصميم جديد", open: "فتح…" },
-  "de": { newDesign: "Neues Design", open: "Öffnen…" },
-  "es": { newDesign: "Nuevo diseño", open: "Abrir…" },
-  "fr": { newDesign: "Nouveau design", open: "Ouvrir…" },
-  "it": { newDesign: "Nuovo design", open: "Apri…" },
-  "ja": { newDesign: "新しいデザイン", open: "開く…" },
-  "ko": { newDesign: "새 디자인", open: "열기…" },
-  "pl": { newDesign: "Nowy projekt", open: "Otwórz…" },
-  "pt-BR": { newDesign: "Novo design", open: "Abrir…" },
-  "ru": { newDesign: "Новый дизайн", open: "Открыть…" },
-  "zh-CN": { newDesign: "新建设计", open: "打开…" },
+  "en": { newDesign: "New design", open: "Open…", settings: "Settings", tour: "Take the tour" },
+  "ar": { newDesign: "تصميم جديد", open: "فتح…", settings: "الإعدادات", tour: "خذ جولة" },
+  "de": { newDesign: "Neues Design", open: "Öffnen…", settings: "Einstellungen", tour: "Rundgang" },
+  "es": { newDesign: "Nuevo diseño", open: "Abrir…", settings: "Ajustes", tour: "Haz el recorrido" },
+  "fr": { newDesign: "Nouveau design", open: "Ouvrir…", settings: "Paramètres", tour: "Faites la visite" },
+  "it": { newDesign: "Nuovo design", open: "Apri…", settings: "Impostazioni", tour: "Fai il tour" },
+  "ja": { newDesign: "新しいデザイン", open: "開く…", settings: "設定", tour: "ツアーを見る" },
+  "ko": { newDesign: "새 디자인", open: "열기…", settings: "설정", tour: "둘러보기" },
+  "pl": { newDesign: "Nowy projekt", open: "Otwórz…", settings: "Ustawienia", tour: "Zobacz przewodnik" },
+  "pt-BR": { newDesign: "Novo design", open: "Abrir…", settings: "Configurações", tour: "Faça o tour" },
+  "ru": { newDesign: "Новый дизайн", open: "Открыть…", settings: "Настройки", tour: "Пройдите тур" },
+  "zh-CN": { newDesign: "新建设计", open: "打开…", settings: "设置", tour: "参观导览" },
 };
 
 function languageScript(tag) {

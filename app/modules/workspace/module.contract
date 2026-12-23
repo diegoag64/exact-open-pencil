@@ -28,6 +28,8 @@ module:
     event language(value: string)
     event homeNewLabel(value: string)
     event homeOpenLabel(value: string)
+    event homeSettingsLabel(value: string)
+    event homeTourLabel(value: string)
     event searchLabel(value: string)
     event clearLabel(value: string)
     event noMatchLabel(value: string)

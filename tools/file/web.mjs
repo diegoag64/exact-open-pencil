@@ -1003,8 +1003,8 @@ async function localizedActions(browser, engine) {
       await byId("settings-open").click();
       await byId("settings-language").selectOption(code);
       await byId("app-settings-done").click();
-      for (const name of [labels.newDesign, labels.open]) {
-        const action = panel.getByRole("button", { name, exact: true });
+      for (const name of [labels.newDesign, labels.open, labels.settings, labels.tour]) {
+        const action = byId("recent-files-home").getByRole("button", { name, exact: true });
         assert.equal(await action.count(), 1, code + " " + name);
         assert(await action.evaluate(el => {
           const box = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
@@ -1026,6 +1026,13 @@ async function localizedActions(browser, engine) {
     await ready.waitFor();
     assert.equal(await byId(/^tab-/).count(), 2);
     await byId("document").filter({ hasText: "Untitled" }).waitFor({ state: "attached" });
+    await byId("tabbar-new").click();
+    const picker = byId("recent-files-home");
+    await picker.getByRole("button", { name: homeActions["zh-CN"].settings, exact: true }).click();
+    await byId("settings-language").selectOption("pl");
+    await byId("app-settings-done").click();
+    await picker.getByRole("button", { name: homeActions.pl.tour, exact: true }).click();
+    await byId("tour-next").waitFor();
   } finally {
     await tab.close();
   }
