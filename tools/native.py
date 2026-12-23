@@ -474,6 +474,9 @@ def verify_home_actions(product, folder):
     for name, script, expected in [
         ("labels", start, "Nouveau design"),
         ("picker", "resize:320:960;wait:400;press:tabbar-new;wait:450", "Nouvel onglet"),
+        ("tabs", "resize:880:840;wait:400;press:tabbar-new;wait:450;type:file-search:draft;"
+         "press:tabbar-new;wait:450;press:tabbar-new;wait:500;"
+         "press:settings-open;wait:400;select:settings-language:pl;wait:450;press:app-settings-done;wait:500", "Strona główna"),
         ("tour", "press:tabbar-new;wait:450;press:home-tour;wait:4500;press:tour-next;wait:1800", "2 · Slots"),
         ("open", start + ";press:home-open;wait:3200", "gold-preview.fig"),
         ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
@@ -486,7 +489,10 @@ def verify_home_actions(product, folder):
             assert "Espace de travail local" in report["texts"]
             assert {"Paramètres", "Faites la visite"} <= set(report["texts"]), trial
             assert "Ouvrir…" in report["texts"] and report["dialogs_open"] == 0
+        if name == "tabs":
+            assert report["texts"].count("Nowa karta") == 4, report["texts"]
         if name in ("labels", "picker"):
+            assert "Accueil" in report["texts"]
             assert "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil." in report["texts"]
 
 

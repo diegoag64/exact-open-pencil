@@ -31,6 +31,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let clear = module.forProperty("clearLabels")?.forProperty(code), clear.isString,
           let empty = module.forProperty("noMatchLabels")?.forProperty(code), empty.isString,
           let intro = module.forProperty("homeIntro")?.forProperty(code)?.toDictionary() as? [String: String],
+          let homeTab = intro["home"],
           let homeTitle = intro["title"], let pickerTitle = intro["newTab"], let homeHint = intro["hint"],
           let actions = module.forProperty("homeActions")?.forProperty(code)?.toDictionary() as? [String: String],
           let newDesign = actions["newDesign"], let open = actions["open"],
@@ -49,6 +50,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitHomeOpenLabel(open)
     try? emitHomeSettingsLabel(settings)
     try? emitHomeTourLabel(tour)
+    try? emitHomeTabLabel(homeTab)
     try? emitHomeTitle(homeTitle)
     try? emitPickerTitle(pickerTitle)
     try? emitHomeHint(homeHint)

@@ -180,6 +180,7 @@ class Workspace {
     this.events.emit("homeOpenLabel", homeActions[code].open);
     this.events.emit("homeSettingsLabel", homeActions[code].settings);
     this.events.emit("homeTourLabel", homeActions[code].tour);
+    this.events.emit("homeTabLabel", homeIntro[code].home);
     this.events.emit("homeTitle", homeIntro[code].title);
     this.events.emit("pickerTitle", homeIntro[code].newTab);
     this.events.emit("homeHint", homeIntro[code].hint);

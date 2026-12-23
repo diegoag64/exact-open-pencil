@@ -995,7 +995,10 @@ async function localizedActions(browser, engine) {
   const byId = id => tab.getByTestId(id);
   const panel = byId("home-actions");
   async function checkIntro(code, picking) {
-    const { title, newTab, hint } = homeIntro[code];
+    const { home, title, newTab, hint } = homeIntro[code];
+    assert.equal(await byId("home").textContent(), home);
+    assert.equal(await byId("tabbar-new").getAttribute("aria-label"), newTab);
+    if (picking) assert.equal(await byId("document").textContent(), newTab);
     for (const text of [picking ? newTab : title, hint]) {
       const label = panel.getByText(text, { exact: true });
       assert.equal(await label.count(), 1, code + " " + text);
@@ -1041,12 +1044,43 @@ async function localizedActions(browser, engine) {
     assert.equal(await byId(/^tab-/).count(), 2);
     await byId("document").filter({ hasText: "Untitled" }).waitFor({ state: "attached" });
     await byId("tabbar-new").click();
+    await tab.setViewportSize({ width: 880, height: 840 });
+    await byId("file-search").fill("draft");
+    await byId("tabbar-new").click();
     const picker = byId("recent-files-home");
     await picker.getByRole("button", { name: homeActions["zh-CN"].settings, exact: true }).click();
     await byId("settings-language").selectOption("pl");
     await byId("app-settings-done").click();
     await checkIntro("pl", true);
-    await picker.getByRole("button", { name: homeActions.pl.tour, exact: true }).click();
+    const tabs = byId(/^tab-/);
+    async function checkSelectedTab() {
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const selected = byId("toolbar").locator('[data-testid^="tab-"][aria-pressed="true"]');
+      assert(await selected.evaluate(el => {
+        const box = el.getBoundingClientRect(), strip = el.parentElement.getBoundingClientRect();
+        // Browsers round scroll positions to whole pixels.
+        return box.width > 0 && box.left >= Math.max(0, strip.left) - 1 &&
+          box.right <= Math.min(innerWidth, strip.right) + 1 &&
+          el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), engine + " selected picker after relabeling");
+    }
+    await checkSelectedTab();
+    const names = await tabs.allTextContents();
+    assert(names[0].includes("gold-preview.fig") && names[1].includes("Untitled"), names);
+    assert.deepEqual(names.slice(2), ["Nowa karta", "Nowa karta"]);
+    await tab.setViewportSize({ width: 1360, height: 800 });
+    await tabs.nth(2).click();
+    assert.equal(await byId("file-search").inputValue(), "draft");
+    await byId("toolbar").screenshot({ path: capture + "/" + engine + "-tabs-pl.png" });
+    for (const [width, code, extra] of [[710, "en", 1], [710, "pl", 0], [1024, "fr", 4]]) {
+      await tab.setViewportSize({ width, height: 840 });
+      for (let i = 0; i < extra; i++) await byId("tabbar-new").click();
+      await byId("settings-open").click();
+      await byId("settings-language").selectOption(code);
+      await byId("app-settings-done").click();
+      await checkSelectedTab();
+    }
+    await picker.getByRole("button", { name: homeActions.fr.tour, exact: true }).click();
     await byId("tour-next").waitFor();
   } finally {
     await tab.close();
@@ -1081,7 +1115,9 @@ async function localeSearch(browser, engine) {
       if (languages[0] === "pt-PT")
         await tab.screenshot({ path: capture + "/" + engine + "-locale.png" });
       await tab.getByTestId("tabbar-new").click();
-      await tab.getByTestId("document").filter({ hasText: "New tab" }).waitFor();
+      const title = await tab.getByTestId("tabbar-new").getAttribute("aria-label");
+      assert(title);
+      await tab.getByTestId("document").filter({ hasText: title }).waitFor({ state: "attached" });
       assert.equal(await search.getAttribute("placeholder"), label);
       assert.equal(await search.getAttribute("aria-label"), label);
     } finally {

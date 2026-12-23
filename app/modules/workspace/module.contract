@@ -30,6 +30,7 @@ module:
     event homeOpenLabel(value: string)
     event homeSettingsLabel(value: string)
     event homeTourLabel(value: string)
+    event homeTabLabel(value: string)
     event homeTitle(value: string)
     event pickerTitle(value: string)
     event homeHint(value: string)

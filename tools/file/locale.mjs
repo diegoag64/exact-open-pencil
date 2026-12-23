@@ -22,6 +22,7 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/settings.json`).json();
   const ai = code === "en" ? aiMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/ai.json`).json();
+  assert.equal(homeIntro[code].home, messages.home);
   assert.equal(homeIntro[code].newTab, messages.newTab);
   assert(homeIntro[code].title.trim() && homeIntro[code].hint.includes("FIG"));
   if (code !== "en") {
