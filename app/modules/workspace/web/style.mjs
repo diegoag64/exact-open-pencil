@@ -69,4 +69,24 @@ select {width:100%}
 a {display:inline-block;margin:10px 0;color:#164cc4}
 [hidden] {display:none!important}
 @media(max-width:900px){.shell{grid-template-columns:160px minmax(0,1fr) 172px}}
+.drawer {display:none}
+.compact:not(.home,.tour) {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto 0}
+.compact:not(.home,.tour):not([data-drawer=""]) {grid-template-rows:minmax(0,1fr) auto minmax(0,43%)}
+.compact:not(.home,.tour) main {grid-area:1/1}
+.compact:not(.home,.tour) .drawer {grid-area:2/1;display:flex;gap:4px;padding:4px;border-top:1px solid #c9cfdb}
+.compact.mirrored .drawer {flex-direction:row-reverse}
+.drawer button {flex:1;text-align:center;background:white;font-weight:600;overflow-wrap:anywhere}
+.drawer button[aria-expanded=true] {color:#144cc5;background:#e3edff}
+@media(pointer:coarse){.drawer button,.compact .layers button {min-height:44px}}
+.compact:not(.home,.tour) aside {grid-area:3/1;display:none}
+.compact:not(.home,.tour)[data-drawer="layer-panel"] #layer-panel,
+.compact:not(.home,.tour)[data-drawer="design-panel"] #design-panel {display:block}
+.compact:not(.home,.tour):not([data-drawer="design-panel"]) #design-panel:has(output.error,output.saved) {
+  display:block;grid-area:1/1;align-self:end;max-height:40%;padding:6px 12px;background:white;z-index:1
+}
+.compact:not(.home,.tour):not([data-drawer="design-panel"]) #design-panel:has(output.saved) {
+  pointer-events:none;justify-self:center;border-radius:8px;margin-bottom:6px
+}
+.compact:not(.home,.tour):not([data-drawer="design-panel"]) output.saved {margin:0;overflow-wrap:anywhere}
+.compact:not(.home,.tour):not([data-drawer="design-panel"]) #design-panel > :not(output) {display:none}
 `;

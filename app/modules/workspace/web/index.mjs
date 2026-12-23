@@ -41,7 +41,7 @@ class Workspace {
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
-        <aside aria-labelledby="layers-heading"><header id="page"></header><div class="single-zoom"></div><h3 id="layers-heading"></h3><div class="layers"></div></aside>
+        <aside id="layer-panel" aria-labelledby="layers-heading"><header id="page"></header><div class="single-zoom"></div><h3 id="layers-heading"></h3><div class="layers"></div></aside>
         <main>
           ${Array.from({ length: 4 }, (_, index) => `
             <section ${index ? "hidden" : ""}>
@@ -52,7 +52,11 @@ class Workspace {
               <canvas tabindex="0"></canvas>
             </section>`).join("")}
         </main>
-        <aside class="inspector">
+        <div class="drawer">
+          <button aria-controls="layer-panel" aria-expanded="false"></button>
+          <button aria-controls="design-panel" aria-expanded="false"></button>
+        </div>
+        <aside class="inspector" id="design-panel">
           <header id="design-heading"></header><strong id="name"></strong>
           <h3 id="position-heading"></h3>
           <div class="fields"><label>X<input type="number" step="any" disabled></label>
@@ -80,6 +84,38 @@ class Workspace {
         this.command("zoomPane", { index, level });
       };
       return { section, activate, zoom, canvas: section.querySelector("canvas") };
+    });
+    this.drawerButtons = [...root.querySelectorAll(".drawer button")];
+    const shell = this.find(".shell");
+    this.compact = matchMedia("(width < 768px)");
+    this.syncDrawer = () => {
+      const focus = root.activeElement;
+      const panel = focus?.closest("aside");
+      if (!this.compact.matches && this.drawerButtons.includes(focus)) this.activeCanvas().focus();
+      this.setDrawer(this.compact.matches && panel ? panel.id : "");
+      shell.classList.toggle("compact", this.compact.matches);
+    };
+    this.compact.addEventListener("change", this.syncDrawer);
+    this.syncDrawer();
+    for (const button of this.drawerButtons) {
+      const id = button.getAttribute("aria-controls");
+      button.onclick = event => {
+        const opening = shell.dataset.drawer !== id;
+        this.setDrawer(opening ? id : "");
+        if (opening && event.detail === 0) {
+          const panel = this.find("#" + id);
+          panel.tabIndex = -1;
+          panel.focus();
+        } else button.focus();
+      };
+    }
+    shell.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !this.compact.matches || !shell.dataset.drawer ||
+          !event.target.closest("aside,.drawer")) return;
+      const opener = this.find('.drawer [aria-expanded="true"]');
+      opener.focus();
+      this.setDrawer("");
+      event.stopPropagation();
     });
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
@@ -144,6 +180,11 @@ class Workspace {
     });
     this.observer = new ResizeObserver(() => this.paint());
     for (const { canvas } of this.panes) this.observer.observe(canvas);
+  }
+  setDrawer(id) {
+    this.find(".shell").dataset.drawer = id;
+    for (const button of this.drawerButtons)
+      button.setAttribute("aria-expanded", String(button.getAttribute("aria-controls") === id));
   }
   focusHome() {
     if (!this.closed && !this.active && !matchMedia("(pointer: coarse)").matches)
@@ -213,6 +254,7 @@ class Workspace {
   }
   showSaved(revision) {
     this.notice(this.copyText.saved.replace("{revision}", revision.toLocaleString(this.language)));
+    this.find("output").className = "saved";
     this.savedRevision = revision;
   }
   updateTextDirection() {
@@ -225,6 +267,8 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
+    this.drawerButtons[0].textContent = this.panelText.layers;
+    this.drawerButtons[1].textContent = this.panelText.design;
     this.labelPanes();
     this.find("#layers-heading").textContent = this.panelText.layers;
     this.find("#design-heading").textContent = this.panelText.design;
@@ -447,6 +491,7 @@ class Workspace {
     const tab = this.tabs.get(id);
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
+    if (changed) this.setDrawer("");
     this.active = id;
     const browsing = !tab || tab.picker === true;
     this.find(".shell").classList.toggle("home", browsing);
@@ -628,16 +673,22 @@ class Workspace {
     this.find(".inspector").setAttribute("aria-labelledby", "design-heading");
     this.find("#page").textContent = pageName;
     this.layoutPanes();
-    this.find(".layers").classList.toggle("framed", state.framed);
-    this.find(".layers").replaceChildren(
+    const layers = this.find(".layers");
+    const focused = layers.querySelector("button:focus")?.dataset.layer;
+    layers.classList.toggle("framed", state.framed);
+    let restore;
+    layers.replaceChildren(
       ...rows.map((row) => {
         const button = document.createElement("button");
+        button.dataset.layer = row.id;
+        if (row.id === focused) restore = button;
         button.textContent = row.name;
         button.setAttribute("aria-pressed", selection.includes(row.id));
         button.onclick = () => this.apply({ kind: "select", ids: [row.id] });
         return button;
       }),
     );
+    if (focused) (restore || this.activeCanvas()).focus();
     this.showRevision();
     this.inspect();
     this.paint();
@@ -913,6 +964,7 @@ class Workspace {
     this.closed = true;
     window.removeEventListener("storage", this.refreshShelf);
     window.removeEventListener("beforeunload", this.beforeUnload);
+    this.compact.removeEventListener("change", this.syncDrawer);
     this.observer.disconnect();
     for (const tab of this.tabs.values()) this.release(tab);
     this.tabs.clear();

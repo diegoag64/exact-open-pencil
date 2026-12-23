@@ -2953,6 +2953,83 @@ async function localizedFiles(browser, engine) {
   }
 }
 
+async function compactDrawer(browser, engine) {
+  for (const locale of ["de", "ar"]) {
+    const touch = locale === "ar";
+    const tab = await browser.newPage({ locale, hasTouch: touch, viewport: { width: 320, height: 640 } });
+    tab.setDefaultTimeout(5000);
+    const byId = id => tab.getByTestId(id);
+    const canvas = tab.locator("canvas").first();
+    const controls = tab.locator(".drawer button");
+    const layers = controls.first(), design = controls.last();
+    const press = button => touch ? button.tap() : button.press("Enter");
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", e => errors.push(e.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      const closed = await canvas.boundingBox();
+      assert(closed && closed.width >= 319 && closed.height > 400, JSON.stringify(closed));
+      assert.equal(await tab.locator("aside:visible").count(), 0);
+      assert.equal((await layers.boundingBox()).x > (await design.boundingBox()).x, touch);
+      await press(byId("insert"));
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await press(byId("insert"));
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await press(layers);
+      await tab.locator(".layers button").first().waitFor();
+      if (!touch) {
+        await tab.locator("#layer-panel:focus").waitFor();
+        await tab.keyboard.press("Tab");
+        await tab.locator("#layer-panel select:focus").waitFor();
+        const first = tab.locator(".layers button").first();
+        await first.press("Enter");
+        await tab.locator('.layers button:first-child[aria-pressed="true"]').waitFor();
+        assert(await first.evaluate(el => el.matches(":focus")), engine + " layer focus");
+        await tab.keyboard.press("Escape");
+        await tab.locator('.drawer button:focus').waitFor();
+        await press(layers);
+      }
+      assert.equal(await layers.getAttribute("aria-expanded"), "true");
+      assert((await canvas.boundingBox()).height < closed.height);
+      await press(design);
+      const field = tab.getByRole("spinbutton").first();
+      await field.fill("79");
+      await field.press("Enter");
+      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+      assert.equal(await field.inputValue(), "79");
+      assert.equal(await layers.getAttribute("aria-expanded"), "false");
+      await tab.screenshot({ path: capture + "/" + engine + "-drawer-" + locale + ".png" });
+      await field.press("Escape");
+      assert(await design.evaluate(el => el.matches(":focus")));
+      assert.equal(await design.getAttribute("aria-expanded"), "false");
+      await tab.setViewportSize({ width: 768, height: 640 });
+      await tab.locator("canvas:focus").waitFor();
+      assert.equal(await tab.locator("aside:visible").count(), 2);
+      await field.focus();
+      await tab.setViewportSize({ width: 390, height: 640 });
+      await tab.locator('.drawer button[aria-expanded="true"]').waitFor();
+      assert(await field.evaluate(el => el.matches(":focus")));
+      await press(design);
+      assert.equal(await tab.locator("aside:visible").count(), 0);
+      if (engine === "chromium") {
+        await press(byId("save"));
+        await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
+        await tab.locator("output.saved").waitFor();
+        await press(layers);
+        await tab.locator("output.saved").waitFor();
+      }
+      await press(byId("home"));
+      await byId("home-open").waitFor();
+      assert.equal(await controls.first().isVisible(), false);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function workspaceScenario(browser, engine) {
   for (const [locale, touch] of [["de", false], ["ar", true]]) {
     const tab = await browser.newPage({ locale, hasTouch: touch, reducedMotion: "reduce",
@@ -3234,6 +3311,7 @@ async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await workspaceScenario(browser, engine);
+  await compactDrawer(browser, engine);
   await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);
