@@ -1511,6 +1511,59 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function middleClose(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1100, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/);
+  const middle = { button: "middle" };
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("tabbar-new").click();
+    await byId("file-search").fill("pending");
+    await byId("home").click(middle);
+    assert.equal(await tabs.count(), 2);
+    await tabs.first().click({ button: "right" });
+    assert.equal(await tabs.count(), 2);
+    await tabs.first().click(middle);
+    assert.equal(await tabs.count(), 1);
+    assert.equal(await byId("file-search").inputValue(), "pending");
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.locator("canvas").focus();
+    await tabs.first().click(middle);
+    await byId("close-cancel").click();
+    await tab.locator("canvas:focus").waitFor();
+    await tab.locator('input[type="number"]').first().fill("77");
+    await tabs.first().click(middle);
+    await byId("close-cancel").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert(await tabs.first().evaluate(el => el.matches(":focus")));
+    assert.equal(await tabs.count(), 1);
+    await byId("tabbar-new").click();
+    await byId("file-search").fill("draft");
+    await tabs.first().click(middle);
+    await byId("close-cancel").click();
+    assert(await byId("file-search").evaluate(el => el.matches(":focus")));
+    await tabs.first().click(middle);
+    await byId("close-discard").click();
+    assert.equal(await tabs.count(), 1);
+    await tabs.first().click(middle);
+    await byId("home-new-design").waitFor();
+    assert.equal(await tabs.count(), 0);
+    assert.equal(await byId("home").getAttribute("aria-pressed"), "true");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function inactiveDirty(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1240, height: 800 } });
   const tab = await profile.newPage();
@@ -4301,6 +4354,7 @@ async function localeSearch(browser, engine) {
   await localizedActions(browser, engine);
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
+  await middleClose(browser, engine);
   await tabKeys(browser, engine);
   await clearSearch(browser, engine);
   await settingsOpener(browser, engine);

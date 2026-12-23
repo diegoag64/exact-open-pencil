@@ -279,7 +279,9 @@
 
 [Inactive unsaved tabs](../evidence/0201.md#inactive-unsaved-tabs) covers targeted close prompts, cancellation and write failures on both hosts.
 
-Next in step 2, verify middle-click tab closing against the pinned hosts and isolate any test-runner restrictions. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Middle click](../evidence/0201.md#middle-click) covers the web mouse action and a hostless test limitation.
+
+Next in step 2, show a document preview after resting on a web tab or focusing it from the keyboard. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

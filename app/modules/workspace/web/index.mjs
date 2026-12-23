@@ -217,6 +217,21 @@ class Workspace {
     });
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
+    // Contract's hostless test runner cannot mount pointerdown yet. Only
+    // handle the auxiliary button on a declared tab owned by this workspace.
+    this.middleClose = event => {
+      if (event.button !== 1 || event.defaultPrevented) return;
+      const row = event.target.closest?.('[id^="workspace-tab-"]');
+      const key = row?.id.slice("workspace-tab-".length);
+      if (!this.tabs.has(key)) return;
+      event.preventDefault();
+      // Finish any field edit and give the close dialog a focus return target.
+      if (this.fields.includes(root.activeElement)) {
+        document.getElementById("tab-" + key)?.focus({ preventScroll: true });
+      }
+      this.command(key === this.active ? "closeTab" : "closeInactive", { key });
+    };
+    document.addEventListener("mousedown", this.middleClose);
     this.images = new Map();
     this.file.onchange = () => {
       const file = this.file.files[0];
@@ -1394,6 +1409,7 @@ class Workspace {
   }
   destroy() {
     this.closed = true;
+    document.removeEventListener("mousedown", this.middleClose);
     window.removeEventListener("storage", this.refreshShelf);
     window.removeEventListener("beforeunload", this.beforeUnload);
     this.cancelDrawer();
