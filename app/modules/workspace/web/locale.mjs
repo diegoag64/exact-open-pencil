@@ -208,6 +208,21 @@ export const homeIntro = {
   },
 };
 
+export const editLabels = {
+  "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo" },
+  "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة" },
+  "de": { rectangle: "Rechteck", undo: "Rückgängig", redo: "Wiederholen" },
+  "es": { rectangle: "Rectángulo", undo: "Deshacer", redo: "Rehacer" },
+  "fr": { rectangle: "Rectangle", undo: "Annuler", redo: "Rétablir" },
+  "it": { rectangle: "Rettangolo", undo: "Annulla", redo: "Ripeti" },
+  "ja": { rectangle: "長方形", undo: "元に戻す", redo: "やり直し" },
+  "ko": { rectangle: "사각형", undo: "실행 취소", redo: "다시 실행" },
+  "pl": { rectangle: "Prostokąt", undo: "Cofnij", redo: "Ponów" },
+  "pt-BR": { rectangle: "Retângulo", undo: "Desfazer", redo: "Refazer" },
+  "ru": { rectangle: "Прямоугольник", undo: "Отменить", redo: "Повторить" },
+  "zh-CN": { rectangle: "矩形", undo: "撤销", redo: "重做" },
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },

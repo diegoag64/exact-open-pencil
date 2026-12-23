@@ -990,7 +990,7 @@ async function languageSettings(browser, engine) {
 }
 
 async function localizedActions(browser, engine) {
-  const { homeActions, homeIntro } = await import("../../app/modules/workspace/web/locale.mjs");
+  const { homeActions, homeIntro, editLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ viewport: { width: 320, height: 740 } });
   const byId = id => tab.getByTestId(id);
   const panel = byId("home-actions");
@@ -1000,6 +1000,10 @@ async function localizedActions(browser, engine) {
     assert.equal(await byId("open").textContent(), homeActions[code].open);
     assert.equal(await byId("close").textContent(), homeActions[code].close);
     assert.equal(await byId("close").isDisabled(), !picking);
+    for (const [id, label] of [["insert", "+ " + editLabels[code].rectangle], ["undo", editLabels[code].undo], ["redo", editLabels[code].redo]]) {
+      assert.equal(await byId(id).textContent(), label);
+      assert(await byId(id).isDisabled());
+    }
     assert.equal(await byId("tabbar-new").getAttribute("aria-label"), newTab);
     if (picking) assert.equal(await byId("document").textContent(), newTab);
     for (const text of [picking ? newTab : title, hint]) {
@@ -1108,6 +1112,30 @@ async function localizedToolbar(browser, engine) {
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const revision = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+    assert.equal(await byId("undo").textContent(), "Annuler");
+    assert(await button("Rétablir").isDisabled());
+    await button("Annuler").click();
+    await revision(2);
+    assert(await button("Annuler").isDisabled());
+    await button("Rétablir").click();
+    await revision(3);
+    await byId("commands").click();
+    await byId("command-search").fill("Annuler");
+    await byId("palette-undo").click();
+    await revision(4);
+    await tab.getByLabel("Drawing").press("Control+y");
+    await revision(5);
+    await byId("commands").click();
+    await byId("command-search").fill("keyboard");
+    await byId("palette-help-shortcuts").click();
+    await byId("shortcuts-done").waitFor();
+    const list = byId("shortcut-list");
+    assert.equal(await list.getByText("Annuler", { exact: true }).count(), 1);
+    const redoKeys = await list.getByText("Rétablir", { exact: true })
+      .evaluateAll(labels => labels.map(label => label.nextElementSibling.textContent));
+    assert.deepEqual(redoKeys, ["Cmd + Shift + Z", "Cmd + Y"]);
+    await byId("shortcuts-done").click();
     await bar.screenshot({ path: capture + "/" + engine + "-toolbar-fr.png" });
     await button("Fermer").click();
     await byId("close-cancel").click();

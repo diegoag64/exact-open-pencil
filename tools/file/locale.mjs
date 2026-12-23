@@ -8,7 +8,10 @@ import { aiMessageDefaults } from "./packages/vue/src/i18n/messages/ai.ts";
 import { menuMessageDefaults } from "./packages/vue/src/i18n/messages/menu.ts";
 import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.ts";
 
-const { homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/commands.ts";
+import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
+
+const { editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -22,6 +25,11 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/settings.json`).json();
   const ai = code === "en" ? aiMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/ai.json`).json();
+  const commands = code === "en" ? commandMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/commands.json`).json();
+  const tools = code === "en" ? toolMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/tools.json`).json();
+  assert.deepEqual(editLabels[code], { rectangle: tools.rectangle, undo: commands.undo, redo: commands.redo });
   assert.equal(homeIntro[code].home, messages.home);
   assert.equal(homeIntro[code].newTab, messages.newTab);
   assert(homeIntro[code].title.trim() && homeIntro[code].hint.includes("FIG"));

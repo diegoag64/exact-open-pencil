@@ -33,6 +33,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let intro = module.forProperty("homeIntro")?.forProperty(code)?.toDictionary() as? [String: String],
           let homeTab = intro["home"],
           let homeTitle = intro["title"], let pickerTitle = intro["newTab"], let homeHint = intro["hint"],
+          let edits = module.forProperty("editLabels")?.forProperty(code)?.toDictionary() as? [String: String],
+          let rectangle = edits["rectangle"], let undo = edits["undo"], let redo = edits["redo"],
           let actions = module.forProperty("homeActions")?.forProperty(code)?.toDictionary() as? [String: String],
           let newDesign = actions["newDesign"], let open = actions["open"], let close = actions["close"],
           let settings = actions["settings"], let tour = actions["tour"],
@@ -47,6 +49,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitHomeNewLabel(newDesign)
+    try? emitRectangleLabel(rectangle)
+    try? emitUndoLabel(undo)
+    try? emitRedoLabel(redo)
     try? emitCloseTabLabel(close)
     try? emitHomeOpenLabel(open)
     try? emitHomeSettingsLabel(settings)

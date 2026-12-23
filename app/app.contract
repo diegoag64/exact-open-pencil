@@ -306,9 +306,18 @@ component App:
     EditorCommand(id="next-tab", group="File", label="Select Next Tab", keys="", enabled=editorAvailable),
     EditorCommand(id="settings", group="File", label="Settings…", keys="", enabled=editorAvailable)
   ]
+  state rectangleLabel = "Rectangle"
+  state undoLabel = "Undo"
+  state redoLabel = "Redo"
+  action setRectangleLabel(value: string):
+    rectangleLabel = value
+  action setUndoLabel(value: string):
+    undoLabel = value
+  action setRedoLabel(value: string):
+    redoLabel = value
   derive editCommands = [
-    EditorCommand(id="undo", group="Edit", label="Undo", keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
-    EditorCommand(id="redo", group="Edit", label="Redo", keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
+    EditorCommand(id="undo", group="Edit", label=undoLabel, keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
+    EditorCommand(id="redo", group="Edit", label=redoLabel, keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
   derive viewCommands = [
     EditorCommand(id="zoom-100", group="View", label="Zoom to 100%", keys="Cmd + 0", enabled=editorAvailable),
@@ -389,7 +398,7 @@ component App:
       rankedCommands = ids
       showEmptyResults = ids == ""
       scrollIntoView("palette-list", block="start")
-  derive editShortcuts = editCommands.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label="Redo (alternate)", keys="Cmd + Y")])
+  derive editShortcuts = editCommands.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label=redoLabel, keys="Cmd + Y")])
   derive viewShortcuts = viewCommands.filter(item => item.keys != "").map(item => Shortcut(label=item.label, keys=item.keys))
   derive canvasShortcuts = editShortcuts.concat(viewShortcuts)
   derive paletteShortcuts = [
@@ -490,7 +499,7 @@ component App:
                 text "Done"
             column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label="Shortcut reference", testId="shortcut-list"):
               text("Use Ctrl instead of Cmd on Windows and Linux.", font-size=14, color="muted")
-              for binding, index in shortcuts key=binding.label:
+              for binding, index in shortcuts key=binding.keys:
                 if index == 0 || index == canvasShortcuts.length:
                   text(index == 0 ? "Canvas focused" : "Command palette", padding-top=10, font-size=14, font-weight=700, color="muted")
                 row(align-items="center", gap=8, min-height=34):
@@ -616,10 +625,10 @@ component App:
                 button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=160, role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                   text(item.label)
           button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), testId="insert"):
-            text "+ Rectangle"
+            text(`+ ${rectangleLabel}`, white-space="nowrap")
           for item in editCommands key=item.id:
             button(style=[Tool], press=runCommand(item.id, false), disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), testId=item.id):
-              text(item.label)
+              text(item.label, white-space="nowrap")
           button(style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), testId="save"):
             text "Save Copy"
       if browsing:
@@ -667,4 +676,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
