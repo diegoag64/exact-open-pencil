@@ -13,7 +13,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -68,6 +68,8 @@ for (const code of AVAILABLE_LOCALES) {
   assert(copy.heading && copy.selector && copy.hint);
   assert(copy.option.includes("{id}") && copy.saved.includes("{revision}"));
   assert(copy.download.toLowerCase().includes(common.download.toLowerCase()) && copy.download.includes("FIG"), code);
+  const counts = editorFormatter(code)(12345, 67890);
+  assert(counts.includes((12345).toLocaleString(code)) && counts.includes((67890).toLocaleString(code)), code);
   const statuses = tabLabels[code].split("|");
   assert(statuses.length === 4 && statuses.every(Boolean) && statuses[0] !== statuses[1]);
   const slides = code === "en" ? slideMessageDefaults :
@@ -110,3 +112,9 @@ for (const languages of cases) {
 }
 await Bun.write(process.env.LANGUAGE_OPTIONS, JSON.stringify(LOCALE_LABELS));
 console.log("Locale parity", cases.length, "language lists,", AVAILABLE_LOCALES.length, "catalogs");
+
+assert.equal(editorFormatter("en")(0, 1), "Revision 0 · 1 node");
+assert.equal(editorFormatter("pl")(3, 22), "Wersja 3 · 22 węzły");
+assert.equal(editorFormatter("pl")(3, 12), "Wersja 3 · 12 węzłów");
+assert.equal(editorFormatter("ru")(1, 21), "Версия 1 · 21 узел");
+assert.equal(editorFormatter("ru")(1, 11), "Версия 1 · 11 узлов");

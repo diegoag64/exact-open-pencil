@@ -54,6 +54,11 @@ private final class Drawing: LocalWorkspace_DrawingView {
       try? emitLanguage("unavailable")
       return
     }
+    let formatter = module.forProperty("editorFormatter")?.call(withArguments: [code])
+    board.formatEditor = { revision, nodes in
+      guard let value = formatter?.call(withArguments: [revision, nodes]), value.isString else { return nil }
+      return value.toString()
+    }
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitHomeNewLabel(newDesign)

@@ -33,7 +33,7 @@ def package(work, out, test):
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.saveCopy()", "board.testSave()")
-                            .replace("board.dispose()", 'board.dispose(); print("retired", board.closed)'))
+                            .replace("board.dispose()", 'board.reportEditorStatus(); board.dispose(); print("retired", board.closed)'))
     for args in [["check", "app.contract"], ["check", "web"], ["check", "macos"], ["test"],
                  ["build", "macos", "--out", out]]:
         subprocess.run([CLI, *args], check=True, cwd=app)
@@ -436,6 +436,24 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
+def verify_editor_status(product, folder):
+    work = folder / "editor-status"
+    work.mkdir()
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    (work / "welcome.done").touch()
+    switch = ("press:commands;wait:400;press:palette-settings;wait:650;"
+              "select:settings-language:de;wait:500;press:app-settings-done;wait:600")
+    for name, script, expected in [
+        ("open", "", "Révision 0 · 2\u202f369 nœuds"),
+        ("switch", switch, "Revision 0 · 2.369 Knoten"),
+        ("edit", switch + ";press:insert;wait:850", "Revision 1 · 2.370 Knoten"),
+    ]:
+        (work / "language.txt").write_text("fr")
+        result = launch(product, work, "revision-" + name, "wait:3000;" + script + ";wait:300", "light")
+        assert any(line.startswith("editor-status ") and line.endswith(expected)
+                   for line in result.splitlines()), result
+
+
 def verify_tab_language(product, folder):
     work = folder / "tab-language"
     work.mkdir()
@@ -700,6 +718,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
+    verify_editor_status(product, folder)
     verify_tab_language(product, folder)
     verify_tour_language(product, folder)
     verify_toolbar(product, folder)

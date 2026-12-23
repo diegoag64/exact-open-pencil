@@ -294,6 +294,35 @@ export const paletteLabels = {
   ].join("|"),
 };
 
+// Local editor status. Both hosts use the selected language for integer formatting.
+const revisionLabels = {
+  en: ["Revision", { one: "node", other: "nodes" }],
+  ar: ["المراجعة", { other: "عدد العقد" }],
+  de: ["Revision", { other: "Knoten" }],
+  es: ["Revisión", { one: "nodo", other: "nodos" }],
+  fr: ["Révision", { one: "nœud", other: "nœuds" }],
+  it: ["Revisione", { one: "nodo", other: "nodi" }],
+  ja: ["リビジョン", { other: "ノード" }],
+  ko: ["버전", { other: "노드" }],
+  pl: ["Wersja", { one: "węzeł", few: "węzły", other: "węzłów" }],
+  "pt-BR": ["Revisão", { one: "nó", other: "nós" }],
+  ru: ["Версия", { one: "узел", few: "узла", other: "узлов" }],
+  "zh-CN": ["版本", { other: "个节点" }],
+};
+
+export function editorFormatter(code) {
+  const [label, forms] = revisionLabels[code];
+  const numbers = new Intl.NumberFormat(code);
+  const plurals = new Intl.PluralRules(code);
+  return (revision, nodes) => {
+    const count = numbers.format(nodes);
+    const unit = forms[plurals.select(nodes)] ?? forms.other;
+    const detail = code === "ar" || code === "ko" ? unit + " " + count :
+      code === "zh-CN" ? count + unit : count + " " + unit;
+    return label + " " + numbers.format(revision) + " · " + detail;
+  };
+}
+
 // Local browser copy failures. Keep diagnostics separate from translated guidance.
 export const copyErrors = {
   "en": {

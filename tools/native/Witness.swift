@@ -27,6 +27,7 @@ private final class TestRecents {
 }
 
 extension Board {
+  func reportEditorStatus() { print("editor-status", notice.stringValue) }
   private var folder: URL {
     URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)
   }

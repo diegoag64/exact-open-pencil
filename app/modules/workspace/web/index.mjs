@@ -1,4 +1,4 @@
-import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -146,6 +146,7 @@ class Workspace {
   setProps() {}
   notice(message, error = false) {
     const output = this.find("output");
+    this.showingRevision = false;
     this.savedRevision = undefined;
     this.copyFailure = message instanceof CopyFailure ? message : undefined;
     output.textContent = this.copyFailure
@@ -190,11 +191,18 @@ class Workspace {
   copyOption(id) {
     return this.copyText.option.replace("{id}", id);
   }
+  showRevision() {
+    this.notice(this.formatEditor(this.state.revision, this.state.nodes));
+    this.showingRevision = true;
+  }
   showSaved(revision) {
-    this.notice(this.copyText.saved.replace("{revision}", revision));
+    this.notice(this.copyText.saved.replace("{revision}", revision.toLocaleString(this.language)));
     this.savedRevision = revision;
   }
   publishLanguage(code) {
+    this.language = code;
+    this.formatEditor = editorFormatter(code);
+    if (this.showingRevision) this.showRevision();
     this.copyErrors = copyErrors[code];
     if (this.copyFailure) this.notice(this.copyFailure, true);
     const labels = this.copyText = copyLabels[code];
@@ -572,7 +580,7 @@ class Workspace {
         return button;
       }),
     );
-    this.notice("Revision " + revision + " · " + nodes.toLocaleString() + " nodes");
+    this.showRevision();
     this.inspect();
     this.paint();
   }

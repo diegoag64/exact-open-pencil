@@ -921,6 +921,38 @@ async function localizedClose(browser, engine) {
   }
 }
 
+async function localizedRevision(browser, engine) {
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 1200, height: 720 } });
+  const byId = id => tab.getByTestId(id);
+  const status = tab.locator("output");
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await pending).setFiles(fixture);
+    await ready(0);
+    assert.equal(await status.textContent(), "Révision 0 · 2\u202f369 nœuds");
+    await byId("commands").click();
+    await byId("palette-settings").click();
+    await byId("settings-language").selectOption("de");
+    assert.equal(await status.textContent(), "Revision 0 · 2.369 Knoten");
+    await byId("app-settings-done").click();
+    await byId("insert").click();
+    await ready(1);
+    assert.equal(await status.textContent(), "Revision 1 · 2.370 Knoten");
+    await tab.locator("aside").last().screenshot({ path: capture + "/" + engine + "-revision-de.png" });
+    await byId("undo").click();
+    await ready(2);
+    assert.equal(await status.textContent(), "Revision 2 · 2.369 Knoten");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedStatus(browser, engine) {
   const { tabLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 1440, height: 720 } });
@@ -1103,6 +1135,7 @@ async function languageSettings(browser, engine) {
   await localizedWelcome(browser, engine);
   await localizedTour(browser, engine);
   await localizedStatus(browser, engine);
+  await localizedRevision(browser, engine);
   await localizedLimits(browser, engine);
   await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
@@ -1595,7 +1628,7 @@ async function localizedFiles(browser, engine) {
       assert.equal(await copies.inputValue(), "1");
       assert.equal(await tab.locator(".copies-heading").textContent(), labels.heading);
       assert.equal(await tab.locator(".copies-hint").textContent(), labels.hint);
-      assert.equal(await tab.locator("output").textContent(), labels.saved.replace("{revision}", 2));
+      assert.equal(await tab.locator("output").textContent(), labels.saved.replace("{revision}", (2).toLocaleString(code)));
       assert.equal(await tab.locator("aside a").getAttribute("href"), href);
     }
     await byId("settings-language").selectOption("de");

@@ -170,6 +170,22 @@ final class Board: NSView, NSTextFieldDelegate {
   private let yLabel = NSTextField(labelWithString: "Y")
   private let xField = NSTextField()
   private let yField = NSTextField()
+  private var showingRevision = false
+  var formatEditor: ((Int, Int) -> String?)? {
+    didSet {
+      if showingRevision, let state { showRevision(state) }
+    }
+  }
+  private func showRevision(_ snapshot: Snapshot) {
+    let detail = formatEditor?(snapshot.revision, snapshot.nodes)
+      ?? "Revision \(snapshot.revision) · \(snapshot.nodes) nodes"
+    notice.stringValue = snapshot.pageName + " · " + detail
+    showingRevision = true
+  }
+  private func showNotice(_ text: String) {
+    showingRevision = false
+    notice.stringValue = text
+  }
   private let notice = NSTextField(wrappingLabelWithString: "")
   private let headers = (0..<4).map { _ in NSButton(title: "", target: nil, action: nil) }
   private let closes = (0..<4).map { _ in NSButton(title: "×", target: nil, action: nil) }
@@ -527,7 +543,7 @@ final class Board: NSView, NSTextFieldDelegate {
     publishHistory(next)
     needsLayout = true
     needsDisplay = true
-    notice.stringValue = "\(next.pageName) · Revision \(next.revision) · \(next.nodes) nodes"
+    showRevision(next)
     if next.tour { tourStatus?(filename + "  ·  " + next.pageName); return }
     documentStatus?(filename, next.dirty)
   }
@@ -536,14 +552,14 @@ final class Board: NSView, NSTextFieldDelegate {
     guard !closed, !busy, start == nil else { return }
     busy = true
     if !editingPosition { inspect() }
-    notice.stringValue = "Working…"
+    showNotice("Working…")
     Task { @MainActor in
       var followUp: (() -> Void)?
       do {
         try await action()
         followUp = onSuccess ?? afterPosition
       } catch {
-        if !closed { notice.stringValue = error.localizedDescription }
+        if !closed { showNotice(error.localizedDescription) }
       }
       busy = false
       pendingPosition = nil
@@ -576,7 +592,7 @@ final class Board: NSView, NSTextFieldDelegate {
     filename = tab?.filename ?? ""
     if pickers.contains(id) { picker?(id) } else { selected?(id) }
     if let state { present(state) }
-    else { notice.stringValue = ""; needsLayout = true; needsDisplay = true }
+    else { showNotice(""); needsLayout = true; needsDisplay = true }
     inspect()
     if state != nil { window?.makeFirstResponder(self) }
   }
@@ -719,7 +735,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   func save(to url: URL, closeAfter: Bool = false) {
     guard url.pathExtension.lowercased() == "fig" else {
-      notice.stringValue = "Choose a filename ending in .fig."
+      showNotice("Choose a filename ending in .fig.")
       return
     }
     guard let state, let engine else { return }
@@ -890,6 +906,7 @@ final class Board: NSView, NSTextFieldDelegate {
     engine = nil
     pictures.removeAll()
     state = nil
+    formatEditor = nil
     documentStatus = nil
     tourStatus = nil
   }
