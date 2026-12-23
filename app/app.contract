@@ -809,14 +809,15 @@ component App:
               text("Pencil", text-align=(mirrored ? "right" : "left"), flex=1, font-size=21, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"))
               button(style=[Card], height=38, press=openHomeSettings, id="settings-open", testId="settings-open"):
                 text(homeSettingsLabel, font-size=14, font-weight=600, color="primary")
-            row(flex-direction=(mirrored ? "row-reverse" : "row"), testId="home-actions", background-color="panel", border-radius=18, padding=32, align-items="center", flex-wrap="wrap", gap=16):
-              column(flex=1, min-width=200, gap=10):
+            row(flex-direction=(mirrored ? "row-reverse" : "row"), testId="home-actions", background-color="panel", border-radius=18, padding=32, padding-left=20, padding-right=20, align-items="center", flex-wrap="wrap", gap=16):
+              column(flex-grow=1, flex-basis=240, min-width=0, gap=10):
                 text(picking ? pickerTitle : homeTitle, text-align=(mirrored ? "right" : "left"), testId="home-title", overflow-wrap="anywhere", font-weight=700, font-size=32, color="surface", direction=(language == "ar" ? "rtl" : "ltr"))
                 text(homeHint, text-align=(mirrored ? "right" : "left"), testId="home-hint", overflow-wrap="anywhere", font-size=15, color="muted", direction=(language == "ar" ? "rtl" : "ltr"))
-              button(style=[Card], height=46, background-color="primary", color="on.primary", press=newDesign, aria-label=homeNewLabel, testId="home-new-design"):
-                text(`+  ${homeNewLabel}`, font-size=15, font-weight=650, direction=(language == "ar" ? "rtl" : "ltr"))
-              button(style=[Card], height=46, background-color="panel.field", press=chooseFile, testId="home-open"):
-                text(homeOpenLabel, font-size=15, font-weight=600, color="surface", direction=(language == "ar" ? "rtl" : "ltr"))
+              row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", min-width=0, gap=16):
+                button(style=[Card], height=46, background-color="primary", color="on.primary", press=newDesign, aria-label=homeNewLabel, testId="home-new-design"):
+                  text(`+  ${homeNewLabel}`, font-size=15, font-weight=650, direction=(language == "ar" ? "rtl" : "ltr"))
+                button(style=[Card], height=46, background-color="panel.field", press=chooseFile, testId="home-open"):
+                  text(homeOpenLabel, font-size=15, font-weight=600, color="surface", direction=(language == "ar" ? "rtl" : "ltr"))
             row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", flex-wrap="wrap", gap=8):
               text(recentHeading, text-align=(mirrored ? "right" : "left"), testId="recent-heading", flex=1, min-width=144, overflow-wrap="anywhere", font-size=20, font-weight=650, color="surface", direction=(language == "ar" ? "rtl" : "ltr"))
               button(style=[Card], height=38, press=tour, testId="home-tour"):

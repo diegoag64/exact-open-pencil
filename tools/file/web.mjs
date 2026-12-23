@@ -2302,6 +2302,20 @@ async function localizedActions(browser, engine) {
       await byId("settings-language").selectOption(code);
       await byId("app-settings-done").click();
       await checkIntro(code, false);
+      if (code === "de") {
+        for (const width of [640, 320]) {
+          await tab.setViewportSize({ width, height: 740 });
+          const lines = await byId("home-title").evaluate(el => {
+            const word = "Arbeitsbereich", start = el.textContent.indexOf(word);
+            const range = document.createRange();
+            range.setStart(el.firstChild, start);
+            range.setEnd(el.firstChild, start + word.length);
+            return range.getClientRects().length;
+          });
+          assert.equal(lines, 1, engine + " German Home at " + width);
+          await panel.screenshot({ path: capture + "/" + engine + "-home-de-" + width + ".png" });
+        }
+      }
       for (const name of [labels.newDesign, labels.open, labels.settings, labels.tour]) {
         const action = byId("recent-files-home").getByRole("button", { name, exact: true });
         assert.equal(await action.count(), 1, code + " " + name);
