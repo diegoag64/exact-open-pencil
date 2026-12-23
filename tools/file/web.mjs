@@ -569,10 +569,10 @@ async function paletteSave(tab, engine) {
 }
 
 async function recentRemoval(tab, engine) {
-  const { recentLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const { recentLabels, copyLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const byId = id => tab.getByTestId(id);
   const remove = byId("forget-1");
-  const copies = tab.getByRole("combobox", { name: "Saved copies" });
+  const copies = tab.getByRole("combobox", { name: copyLabels["zh-CN"].selector });
   await tab.setViewportSize({ width: 320, height: 740 });
   async function chooseLanguage(code) {
     await byId("settings-open").click();
@@ -581,6 +581,12 @@ async function recentRemoval(tab, engine) {
   }
   for (const [code, { remove: action, browserCopy }] of Object.entries(recentLabels)) {
     await chooseLanguage(code);
+    const labels = copyLabels[code];
+    const selector = tab.getByRole("combobox", { name: labels.selector, exact: true });
+    assert.deepEqual(await selector.locator("option").allTextContents(),
+      [2, 1].map(key => labels.option.replace("{id}", key)));
+    const download = tab.getByRole("link", { name: labels.download, exact: true });
+    assert(await download.evaluate(el => el.getBoundingClientRect().right <= innerWidth), code);
     for (const key of [1, 2]) {
       const detail = byId("recent-" + key).getByText(browserCopy.replace("{id}", key), { exact: true });
       assert(await detail.evaluate(el => {
@@ -1475,14 +1481,54 @@ async function localizedFiles(browser, engine) {
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     assert.equal(await byId("document").innerText(), "Untitled.fig • Non enregistré");
     await run("Enregistrer une copie", "save-copy");
-    await tab.getByText("Copy saved · revision 1").waitFor();
+    await tab.locator('[data-saved="1"]').waitFor();
+    const copies = tab.locator("select.copies");
+    assert.equal(await copies.getAttribute("aria-label"), "Copies enregistrées");
+    await tab.getByText("Copie enregistrée · révision 1").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await byId("save").click();
+    await tab.getByText("Copie enregistrée · révision 2").waitFor();
+    assert.equal(await copies.inputValue(), "2");
+    await copies.selectOption("1");
+    const link = tab.getByRole("link", { name: "Télécharger FIG" });
+    await link.waitFor();
+    const href = await link.getAttribute("href");
     assert.equal(await byId("document").innerText(), "Untitled.fig · Enregistré");
     await run("Paramètres", "settings");
+    const { copyLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+    for (const [code, labels] of Object.entries(copyLabels)) {
+      await byId("settings-language").selectOption(code);
+      assert.equal(await copies.inputValue(), "1");
+      assert.equal(await tab.locator(".copies-heading").textContent(), labels.heading);
+      assert.equal(await tab.locator(".copies-hint").textContent(), labels.hint);
+      assert.equal(await tab.locator("output").textContent(), labels.saved.replace("{revision}", 2));
+      assert.equal(await tab.locator("aside a").getAttribute("href"), href);
+    }
     await byId("settings-language").selectOption("de");
     await byId("app-settings-done").click();
     assert.equal(await byId("save").textContent(), "Kopie speichern");
+    await tab.getByText("Kopie gespeichert · Revision 2").waitFor();
+    assert.equal(await copies.getAttribute("aria-label"), "Gespeicherte Kopien");
+    assert.equal(await copies.inputValue(), "1");
+    assert.deepEqual(await copies.locator("option").allTextContents(), ["Kopie 2", "Kopie 1"]);
+    const translated = tab.getByRole("link", { name: "FIG herunterladen" });
+    assert.equal(await translated.getAttribute("href"), href);
+    await tab.locator("aside").last().screenshot({ path: capture + "/" + engine + "-copies-de.png" });
+    const downloading = tab.waitForEvent("download");
+    await translated.click();
+    const file = await downloading;
+    assert.equal(file.suggestedFilename(), "Untitled copy.fig");
+    const downloaded = capture + "/" + engine + "-selected.fig";
+    await file.saveAs(downloaded);
     assert.equal(await byId("document").innerText(), "Untitled.fig · Gespeichert");
     await run("Tab schließen", "close-tab");
+    const choosing = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await choosing).setFiles(downloaded);
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.locator("[data-page]").getAttribute("data-children"), "4242:1");
+    await byId("close").click();
     await byId("recent-1").click();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
     assert.equal(await byId("document").innerText(), "Untitled copy.fig · Gespeichert");

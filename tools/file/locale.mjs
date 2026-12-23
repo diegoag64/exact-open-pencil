@@ -13,7 +13,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -62,6 +62,10 @@ for (const code of AVAILABLE_LOCALES) {
     assert.notEqual(homeIntro[code].hint, homeIntro.en.hint);
   }
   assert.equal(homeActions[code].settings, settings.title);
+  const copy = copyLabels[code];
+  assert(copy.heading && copy.selector && copy.hint);
+  assert(copy.option.includes("{id}") && copy.saved.includes("{revision}"));
+  assert(copy.download.toLowerCase().includes(common.download.toLowerCase()) && copy.download.includes("FIG"), code);
   const statuses = tabLabels[code].split("|");
   assert(statuses.length === 4 && statuses.every(Boolean) && statuses[0] !== statuses[1]);
   const slides = code === "en" ? slideMessageDefaults :

@@ -294,6 +294,106 @@ export const paletteLabels = {
   ].join("|"),
 };
 
+// Local browser storage instructions and labels. Download follows common.download.
+export const copyLabels = {
+  "en": {
+    "heading": "Browser copies",
+    "selector": "Saved copies",
+    "option": "Copy {id}",
+    "hint": "Save Copy stores a new file in this browser. Download it to keep it outside this site.",
+    "saved": "Copy saved · revision {revision}",
+    "download": "Download FIG"
+  },
+  "ar": {
+    "heading": "نسخ المتصفح",
+    "selector": "النسخ المحفوظة",
+    "option": "نسخة {id}",
+    "hint": "يحفظ خيار «حفظ نسخة» ملفًا جديدًا في هذا المتصفح. نزّله للاحتفاظ به خارج هذا الموقع.",
+    "saved": "حُفظت النسخة · المراجعة {revision}",
+    "download": "تنزيل FIG"
+  },
+  "de": {
+    "heading": "Browserkopien",
+    "selector": "Gespeicherte Kopien",
+    "option": "Kopie {id}",
+    "hint": "„Kopie speichern“ legt eine neue Datei in diesem Browser ab. Lade sie herunter, um sie außerhalb dieser Website zu behalten.",
+    "saved": "Kopie gespeichert · Revision {revision}",
+    "download": "FIG herunterladen"
+  },
+  "es": {
+    "heading": "Copias del navegador",
+    "selector": "Copias guardadas",
+    "option": "Copia {id}",
+    "hint": "«Guardar una copia» crea un archivo en este navegador. Descárgalo para conservarlo fuera de este sitio.",
+    "saved": "Copia guardada · revisión {revision}",
+    "download": "Descargar FIG"
+  },
+  "fr": {
+    "heading": "Copies du navigateur",
+    "selector": "Copies enregistrées",
+    "option": "Copie {id}",
+    "hint": "« Enregistrer une copie » crée un fichier dans ce navigateur. Téléchargez-le pour le conserver hors de ce site.",
+    "saved": "Copie enregistrée · révision {revision}",
+    "download": "Télécharger FIG"
+  },
+  "it": {
+    "heading": "Copie del browser",
+    "selector": "Copie salvate",
+    "option": "Copia {id}",
+    "hint": "«Salva una copia» crea un file in questo browser. Scaricalo per conservarlo fuori da questo sito.",
+    "saved": "Copia salvata · revisione {revision}",
+    "download": "Scarica FIG"
+  },
+  "ja": {
+    "heading": "ブラウザ内のコピー",
+    "selector": "保存したコピー",
+    "option": "コピー {id}",
+    "hint": "コピーを保存すると、このブラウザに新しいファイルが作成されます。サイトの外で保管するにはダウンロードしてください。",
+    "saved": "コピーを保存しました · リビジョン {revision}",
+    "download": "FIG をダウンロード"
+  },
+  "ko": {
+    "heading": "브라우저 사본",
+    "selector": "저장된 사본",
+    "option": "사본 {id}",
+    "hint": "사본을 저장하면 이 브라우저에 새 파일이 생성됩니다. 사이트 외부에 보관하려면 다운로드하세요.",
+    "saved": "사본 저장됨 · 버전 {revision}",
+    "download": "FIG 다운로드"
+  },
+  "pl": {
+    "heading": "Kopie w przeglądarce",
+    "selector": "Zapisane kopie",
+    "option": "Kopia {id}",
+    "hint": "Zapisanie kopii tworzy plik w tej przeglądarce. Pobierz go, aby zachować go poza tą witryną.",
+    "saved": "Zapisano kopię · wersja {revision}",
+    "download": "Pobierz FIG"
+  },
+  "pt-BR": {
+    "heading": "Cópias no navegador",
+    "selector": "Cópias salvas",
+    "option": "Cópia {id}",
+    "hint": "Salvar uma cópia cria um arquivo neste navegador. Baixe o arquivo para mantê-lo fora deste site.",
+    "saved": "Cópia salva · revisão {revision}",
+    "download": "Baixar FIG"
+  },
+  "ru": {
+    "heading": "Копии в браузере",
+    "selector": "Сохранённые копии",
+    "option": "Копия {id}",
+    "hint": "При сохранении копии в браузере создаётся файл. Скачайте его, чтобы сохранить вне этого сайта.",
+    "saved": "Копия сохранена · версия {revision}",
+    "download": "Загрузить FIG"
+  },
+  "zh-CN": {
+    "heading": "浏览器中的副本",
+    "selector": "已保存的副本",
+    "option": "副本 {id}",
+    "hint": "保存副本会在此浏览器中创建新文件。请下载文件以便在此网站之外保留副本。",
+    "saved": "已保存副本 · 版本 {revision}",
+    "download": "下载 FIG"
+  }
+};
+
 // Local tab status labels: saved, unsaved, opening, no document.
 export const tabLabels = {
   "en": "Saved|Unsaved|Opening|No document",

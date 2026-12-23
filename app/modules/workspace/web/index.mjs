@@ -1,4 +1,4 @@
-import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -24,6 +24,7 @@ class Workspace {
     this.active = "";
     this.untitled = 0;
     this.recent = [];
+    this.copyText = copyLabels.en;
     this.host = document.createElement("div");
     this.host.style.height = "100%";
     element.append(this.host);
@@ -47,8 +48,8 @@ class Workspace {
           <div class="fields"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
           <output role="status"></output>
-          <h3>Browser copies</h3><small>Save Copy stores a new file in this browser. Download it to keep it outside this site.</small>
-          <select class="copies" aria-label="Saved copies" hidden></select><a hidden>Download FIG</a>
+          <h3 class="copies-heading"></h3><small class="copies-hint"></small>
+          <select class="copies" hidden></select><a hidden></a>
           <input type="file" accept=".fig" hidden>
         </aside>
       </div>`;
@@ -137,6 +138,7 @@ class Workspace {
   setProps() {}
   notice(message, error = false) {
     const output = this.find("output");
+    this.savedRevision = undefined;
     output.textContent = message;
     output.className = error ? "error" : "";
   }
@@ -174,7 +176,22 @@ class Workspace {
     }
     this.command("zoomPane", { index, level: scale * (out ? 0.75 : 1.25) });
   }
+  copyOption(id) {
+    return this.copyText.option.replace("{id}", id);
+  }
+  showSaved(revision) {
+    this.notice(this.copyText.saved.replace("{revision}", revision));
+    this.savedRevision = revision;
+  }
   publishLanguage(code) {
+    const labels = this.copyText = copyLabels[code];
+    this.find(".copies-heading").textContent = labels.heading;
+    this.find(".copies-hint").textContent = labels.hint;
+    this.find("a").textContent = labels.download;
+    const copies = this.find(".copies");
+    copies.setAttribute("aria-label", labels.selector);
+    for (const option of copies.options) option.text = this.copyOption(option.value);
+    if (this.savedRevision !== undefined) this.showSaved(this.savedRevision);
     this.events.emit("language", code);
     this.events.emit("homeNewLabel", homeActions[code].newDesign);
     this.events.emit("tabLabels", tabLabels[code]);
@@ -451,7 +468,7 @@ class Workspace {
     }
     if (this.closed) return;
     await this.changeRecent(key, "save");
-    this.notice("Copy saved · revision " + revision);
+    this.showSaved(revision);
     this.tabs.get(this.active).saved = revision;
     this.host.dataset.saved = revision;
   }
@@ -488,7 +505,7 @@ class Workspace {
     this.events.emit("recents", this.recent.map(({ key, name }) =>
       key + "|" + name.replace(/[|\r\n]/g, " ") + "|").join("\n"));
     const preferred = action === "save" ? key : Number(select.value);
-    select.replaceChildren(...list.map((k) => new Option("Copy " + k, k)));
+    select.replaceChildren(...list.map((k) => new Option(this.copyOption(k), k)));
     select.hidden = !list.length;
     if (available.has(preferred)) select.value = preferred;
     if (list.length) await this.link();
