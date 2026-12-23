@@ -129,6 +129,21 @@ def verify_recent_theme(product, folder):
             assert "gold-preview.fig" in report["texts"] and "Remove" in report["texts"]
 
 
+def verify_view_menu(product, folder):
+    show = "press:view-menu;wait:400;"
+    splits = "".join(show + "press:split-" + side + ";wait:650;" for side in ["right", "down", "right"])
+    for appearance in ["light", "dark"]:
+        for state, script, expected in [
+            ("open", show + "key:\uf701:125", "zoom-fit"),
+            ("cap", splits + show + "key:\uf700:126", "zoom-out"),
+        ]:
+            trial = "view-" + state + "-" + appearance
+            launch(product, folder, trial, "wait:2500;" + script + ";wait:400", appearance)
+            report = json.loads((folder / (trial + ".json")).read_text())
+            assert report["is_dark"] == (appearance == "dark")
+            assert report["focused_test_id"] == expected, trial
+
+
 def verify_toolbar(product, folder):
     for appearance in ["light", "dark"]:
         for state, script, label in [
@@ -210,6 +225,7 @@ def verify(product, folder, bun):
                      "press:commands;wait:400;type:command-search:undo;wait:300;key:\r:36;wait:800;"
                      "press:commands;wait:400;press:palette-redo;wait:800;press:undo;wait:1500")
     assert "palette-history true" in history
+    verify_view_menu(product, folder)
     menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
                   "wait:450;press:view-menu;wait:250;press:zoom-fit;"
                   "wait:450;press:view-menu;wait:250;press:split-right;"

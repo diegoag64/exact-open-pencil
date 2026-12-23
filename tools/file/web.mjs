@@ -265,6 +265,9 @@ async function webkitTour() {
     await tab.getByTestId("home-new-design").click();
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
     await toolbarTheme(tab, "webkit", "editor");
+    await checkViewMenu(true, tab, "webkit");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-testid="view-menu"]:focus').waitFor();
     await paletteTheme(tab, "webkit");
     await tab.getByTestId("tabbar-new").click();
     const field = tab.getByRole("searchbox", { name: "Search files…" });
@@ -676,21 +679,40 @@ async function commandPalette() {
   log.push({ stage: "command-palette" });
 }
 
-async function checkViewMenu(canSplit) {
+async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
   const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "split-right", "split-down"];
   const enabled = canSplit ? ids : ids.slice(0, 4);
-  await page.getByTestId("view-menu").press("Enter");
-  await page.locator('[data-testid="zoom-100"]:focus').waitFor();
-  const items = page.getByRole("menuitem");
+  await tab.getByTestId("view-menu").press("Enter");
+  await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
+  const items = tab.getByRole("menuitem");
   assert.deepEqual(await items.allTextContents(),
     ["Zoom to 100%", "Zoom to Fit", "Zoom In", "Zoom Out", "Split right", "Split down"]);
-  for (const id of ids) assert.equal(await page.getByTestId(id).isEnabled(), enabled.includes(id));
+  for (const id of ids) assert.equal(await tab.getByTestId(id).isEnabled(), enabled.includes(id));
+  const menu = tab.getByTestId("view-actions");
+  await checkThemes(tab, engine, async (scheme, check) => {
+    await check(menu, "backgroundColor", "panel");
+    await check(menu, "borderTopColor", "border");
+    for (const id of ids) {
+      const item = tab.getByTestId(id);
+      await check(item, "backgroundColor", id === enabled[0] ? "primary" : "panel");
+      await check(item, "color", id === enabled[0] ? "on-primary" : enabled.includes(id) ? "surface" : "muted");
+    }
+    assert(await tab.getByTestId("zoom-100").evaluate(el => el.matches(":focus-visible")));
+    await tab.keyboard.press("ArrowUp");
+    const last = tab.getByTestId(enabled.at(-1));
+    assert(await last.evaluate(el => el.matches(":focus-visible")));
+    await check(last, "backgroundColor", "primary");
+    await check(last, "color", "on-primary");
+    await check(tab.getByTestId(enabled[0]), "backgroundColor", "panel");
+    await menu.screenshot({ path: capture + "/" + engine + "-view-" + (canSplit ? "open" : "cap") + "-" + scheme + ".png" });
+    await tab.keyboard.press("ArrowDown");
+  });
   for (const key of ["ArrowDown", "ArrowUp"]) {
     const order = enabled.slice(1);
     if (key === "ArrowUp") order.reverse();
     for (const id of [...order, enabled[0]]) {
-      await page.keyboard.press(key);
-      await page.locator(`[data-testid="${id}"]:focus`).waitFor();
+      await tab.keyboard.press(key);
+      await tab.locator(`[data-testid="${id}"]:focus`).waitFor();
     }
   }
 }
@@ -869,6 +891,7 @@ async function nestedViews(revision) {
   assert(await search.isVisible());
   await search.press("Escape");
   await checkViewMenu(false);
+  log.push({ stage: "view-theme" });
   await page.screenshot({ path: capture + "/view-at-cap.png" });
   await page.keyboard.press("Escape");
   await page.getByTestId("view-actions").waitFor({ state: "hidden" });
