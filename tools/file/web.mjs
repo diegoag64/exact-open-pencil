@@ -3588,6 +3588,62 @@ async function panelScale(browser, engine) {
   }
 }
 
+async function themeSettings(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", colorScheme: "light", viewport: { width: 920, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const theme = byId("settings-theme");
+  const panel = () => byId("settings").evaluate(el => getComputedStyle(el).backgroundColor);
+  const { themeLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").click();
+    assert.equal(await theme.inputValue(), "auto");
+    const light = await panel();
+    await theme.selectOption("dark");
+    const dark = await panel();
+    assert.notEqual(dark, light);
+    assert.equal(await tab.evaluate(() => localStorage.getItem("open-pencil:theme")), "dark");
+    await byId("settings").screenshot({ path: capture + "/" + engine + "-appearance.png" });
+    await tab.reload();
+    await byId("settings-open").click();
+    assert.equal(await theme.inputValue(), "dark");
+    assert.equal(await panel(), dark);
+    for (const [locale, labels] of Object.entries(themeLabels)) {
+      await byId("settings-language").selectOption(locale);
+      const [title, ...options] = labels.split("|");
+      assert.equal(await theme.getAttribute("aria-label"), title);
+      assert.deepEqual(await theme.locator("option:enabled").allTextContents(), options);
+      assert.equal(await theme.inputValue(), "dark");
+    }
+    await byId("settings-language").selectOption("en");
+    await tab.emulateMedia({ colorScheme: "dark" });
+    await theme.selectOption("light");
+    assert.equal(await panel(), light);
+    await theme.selectOption("auto");
+    assert.equal(await panel(), dark);
+    await tab.emulateMedia({ colorScheme: "light" });
+    assert.equal(await panel(), light);
+    await tab.evaluate(() => localStorage.setItem("open-pencil:theme", "invalid"));
+    await tab.reload();
+    await byId("settings-open").click();
+    assert.equal(await theme.inputValue(), "auto");
+    await tab.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
+    await theme.selectOption("dark");
+    await byId("theme-error").waitFor();
+    assert.equal(await panel(), dark);
+    await byId("app-settings-done").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    assert.equal(await tab.locator(".shell").evaluate(el => getComputedStyle(el).backgroundColor), dark);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function motionSettings(browser, engine) {
   const tab = await browser.newPage({ locale: "en", reducedMotion: "reduce", viewport: { width: 920, height: 740 } });
   tab.setDefaultTimeout(5000);
@@ -5012,6 +5068,7 @@ async function localeSearch(browser, engine) {
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
+  await themeSettings(browser, engine);
   await motionSettings(browser, engine);
   await sizeSettings(browser, engine);
   await scaleAnchor(browser, engine);

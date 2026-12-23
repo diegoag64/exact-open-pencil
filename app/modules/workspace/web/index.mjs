@@ -1,5 +1,5 @@
 import { tabPreviews } from "./previews.mjs";
-import { toggleLabels, showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -52,6 +52,11 @@ class Workspace {
     const html = document.documentElement;
     this.initialScale = html.getAttribute("data-interface-scale");
     this.initialFontSize = html.style.fontSize;
+    this.initialScheme = html.style.colorScheme;
+    let theme;
+    try { theme = localStorage.getItem("open-pencil:theme"); } catch {}
+    if (theme !== "dark" && theme !== "light") theme = "auto";
+    html.style.colorScheme = theme === "auto" ? "light dark" : theme;
     this.initialMotion = html.getAttribute("data-motion");
     this.motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
     this.updateMotion = () => {
@@ -293,6 +298,7 @@ class Workspace {
       try { scale = localStorage.getItem(scaleKey); } catch {}
       this.applyScale(sizes.includes(scale) ? scale : "100");
       this.updateMotion();
+      this.events.emit("theme", theme);
       this.events.emit("motion", this.motionOff ? "off" : "system");
       let mirror;
       try { mirror = localStorage.getItem(mirrorKey); } catch {}
@@ -547,6 +553,7 @@ class Workspace {
     this.events.emit("closeLabels", closeLabels[code]);
     const percent = new Intl.NumberFormat(code, { style: "percent" });
     this.events.emit("scaleLabels", [...scaleLabels[code], ...sizes.map(value => percent.format(Number(value) / 100))].join("|"));
+    this.events.emit("themeLabels", themeLabels[code]);
     this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
@@ -664,6 +671,13 @@ class Workspace {
       try { localStorage.setItem(scaleKey, args.value); }
       catch { this.events.emit("interfaceScale", "unavailable"); }
       return;
+    }
+    if (name === "setTheme") {
+      if (!["auto", "light", "dark"].includes(args.value)) return;
+      document.documentElement.style.colorScheme = args.value === "auto" ? "light dark" : args.value;
+      try { localStorage.setItem("open-pencil:theme", args.value); }
+      catch { return this.events.emit("theme", "unavailable"); }
+      return this.events.emit("theme", args.value);
     }
     if (name === "setMotion") {
       if (args.value !== "off" && args.value !== "system") return;
@@ -1506,6 +1520,7 @@ class Workspace {
     this.loading?.terminate();
     if (this.url) URL.revokeObjectURL(this.url);
     this.host.remove();
+    document.documentElement.style.colorScheme = this.initialScheme;
     this.motionQuery.removeEventListener("change", this.updateMotion);
     document.documentElement.style.fontSize = this.initialFontSize;
     for (const [name, value] of [["data-interface-scale", this.initialScale], ["data-motion", this.initialMotion], ["lang", this.initialLanguage], ["dir", this.initialDirection]]) {

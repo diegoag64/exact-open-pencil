@@ -815,6 +815,21 @@ export const scaleLabels = {
   "zh-CN": ["界面大小", "恢复默认"]
 };
 
+export const themeLabels = {
+  "en": "Theme|Auto|Light|Dark",
+  "ar": "السمة|تلقائي|فاتح|داكن",
+  "de": "Thema|Automatisch|Hell|Dunkel",
+  "es": "Tema|Automático|Claro|Oscuro",
+  "fr": "Thème|Automatique|Clair|Sombre",
+  "it": "Tema|Automatico|Chiaro|Scuro",
+  "ja": "テーマ|自動|ライト|ダーク",
+  "ko": "테마|자동|라이트|다크",
+  "pl": "Motyw|Automatycznie|Jasny|Ciemny",
+  "pt-BR": "Tema|Automático|Claro|Escuro",
+  "ru": "Тема|Автоматически|Светлая|Тёмная",
+  "zh-CN": "主题|跟随系统|浅色|深色"
+};
+
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
   "ar": "الحركات|اتباع النظام|إيقاف",

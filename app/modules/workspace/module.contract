@@ -44,6 +44,9 @@ module:
     event scaleLabels(value: string)
     event interfaceScale(value: string)
     command setInterfaceScale(value: string) once
+    event theme(value: string)
+    event themeLabels(value: string)
+    command setTheme(value: string) once
     event motion(value: string)
     event motionLabels(value: string)
     command setMotion(value: string) once

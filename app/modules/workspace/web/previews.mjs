@@ -51,7 +51,7 @@ export function tabPreviews(tabs, container) {
   card.setAttribute("aria-hidden", "true");
   const root = card.attachShadow({ mode: "open" });
   root.innerHTML = `<style>
-    :host { position:fixed; z-index:1000; pointer-events:none; color-scheme:light dark;
+    :host { position:fixed; z-index:1000; pointer-events:none;
       width:min(268px,calc(100vw - 16px)); padding:8px; box-sizing:border-box; border-radius:12px;
       font:600 13px/1.5 system-ui,sans-serif; color:light-dark(#202634,#f7f7fa);
       background:light-dark(white,#27272a); box-shadow:0 4px 20px #0003,0 0 0 1px #8884 }
