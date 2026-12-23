@@ -213,7 +213,11 @@
 
 [German Home heading](../evidence/0201.md#german-home-heading) covers word wrapping and action placement.
 
-Next in step 2, keep the Commands search prompt readable at 320 px without losing its accessible name, full prompt at wider widths or keyboard focus on resize. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Compact command search](../evidence/0201.md#compact-command-search) covers the visible prompt and accessible name.
+
+Next in step 2, keep the focused toolbar control visible after saving, resizing again and returning from Settings opened through Commands. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+
+On macOS arm64 with Exact 157af20c, a signed background trial using `resize:1024:640;press:commands;resize:320:640` in the editor left most of Commands offscreen on both builds. Compare an isolated dialog during scripted and manual resize before proposing a host issue. Manual interaction remains untested.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 

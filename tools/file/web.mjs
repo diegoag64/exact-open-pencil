@@ -1639,6 +1639,45 @@ async function settingsOpener(browser, engine) {
   }
 }
 
+async function compactPrompt(browser, engine) {
+  const { paletteLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  for (const [locale, labels] of Object.entries(paletteLabels)) {
+    const [, name, long, , , , short] = labels.split("|");
+    const tab = await browser.newPage({ locale, viewport: { width: 320, height: 640 } });
+    const byId = id => tab.getByTestId(id);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await tab.keyboard.press("Control+k");
+      const field = byId("command-search");
+      await field.waitFor();
+      for (const width of [320, 520, 320]) {
+        await tab.setViewportSize({ width, height: 640 });
+        await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (locale === "de" && width === 320) {
+          await byId("palette").screenshot({ path: capture + "/" + engine + "-compact-de.png" });
+        }
+        assert.equal(await field.getAttribute("aria-label"), name);
+        assert.equal(await field.getAttribute("placeholder"), width === 320 ? short : long);
+        assert(await field.evaluate(el => {
+          const ctx = document.createElement("canvas").getContext("2d");
+          const css = getComputedStyle(el, "::placeholder");
+          ctx.font = css.fontSize + " " + css.fontFamily;
+          const style = getComputedStyle(el);
+          return el.matches(":focus") && ctx.measureText(el.placeholder).width <=
+            el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        }), [engine, locale, width].join(" "));
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function saveFocus(browser, engine) {
   for (const locale of ["fr", "es", "it", "pt-BR", "de", "pl", "ru"]) {
     const tab = await browser.newPage({ locale, viewport: { width: 1024, height: 820 } });
@@ -2797,6 +2836,7 @@ async function localeSearch(browser, engine) {
   await settingsOpener(browser, engine);
   await resizeCommands(browser, engine);
   await saveFocus(browser, engine);
+  await compactPrompt(browser, engine);
   await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);

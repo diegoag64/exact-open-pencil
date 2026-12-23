@@ -230,7 +230,10 @@ component App:
   state homeHint = "Start a blank design or open a FIG from this device."
   action setHomeTitle(value: string):
     homeTitle = value
+  state compactCommands = false
+  derive commandPrompt = part(paletteLabels, compactCommands ? 6 : 2)
   action resizeToolbar(width: number, height: number):
+    compactCommands = width < 520
     if mirrored && !settingsOpen && !paletteOpen:
       if focusedTab != "":
         revealTabButton(focusedTab)
@@ -661,11 +664,11 @@ component App:
           column(width="100%", height="100%", box-sizing="border-box", padding=16, gap=10):
             row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=10):
               if mirrored:
-                input(style=[CommandSearch], id="command-search", testId="command-search", type="search", direction="rtl", text-align="right", aria-label=part(paletteLabels, 1), aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder=part(paletteLabels, 2), value=paletteQuery, input=searchCommands, keydown=navigateCommands, padding-left=0, padding-right=12):
+                input(style=[CommandSearch], id="command-search", testId="command-search", type="search", direction="rtl", text-align="right", aria-label=part(paletteLabels, 1), aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder=commandPrompt, value=paletteQuery, input=searchCommands, keydown=navigateCommands, padding-left=0, padding-right=12):
                   ::placeholder
                     color="muted"
               else:
-                input(style=[CommandSearch], id="command-search", testId="command-search", type="search", text-align="left", aria-label=part(paletteLabels, 1), aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder=part(paletteLabels, 2), value=paletteQuery, input=searchCommands, keydown=navigateCommands, padding-left=12, padding-right=0):
+                input(style=[CommandSearch], id="command-search", testId="command-search", type="search", text-align="left", aria-label=part(paletteLabels, 1), aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder=commandPrompt, value=paletteQuery, input=searchCommands, keydown=navigateCommands, padding-left=12, padding-right=0):
                   ::placeholder
                     color="muted"
               button(style=[Tool], testId="palette-close", aria-label=`${closeTabLabel} · ${paletteTitle}`, press=dismissCommands, background-color="panel.field", color="surface"):
