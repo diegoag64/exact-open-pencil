@@ -239,7 +239,9 @@
 
 [Workspace acceptance](../evidence/0201.md#workspace-acceptance) covers the two-file sequence and the limits of simulated input.
 
-Next in step 2, route View and Commands page changes through the same Mac queue as page keys during Undo or Redo. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Mac page menu queue](../evidence/0201.md#mac-page-menu-queue) covers rapid page commands from the View menu.
+
+Next in step 2, check the editing controls and canvas at phone widths and provide a compact inspector where needed. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

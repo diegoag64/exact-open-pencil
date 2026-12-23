@@ -144,6 +144,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       try emitRanked(ids)
       return
     }
+    // changePage also handles inspector commits and can wait for history.
+    if case .previousPage = command { board.changePage(next: false); return }
+    if case .nextPage = command { board.changePage(next: true); return }
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
@@ -160,8 +163,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .forget(let token): board.forget(token)
       case .choose: board.choose()
       case .zoom100: board.zoomActive(to: 1)
-      case .previousPage: board.changePage(next: false)
-      case .nextPage: board.changePage(next: true)
+      case .previousPage, .nextPage: break
       case .zoomFit: board.zoomActive(to: nil)
       case .zoomIn: board.stepZoom(out: false)
       case .zoomOut: board.stepZoom(out: true)

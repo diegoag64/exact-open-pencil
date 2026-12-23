@@ -509,6 +509,10 @@ def verify_page_visits(product, folder):
     result = launch(product, work, "page-visits", "wait:8500", "light")
     assert "page-visits passed" in result, result
     menu = "wait:2700;press:view-menu;wait:350;press:next-page;wait:800"
+    result = launch(product, work, "page-menu-history",
+                    "wait:2700;press:insert;wait:850;press:view-menu;wait:350;"
+                    "press:undo;press:next-page;wait:900", "light")
+    assert "editor-status Details" in result and "Revision 2" in result, result
     result = launch(product, work, "page-menu", menu, "light")
     assert "editor-status Details" in result, result
     result = launch(product, work, "page-palette",
