@@ -275,7 +275,7 @@ component App:
   action revealToolbarFocus():
     if !settingsOpen && !paletteOpen:
       if focusedMenuItem != "":
-        scrollIntoView(focusedMenuItem == "help-shortcuts" ? "help-menu" : enabledFiles.includes(focusedMenuItem) ? "file-menu" : enabledEdits.includes(focusedMenuItem) ? "edit-menu" : "view-menu", block="nearest", inline="center")
+        scrollIntoView(enabledHelp.includes(focusedMenuItem) ? "help-menu" : enabledFiles.includes(focusedMenuItem) ? "file-menu" : enabledEdits.includes(focusedMenuItem) ? "edit-menu" : "view-menu", block="nearest", inline="center")
       else:
         revealTabButton(focusedTab == "" ? destinationTab : focusedTab)
         if toolbarFocus != "":
@@ -490,7 +490,7 @@ component App:
   action updateSplit(value: bool):
     splitEnabled = value
   derive editorAvailable = !browsing && historyState != "tour"
-  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy"
+  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour"
   action setFileLabels(value: string):
     fileLabels = value
   derive saveCopyLabel = part(fileLabels, 7)
@@ -550,7 +550,7 @@ component App:
     CommandMenu(id="file", title=part(fileLabels, 0), items=fileCommands, enabled=enabledFiles),
     CommandMenu(id="edit", title=part(fileLabels, 1), items=editCommands, enabled=enabledEdits),
     CommandMenu(id="view", title=viewTitle, items=viewCommands, enabled=enabledViews),
-    CommandMenu(id="help", title=part(fileLabels, 2), items=[helpCommand], enabled=[helpCommand.id])
+    CommandMenu(id="help", title=part(fileLabels, 2), items=helpCommands, enabled=enabledHelp)
   ]
   state focusedMenuItem = ""
   action markMenuItem(id: string):
@@ -561,7 +561,7 @@ component App:
     focus(`${menu}-menu`)
     scrollIntoView(`${menu}-menu`, block="nearest", inline="nearest")
   action moveInMenu(menu: string, id: string, key: string):
-    let enabled = menu == "help" ? [helpCommand.id] : menu == "file" ? enabledFiles : menu == "edit" ? enabledEdits : enabledViews
+    let enabled = menu == "help" ? enabledHelp : menu == "file" ? enabledFiles : menu == "edit" ? enabledEdits : enabledViews
     if key == "Escape":
       cancelMenu(menu)
     elif (key == "ArrowUp" || key == "ArrowDown") && enabled.length > 0:
@@ -593,8 +593,10 @@ component App:
   action runMobileCommand(id: string):
     runCommand(id, false)
   action runCommand(id: string, fromPalette: bool):
-    if commands.filter(item => item.enabled).map(item => item.id).includes(id):
-      if id == "new-design":
+    if catalog.filter(item => item.enabled).map(item => item.id).includes(id):
+      if id == "open-tour":
+        tour()
+      elif id == "new-design":
         newDesign()
       elif id == "new-tab":
         newTab()
@@ -644,7 +646,9 @@ component App:
   derive runLabel = part(paletteLabels, 11)
   derive modifierHint = part(paletteLabels, 12)
   derive helpCommand = EditorCommand(id="help-shortcuts", group="Help", label=shortcutsTitle, keys="", enabled=editorAvailable)
-  derive catalog = commands.concat([helpCommand])
+  derive helpCommands = [helpCommand, EditorCommand(id="open-tour", group="Help", label=part(fileLabels, 8), keys="", enabled=editorAvailable)]
+  derive enabledHelp = helpCommands.filter(item => item.enabled).map(item => item.id)
+  derive catalog = commands.concat(helpCommands)
   derive searchEntries = catalog.map(item => `${item.id}|${item.label}`).join("\n")
   state rankedCommands = ""
   // Keep the last completed empty status mounted while the next query ranks.

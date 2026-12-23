@@ -227,18 +227,18 @@ export const viewLabels = {
 
 // The last field describes the port’s local Save Copy action. Other fields use menu messages.
 export const fileLabels = {
-  "en": "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy",
-  "ar": "ملف|تحرير|مساعدة|إغلاق علامة التبويب|تحديد علامة التبويب السابقة|تحديد علامة التبويب التالية|الإعدادات…|حفظ نسخة",
-  "de": "Datei|Bearbeiten|Hilfe|Tab schließen|Vorheriger Tab|Nächster Tab|Einstellungen…|Kopie speichern",
-  "es": "Archivo|Editar|Ayuda|Cerrar pestaña|Pestaña anterior|Pestaña siguiente|Ajustes…|Guardar una copia",
-  "fr": "Fichier|Édition|Aide|Fermer l’onglet|Onglet précédent|Onglet suivant|Paramètres…|Enregistrer une copie",
-  "it": "File|Modifica|Aiuto|Chiudi scheda|Scheda precedente|Scheda successiva|Impostazioni…|Salva una copia",
-  "ja": "ファイル|編集|ヘルプ|タブを閉じる|前のタブを選択|次のタブを選択|設定…|コピーを保存",
-  "ko": "파일|편집|도움말|탭 닫기|이전 탭 선택|다음 탭 선택|설정…|사본 저장",
-  "pl": "Plik|Edycja|Pomoc|Zamknij kartę|Poprzednia karta|Następna karta|Ustawienia…|Zapisz kopię",
-  "pt-BR": "Arquivo|Editar|Ajuda|Fechar aba|Selecionar aba anterior|Selecionar próxima aba|Configurações…|Salvar uma cópia",
-  "ru": "Файл|Правка|Справка|Закрыть вкладку|Предыдущая вкладка|Следующая вкладка|Настройки…|Сохранить копию",
-  "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本",
+  "en": "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour",
+  "ar": "ملف|تحرير|مساعدة|إغلاق علامة التبويب|تحديد علامة التبويب السابقة|تحديد علامة التبويب التالية|الإعدادات…|حفظ نسخة|فتح الجولة التعريفية",
+  "de": "Datei|Bearbeiten|Hilfe|Tab schließen|Vorheriger Tab|Nächster Tab|Einstellungen…|Kopie speichern|Rundgang öffnen",
+  "es": "Archivo|Editar|Ayuda|Cerrar pestaña|Pestaña anterior|Pestaña siguiente|Ajustes…|Guardar una copia|Abrir el recorrido",
+  "fr": "Fichier|Édition|Aide|Fermer l’onglet|Onglet précédent|Onglet suivant|Paramètres…|Enregistrer une copie|Ouvrir la visite",
+  "it": "File|Modifica|Aiuto|Chiudi scheda|Scheda precedente|Scheda successiva|Impostazioni…|Salva una copia|Apri il tour",
+  "ja": "ファイル|編集|ヘルプ|タブを閉じる|前のタブを選択|次のタブを選択|設定…|コピーを保存|ツアーを開く",
+  "ko": "파일|편집|도움말|탭 닫기|이전 탭 선택|다음 탭 선택|설정…|사본 저장|둘러보기 열기",
+  "pl": "Plik|Edycja|Pomoc|Zamknij kartę|Poprzednia karta|Następna karta|Ustawienia…|Zapisz kopię|Otwórz przewodnik",
+  "pt-BR": "Arquivo|Editar|Ajuda|Fechar aba|Selecionar aba anterior|Selecionar próxima aba|Configurações…|Salvar uma cópia|Abrir o tour",
+  "ru": "Файл|Правка|Справка|Закрыть вкладку|Предыдущая вкладка|Следующая вкладка|Настройки…|Сохранить копию|Открыть тур",
+  "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本|打开导览",
 };
 
 // Catalog fields first, then local toolbar and keyboard guidance. Both hosts

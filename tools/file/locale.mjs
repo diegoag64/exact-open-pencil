@@ -56,7 +56,8 @@ for (const code of AVAILABLE_LOCALES) {
     commands.paletteSearchPlaceholder, commands.paletteNoCommands, menu.keyboardShortcuts, common.done]);
   assert(palette.every(label => label.trim() && !label.includes("\n")));
   const file = fileLabels[code].split("|");
-  assert.equal(file.length, 8);
+  assert.equal(file.length, 9);
+  assert.equal(file[8], menu.openTour);
   assert.deepEqual(file.slice(0, 7), [menu.file, menu.edit, menu.help, menu.closeTab,
     menu.selectPreviousTab, menu.selectNextTab, menu.settings]);
   const savePanel = savePanelLabels(code);

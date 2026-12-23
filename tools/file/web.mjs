@@ -1511,6 +1511,52 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function tourCommand(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1440, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/);
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await ready(0);
+    await byId("insert").click();
+    await ready(1);
+    const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+    await x.fill("77");
+    await byId("help-menu").press("Enter");
+    await tab.keyboard.press("ArrowUp");
+    await tab.locator('[data-testid="open-tour"]:focus').waitFor();
+    assert.equal(await byId("open-tour").innerText(), "Open the Tour");
+    await tab.keyboard.press("Enter");
+    await byId("tour-next").waitFor();
+    assert.equal(await tabs.count(), 2);
+    await byId("tour-next").click();
+    await byId("document").filter({ hasText: "2 · Slots" }).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-tour-command.png" });
+    await byId("close").click();
+    await ready(2);
+    assert.equal(await x.inputValue(), "77");
+    await byId("commands").click();
+    await byId("command-search").fill("tour");
+    await byId("palette-open-tour").click();
+    await byId("tour-next").waitFor();
+    assert.equal(await tabs.count(), 2);
+    await byId("close").click();
+    await ready(2);
+    await byId("undo").click();
+    await ready(3);
+    assert.equal(await x.inputValue(), "16");
+    assert.equal(await tabs.count(), 1);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function helpMenu(browser, engine) {
   for (const locale of ["en", "ar"]) {
     const tab = await browser.newPage({ locale, viewport: { width: 860, height: 720 } });
@@ -4792,6 +4838,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await tourCommand(browser, engine);
   await helpMenu(browser, engine);
   await fileMenu(browser, engine);
   await editMenu(browser, engine);

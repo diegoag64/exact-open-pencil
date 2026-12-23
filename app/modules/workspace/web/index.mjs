@@ -708,7 +708,7 @@ class Workspace {
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
-    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }

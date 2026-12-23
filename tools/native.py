@@ -426,6 +426,23 @@ def verify_recent_theme(product, folder):
     (folder / "language.txt").unlink()
 
 
+def verify_tour_command(product, folder):
+    for name, command in [
+        ("menu", "press:help-menu;wait:500;press:open-tour"),
+        ("search", "press:commands;wait:500;type:command-search:tour;wait:400;press:palette-open-tour"),
+    ]:
+        trial = "tour-command-" + name
+        script = "wait:2500;press:insert;wait:850;" + command + ";wait:4500;press:tour-next;wait:2000"
+        if name == "search":
+            script += ";press:close;wait:1000;press:undo;wait:1000"
+        result = launch(product, folder, trial, script, "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        if name == "menu":
+            assert any("2 · Slots" in text for text in report["texts"])
+        else:
+            assert "Revision 2" in result, trial
+
+
 def verify_help_menu(product, folder):
     show = "wait:2500;press:help-menu;wait:450;press:help-shortcuts;wait:600"
     for name, suffix, dialogs, focus in [
@@ -1231,6 +1248,7 @@ def verify(product, folder, bun):
     verify_palette_focus(product, folder)
     verify_palette_history(product, folder)
     verify_view_menu(product, folder)
+    verify_tour_command(product, folder)
     verify_help_menu(product, folder)
     verify_file_menu(product, folder)
     verify_edit_menu(product, folder)
