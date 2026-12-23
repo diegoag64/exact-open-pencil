@@ -183,7 +183,9 @@
 
 [Arabic welcome and unsaved changes](../evidence/0201.md#arabic-welcome-and-unsaved-changes) covers both dialogs, focus, dismissal and save choices.
 
-Next in step 2, apply Arabic text direction to individual Home and Settings labels on both hosts. Check punctuation, numbers and opt-out without changing canvas geometry. Full document direction, remaining chrome and bidirectional punctuation are still open. After Clear, both browsers may leave focus on the body. WebKit also did so after pointer opening Settings and pressing Escape. Check Chromium’s search × spacing beside Arabic queries. During keyboard navigation work, check held Enter on mirror reset. A simulated repeat activated the newly focused toggle again in both browsers. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
+[Arabic Home and Settings text](../evidence/0201.md#arabic-home-and-settings-text) covers label direction, punctuation and numeric input.
+
+Next in step 2, apply Arabic mirroring to Commands and keyboard help on both hosts. Check search, focus, dismissal, shortcut order and opt-out. Full document direction, remaining chrome and bidirectional punctuation are still open. After Clear, both browsers may leave focus on the body. WebKit also did so after pointer opening Settings and pressing Escape. Check Chromium’s search × spacing beside Arabic queries. During keyboard navigation work, check held Enter on mirror reset. A simulated repeat activated the newly focused toggle again in both browsers. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 

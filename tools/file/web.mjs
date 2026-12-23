@@ -1428,7 +1428,13 @@ async function mirrorHome(browser, engine) {
     for (const [a, b] of [["home-title", "home-open"], ["recent-heading", "home-tour"],
                           ["file-search", "clear-search"], ["recent-1", "forget-1"]])
       assert.equal(await x(a) > await x(b), on, a);
+    for (const id of ["home-title", "home-hint", "recent-heading"]) {
+      assert.equal(await byId(id).evaluate(el => getComputedStyle(el).direction), "rtl", id);
+      assert.equal(await byId(id).evaluate(el => getComputedStyle(el).textAlign), on ? "right" : "left", id);
+    }
     assert.equal(await search.evaluate(el => getComputedStyle(el).textAlign), on ? "right" : "left");
+    const location = byId("recent-1").getByText("نسخة المتصفح 1", { exact: true });
+    assert.equal(await location.evaluate(el => getComputedStyle(el).direction), "rtl");
     assert((await byId("recent-1").innerText()).includes("Design-تصميم-42 نسخة.fig"));
   }
   try {
@@ -1485,6 +1491,12 @@ async function mirrorSettings(browser, engine) {
   const language = byId("settings-language");
   async function check(on) {
     await mirror.waitFor();
+    for (const label of ["مخصص…", "أدخل عددًا صحيحًا من 1 إلى 1000."]) {
+      const text = byId("settings").getByText(label, { exact: true });
+      assert.equal(await text.evaluate(el => getComputedStyle(el).direction), "rtl");
+      assert.equal(await text.evaluate(el => getComputedStyle(el).textAlign), on ? "right" : "left");
+    }
+    assert.equal(await byId("custom-limit").evaluate(el => getComputedStyle(el).direction), "ltr");
     assert.equal(await mirror.getAttribute("aria-pressed"), String(on));
     assert.equal(await reset.count(), on ? 0 : 1);
     for (const [a, b] of [["limit-10", "limit-100"], ["custom-limit", "apply-limit"],
