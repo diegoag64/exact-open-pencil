@@ -315,38 +315,40 @@ component App:
               text "Cancel"
             button(style=[Primary], height=40, press=answerClose("save"), testId="close-save"):
               text "Save"
-      dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? "Keyboard Shortcuts" : "Command palette"), cancel=cancelCommands, width=520, max-width="92vw", height=524, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="#ffffff"):
+      dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? "Keyboard Shortcuts" : "Command palette"), cancel=cancelCommands, width=520, max-width="92vw", height=524, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
         if showingShortcuts:
           column(width="100%", height="100%", box-sizing="border-box", padding=18, gap=12):
             row(align-items="center", gap=8):
-              text("Keyboard Shortcuts", role="heading", flex=1, font-size=20, font-weight=700, color="#182238")
-              button(style=[Primary], id="shortcuts-done", testId="shortcuts-done", press=dismissCommands):
+              text("Keyboard Shortcuts", role="heading", flex=1, font-size=20, font-weight=700, color="surface")
+              button(style=[Tool], background-color="accent", color="on.accent", id="shortcuts-done", testId="shortcuts-done", press=dismissCommands):
                 text "Done"
             column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label="Shortcut reference", testId="shortcut-list"):
-              text("Use Ctrl instead of Cmd on Windows and Linux.", font-size=14, color="#52617b")
+              text("Use Ctrl instead of Cmd on Windows and Linux.", font-size=14, color="muted")
               for binding, index in shortcuts key=binding.label:
                 if index == 0 || index == 5:
-                  text(index == 0 ? "Canvas focused" : "Command palette", padding-top=10, font-size=14, font-weight=700, color="#285df6")
+                  text(index == 0 ? "Canvas focused" : "Command palette", padding-top=10, font-size=14, font-weight=700, color="muted")
                 row(align-items="center", gap=8, min-height=34):
-                  text(binding.label, flex=1, font-size=15, color="#182238")
-                  text(binding.keys, background-color="#eff3fb", color="#344361", padding="5px 9px", border-radius=6, font-size=13, font-weight=600)
+                  text(binding.label, flex=1, font-size=15, color="surface")
+                  text(binding.keys, background-color="panel.field", color="surface", padding="5px 9px", border-radius=6, font-size=13, font-weight=600)
         else:
           column(width="100%", height="100%", box-sizing="border-box", padding=16, gap=10):
             row(align-items="center", gap=10):
-              input(id="command-search", testId="command-search", type="search", aria-label="Search commands", aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder="Search commands…", value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=12, border-radius=9, border-width=1, border-style="solid", border-color="#cbd5e7", color="#182238", font-size=16)
-              button(style=[Tool], testId="palette-close", aria-label="Close command palette", press=dismissCommands, background-color="#eff3fb", color="#344361"):
+              input(id="command-search", testId="command-search", type="search", aria-label="Search commands", aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder="Search commands…", value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=12, border-radius=9, border-width=1, border-style="solid", background-color="panel", border-color="border", color="surface", font-size=16):
+                ::placeholder
+                  color="muted"
+              button(style=[Tool], testId="palette-close", aria-label="Close command palette", press=dismissCommands, background-color="panel.field", color="surface"):
                 text "Close"
             column(flex=1, min-height=0, overflow="auto", gap=4):
               if results.length == 0:
-                text("No commands found", role="status", testId="palette-empty", padding=16, color="#52617b", font-size=15)
+                text("No commands found", role="status", testId="palette-empty", padding=16, color="muted", font-size=15)
               else:
                 column(id="palette-list", role="listbox", aria-label="Commands", gap=4):
                   for item, index in results key=item.id:
                     if index == 0 || index == editResults.length || item.id == "help-shortcuts":
-                      text(item.id == "help-shortcuts" ? "Help" : index < editResults.length ? "Edit" : "View", font-size=13, font-weight=600, color="#52617b", padding-left=12)
-                    button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "#e9efff" : "#ffffff"), color=(!item.enabled ? "#8590a6" : highlighted == item.id ? "#194bca" : "#182238"), font-size=15):
+                      text(item.id == "help-shortcuts" ? "Help" : index < editResults.length ? "Edit" : "View", font-size=13, font-weight=600, color="muted", padding-left=12)
+                    button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), height=40, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
                       text(item.label)
-            text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="#52617b", font-size=13, padding-left=12)
+            text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="muted", font-size=13, padding-left=12)
       dialog(id="settings", testId="settings", aria-label="General settings", width=440, max-width="92vw", height=334, padding=0, border-width=0, border-radius=20, background-color="#ffffff"):
         column(padding=26, gap=16, box-sizing="border-box", height="100%", width="100%"):
           text("General settings", role="heading", font-weight=700, font-size=24, color="#182238")
@@ -359,7 +361,7 @@ component App:
                 text(limit == count ? `✓  ${count}` : count)
           row(gap=10, align-items="center"):
             text("Custom", color="#182238", font-size=14)
-            input(testId="custom-limit", aria-label="Number of recent files", value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="#d3dae7", border-radius=8, color="#182238", font-size=15)
+            input(testId="custom-limit", background-color="#ffffff", aria-label="Number of recent files", value=draftLimit, input=editLimit, flex=1, min-width=0, height=38, padding-left=12, border-width=1, border-style="solid", border-color="#d3dae7", border-radius=8, color="#182238", font-size=15)
             button(style=[Tool], height=38, press=setLimit(draftLimit), testId="apply-limit"):
               text("Apply")
           column(flex=1):

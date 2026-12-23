@@ -174,6 +174,7 @@ async function webkitTour() {
     await tab.getByTestId("close").click();
     await tab.getByTestId("home-new-design").click();
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
+    await paletteTheme(tab, "webkit");
     await tab.getByTestId("tabbar-new").click();
     const field = tab.getByRole("searchbox", { name: "Search files…" });
     await field.waitFor();
@@ -310,6 +311,52 @@ async function paletteHistory() {
   await click("undo");
   assert.equal((await idle(8)).dirty, "false");
   log.push({ stage: "palette-history" });
+}
+
+async function paletteTheme(tab, engine) {
+  // Read the pinned OpenPencil theme independently of the Forma mapping.
+  const css = await readFile(source + "/packages/theme/src/tokens.css", "utf8");
+  const [base, overrides] = css.split("html[data-theme='light'] {");
+  const tokens = block => Object.fromEntries(
+    [...block.split("}")[0].matchAll(/--color-([\w-]+): #([a-f0-9]{6});/g)]
+      .map(([, role, hex]) => [role, "rgb(" + hex.match(/../g).map(v => parseInt(v, 16)).join(", ") + ")"]),
+  );
+  const dark = tokens(base.split("@theme {")[1]);
+  const light = { ...dark, ...tokens(overrides) };
+  const byId = id => tab.getByTestId(id);
+  const search = byId("command-search");
+  await byId("commands").click();
+  await search.waitFor();
+  for (const [colorScheme, colors] of [["light", light], ["dark", dark]]) {
+    await tab.emulateMedia({ colorScheme });
+    await tab.waitForFunction(scheme => matchMedia("(prefers-color-scheme: " + scheme + ")").matches, colorScheme);
+    const check = async (locator, property, role, pseudo = null) => {
+      const actual = await locator.evaluate((el, [key, pseudo]) => getComputedStyle(el, pseudo)[key], [property, pseudo]);
+      assert.equal(actual, colors[role], engine + " " + colorScheme + " " + role + " " + locator);
+    };
+    await check(byId("palette"), "backgroundColor", "panel");
+    await check(search, "color", "surface");
+    await check(search, "borderTopColor", "border");
+    await check(search, "color", "muted", "::placeholder");
+    await check(byId("palette-close"), "backgroundColor", "panel-field");
+    await check(byId("palette-undo"), "color", "muted");
+    await check(byId("palette-zoom-100"), "backgroundColor", "hover");
+    await search.press("ArrowDown");
+    await check(byId("palette-zoom-100"), "backgroundColor", "panel");
+    await check(byId("palette-zoom-fit"), "backgroundColor", "hover");
+    await tab.screenshot({ path: capture + "/" + engine + "-palette-" + colorScheme + ".png" });
+    await search.fill("missing");
+    await check(byId("palette-empty"), "color", "muted");
+    await search.fill("keyboard");
+    await search.press("Enter");
+    await check(byId("shortcut-list").getByText("Cmd + Z", { exact: true }), "backgroundColor", "panel-field");
+    await check(byId("shortcuts-done"), "backgroundColor", "accent");
+    await check(byId("shortcuts-done"), "color", "on-accent");
+    await tab.screenshot({ path: capture + "/" + engine + "-guide-" + colorScheme + ".png" });
+    await byId("shortcuts-done").click();
+    if (colorScheme === "light") await byId("commands").click();
+  }
+  await tab.emulateMedia({ colorScheme: null });
 }
 
 async function keyboardHelp() {
@@ -941,6 +988,8 @@ try {
   }
   log.push({ stage: "open", ...initial, painted });
   await page.screenshot({ path: capture + "/open.png" });
+  await paletteTheme(page, "chromium");
+  log.push({ stage: "palette-theme" });
   await keyboardHelp();
   assert.deepEqual(await idle(0), initial);
   await commandPalette();

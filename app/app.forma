@@ -1,0 +1,12 @@
+forma pencil
+
+// OpenPencil interface roles, light first and dark second.
+theme
+  panel = light-dark(#ffffff, #2a2a2a)
+  panel.field = light-dark(#f0f1f3, #383838)
+  surface = light-dark(#1f2328, #f0f0f0)
+  muted = light-dark(#5f6673, #a6a6a6)
+  border = light-dark(#d8dce3, #3a3a3a)
+  hover = light-dark(#eef1f5, #353535)
+  accent = #2563eb  scheme=fixed
+  on.accent = #ffffff  scheme=fixed

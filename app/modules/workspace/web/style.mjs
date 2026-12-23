@@ -1,6 +1,6 @@
 export const style = `
 * { box-sizing:border-box }
-:host { display:block; font:13px/1.45 system-ui,sans-serif; color:#202634 }
+:host { color-scheme:light; display:block; font:13px/1.45 system-ui,sans-serif; color:#202634 }
 .shell { display:grid;grid-template-columns:210px minmax(0,1fr) 224px;height:100%;background:white }
 aside { min-width:0;padding:18px 14px;overflow:auto }
 header { font-weight:650; margin:0 0 12px }

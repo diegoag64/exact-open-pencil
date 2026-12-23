@@ -37,10 +37,12 @@ def package(work, out, test):
     return product
 
 
-def launch(product, folder, trial, script):
+def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") else "press:open;"
     flags = [] if trial == "close-real-panel" else ["--exact-background"]
+    if appearance:
+        flags.extend(["--exact-appearance", appearance, "--exact-snapshot-png", folder / (trial + "-host.png")])
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
@@ -57,11 +59,14 @@ def launch(product, folder, trial, script):
 
 def verify_shortcuts(product, folder):
     show = "wait:2500;press:commands;wait:400;type:command-search:keyboard;wait:300;key:\r:36;wait:450"
-    launch(product, folder, "shortcuts", show)
-    report = json.loads((folder / "shortcuts.json").read_text())
-    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "shortcuts-done"
-    for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Shift + Backslash", "Esc"]:
-        assert text in report["texts"], text
+    for appearance in ["light", "dark"]:
+        trial = "shortcuts-" + appearance
+        launch(product, folder, trial, show, appearance)
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["is_dark"] == (appearance == "dark")
+        assert report["dialogs_open"] == 1 and report["focused_test_id"] == "shortcuts-done"
+        for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Shift + Backslash", "Esc"]:
+            assert text in report["texts"], text
     launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
     closed = json.loads((folder / "shortcuts-return.json").read_text())
     assert closed["dialogs_open"] == 0 and closed["focused_test_id"] == "commands"
