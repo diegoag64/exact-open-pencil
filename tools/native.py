@@ -44,10 +44,17 @@ def package(work, out, test):
     return product
 
 
+FOREGROUND = False
+
+
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") else "press:open;"
-    flags = [] if trial == "close-real-panel" or trial.startswith(("commands-", "welcome-focus-", "view-escape-")) else ["--exact-background"]
+    panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
+    if panel and not FOREGROUND:
+        raise RuntimeError("Real panels require --check-panel")
+    visible = FOREGROUND and (panel or trial.startswith(("commands-", "welcome-focus-", "view-escape-")))
+    flags = [] if visible else ["--exact-background"]
     if appearance:
         flags.extend(["--exact-appearance", appearance, "--exact-snapshot-png", folder / (trial + "-host.png")])
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
@@ -365,7 +372,7 @@ def verify_search(product, folder):
             report = json.loads((folder / (trial + ".json")).read_text())
             assert report["is_dark"] == (appearance == "dark")
             assert ("New tab" if place == "new" else "Local workspace") in report["texts"]
-            assert "No matching files" in report["texts"] and "Clear" in report["texts"]
+            assert "No files match “missing”." in report["texts"] and "Clear" in report["texts"]
             launch(product, folder, trial + "-clear", search + ";press:clear-search;wait:400", appearance)
             cleared = json.loads((folder / (trial + "-clear.json")).read_text())
             assert "No recent files" in cleared["texts"] and "Clear" not in cleared["texts"]
@@ -450,7 +457,7 @@ def verify_language(product, folder):
            "type:file-search:draft;press:settings-open;wait:400;type:custom-limit:37;"
            "select:settings-language:pt-BR;wait:400;press:app-settings-done;wait:450", "light")
     result = json.loads((work / "welcome-language.json").read_text())
-    assert result["dialogs_open"] == 0 and "draft" in result["texts"] and "No matching files" in result["texts"]
+    assert result["dialogs_open"] == 0 and "draft" in result["texts"] and "Nenhum arquivo corresponde a “draft”." in result["texts"] and "Limpar" in result["texts"]
     assert result["focused_test_id"] == "file-search"
     assert (work / "language.txt").read_text() == "pt-BR"
     assert (work / "limit.txt").read_text() == "37"
@@ -485,7 +492,7 @@ def verify_language(product, folder):
         assert (work / "language.txt").read_text() == "de"
         assert report["dialogs_open"] == 0 and report["focused_test_id"] == focus, trial
         if name == "escape":
-            assert "draft" in report["texts"] and "No matching files" in report["texts"]
+            assert "draft" in report["texts"] and "Keine Dateien entsprechen „draft“." in report["texts"] and "Löschen" in report["texts"]
 
     for name, start, end in [
         ("home", "focus:file-search;wait:300", "press:app-settings-done"),
@@ -559,9 +566,12 @@ def verify(product, folder, bun):
     verify_toolbar(product, folder)
     verify_close(product, folder)
     verify_palette_close(product, folder)
-    verify_command_key(product, folder)
-    verify_command_settings(product, folder)
-    verify_saving_dialog(product, folder)
+    if FOREGROUND:
+        verify_command_key(product, folder)
+        verify_command_settings(product, folder)
+        verify_saving_dialog(product, folder)
+    else:
+        print("Skipped key-window checks (Cmd+K, Settings priority, save behind dialog). Opt in with --foreground.", flush=True)
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
     verify_palette_ranking(product, folder)
@@ -701,9 +711,11 @@ def shadow(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
     args = parser.parse_args()
+    FOREGROUND = args.foreground or args.check_panel
     out = args.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")

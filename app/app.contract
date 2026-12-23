@@ -152,6 +152,12 @@ component App:
       tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, query=value) : t)
   action newTab():
     drawing-view.newTab(target="board")
+  state clearLabel = "Clear"
+  state noMatchLabel = "No files match “{query}”."
+  action setClearLabel(value: string):
+    clearLabel = value
+  action setNoMatchLabel(value: string):
+    noMatchLabel = value
   state searchLabel = "Search files…"
   action setSearchLabel(value: string):
     // A new prompt replaces the field the dialog would normally refocus.
@@ -597,10 +603,11 @@ component App:
                   ::placeholder
                     color="muted"
               if query != "":
-                button(style=[Card], height=44, color="primary", press=search(""), testId="clear-search"):
-                  text("Clear", font-size=14, font-weight=600)
+                button(style=[Card], height=44, color="primary", press=search(""), aria-label=clearLabel, testId="clear-search"):
+                  text(clearLabel, font-size=14, font-weight=600)
             if needle != "" && matches.length == 0:
-              text("No matching files", testId="no-matches", background-color="panel", color="muted", padding=16, border-radius=10, font-size=15)
+              column(testId="no-matches-panel", background-color="panel", padding=16, border-radius=10):
+                text(noMatchLabel.split("{query}").join(query.trim()), testId="no-matches", white-space="normal", overflow-wrap="anywhere", color="muted", font-size=15)
             elif recentList.length == 0:
               column(testId="recent-empty", background-color="panel", border-radius=12, padding=32, gap=8):
                 text("No recent files", font-size=16, font-weight=600, color="surface")
@@ -614,4 +621,4 @@ component App:
                     text(part(entry, 2), color="muted", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

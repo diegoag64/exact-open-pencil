@@ -14,6 +14,36 @@ export const searchLabels = {
   "zh-CN": "搜索文件…"
 };
 
+export const clearLabels = {
+  "en": "Clear",
+  "ar": "مسح",
+  "de": "Löschen",
+  "es": "Limpiar",
+  "fr": "Effacer",
+  "it": "Cancella",
+  "ja": "クリア",
+  "ko": "지우기",
+  "pl": "Wyczyść",
+  "pt-BR": "Limpar",
+  "ru": "Очистить",
+  "zh-CN": "清除"
+};
+
+export const noMatchLabels = {
+  "en": "No files match “{query}”.",
+  "ar": "لا توجد ملفات تطابق «{query}».",
+  "de": "Keine Dateien entsprechen „{query}“.",
+  "es": "Ningún archivo coincide con «{query}».",
+  "fr": "Aucun fichier ne correspond à « {query} ».",
+  "it": "Nessun file corrisponde a «{query}».",
+  "ja": "「{query}」に一致するファイルはありません。",
+  "ko": "“{query}”와 일치하는 파일이 없습니다.",
+  "pl": "Brak plików pasujących do „{query}”.",
+  "pt-BR": "Nenhum arquivo corresponde a “{query}”.",
+  "ru": "Нет файлов по запросу «{query}».",
+  "zh-CN": "没有与“{query}”匹配的文件。"
+};
+
 function languageScript(tag) {
   try {
     const { language, script } = new Intl.Locale(tag).maximize();

@@ -34,7 +34,7 @@ Choose **50%**, **100%** or **200%** in a split view’s header. With one canvas
 
 ## Home and local document tabs
 
-Choose **Settings → Language** to change the Home and New tab search prompt. The choice takes effect immediately and stays on this device, even if you close Settings with Escape. If the browser refuses to save the choice, it applies until you reload the page. Until you choose a language, search follows your browser or macOS preferences and falls back to English. The rest of the workspace is still in English.
+Choose **Settings → Language** to translate the Home and New tab search prompt, Clear button and no-results message. The choice takes effect immediately and stays on this device, even if you close Settings with Escape. If the browser refuses to save the choice, it applies until you reload the page. Until you choose a language, search follows your browser or macOS preferences and falls back to English. The rest of the workspace is still in English.
 
 Use **+** to open a New tab. On desktop, search receives focus when you launch Home, dismiss Welcome, open a New tab, switch to Home from Commands or close the last design and return to Home. If a browser save closes the design behind Settings or Commands, search waits until you dismiss the dialog. If the selected tab button already has focus, focus stays there. On touch screens, tap search to start typing. Home and each New tab remember separate searches while open. Search by visible file name or detail. Creating a design replaces the active New tab.
 
@@ -69,7 +69,9 @@ Open [the workspace](http://127.0.0.1:8080/), choose **Open FIG** and select `.p
 
 ## Try the macOS experiment
 
-After the same preparation, run `python3 tools/native.py` on Apple Silicon with Xcode and rustup for the [offline exchange check](evidence/0104/README.md). Run `python3 tools/native.py --check-panel` to bring the test app to the foreground and automatically cancel real Open and Save panels. It exercises both commands by click and Enter, plus toolbar Save Copy and Close → Save. For the interactive build, choose a fresh output folder.
+After the same preparation, run `python3 tools/native.py` on Apple Silicon with Xcode and rustup for the [offline exchange check](evidence/0104/README.md). The default runs in the background. It skips three checks that require an active macOS window. Use `python3 tools/native.py --foreground` to include Cmd+K, Settings priority and saving behind a dialog. This can interrupt typing.
+
+Run `python3 tools/native.py --check-panel` to bring the test app to the foreground and automatically cancel real Open and Save panels. It exercises both commands by click and Enter, plus toolbar Save Copy and Close → Save. For the interactive build, choose a fresh output folder.
 
 ```sh
 python3 tools/native.py --build .parity/pencil-mac

@@ -28,6 +28,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     guard let module = localeModule,
           let code = module.forProperty("resolveLocale")?.call(withArguments: [languages, saved])?.toString(),
           let label = module.forProperty("searchLabels")?.forProperty(code), label.isString,
+          let clear = module.forProperty("clearLabels")?.forProperty(code), clear.isString,
+          let empty = module.forProperty("noMatchLabels")?.forProperty(code), empty.isString,
+          let clearText = clear.toString(), let emptyText = empty.toString(),
           let text = label.toString(), !persist || code == saved else {
       try? emitLanguage("unavailable")
       return
@@ -35,6 +38,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitSearchLabel(text)
+    try? emitClearLabel(clearText)
+    try? emitNoMatchLabel(emptyText)
   }
   override var view: NSView { board }
   override func update(_ props: Props) {

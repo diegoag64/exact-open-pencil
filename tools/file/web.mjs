@@ -811,7 +811,7 @@ async function languageSettings(browser, engine) {
   const field = byId("file-search");
   const choice = byId("settings-language");
   const saved = () => tab.evaluate(() => localStorage.getItem("open-pencil-locale"));
-  const { searchLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const { searchLabels, clearLabels, noMatchLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   try {
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
@@ -831,6 +831,9 @@ async function languageSettings(browser, engine) {
       assert.equal(await choice.inputValue(), code);
       assert.equal(await field.getAttribute("aria-label"), label);
       assert.equal(await field.getAttribute("placeholder"), label);
+      assert.equal(await byId("clear-search").innerText(), clearLabels[code]);
+      assert.equal(await byId("clear-search").getAttribute("aria-label"), clearLabels[code]);
+      assert.equal(await byId("no-matches").textContent(), noMatchLabels[code].replace("{query}", "draft"));
       assert.equal(await field.inputValue(), "draft");
       assert.equal(await byId("custom-limit").inputValue(), "37");
     }
@@ -873,6 +876,38 @@ async function languageSettings(browser, engine) {
     await byId("app-settings-done").click();
     await byId("tabbar-new").click();
     assert.equal(await field.getAttribute("placeholder"), searchLabels.de);
+    await tab.setViewportSize({ width: 360, height: 640 });
+    const result = byId("no-matches");
+    async function checkWrapped(code, query) {
+      await field.fill("  " + query + "  ");
+      assert.equal(await result.textContent(), noMatchLabels[code].replace("{query}", () => query));
+      await result.scrollIntoViewIfNeeded();
+      assert(await result.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const lines = Array.from(range.getClientRects());
+        return lines.length > 1 && box.left >= 0 && box.right <= innerWidth &&
+          el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+          lines.every(line => line.left >= box.left && line.right <= box.right &&
+            line.top >= box.top && line.bottom <= box.bottom);
+      }), code + " should wrap the full no-results message");
+    }
+    await checkWrapped("de", "MiXeD {query} $& <tag> " + "長".repeat(150));
+    await tab.getByRole("button", { name: "Löschen", exact: true }).click();
+    assert.equal(await field.inputValue(), "");
+    await field.fill("Entwurf");
+    await byId("no-matches").scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: capture + "/" + engine + "-search-de.png" });
+    for (const code of ["ja", "ko", "zh-CN"]) {
+      await byId("settings-open").click();
+      await choice.selectOption(code);
+      await byId("app-settings-done").click();
+      await checkWrapped(code, "Quarterly marketing website redesign final version");
+      if (code === "ja")
+        await tab.screenshot({ path: capture + "/" + engine + "-search-ja.png" });
+      await checkWrapped(code, "W".repeat(200));
+    }
   } finally {
     await tab.close();
   }
@@ -1286,7 +1321,7 @@ async function fileSearchTheme(tab, engine) {
       await check(clear, "backgroundColor", "panel");
       await check(clear, "color", "primary");
       await check(empty, "color", "muted");
-      await check(empty, "backgroundColor", "panel");
+      await check(tab.getByTestId("no-matches-panel"), "backgroundColor", "panel");
       await tab.screenshot({ path: capture + "/" + engine + "-search-" + place + "-" + scheme + ".png" });
       if (engine === "chromium") {
         await clearGlyph(tab, field);

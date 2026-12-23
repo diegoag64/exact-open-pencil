@@ -6,5 +6,6 @@ Read [the design map](llp/0000-port.explainer.md) and run `python3 tools/record.
 - Before implementation read [the boundary](llp/0002-architecture.rfc.md), [the proof rules](llp/0003-parity.spec.md) and the owning plan. Start with its source paths relative to the reference checkout. Use a disposable copy for builds and writes. Keep real user documents and credentials out of tests.
 - When blocked, record the failing command, host, observed result and next discriminating test in the plan. Continue independent work. For SDK questions follow [host triage](llp/0004-hosts.research.md) before suggesting an issue. Filing or sending reports requires authorization.
 - Update the plan and its evidence with the implementation. Follow [LLP conventions](llp/AGENTS.md). Run the relevant checks and the record checker. Report remaining skips and host limits.
+- Keep tests and review probes in the background. Use headless browsers and the default `tools/native.py` launcher or `--exact-background` for direct macOS probes. Only use foreground windows or real panels when explicitly requested. Report skipped checks.
 - Use `$exact-review` for every targeted review and recheck.
 - When possible, include a visual of the implemented change in the final response. Prefer a capture from a verified run.

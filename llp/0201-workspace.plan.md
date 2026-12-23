@@ -119,6 +119,8 @@
 
 [Language preference](../evidence/0201.md#language-preference) covers the selector, macOS search and Commands focus after Done and Escape, the visible prompt after clearing a query, session changes when web storage fails and local persistence.
 
-Next in step 2, translate the remaining Home search states, including Clear and the empty results message, using the pinned file catalogs. Check long strings and accessible labels. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Localized search results](../evidence/0201.md#localized-search-results) covers Clear and no results on Home and New tab, including [wrapping long queries](../evidence/0201.md#long-search-messages) and background macOS checks.
+
+Next in step 2, translate the Recent files heading and empty state using the pinned catalogs. Check the empty list separately from a search with no matches. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
