@@ -201,7 +201,9 @@
 
 [Holding Enter on mirror reset](../evidence/0201.md#holding-enter-on-mirror-reset) covers repeated activation and release in Settings.
 
-Next in step 2, restore focus after pointer opening Settings on Home and in a picker. Check Escape, Done, language changes and the custom field. Full document direction, remaining chrome and bidirectional punctuation are still open. Check Chromium’s search × spacing beside Arabic queries. On Mac, recheck the active tab after shrinking the window while Commands is open and then dismissing it. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
+[Returning from Home Settings](../evidence/0201.md#returning-from-home-settings) covers the opener, search, custom field and tab focus.
+
+Next in step 2, match Home and Commands search direction to the mirror preference. Check caret movement, cancel control spacing, placeholders and focus across changes. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, recheck the active tab after shrinking the window while Commands is open and then dismissing it. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 

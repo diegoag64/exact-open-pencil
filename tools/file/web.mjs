@@ -1538,6 +1538,49 @@ async function clearSearch(browser, engine) {
   }
 }
 
+async function settingsOpener(browser, engine) {
+  const tab = await browser.newPage({ locale: "ar", viewport: { width: 900, height: 760 } });
+  const byId = id => tab.getByTestId(id);
+  const settings = byId("settings-open"), search = byId("file-search");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    for (const picker of [false, true]) {
+      if (picker) await byId("tabbar-new").click();
+      await search.fill("draft");
+      await byId("clear-search").click();
+      await settings.click();
+      await byId("settings-language").selectOption(picker ? "ar" : "en");
+      await byId("app-settings-done").click();
+      await tab.locator('[data-testid="settings-open"]:focus').waitFor();
+      await search.fill("draft");
+      for (const opener of ["pointer", "keyboard", "home", "file-search"]) {
+        for (const cancel of [true, false]) {
+          let expected = settings;
+          if (opener === "pointer") await settings.click();
+          else if (opener === "keyboard") await settings.press("Enter");
+          else {
+            expected = byId(opener);
+            await expected.focus();
+            await settings.evaluate(el => el.click());
+          }
+          await byId("custom-limit").fill(picker ? "39" : "37");
+          if (cancel) await tab.keyboard.press("Escape");
+          else await byId("app-settings-done").click();
+          await byId("settings").waitFor({ state: "hidden" });
+          await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert(await expected.evaluate(el => el.matches(":focus")), [engine, picker, opener, cancel].join(" "));
+          assert.equal(await search.inputValue(), "draft");
+        }
+      }
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function mirrorToolbar(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 320, height: 820 } });
   const byId = id => tab.getByTestId(id);
@@ -2582,6 +2625,7 @@ async function localeSearch(browser, engine) {
   await localizedActions(browser, engine);
   await tabKeys(browser, engine);
   await clearSearch(browser, engine);
+  await settingsOpener(browser, engine);
   await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);

@@ -600,6 +600,27 @@ def verify_clear_search(product, folder):
             assert report["focused_test_id"] == "file-search" and "42" not in report["texts"], trial
 
 
+def verify_settings_opener(product, folder):
+    work = folder / "settings-opener"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    for language in ["en", "ar"]:
+        (work / "language.txt").write_text(language)
+        for name, opening, close, focus in [
+            ("home", "type:file-search:draft", "press:app-settings-done", "file-search"),
+            ("picker", "press:tabbar-new;wait:500;type:file-search:draft", "key:\x1b:53", "file-search"),
+            ("button", "focus:home", "press:app-settings-done", "home"),
+            ("settings", "focus:settings-open", "key:\x1b:53", "settings-open"),
+        ]:
+            trial = f"welcome-custom-{language}-{name}"
+            launch(product, work, trial, opening + ";wait:400;press:settings-open;wait:500;"
+                   "type:custom-limit:37;wait:400;" + close + ";wait:650", "light")
+            report = json.loads((work / (trial + ".json")).read_text())
+            assert report["dialogs_open"] == 0 and report["focused_test_id"] == focus, trial
+            if focus == "file-search":
+                assert "draft" in report["texts"], trial
+
+
 def verify_tab_language(product, folder):
     work = folder / "tab-language"
     work.mkdir()
@@ -975,6 +996,7 @@ def verify(product, folder, bun):
     verify_mirror_toolbar(product, folder)
     verify_tab_keys(product, folder)
     verify_clear_search(product, folder)
+    verify_settings_opener(product, folder)
     verify_tab_language(product, folder)
     verify_tour_language(product, folder)
     verify_toolbar(product, folder)
