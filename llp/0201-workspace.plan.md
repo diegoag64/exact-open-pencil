@@ -111,8 +111,8 @@
 
 [Dialog focus after a save](../evidence/0201.md#dialog-focus-after-a-save) covers returning to search when the opener disappears and preserving focus on a surviving Home or New tab button.
 
-Next in step 2, check keyboard focus after Escape from the View menu on foreground macOS and both web engines. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+[Escape from View](../evidence/0201.md#escape-from-view) covers returning focus to the menu button on both hosts.
 
-On macOS arm64, the background script `press:view-menu;wait:350;key:<Escape>:53;wait:400` returned an empty `focused_test_id` on both the previous and updated signed builds. Check the foreground first responder after Escape before claiming native focus return.
+Next in step 2, check whether a macOS save can finish behind Commands or Settings. Verify focus when the opener disappears or a selected tab survives. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.

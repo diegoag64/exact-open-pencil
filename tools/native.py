@@ -43,7 +43,7 @@ def package(work, out, test):
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") else "press:open;"
-    flags = [] if trial == "close-real-panel" or trial.startswith(("commands-", "welcome-focus-")) else ["--exact-background"]
+    flags = [] if trial == "close-real-panel" or trial.startswith(("commands-", "welcome-focus-", "view-escape-")) else ["--exact-background"]
     if appearance:
         flags.extend(["--exact-appearance", appearance, "--exact-snapshot-png", folder / (trial + "-host.png")])
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
@@ -354,6 +354,22 @@ def verify_recent_theme(product, folder):
             assert "gold-preview.fig" in report["texts"] and "Remove" in report["texts"]
 
 
+def verify_view_escape(product, folder):
+    show = "press:view-menu;wait:450;"
+    move = "key:\uf701:125;wait:300;"
+    escape = "key:\x1b:53;wait:500"
+    for name, keys, dialogs, focus in [
+        ("open", move, 1, "zoom-fit"),
+        ("first", escape, 0, "view-menu"),
+        ("moved", move + escape, 0, "view-menu"),
+    ]:
+        trial = "view-escape-" + name
+        launch(product, folder, trial, "wait:2500;" + show + keys, "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == dialogs, trial
+        assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
+
+
 def verify_view_menu(product, folder):
     show = "press:view-menu;wait:400;"
     splits = "".join(show + "press:split-" + side + ";wait:650;" for side in ["right", "down", "right"])
@@ -460,6 +476,7 @@ def verify(product, folder, bun):
     verify_palette_focus(product, folder)
     verify_palette_history(product, folder)
     verify_view_menu(product, folder)
+    verify_view_escape(product, folder)
     menu = launch(product, folder, "menu", "wait:2500;press:view-menu;wait:250;press:zoom-100;"
                   "wait:450;press:view-menu;wait:250;press:zoom-fit;"
                   "wait:450;press:view-menu;wait:250;press:split-right;"

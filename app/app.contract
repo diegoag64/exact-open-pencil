@@ -250,11 +250,13 @@ component App:
   state focusedViewItem = ""
   action markViewItem(id: string):
     focusedViewItem = id
+  action cancelView():
+    preventDefault()
+    hidePopover("view-actions")
+    focus("view-menu")
   action moveInView(id: string, key: string):
     if key == "Escape":
-      hidePopover("view-actions")
-      focus("view-menu")
-      preventDefault()
+      cancelView()
     elif (key == "ArrowUp" || key == "ArrowDown") && enabledViews.length > 0:
       let count = enabledViews.length
       let next = (enabledViews.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
@@ -519,7 +521,7 @@ component App:
               text "Commands"
             button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
               text "View"
-            column(id="view-actions", keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
+            column(id="view-actions", cancel=cancelView, keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label="View", position-area="bottom span-right", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
               for item, index in viewCommands key=item.id:
                 button(style=[Tool], background-color=(item.enabled && focusedViewItem == item.id ? "primary" : "panel"), width=160, role="menuitem", color=(!item.enabled ? "muted" : focusedViewItem == item.id ? "on.primary" : "surface"), focus=markViewItem(item.id), blur=markViewItem(""), disabled=(!item.enabled), autofocus=(index == 0), id=`command-${item.id}`, keydown=moveInView(item.id), press=runCommand(item.id, false), testId=item.id, popovertarget="view-actions", popovertargetaction="hide"):
                   text(item.label)

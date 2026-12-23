@@ -908,8 +908,7 @@ async function webkitTour() {
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
     await toolbarTheme(tab, "webkit", "editor");
     await checkViewMenu(true, tab, "webkit");
-    await tab.keyboard.press("Escape");
-    await tab.locator('[data-testid="view-menu"]:focus').waitFor();
+    await escapeView(tab);
     await paletteTheme(tab, "webkit");
     await tab.getByTestId("tabbar-new").click();
     const field = tab.getByRole("searchbox", { name: "Search files…" });
@@ -1487,6 +1486,14 @@ async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
   }
 }
 
+async function escapeView(tab) {
+  await tab.keyboard.press("ArrowDown");
+  await tab.locator('[data-testid="zoom-fit"]:focus').waitFor();
+  await tab.keyboard.press("Escape");
+  await tab.getByTestId("view-actions").waitFor({ state: "hidden" });
+  await tab.locator('[data-testid="view-menu"]:focus').waitFor();
+}
+
 async function viewAction(name) {
   await click("view-menu");
   await page.getByRole("menuitem", { name, exact: true }).click();
@@ -1663,8 +1670,7 @@ async function nestedViews(revision) {
   await checkViewMenu(false);
   log.push({ stage: "view-theme" });
   await page.screenshot({ path: capture + "/view-at-cap.png" });
-  await page.keyboard.press("Escape");
-  await page.getByTestId("view-actions").waitFor({ state: "hidden" });
+  await escapeView(page);
   await page.getByLabel("Left bottom view", { exact: true }).press("Control+Shift+Backslash");
   assert.equal(await page.getByRole("separator").count(), 3);
   assert.equal(await divider("Resize left views").getAttribute("aria-valuenow"), "50");
@@ -1676,8 +1682,7 @@ async function nestedViews(revision) {
   await button("Close left bottom view").click();
   await button("Activate left view").waitFor();
   await checkViewMenu(true);
-  await page.keyboard.press("Escape");
-  await page.getByTestId("view-actions").waitFor({ state: "hidden" });
+  await escapeView(page);
   assert.equal(await right.getAttribute("aria-valuenow"), "55");
   await button("Activate right bottom view").click();
   await idle(revision);
