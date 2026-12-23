@@ -2037,7 +2037,7 @@ async function mirrorView(browser, engine) {
         await open();
         await byId("split-" + side).click();
         const orientation = side === "right" ? "vertical" : "horizontal";
-        await tab.locator(`[role="separator"][aria-orientation="${orientation}"]`).waitFor();
+        await tab.locator(`main [role="separator"][aria-orientation="${orientation}"]`).waitFor();
       }
     } finally {
       await tab.close();
@@ -2510,6 +2510,83 @@ async function savedSidebars(browser, engine) {
     await check([21, 55, 24], "invalid", 268.8, 307.2);
   } finally {
     await tab.close();
+  }
+}
+
+async function sidebarHandles(browser, engine) {
+  for (const [side, input] of [["left", "pointer"], ["right", "keyboard"], ["left", "keyboard"], ["right", "pointer"]]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    const left = side === "left";
+    const own = tab.locator(left ? "#layer-panel" : "#design-panel");
+    const other = tab.locator(left ? "#design-panel" : "#layer-panel");
+    const handle = byId(side + "-splitter-handle");
+    const width = async el => (await el.boundingBox()).width;
+    const open = async () => {
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      await handle.waitFor();
+    };
+    const scale = async value => {
+      await tab.keyboard.press("Control+k");
+      await byId("command-search").fill("settings");
+      await byId("command-search").press("Enter");
+      await byId("settings-scale").selectOption(value);
+      await byId("app-settings-done").click();
+    };
+    tab.setDefaultTimeout(5000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", e => errors.push(e.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await open();
+      const initial = await width(other);
+      await scale("125");
+      const before = await width(own);
+      const panel = await own.boundingBox();
+      const edge = left ? panel.x + panel.width : panel.x;
+      const grip = await handle.boundingBox();
+      assert(Math.abs(grip.x + grip.width / 2 - edge) < 1, side + " handle must meet panel edge");
+      await tab.setViewportSize({ width: 1100, height: 800 });
+      await tab.waitForFunction(el => {
+        const panel = el.getRootNode().getElementById(el.getAttribute("aria-controls"));
+        return Math.abs(Number(el.getAttribute("aria-valuenow")) - panel.getBoundingClientRect().width * 100 / innerWidth) < 0.01;
+      }, await handle.elementHandle());
+      await tab.setViewportSize({ width: 1280, height: 800 });
+      assert.equal(await handle.getAttribute("aria-controls"), await own.getAttribute("id"));
+      if (input === "keyboard") {
+        await handle.press(left ? "ArrowRight" : "ArrowLeft");
+      } else {
+        const cx = edge, cy = panel.y + panel.height / 2;
+        await tab.mouse.move(cx, cy);
+        await tab.mouse.down();
+        await tab.mouse.move(cx + (left ? 40 : -40), cy, { steps: 5 });
+        await tab.mouse.up();
+      }
+      const resized = await width(own);
+      assert(Math.abs(resized - before - (input === "keyboard" ? 128 : 40)) < 1, engine + " " + side + " " + input);
+      const saved = await tab.evaluate(() => JSON.parse(localStorage.getItem("open-pencil:editor-sidebar-widths")));
+      assert.equal(saved.widths[left ? 1 : 0], null);
+      assert(Math.abs(saved.widths[left ? 0 : 1] * 12.8 - resized) < 1);
+      assert.deepEqual(saved.layout, await tab.evaluate(() => JSON.parse(localStorage.getItem("open-pencil:editor-layout"))));
+      await tab.setViewportSize({ width: 900, height: 800 });
+      assert(await width(other) >= 299);
+      await tab.setViewportSize({ width: 1280, height: 800 });
+      await scale("150");
+      await tab.reload();
+      await open();
+      await scale("125");
+      assert(Math.abs(await width(own) - resized) < 1);
+      await scale("100");
+      assert(Math.abs(await width(other) - initial) < 1);
+      await handle.press(left ? "Home" : "End");
+      assert(Math.abs(await width(own) - 128) < 1);
+      await tab.setViewportSize({ width: 600, height: 800 });
+      await handle.waitFor({ state: "hidden" });
+    } finally {
+      await tab.close();
+    }
   }
 }
 
@@ -3979,6 +4056,7 @@ async function localeSearch(browser, engine) {
   await layerScroll(browser, engine);
   await sidebarWidths(browser, engine);
   await savedSidebars(browser, engine);
+  await sidebarHandles(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
@@ -4879,7 +4957,7 @@ async function nestedViews(revision) {
   await page.screenshot({ path: capture + "/view-at-cap.png" });
   await escapeView(page);
   await page.getByLabel("Left bottom view", { exact: true }).press("Control+Shift+Backslash");
-  assert.equal(await page.getByRole("separator").count(), 3);
+  assert.equal(await page.locator("main").getByRole("separator").count(), 3);
   assert.equal(await divider("Resize left views").getAttribute("aria-valuenow"), "50");
   await click("home");
   await page.getByTestId("recent-files-home").waitFor();

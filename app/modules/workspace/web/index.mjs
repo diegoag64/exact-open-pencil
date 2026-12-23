@@ -171,10 +171,14 @@ class Workspace {
     };
     this.shortWindow.addEventListener("change", this.syncHistory);
     this.syncHistory();
+    this.sidebarObserver = new ResizeObserver(() => this.updateSidebars.forEach(update => update()));
+    this.sidebarObserver.observe(shell);
+    this.updateSidebars = [this.bindSidebar(this.find("#layer-panel"), 0), this.bindSidebar(this.find("#design-panel"), 1)];
     this.compact = matchMedia("(width < 768px)");
     this.syncDrawer = () => {
       const focus = root.activeElement;
       const panel = focus?.closest("aside");
+      if (this.compact.matches && focus?.matches(".sidebar-handle")) this.activeCanvas().focus();
       if (!this.compact.matches && focus?.closest(".drawer,.mobile-history")) {
         this.closeFileMenu();
         this.activeCanvas().focus();
@@ -1072,6 +1076,89 @@ class Workspace {
       activate.textContent = count > 1 ? this.state.panePages?.[index].name ?? this.state.pageName : "";
     });
   }
+  bindSidebar(panel, index) {
+    const shell = panel.parentElement;
+    const side = index ? "right" : "left";
+    const sign = index ? -1 : 1;
+    const property = "--saved-" + side;
+    const handle = document.createElement("div");
+    handle.className = "sidebar-handle " + side;
+    handle.dataset.testid = side + "-splitter-handle";
+    handle.tabIndex = 0;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-orientation", "vertical");
+    handle.setAttribute("aria-controls", panel.id);
+    handle.setAttribute("aria-labelledby", index ? "design-heading" : "layers-heading");
+    if (index) panel.before(handle);
+    else panel.after(handle);
+    const measure = () => {
+      const width = shell.getBoundingClientRect().width;
+      const scaled = shell.classList.contains("scaled");
+      const min = scaled ? Math.min(35, 1500 * parseFloat(getComputedStyle(shell).fontSize) / width) : 10;
+      const max = scaled ? 35 : 30;
+      const now = 100 * panel.getBoundingClientRect().width / width;
+      return { width, min, max, now };
+    };
+    const update = () => {
+      if (!handle.getClientRects().length) return;
+      const { min, max, now } = measure();
+      for (const [key, value] of Object.entries({ min, max, now }))
+        handle.setAttribute("aria-value" + key, Math.round(value * 100) / 100);
+    };
+    this.sidebarObserver.observe(panel);
+    const show = value => {
+      if (value === null) this.host.style.removeProperty(property);
+      else this.host.style.setProperty(property, value + "%");
+      update();
+    };
+    const resize = (start, delta) => show(Math.max(start.min, Math.min(start.max, start.now + sign * delta)));
+    const finish = start => {
+      const { now } = measure();
+      if (Math.abs(now - start.now) < 0.0001) return show(this.sidebarWidths[index]);
+      this.sidebarWidths[index] = now;
+      const font = parseFloat(getComputedStyle(shell).fontSize);
+      const clamp = value => Math.max(10, Math.min(30, value));
+      const left = this.sidebarWidths[0] ?? clamp(18 * font / 16);
+      const right = this.sidebarWidths[1] ?? clamp(1600 * font / start.width);
+      const layout = [left, 100 - left - right, right];
+      try {
+        localStorage.setItem(layoutKey, JSON.stringify(layout));
+        localStorage.setItem(widthsKey, JSON.stringify({ widths: this.sidebarWidths, layout }));
+      } catch {
+        this.notice(settingsLabels[this.language].split("|")[10], true);
+      }
+    };
+    let drag;
+    handle.onkeydown = event => {
+      if (drag || event.altKey || event.ctrlKey || event.metaKey) return;
+      const step = event.shiftKey ? 100 : 10;
+      const delta = { ArrowLeft: -step, ArrowRight: step, Home: -100, End: 100 }[event.key];
+      if (typeof delta !== "number") return;
+      event.preventDefault();
+      const start = measure();
+      resize(start, delta);
+      finish(start);
+    };
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || drag) return;
+      handle.setPointerCapture(event.pointerId);
+      drag = { ...measure(), id: event.pointerId, x: event.clientX };
+    };
+    handle.onpointermove = event => {
+      if (drag?.id === event.pointerId) resize(drag, 100 * (event.clientX - drag.x) / drag.width);
+    };
+    handle.onpointerup = event => {
+      if (drag?.id !== event.pointerId) return;
+      if (handle.getClientRects().length && measure().width === drag.width) finish(drag);
+      else show(this.sidebarWidths[index]);
+      drag = null;
+    };
+    handle.onlostpointercapture = () => {
+      if (drag) show(this.sidebarWidths[index]);
+      drag = null;
+    };
+    return update;
+  }
   bindDivider(pair, divider, { id, down }, ratios, initial) {
     const setRatio = value => {
       const ratio = Math.max(20, Math.min(80, Math.round(value)));
@@ -1271,6 +1358,7 @@ class Workspace {
     window.removeEventListener("blur", this.cancelDrawer);
     this.shortWindow.removeEventListener("change", this.syncHistory);
     this.compact.removeEventListener("change", this.syncDrawer);
+    this.sidebarObserver.disconnect();
     this.observer.disconnect();
     for (const tab of this.tabs.values()) this.release(tab);
     this.tabs.clear();

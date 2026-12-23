@@ -265,7 +265,9 @@
 
 [Saved sidebar layout](../evidence/0201.md#saved-sidebar-layout) covers the two web storage records and width constraints.
 
-Next in step 2, resize web sidebars by keyboard and pointer without overwriting the opposite preference. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Sidebar handles](../evidence/0201.md#sidebar-handles) covers desktop web resizing and per-side persistence.
+
+Next in step 2, route Toggle UI to the active document and verify keyboard recovery when panels are hidden. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

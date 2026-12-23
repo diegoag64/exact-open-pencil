@@ -18,6 +18,17 @@ export const style = `
 .shell.scaled {
   --minimum:min(35%,15em); --maximum:35%;
 }
+.sidebar-handle {display:none}
+.shell:not(.compact,.home,.tour) {position:relative}
+.shell:not(.compact,.home,.tour) .sidebar-handle {
+  display:block;position:absolute;grid-row:1;top:0;bottom:0;width:8px;
+  cursor:col-resize;touch-action:none;user-select:none;z-index:1;outline-offset:-2px
+}
+.sidebar-handle.left {grid-column:1/2;right:-4px}
+.sidebar-handle.right {grid-column:3/4;left:-4px}
+.sidebar-handle::before {content:"";display:block;width:1px;height:100%;margin:auto;background:#d9dfe8}
+.sidebar-handle:is(:hover,:focus-visible) {background:#dbe7ff}
+.sidebar-handle:is(:hover,:focus-visible)::before {background:#285df6}
 aside { min-width:0;padding:18px 14px;overflow:auto }
 .shell:not(.home,.tour) aside {font-size:.8125em;padding:calc(18em / 13) calc(14em / 13)}
 .shell:not(.home,.tour) aside :is(small,label,output) {font-size:calc(12em / 13)}
