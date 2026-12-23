@@ -692,9 +692,11 @@ class Workspace {
         e.preventDefault();
         this.command("splitRight");
       }
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
+      if (e.defaultPrevented || e.isComposing || e.metaKey === e.ctrlKey || e.altKey || !this.state || this.state.tour) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" || (key === "y" && !e.shiftKey)) {
         e.preventDefault();
-        this.command(e.shiftKey ? "redo" : "undo");
+        this.command(key === "y" || e.shiftKey ? "redo" : "undo");
       }
     };
   }

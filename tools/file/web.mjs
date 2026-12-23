@@ -237,6 +237,46 @@ async function checkDemoWelcome(tab, engine) {
   assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.welcome.v1")), "done");
 }
 
+// Start with one unsaved insertion. A picker must not inherit its history.
+async function historyKeys(tab, engine) {
+  const drawing = tab.getByLabel("Drawing");
+  const revision = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const byId = id => tab.getByTestId(id);
+  const field = tab.getByRole("spinbutton").first();
+  await field.fill("31");
+  for (const chord of ["Control+z", "Meta+Shift+z", "Control+y"]) await field.press(chord);
+  await revision(1);
+  assert(await field.evaluate(el => el.matches(":focus")));
+  await field.fill("16");
+  await drawing.press("Control+z");
+  await revision(2);
+  assert(await byId("redo").isEnabled());
+  await byId("tabbar-new").click();
+  const search = byId("file-search");
+  await search.pressSequentially("test");
+  await search.press("Meta+y");
+  assert(await byId("redo").isDisabled());
+  await tab.getByTestId(/^tab-/).first().click();
+  await revision(2);
+  assert(await byId("redo").isEnabled());
+  for (const chord of ["Control+Shift+y", "Meta+Control+y", "Alt+Meta+y"]) await drawing.press(chord);
+  await revision(2);
+  await drawing.press("Meta+y");
+  await revision(3);
+  assert(await byId("undo").isEnabled());
+  assert(await byId("redo").isDisabled());
+  await drawing.press("Meta+z");
+  await revision(4);
+  await drawing.press("Control+y");
+  await revision(5);
+  assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
+  await tab.screenshot({ path: capture + "/" + engine + "-history-keys.png" });
+  await tab.getByTestId(/^tab-/).last().click();
+  assert.equal(await search.inputValue(), "test");
+  await byId("close").click();
+  await revision(5);
+}
+
 async function webkitTour() {
   if (!existsSync(webkit.executablePath())) {
     console.log("Skipped WebKit tour (install with playwright install webkit)");
@@ -278,6 +318,7 @@ async function webkitTour() {
     await tab.getByTestId("document").filter({ hasText: "Untitled.fig" }).waitFor();
     await tab.getByTestId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await historyKeys(tab, "webkit");
     await tab.getByTestId("close").click();
     await unsavedTheme(tab, "webkit");
     await tab.getByTestId("close-discard").click();
@@ -590,6 +631,11 @@ async function paletteTheme(tab, engine) {
     await search.fill("keyboard");
     await search.press("Enter");
     await check(byId("shortcut-list").getByText("Cmd + Z", { exact: true }), "backgroundColor", "panel-field");
+    const guide = await byId("shortcut-list").innerText();
+    const [canvasKeys, paletteKeys] = guide.split("Command palette");
+    assert(canvasKeys.includes("Canvas focused") && canvasKeys.includes("Cmd + Y"));
+    assert(canvasKeys.includes("Split right"), "Split right belongs under Canvas focused");
+    assert(paletteKeys.trimStart().startsWith("Open commands (web)"));
     await check(byId("shortcuts-done"), "backgroundColor", "accent");
     await check(byId("shortcuts-done"), "color", "on-accent");
     await tab.screenshot({ path: capture + "/" + engine + "-guide-" + colorScheme + ".png" });
@@ -608,7 +654,7 @@ async function keyboardHelp() {
   await dialog.waitFor();
   await page.locator('[data-testid="shortcuts-done"]:focus').waitFor();
   const list = page.getByTestId("shortcut-list");
-  for (const key of ["Cmd + Z", "Cmd + Shift + Z", "Cmd + =", "Cmd + −", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
+  for (const key of ["Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
     assert(await list.getByText(key, { exact: true }).isVisible(), key);
   await page.screenshot({ path: capture + "/shortcuts.png" });
   await page.keyboard.press("Control+k");
@@ -1128,6 +1174,14 @@ try {
   await toolbarTheme(page, "chromium", "home");
   await fileSearchTheme(page, "chromium");
   log.push({ stage: "file-search-theme" });
+  const historyTab = await context.newPage();
+  await historyTab.goto(origin);
+  await historyTab.getByTestId("home-new-design").click();
+  await historyTab.getByTestId("insert").click();
+  await historyTab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+  await historyKeys(historyTab, "chromium");
+  await historyTab.close();
+  log.push({ stage: "history-keys" });
   await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
   await page.reload();
   await welcome.waitFor();

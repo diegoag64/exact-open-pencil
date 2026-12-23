@@ -239,6 +239,32 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial == "history-keys" {
+          let original = active
+          insert()
+          try await settle()
+          try type("31", into: xField)
+          _ = shortcut()
+          _ = shortcut("y", code: 16)
+          try await settle()
+          guard state?.revision == 1, xField.currentEditor() != nil else { throw Failure("Field history") }
+          try type("16", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          _ = shortcut(flags: [.command, .option])
+          try await settle()
+          guard state?.revision == 1, shortcut() else { throw Failure("Canvas undo") }
+          try await settle()
+          guard state?.rows.count == 1, state?.redo != nil else { throw Failure("Undo result") }
+          newTab()
+          activate(original)
+          _ = shortcut("y", code: 16, flags: [.command, .shift])
+          try await settle()
+          guard state?.revision == 2, shortcut("y", code: 16) else { throw Failure("Canvas redo") }
+          try await settle()
+          print("history-keys", state?.revision == 3 && state?.rows.count == 2 && state?.dirty == true)
+          return
+        }
         if trial == "keyboard" {
           for _ in 0..<600 where !closed && state?.revision == 0 {
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -529,9 +555,9 @@ extension Board {
     editor.insertText(value)
   }
 
-  private func shortcut(_ character: String = "z", code: UInt16 = 6) -> Bool {
+  private func shortcut(_ character: String = "z", code: UInt16 = 6, flags: NSEvent.ModifierFlags = .command) -> Bool {
     guard let window else { return false }
-    let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+    let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)!
     return window.performKeyEquivalent(with: key)

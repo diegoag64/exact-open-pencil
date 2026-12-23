@@ -774,9 +774,11 @@ final class Board: NSView, NSTextFieldDelegate {
       split(down: false)
       return true
     }
-    guard window?.firstResponder === self, event.charactersIgnoringModifiers?.lowercased() == "z",
-          event.modifierFlags.contains(.command) else { return super.performKeyEquivalent(with: event) }
-    history(event.modifierFlags.contains(.shift) ? "redo" : "undo")
+    guard window?.firstResponder === self, state?.tour == false,
+          let key = event.charactersIgnoringModifiers?.lowercased(),
+          (key == "z" && (flags == [.command] || flags == [.command, .shift])) ||
+          (key == "y" && flags == [.command]) else { return super.performKeyEquivalent(with: event) }
+    history(key == "y" || flags.contains(.shift) ? "redo" : "undo")
     return true
   }
   override func mouseDown(with event: NSEvent) {

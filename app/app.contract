@@ -233,17 +233,21 @@ component App:
   state showingShortcuts = false
   derive helpResults = [EditorCommand(id="help-shortcuts", label="Keyboard Shortcuts", enabled=editorAvailable)].filter(item => item.label.toLowerCase().includes(commandNeedle) || ["help", "hotkeys", "keys"].includes(commandNeedle))
   derive results = editResults.concat(viewResults).concat(helpResults)
-  derive shortcuts = [
+  derive canvasShortcuts = [
     Shortcut(label="Undo", keys="Cmd + Z"),
     Shortcut(label="Redo", keys="Cmd + Shift + Z"),
+    Shortcut(label="Redo (alternate)", keys="Cmd + Y"),
     Shortcut(label="Zoom In", keys="Cmd + ="),
     Shortcut(label="Zoom Out", keys="Cmd + −"),
-    Shortcut(label="Split right", keys="Cmd + Shift + Backslash"),
+    Shortcut(label="Split right", keys="Cmd + Shift + Backslash")
+  ]
+  derive paletteShortcuts = [
     Shortcut(label="Open commands (web)", keys="Cmd + K"),
     Shortcut(label="Navigate", keys="↑  ↓"),
     Shortcut(label="Run command", keys="Enter"),
     Shortcut(label="Close", keys="Esc")
   ]
+  derive shortcuts = canvasShortcuts.concat(paletteShortcuts)
   derive choices = results.filter(item => item.enabled).map(item => item.id)
   derive highlighted = match choices.at(paletteIndex) { case some(id) => id, case none => "" }
   action searchCommands(value: string):
@@ -329,7 +333,7 @@ component App:
             column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label="Shortcut reference", testId="shortcut-list"):
               text("Use Ctrl instead of Cmd on Windows and Linux.", font-size=14, color="muted")
               for binding, index in shortcuts key=binding.label:
-                if index == 0 || index == 5:
+                if index == 0 || index == canvasShortcuts.length:
                   text(index == 0 ? "Canvas focused" : "Command palette", padding-top=10, font-size=14, font-weight=700, color="muted")
                 row(align-items="center", gap=8, min-height=34):
                   text(binding.label, flex=1, font-size=15, color="surface")

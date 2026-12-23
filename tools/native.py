@@ -57,6 +57,11 @@ def launch(product, folder, trial, script, appearance=None):
     return result.stdout
 
 
+def verify_history_keys(product, folder):
+    result = launch(product, folder, "history-keys", "wait:5000", "dark")
+    assert "history-keys true" in result
+
+
 def verify_shortcuts(product, folder):
     show = "wait:2500;press:commands;wait:400;type:command-search:keyboard;wait:300;key:\r:36;wait:450"
     for appearance in ["light", "dark"]:
@@ -65,7 +70,11 @@ def verify_shortcuts(product, folder):
         report = json.loads((folder / (trial + ".json")).read_text())
         assert report["is_dark"] == (appearance == "dark")
         assert report["dialogs_open"] == 1 and report["focused_test_id"] == "shortcuts-done"
-        for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Shift + Backslash", "Esc"]:
+        labels = report["texts"]
+        heading = labels.index("Command palette")
+        assert labels.index("Canvas focused") < labels.index("Cmd + Y") < labels.index("Split right") < heading
+        assert labels[heading + 1] == "Open commands (web)"
+        for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + Shift + Backslash", "Esc"]:
             assert text in report["texts"], text
     launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
     closed = json.loads((folder / "shortcuts-return.json").read_text())
@@ -211,6 +220,7 @@ def verify(product, folder, bun):
     verify_settings(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
+    verify_history_keys(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
            "wait:300;key:\x1b:53;wait:500")

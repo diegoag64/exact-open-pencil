@@ -22,6 +22,8 @@ Open a local design and choose **View → Split right** for side-by-side canvase
 
 Drag a divider to resize the views on either side of it. On web you can also focus the divider and use Left/Right for side-by-side views or Up/Down for stacked views. Use **×** to close one view. Closing the active view activates the first remaining view. The toolbar’s **Close** closes the document tab.
 
+With the canvas focused, press Cmd+Z to undo and Cmd+Shift+Z or Cmd+Y to redo. Use Ctrl on other web platforms. Each design keeps its own history across tab switches. When a text field has focus, the field handles these keys.
+
 Choose **Commands** in a local design to search Undo, Redo, the six View actions and Keyboard Shortcuts. The Edit group uses the same history as the toolbar. Switching tabs shows the active document’s available actions. On the web, press Cmd+K or Ctrl+K anywhere in the design. Type part of a command name, use the arrow keys to highlight a result and press Enter to run it. Escape closes the palette. Disabled results stay visible.
 
 Search for **keyboard**, **help**, **hotkeys** or **keys** and choose **Keyboard Shortcuts** for the offline guide. Press Tab from Done to scroll the list with the keyboard in a short browser window. Done or Escape closes the guide. Home, New tabs, General settings, the welcome dialog, command palette, keyboard guide and unsaved changes prompt follow the system’s light or dark appearance. The toolbar and View menu follow the same appearance. Blue marks the active tab or Home. In View, use the up and down arrows to move between available commands. On the web, Escape returns focus to View.
