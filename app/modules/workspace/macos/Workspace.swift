@@ -161,7 +161,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       guard let board else { return }
       switch command {
       case .toggleUI: board.toggleUI()
-      case .setInterfaceScale, .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .scrollTabs, .setInterfaceScale, .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
       case .closeTab: board.closeTab()
       case .closeInactive(let key): board.closeInactive(key)

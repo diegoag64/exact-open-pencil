@@ -86,6 +86,7 @@ export function tabPreviews(tabs, container) {
     card.remove();
     root.querySelector("section").replaceChildren();
     current = null;
+    keyboard = false;
   }
   function place() {
     if (!current || !card.isConnected) return;
@@ -115,12 +116,21 @@ export function tabPreviews(tabs, container) {
     if (focus || warm) show();
     else timer = setTimeout(show, 300);
   }
+  // Scrolling a newly focused tab under a stationary pointer also fires
+  // pointerover/out. Only actual movement should take over from the keyboard.
+  listen(document, "pointermove", e => {
+    if (keyboard && e.pointerType !== "touch" && (e.movementX || e.movementY)) {
+      if (!e.target.closest?.("#workspace-tabs")) warm = false;
+      enter(row(e.target), false);
+    }
+  });
   listen(document, "pointerover", e => {
+    if (keyboard) return;
     if (e.pointerType === "touch" || row(e.target) === row(e.relatedTarget)) return;
     enter(row(e.target), false);
   });
   listen(document, "pointerout", e => {
-    if (e.pointerType === "touch") return;
+    if (keyboard || e.pointerType === "touch") return;
     if (e.target.closest?.("#workspace-tabs") && !e.relatedTarget?.closest?.("#workspace-tabs")) {
       warm = false;
       pressed = null;

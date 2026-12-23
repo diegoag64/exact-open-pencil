@@ -27,6 +27,8 @@ module:
     event webHistory(value: string)
     event mobileCommand(value: string)
     command activate(key: string, focusTab: bool) once
+    event tabOverflow(value: string)
+    command scrollTabs() once
     event tabFocus(value: string)
     command closeTab() once
     command closeInactive(key: string) once

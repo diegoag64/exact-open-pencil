@@ -1511,6 +1511,58 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function tabOverflow(browser, engine) {
+  for (const locale of ["en", "ar"]) {
+    const tab = await browser.newPage({ locale, reducedMotion: "reduce", viewport: { width: 990, height: 780 } });
+    const byId = id => tab.getByTestId(id);
+    const tabs = byId(/^tab-/), arrow = byId("tabbar-scroll");
+    const position = () => tab.locator("#workspace-tabs").evaluate(strip => {
+      const parent = strip.parentElement;
+      return [parent.scrollLeft, parent.scrollWidth - parent.clientWidth, getComputedStyle(parent).direction];
+    });
+    tab.setDefaultTimeout(5000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", e => errors.push(e.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      assert.equal(await arrow.count(), 0);
+      for (let i = 0; i < 8; i++) await byId("tabbar-new").click();
+      await arrow.waitFor();
+      const rtl = locale === "ar";
+      const [end, extent] = await position();
+      assert(extent > 0 && Math.abs(end - (rtl ? 0 : extent)) <= 2);
+      await arrow.filter({ hasText: rtl ? "›" : "‹" }).waitFor();
+      await arrow.click();
+      await arrow.filter({ hasText: rtl ? "‹" : "›" }).waitFor();
+      const [back, max] = await position();
+      assert(Math.abs(back - (rtl ? max : 0)) <= 2);
+      await tabs.last().hover();
+      await byId("home").press(locale === "ar" ? "ArrowLeft" : "ArrowRight");
+      await byId("tabbar-preview").waitFor();
+      assert(await tabs.first().evaluate(el => el.matches(":focus")));
+      await tab.waitForTimeout(100);
+      const [start, range] = await position();
+      assert(Math.abs(start - (rtl ? range : 0)) <= 2);
+      await arrow.filter({ hasText: rtl ? "‹" : "›" }).waitFor();
+      assert.equal(await byId("tabbar-preview").count(), 1);
+      await arrow.hover();
+      await byId("tabbar-preview").waitFor({ state: "detached" });
+      await arrow.click();
+      await tab.waitForTimeout(100);
+      const [next] = await position();
+      assert(rtl ? next < start && next > 0 : next > start && next < range);
+      await byId("toolbar").screenshot({ path: capture + "/" + engine + "-tabs-overflow-" + locale + ".png" });
+      await tab.setViewportSize({ width: 3000, height: 780 });
+      await arrow.waitFor({ state: "detached" });
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function tabPreview(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -4418,6 +4470,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await tabOverflow(browser, engine);
   await tabPreview(browser, engine);
   await tabKeys(browser, engine);
   await clearSearch(browser, engine);

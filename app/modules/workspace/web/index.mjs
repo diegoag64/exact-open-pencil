@@ -279,6 +279,7 @@ class Workspace {
     const demo = /^\/demo\/?$/.test(location.pathname);
     queueMicrotask(() => {
       if (this.closed) return;
+      this.observeTabs();
       let saved;
       try { saved = localStorage.getItem(languageKey); } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
@@ -607,7 +608,50 @@ class Workspace {
     });
     this.events.emit("interfaceScale", value);
   }
+  observeTabs() {
+    const strip = document.getElementById("workspace-tabs");
+    const viewport = strip.parentElement;
+    let previous = "";
+    const measure = () => {
+      const extent = viewport.scrollWidth - viewport.clientWidth;
+      // Exact mirrors the flex row, while the scrolling box can still be LTR.
+      const rtl = document.documentElement.dir === "rtl";
+      const left = viewport.scrollLeft + (getComputedStyle(viewport).direction === "rtl" ? extent : 0);
+      const position = rtl ? extent - left : left;
+      const forward = extent - position > 8 || position < 1;
+      const direction = extent <= 0 ? "" : forward !== rtl ? "right" : "left";
+      if (direction !== previous) {
+        previous = direction;
+        this.events.emit("tabOverflow", direction);
+      }
+    };
+    this.pageTabs = () => {
+      const forward = (previous === "right") !== (document.documentElement.dir === "rtl");
+      viewport.scrollBy({
+        left: (previous === "right" ? 1 : -1) * (forward ? viewport.clientWidth : viewport.scrollWidth),
+        behavior: document.documentElement.dataset.motion === "off" ? "auto" : "smooth",
+      });
+    };
+    let frame;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    const resize = new ResizeObserver(schedule);
+    resize.observe(viewport);
+    resize.observe(strip);
+    const changes = new MutationObserver(schedule);
+    changes.observe(document.documentElement, { attributes: true, attributeFilter: ["dir"] });
+    viewport.addEventListener("scroll", measure);
+    this.stopObservingTabs = () => {
+      viewport.removeEventListener("scroll", measure);
+      cancelAnimationFrame(frame);
+      changes.disconnect();
+      resize.disconnect();
+    };
+  }
   command(name, args = {}) {
+    if (name === "scrollTabs") return this.pageTabs();
     if (name === "setInterfaceScale") {
       if (!sizes.includes(args.value)) return;
       this.applyScale(args.value);
@@ -1415,6 +1459,7 @@ class Workspace {
   }
   destroy() {
     this.closed = true;
+    this.stopObservingTabs?.();
     this.previews.destroy();
     document.removeEventListener("mousedown", this.middleClose);
     window.removeEventListener("storage", this.refreshShelf);
