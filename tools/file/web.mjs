@@ -1356,6 +1356,57 @@ async function localizedLimits(browser, engine) {
   }
 }
 
+async function mirrorCommands(browser, engine) {
+  for (const mirrored of [true, false]) {
+    const tab = await browser.newPage({ locale: "ar", viewport: { width: 900, height: 740 } });
+    const byId = id => tab.getByTestId(id);
+    const palette = byId("palette");
+    const search = byId("command-search");
+    const x = async field => (await field.boundingBox()).x;
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      if (!mirrored) await tab.addInitScript(() => localStorage.setItem("pencil.mirrorInterface", "off"));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await byId("commands").click();
+      await search.waitFor();
+      assert(await search.evaluate(el => el.matches(":focus")));
+      assert.equal(await x(search) > await x(byId("palette-close")), mirrored);
+      assert.equal(await search.evaluate(el => getComputedStyle(el).textAlign), mirrored ? "right" : "left");
+      const checkKeys = async parent => {
+        const keys = parent.getByText("Cmd + Z", { exact: true });
+        assert.equal(await keys.evaluate(el => getComputedStyle(el).direction), "ltr");
+        assert.equal(await keys.evaluate(el =>
+          el.getBoundingClientRect().x < el.previousElementSibling.getBoundingClientRect().x), mirrored);
+      };
+      await checkKeys(byId("palette-undo"));
+      if (mirrored) await palette.screenshot({ path: capture + "/" + engine + "-commands-ar.png" });
+      await search.fill("zzzzzzzz");
+      await byId("palette-empty").waitFor();
+      await search.fill("اختصارات");
+      await byId("palette-help-shortcuts").waitFor();
+      await search.press("Enter");
+      await byId("shortcuts-done").waitFor();
+      assert(await byId("shortcuts-done").evaluate(el => el.matches(":focus")));
+      assert.equal(await x(palette.getByRole("heading")) > await x(byId("shortcuts-done")), mirrored);
+      await checkKeys(byId("shortcut-list"));
+      if (mirrored) await palette.screenshot({ path: capture + "/" + engine + "-help-ar.png" });
+      if (mirrored) await tab.keyboard.press("Escape");
+      else await byId("shortcuts-done").click();
+      await palette.waitFor({ state: "hidden" });
+      await byId("commands").click();
+      assert.equal(await search.inputValue(), "");
+      await byId("palette-close").click();
+      await palette.waitFor({ state: "hidden" });
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function mirrorDialogs(browser, engine) {
   for (const mirrored of [true, false]) {
     const profile = await browser.browserType().launchPersistentContext("", {
@@ -2115,6 +2166,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await mirrorCommands(browser, engine);
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);

@@ -549,41 +549,41 @@ component App:
       dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? shortcutsTitle : paletteTitle), cancel=cancelCommands, width=520, max-width="92vw", height=584, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
         if showingShortcuts:
           column(width="100%", height="100%", box-sizing="border-box", padding=18, gap=12):
-            row(align-items="center", gap=8):
-              text(shortcutsTitle, role="heading", flex=1, min-width=0, overflow-wrap="anywhere", font-size=20, font-weight=700, color="surface")
+            row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=8):
+              text(shortcutsTitle, role="heading", flex=1, min-width=0, overflow-wrap="anywhere", font-size=20, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
               button(style=[Tool], background-color="accent", color="on.accent", id="shortcuts-done", testId="shortcuts-done", press=dismissCommands):
                 text(part(paletteLabels, 5))
             column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label=shortcutsTitle, testId="shortcut-list"):
-              text(modifierHint, font-size=14, color="muted")
+              text(modifierHint, font-size=14, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
               for binding, index in shortcuts key=binding.keys:
                 if index == 0 || index == canvasShortcuts.length:
-                  text(index == 0 ? part(paletteLabels, 7) : paletteTitle, padding-top=10, font-size=14, font-weight=700, color="muted")
-                row(align-items="center", gap=8, min-height=34, flex-shrink=0):
-                  text(binding.label, flex=1, min-width=0, overflow-wrap="anywhere", font-size=15, color="surface")
+                  text(index == 0 ? part(paletteLabels, 7) : paletteTitle, padding-top=10, font-size=14, font-weight=700, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=8, min-height=34, flex-shrink=0):
+                  text(binding.label, flex=1, min-width=0, overflow-wrap="anywhere", font-size=15, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                   text(binding.keys, background-color="panel.field", color="surface", padding="5px 9px", border-radius=6, font-size=13, font-weight=600)
         else:
           column(width="100%", height="100%", box-sizing="border-box", padding=16, gap=10):
-            row(align-items="center", gap=10):
-              input(id="command-search", testId="command-search", type="search", aria-label=part(paletteLabels, 1), aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder=part(paletteLabels, 2), value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=12, border-radius=9, border-width=1, border-style="solid", background-color="panel", border-color="border", color="surface", font-size=16):
+            row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=10):
+              input(id="command-search", testId="command-search", type="search", text-align=(mirrored ? "right" : "left"), aria-label=part(paletteLabels, 1), aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder=part(paletteLabels, 2), value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=(mirrored ? 0 : 12), padding-right=(mirrored ? 12 : 0), border-radius=9, border-width=1, border-style="solid", background-color="panel", border-color="border", color="surface", font-size=16):
                 ::placeholder
                   color="muted"
               button(style=[Tool], testId="palette-close", aria-label=`${closeTabLabel} · ${paletteTitle}`, press=dismissCommands, background-color="panel.field", color="surface"):
                 text(closeTabLabel)
             column(flex=1, min-height=0, overflow="auto", gap=4):
               if showEmptyResults:
-                text(part(paletteLabels, 3), role="status", testId="palette-empty", padding=16, color="muted", font-size=15)
+                text(part(paletteLabels, 3), role="status", testId="palette-empty", padding=16, color="muted", font-size=15, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
               else:
                 column(id="palette-list", role="listbox", aria-label=commandsLabel, gap=4):
                   for item, index in results key=item.id:
                     if index == 0 || index == fileResults.length || index == fileResults.length + editResults.length || item.group == "Help":
-                      text(item.group == "View" ? viewTitle : part(fileLabels, item.group == "File" ? 0 : item.group == "Edit" ? 1 : 2), font-size=13, font-weight=600, color="muted", padding-left=12)
-                    button(style=[Tool], role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height="auto", min-height=40, padding-top=3, padding-bottom=3, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
-                      text(item.label, flex=1, min-width=0, overflow-wrap="anywhere", text-align="left")
+                      text(item.group == "View" ? viewTitle : part(fileLabels, item.group == "File" ? 0 : item.group == "Edit" ? 1 : 2), font-size=13, font-weight=600, color="muted", padding-left=(mirrored ? 0 : 12), padding-right=(mirrored ? 12 : 0), direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                    button(style=[Tool], flex-direction=(mirrored ? "row-reverse" : "row"), role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height="auto", min-height=40, padding-top=3, padding-bottom=3, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
+                      text(item.label, flex=1, min-width=0, overflow-wrap="anywhere", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                       if item.keys != "":
                         text(item.keys, padding="4px 8px", background-color="panel.field", border-radius=6, font-size=13, font-weight=600)
-            column(gap=4, padding-left=12):
-              text(`↑ ↓  ${navigateLabel}     Enter  ${runLabel}     Esc  ${closeTabLabel}`, color="muted", font-size=13)
-              text(modifierHint, color="muted", font-size=13)
+            column(gap=4, padding-left=(mirrored ? 0 : 12), padding-right=(mirrored ? 12 : 0)):
+              text(`↑ ↓  ${navigateLabel}     Enter  ${runLabel}     Esc  ${closeTabLabel}`, color="muted", font-size=13, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+              text(modifierHint, color="muted", font-size=13, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
       dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label=settingsTitle, width=440, max-width="92vw", height=(language == "ar" ? 510 : 404), max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", min-height="100%", width="100%"):
           text(settingsTitle, role="heading", font-weight=700, font-size=24, color="surface", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))

@@ -611,6 +611,31 @@ def verify_home_actions(product, folder):
             assert "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil." in report["texts"]
 
 
+def verify_mirror_commands(product, folder):
+    work = folder / "mirror-commands"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("ar")
+    opening = "press:home-new-design;wait:2000;press:commands;wait:500"
+    help_steps = opening + ";type:command-search:اختصارات;wait:450;key:\r:36;wait:500"
+    for mode in ["on", "off"]:
+        (work / "mirror.txt").write_text(mode)
+        for name, script, focus in [
+            ("search", opening, "command-search"),
+            ("help", help_steps, "shortcuts-done"),
+            ("return", help_steps + (";key:\x1b:53" if mode == "on" else ";press:shortcuts-done") + ";wait:500", "commands"),
+        ]:
+            trial = f"welcome-commands-{mode}-{name}"
+            launch(product, work, trial, script, "light")
+            report = json.loads((work / (trial + ".json")).read_text())
+            assert report["dialogs_open"] == int(name != "return")
+            assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
+            if name == "help":
+                labels = report["texts"]
+                assert "اختصارات لوحة المفاتيح" in labels
+                assert labels.index("Cmd + Z") < labels.index("Cmd + Shift + Z") < labels.index("Cmd + Y")
+
+
 def verify_mirror_dialogs(product, folder):
     work = folder / "mirror-dialogs"
     work.mkdir()
@@ -828,6 +853,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
+    verify_mirror_commands(product, folder)
     verify_mirror_dialogs(product, folder)
     verify_mirror_home(product, folder)
     verify_mirror(product, folder)
