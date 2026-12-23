@@ -18,6 +18,8 @@ module:
     event history(value: string)
     command activate(key: string) once
     command closeTab() once
+    event unsaved(value: string)
+    command resolveClose(choice: string) once
     command tour() once
     command nextChapter() once
     command previousChapter() once

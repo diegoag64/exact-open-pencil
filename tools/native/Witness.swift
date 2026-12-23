@@ -21,9 +21,32 @@ extension Board {
   }
   private var trial: String { ProcessInfo.processInfo.environment["TRIAL"]! }
 
+  func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if trial == "close-real-panel", let window {
+      chooseSaveURL(window) { url in
+        print("panel cancelled", url == nil)
+        completion(url)
+      }
+      Task { @MainActor in
+        for _ in 0..<100 {
+          if let panel = window.attachedSheet as? NSSavePanel, panel.isVisible {
+            print("save panel attached")
+            panel.cancel(nil)
+            return
+          }
+          try? await Task.sleep(nanoseconds: 30_000_000)
+        }
+      }
+      return
+    }
+    let name = trial == "close-failed" ? "exists.fig" : "closed.fig"
+    completion(trial == "close-panel-cancel" ? nil : folder.appendingPathComponent(name))
+  }
+
   func testOpen() {
     let name = ["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig"
     open(folder.appendingPathComponent(name))
+    if trial == "close-real-panel" { return }
     Task { @MainActor in
       do {
         try await settle()

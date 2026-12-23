@@ -969,7 +969,7 @@ try {
   await click("redo");
   await check("redo", 4, 48, 12);
   // Abort the actual next local write transaction after serialization.
-  await page.evaluate(() => {
+  const abortNextCopy = () => page.evaluate(() => {
     const add = IDBObjectStore.prototype.add;
     IDBObjectStore.prototype.add = function (...args) {
       IDBObjectStore.prototype.add = add;
@@ -978,6 +978,7 @@ try {
       return request;
     };
   });
+  await abortNextCopy();
   await click("save");
   await page.getByText(/Write cancelled/).waitFor();
   await check("write-failed", 4, 48, 12);
@@ -1093,20 +1094,28 @@ try {
   await page.keyboard.press("Control+Shift+z");
   const restored = await idle(15);
   assert.equal(restored.children, dirty.children);
-  async function discard(accept) {
-    const dialog = page.waitForEvent("dialog");
-    const clickDone = click("close");
-    const prompt = await dialog;
-    assert.equal(prompt.type(), "confirm");
-    if (accept) {
-      await new Promise((resolve) => setTimeout(resolve, 7000));
-      await prompt.accept();
-    } else await prompt.dismiss();
-    await clickDone;
+  await click("close");
+  await page.getByTestId("unsaved").waitFor();
+  assert.equal(await page.getByTestId("closing-name").innerText(), "copy.fig");
+  async function checkModalShortcuts() {
+    for (const key of ["Control+k", "Meta+k"]) {
+      await page.keyboard.press(key);
+      assert(await page.getByTestId("palette").isHidden());
+      assert(await page.getByTestId("close-cancel").evaluate(el => el === document.activeElement));
+    }
   }
-  await discard(false);
+  await checkModalShortcuts();
   assert.deepEqual(await idle(15), restored);
-  await discard(true);
+  await page.screenshot({ path: capture + "/unsaved.png" });
+  await page.keyboard.press("Escape");
+  await page.getByTestId("unsaved").waitFor({ state: "hidden" });
+  assert.deepEqual(await idle(15), restored);
+  await click("close");
+  await click("close-cancel");
+  assert.deepEqual(await idle(15), restored);
+  await click("close");
+  await checkModalShortcuts();
+  await click("close-discard");
   assert.deepEqual(await idle(0), loaded);
   assert.equal(await tab("copy.fig").count(), 0);
   assert(await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))));
@@ -1196,11 +1205,15 @@ try {
   await idle(1);
   const coordinate = page.getByRole("spinbutton").first();
   await coordinate.fill("3000");
-  await coordinate.press("Enter");
-  await idle(2);
-  await click("save");
-  await page.getByText("Copy saved · revision 2").waitFor();
   await click("close");
+  await abortNextCopy();
+  await click("close-save");
+  await page.getByText(/Write cancelled/).waitFor();
+  assert.equal((await idle(2)).dirty, "true");
+  assert.equal(await coordinate.inputValue(), "3000");
+  await click("close");
+  await checkModalShortcuts();
+  await click("close-save");
   await page.getByTestId("recent-4").waitFor();
   assert.equal(await page.getByTestId("view-menu").count(), 0);
   assert.equal(await page.getByTestId("commands").count(), 0);

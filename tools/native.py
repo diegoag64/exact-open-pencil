@@ -18,8 +18,11 @@ def package(work, out, test):
     assets = module / "Resources/Engine.bundle"
     bundle(work, assets, test, "mac-host.mjs", "engine.js")
     if test:
+        manifest = app / "app.json"
+        manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
         board = module / "Board.swift"
-        board.write_text(board.read_text().replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+        board.write_text(board.read_text().replace("chooseSaveURL(window) {", "testSaveURL {")
+                         .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.saveCopy()", "board.testSave()")
@@ -37,7 +40,8 @@ def package(work, out, test):
 def launch(product, folder, trial, script):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") else "press:open;"
-    result = subprocess.run([product / "Contents/MacOS/Pencil", "--exact-background",
+    flags = [] if trial == "close-real-panel" else ["--exact-background"]
+    result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
                             cwd=folder, capture_output=True, text=True, timeout=40,
@@ -49,6 +53,30 @@ def launch(product, folder, trial, script):
     print(trial, data["launch_ms"], data["texts"])
     assert "retired true" in result.stdout
     return result.stdout
+
+
+def verify_panel(product, folder):
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    (folder / "welcome.done").touch()
+    output = launch(product, folder, "close-real-panel",
+                    "wait:2500;press:insert;wait:700;press:close;wait:500;press:close-save;wait:4000")
+    assert "save panel attached" in output and "panel cancelled true" in output
+    report = json.loads((folder / "close-real-panel.json").read_text())
+    assert report["dialogs_open"] == 0 and any("Unsaved" in t for t in report["texts"])
+
+
+def verify_close(product, folder):
+    for trial in ["close-panel-cancel", "close-failed", "close-discard", "close-saved"]:
+        choice = "close-discard" if trial == "close-discard" else "close-save"
+        launch(product, folder, trial, "wait:2500;press:insert;wait:700;press:close;wait:450;"
+               "press:close-cancel;wait:450;press:close;wait:450;press:" + choice + ";wait:1600")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_presented"] == 2 and report["dialogs_open"] == 0
+        kept = trial in ("close-panel-cancel", "close-failed")
+        assert any("Unsaved" in t for t in report["texts"]) == kept
+        assert ("No document" in report["texts"]) != kept
+        assert (folder / "exists.fig").read_bytes() == b"untouched"
+        assert (folder / "closed.fig").exists() == (trial == "close-saved")
 
 
 def verify(product, folder, bun):
@@ -85,6 +113,7 @@ def verify(product, folder, bun):
     assert not any("✓" in t for t in custom["texts"])
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
+    verify_close(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
            "wait:300;key:\x1b:53;wait:500")
     dismissed = json.loads((folder / "palette-close.json").read_text())
@@ -216,8 +245,11 @@ def shadow(folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
-    out = parser.parse_args().build
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-panel", action="store_true", help="open and cancel a real save sheet in the foreground")
+    mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
+    args = parser.parse_args()
+    out = args.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -231,4 +263,7 @@ if __name__ == "__main__":
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
-            verify(product, folder, bun)
+            if args.check_panel:
+                verify_panel(product, folder)
+            else:
+                verify(product, folder, bun)

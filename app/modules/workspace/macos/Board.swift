@@ -122,6 +122,8 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   var selected: ((String) -> Void)?
+  var unsaved: ((String) -> Void)?
+  private var pendingClose: (id: String, revision: Int)?
   var removed: ((String) -> Void)?
   var canSplit: ((Bool) -> Void)?
   var historyState: ((String) -> Void)?
@@ -502,7 +504,7 @@ final class Board: NSView, NSTextFieldDelegate {
     status?(filename + (next.dirty ? "  •  Unsaved" : "  ·  Saved"))
   }
 
-  private func run(_ action: @escaping @MainActor () async throws -> Void) {
+  private func run(onSuccess: (() -> Void)? = nil, _ action: @escaping @MainActor () async throws -> Void) {
     guard !closed, !busy, start == nil else { return }
     busy = true
     if !editingPosition { inspect() }
@@ -511,7 +513,7 @@ final class Board: NSView, NSTextFieldDelegate {
       var followUp: (() -> Void)?
       do {
         try await action()
-        followUp = afterPosition
+        followUp = onSuccess ?? afterPosition
       } catch {
         if !closed { notice.stringValue = error.localizedDescription }
       }
@@ -553,13 +555,38 @@ final class Board: NSView, NSTextFieldDelegate {
 
   func closeTab() {
     guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
-    if state?.dirty == true {
-      let prompt = NSAlert()
-      prompt.messageText = "Discard unsaved edits to " + filename + "?"
-      prompt.addButton(withTitle: "Cancel")
-      prompt.addButton(withTitle: "Discard")
-      guard prompt.runModal() == .alertSecondButtonReturn else { return }
+    if let state, state.dirty {
+      pendingClose = (active, state.revision)
+      unsaved?(filename)
+      return
     }
+    removeTab(at: index)
+  }
+
+  func resolveClose(_ choice: String) {
+    let pending = pendingClose
+    pendingClose = nil
+    guard let pending, active == pending.id, state?.revision == pending.revision,
+          !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
+    if choice == "discard" { removeTab(at: index) }
+    guard choice == "save" else { return }
+    // Exact schedules endSheet after the dialog action. AppKit can silently
+    // drop a save panel presented before the outgoing sheet detaches.
+    Task { @MainActor [weak self, weak window] in
+      guard let window else { return }
+      let outgoing = window.attachedSheet
+      while let outgoing, window.attachedSheet === outgoing {
+        guard self?.closed == false, window.isVisible else { return }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+      }
+      guard let self, !self.closed, self.window === window, window.attachedSheet == nil,
+            self.active == pending.id, self.state?.revision == pending.revision,
+            self.state?.dirty == true else { return }
+      self.saveCopy(closeAfter: true)
+    }
+  }
+
+  private func removeTab(at index: Int) {
     let id = order.remove(at: index)
     pickers.remove(id)
     paths.removeValue(forKey: id)
@@ -627,26 +654,41 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
-  func saveCopy() {
+  func saveCopy(closeAfter: Bool = false) {
     guard state?.tour != true else { return }
-    guard !busy, state != nil, let window else { return }
+    guard !busy, let state, let window else { return }
+    let id = active
+    let revision = state.revision
+    chooseSaveURL(window) { [weak self] url in
+      guard let self, let url, self.active == id, self.state?.revision == revision else { return }
+      self.save(to: url, closeAfter: closeAfter)
+    }
+  }
+
+  private func chooseSaveURL(_ window: NSWindow, completion: @escaping (URL?) -> Void) {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
     panel.allowsOtherFileTypes = false
     panel.nameFieldStringValue = String(filename.dropLast(4)) + " copy.fig"
     panel.prompt = "Save New Copy"
     panel.message = "Choose a new filename. Existing files cannot be replaced."
-    panel.beginSheetModal(for: window) { [weak self] result in
-      if result == .OK, let url = panel.url { self?.save(to: url) }
+    panel.beginSheetModal(for: window) { result in
+      completion(result == .OK ? panel.url : nil)
     }
   }
-  func save(to url: URL) {
+
+  func save(to url: URL, closeAfter: Bool = false) {
     guard url.pathExtension.lowercased() == "fig" else {
       notice.stringValue = "Choose a filename ending in .fig."
       return
     }
     guard let state, let engine else { return }
-    run { [self] in
+    let id = active
+    run(onSuccess: { [weak self] in
+      guard closeAfter, let self, self.active == id, self.state?.revision == state.revision,
+            self.state?.dirty == false else { return }
+      self.closeTab()
+    }) { [self] in
       let copy: Copy = try await engine.request(["op": "save", "revision": state.revision])
       guard !closed else { return }
       var failure: Error?

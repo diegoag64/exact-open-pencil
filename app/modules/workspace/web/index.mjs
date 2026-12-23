@@ -182,6 +182,7 @@ class Workspace {
     }
     if (name === "activate") return this.activate(args.key);
     if (name === "closeTab") return this.closeTab();
+    if (name === "resolveClose") return this.resolveClose(args.choice);
     if (name === "tour") return void this.run(() => this.open(null, undefined, true));
     if (name === "newDesign") return void this.run(() => this.open(null));
     if (name === "setRecentLimit") {
@@ -313,7 +314,25 @@ class Workspace {
   }
   closeTab() {
     const id = this.active;
-    if (!id || (this.state?.dirty && !confirm("Discard unsaved edits to " + this.filename + "?"))) return;
+    if (!id) return;
+    if (this.state?.dirty) {
+      this.pendingClose = { id, revision: this.state.revision };
+      return this.events.emit("unsaved", this.filename);
+    }
+    this.removeTab(id);
+  }
+  resolveClose(choice) {
+    const pending = this.pendingClose;
+    this.pendingClose = null;
+    if (!pending || pending.id !== this.active || pending.revision !== this.state?.revision) return;
+    if (choice === "discard") return this.removeTab(pending.id);
+    if (choice === "save") return void this.run(async () => {
+      await this.save();
+      if (!this.closed && this.active === pending.id && this.state.revision === pending.revision && !this.state.dirty)
+        this.removeTab(pending.id);
+    });
+  }
+  removeTab(id) {
     const keys = [...this.tabs.keys()];
     const index = keys.indexOf(id);
     this.release(this.tabs.get(id));

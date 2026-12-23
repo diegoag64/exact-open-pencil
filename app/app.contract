@@ -152,6 +152,20 @@ component App:
     drawing-view.activate(target="board", key=id)
   action closeActive():
     drawing-view.closeTab(target="board")
+  state closingName = ""
+  state closePromptOpen = false
+  action askClose(value: string):
+    closePromptOpen = true
+    closingName = value
+    showModal("unsaved")
+    focus("keep-open")
+  action answerClose(choice: string):
+    closePromptOpen = false
+    close("unsaved")
+    drawing-view.resolveClose(target="board", choice=choice)
+  action cancelClose():
+    preventDefault()
+    answerClose("cancel")
   state title = "No document"
   action update(value: string):
     title = value
@@ -221,7 +235,7 @@ component App:
       scrollIntoView("palette-list", block="start")
   state returnToCommands = false
   action openCommands(fromButton: bool):
-    if editorAvailable && !paletteOpen:
+    if editorAvailable && !closePromptOpen && !paletteOpen:
       returnToCommands = fromButton
       searchCommands("")
       paletteOpen = true
@@ -229,7 +243,7 @@ component App:
       focus("command-search")
       scrollIntoView("palette-list", block="start")
   action shortcut(fromMenu: bool, key: string, event: KeyboardEvent):
-    if editorAvailable && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
+    if editorAvailable && !closePromptOpen && !paletteOpen && !event.isComposing && key.toLowerCase() == "k" && event.ctrlKey != event.metaKey && !event.altKey && !event.shiftKey:
       preventDefault()
       // A hidden popover item cannot regain focus when the palette closes.
       if fromMenu:
@@ -269,6 +283,19 @@ component App:
     drawing-view.saveCopy(target="board")
   view:
     column(keydown=shortcut(false)):
+      dialog(id="unsaved", testId="unsaved", aria-label="Save changes?", cancel=cancelClose, width=460, max-width="92vw", height=230, padding=0, border-width=0, border-radius=18, background-color="#ffffff"):
+        column(width="100%", height="100%", box-sizing="border-box", padding=24, gap=12):
+          text("Save changes?", role="heading", font-size=23, font-weight=700, color="#182238")
+          text(closingName, testId="closing-name", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=16, font-weight=600, color="#182238")
+          text("Save creates a new copy before closing. Discard loses your unsaved changes.", font-size=15, color="#52617b")
+          row(flex=1, align-items="flex-end", gap=10):
+            button(style=[Tool], height=40, background-color="#fff0ed", color="#ad2923", press=answerClose("discard"), testId="close-discard"):
+              text "Discard"
+            box(flex=1)
+            button(style=[Tool], height=40, background-color="#eff3fb", color="#344361", id="keep-open", press=answerClose("cancel"), testId="close-cancel"):
+              text "Cancel"
+            button(style=[Primary], height=40, press=answerClose("save"), testId="close-save"):
+              text "Save"
       dialog(id="palette", testId="palette", aria-label="Command palette", cancel=cancelCommands, width=520, max-width="92vw", height=524, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="#ffffff"):
         column(width="100%", height="100%", box-sizing="border-box", padding=16, gap=10):
           row(align-items="center", gap=10):
@@ -412,4 +439,4 @@ component App:
                     text(part(entry, 2), color="#52617b", font-size=13)
                   button(style=[Card], press=forget(part(entry, 0)), aria-label=`Remove ${part(entry, 1)} (${part(entry, 2)}) from recent`, testId=`forget-${part(entry, 0)}`):
                     text("Remove", font-size=13, color="#52617b")
-      drawing-view(canSplit=updateSplit, picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(unsaved=askClose, canSplit=updateSplit, picker=pick, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))

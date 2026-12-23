@@ -36,7 +36,7 @@ Choose **New design** to start with an empty page. Add a rectangle and use **Sav
 
 Open **Settings** on Home or a New tab to change the number of recent files. Choose 10, 25, 50 or 100, or enter a whole number from 1 to 1000 and press **Apply** to keep editing or **Done** to save and close. Presets take effect immediately. A checkmark identifies the current preset. **Reset to 10** restores the default. Raising the limit can reveal hidden entries until you save, reopen or remove a recent file. Changing the list never deletes the files.
 
-**Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. Use **Save Copy** before closing to keep changes. See [workspace progress](evidence/0201.md) for current limits.
+**Open FIG** adds a document beside Home. Switch tabs to return to a file’s selection and undo history. On macOS, opening the same path returns to its tab. Browser file input supplies no stable path, so each open creates a tab. **Close** affects the active document. For unsaved changes, **Save** creates a new copy and closes the tab after a successful write. **Discard** drops the edits. **Cancel** keeps the tab open, as does cancelling the file picker or a failed write. See [workspace progress](evidence/0201.md) for current limits.
 
 ## First launch
 
@@ -70,7 +70,7 @@ python3 tools/native.py --build .parity/pencil-mac
 open .parity/pencil-mac/Pencil.app
 ```
 
-Use a disposable FIG such as `.parity/source/tests/fixtures/gold-preview.fig`. Choose Open FIG, add a rectangle, drag it and use Save Copy with a new filename before closing. There is no recovery on close. The app uses a temporary local WebKit engine behind the Exact toolbar and AppKit canvas. Launch the packaged app so it can find its engine resources.
+Use a disposable FIG such as `.parity/source/tests/fixtures/gold-preview.fig`. Choose Open FIG, add a rectangle, drag it and choose Close → Save with a new filename. Discarded edits cannot be recovered. The app uses a temporary local WebKit engine behind the Exact toolbar and AppKit canvas. Launch the packaged app so it can find its engine resources.
 
 ## Verify FIG preservation
 
