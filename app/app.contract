@@ -488,6 +488,16 @@ component App:
     EditorCommand(id="undo", group="Edit", label=undoLabel, keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
     EditorCommand(id="redo", group="Edit", label=redoLabel, keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
+  state toggleLabel = ""
+  state toggleAvailable = false
+  action setToggleLabel(value: string):
+    toggleLabel = value
+  action setToggleAvailable(value: bool):
+    if paletteOpen && toggleAvailable != value && highlighted != "":
+      paletteChoice = highlighted
+    toggleAvailable = value
+    if !value && focusedViewItem == "toggle-ui":
+      focus("command-zoom-100")
   state viewLabels = "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down|Previous page|Next page"
   action setViewLabels(value: string):
     viewLabels = value
@@ -499,9 +509,10 @@ component App:
     EditorCommand(id="zoom-out", group="View", label=part(viewLabels, 4), keys="Cmd + −", enabled=editorAvailable),
     EditorCommand(id="previous-page", group="View", label=part(viewLabels, 7), keys="Page Up", enabled=editorAvailable),
     EditorCommand(id="next-page", group="View", label=part(viewLabels, 8), keys="Page Down", enabled=editorAvailable),
+    EditorCommand(id="toggle-ui", group="View", label=toggleLabel, keys="Cmd + Backslash", enabled=editorAvailable && toggleAvailable),
     EditorCommand(id="split-right", group="View", label=part(viewLabels, 5), keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
     EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
-  ]
+  ].filter(item => item.label != "")
   derive commands = fileCommands.concat(editCommands).concat(viewCommands)
   derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
   state focusedViewItem = ""
@@ -542,6 +553,8 @@ component App:
         drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":
         drawing-view.redo(target="board", fromPalette=fromPalette)
+      elif id == "toggle-ui":
+        drawing-view.toggleUI(target="board")
       elif id == "zoom-100":
         drawing-view.zoom100(target="board")
       elif id == "zoom-fit":
@@ -559,7 +572,7 @@ component App:
       elif id == "split-down":
         drawing-view.splitDown(target="board")
   state paletteQuery = ""
-  state paletteIndex = 0
+  state paletteChoice = ""
   state paletteOpen = false
   state showingShortcuts = false
   state paletteLabels = "Command palette|Search commands|Type a command or search…|No commands found.|Keyboard shortcuts|Done|Commands|Canvas focused|Open commands|Navigate|Run command|Run|Use Ctrl instead of Cmd on Windows and Linux."
@@ -590,7 +603,7 @@ component App:
       showEmptyResults = ids == ""
       scrollIntoView("palette-list", block="start")
   derive editShortcuts = editCommands.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label=redoLabel, keys="Cmd + Y")])
-  derive viewShortcuts = viewCommands.filter(item => item.keys != "").map(item => Shortcut(label=item.label, keys=item.keys))
+  derive viewShortcuts = viewCommands.filter(item => item.keys != "" && (item.id != "toggle-ui" || toggleAvailable)).map(item => Shortcut(label=item.label, keys=item.keys))
   derive canvasShortcuts = editShortcuts.concat(viewShortcuts)
   derive paletteShortcuts = [
     Shortcut(label=part(paletteLabels, 8), keys="Cmd + K"),
@@ -600,10 +613,11 @@ component App:
   ]
   derive shortcuts = canvasShortcuts.concat(paletteShortcuts)
   derive choices = results.filter(item => item.enabled).map(item => item.id)
-  derive highlighted = match choices.at(paletteIndex) { case some(id) => id, case none => "" }
+  derive firstChoice = match choices.at(0) { case some(id) => id, case none => "" }
+  derive highlighted = paletteChoice == "" ? firstChoice : (choices.includes(paletteChoice) ? paletteChoice : "")
   action searchCommands(value: string):
     paletteQuery = value
-    paletteIndex = 0
+    paletteChoice = ""
     rankedCommands = ""
     if paletteOpen && value.trim() != "":
       drawing-view.rank(target="board", query=value, entries=searchEntries)
@@ -669,8 +683,9 @@ component App:
       elif key == "ArrowUp" || key == "ArrowDown":
         preventDefault()
         if choices.length > 0:
-          let next = (paletteIndex + (key == "ArrowUp" ? choices.length - 1 : 1)) % choices.length
-          paletteIndex = next
+          let index = highlighted == "" ? (key == "ArrowUp" ? 0 : -1) : choices.indexOf(highlighted)
+          let next = (index + (key == "ArrowUp" ? choices.length - 1 : 1)) % choices.length
+          paletteChoice = match choices.at(next) { case some(id) => id, case none => "" }
           scrollIntoView(match choices.at(next) { case some(id) => `choice-${id}`, case none => "command-search" }, block="nearest")
   action insert():
     drawing-view.rectangle(target="board")
@@ -920,4 +935,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

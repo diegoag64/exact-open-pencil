@@ -6,6 +6,9 @@ module:
     event tabLabels(value: string)
     command choose() once
     event canSplit(value: bool)
+    event toggleLabel(value: string)
+    event toggleAvailable(value: bool)
+    command toggleUI() once
     command zoom100() once
     command zoomFit() once
     command previousPage() once

@@ -1,4 +1,4 @@
-import { showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { toggleLabels, showUiLabels, scaleLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -187,6 +187,7 @@ class Workspace {
       }
       this.setDrawer(this.compact.matches && panel ? panel.id : "");
       shell.classList.toggle("compact", this.compact.matches);
+      if (this.language) this.events.emit("toggleAvailable", !this.compact.matches);
     };
     this.compact.addEventListener("change", this.syncDrawer);
     this.syncDrawer();
@@ -526,6 +527,8 @@ class Workspace {
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
     this.events.emit("fileLabels", fileLabels[code]);
+    this.events.emit("toggleAvailable", !this.compact.matches);
+    this.events.emit("toggleLabel", toggleLabels[code]);
     this.events.emit("viewLabels", viewLabels[code]);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
     for (const button of this.mobileHistory) {
@@ -644,7 +647,7 @@ class Workspace {
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
-    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }

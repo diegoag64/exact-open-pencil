@@ -2014,7 +2014,7 @@ async function mirrorView(browser, engine) {
       await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
       await open();
       const items = menu.getByRole("menuitem");
-      assert.equal(await items.count(), 8);
+      assert.equal(await items.count(), 9);
       for (const item of await items.all()) {
         const right = await item.evaluate(el => {
           const label = el.firstElementChild.getBoundingClientRect(), box = el.getBoundingClientRect();
@@ -2689,6 +2689,68 @@ async function togglePanels(browser, engine) {
   }
 }
 
+async function toggleCommand(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1100, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const search = byId("command-search");
+  const restore = byId("editor-show-ui");
+  const view = byId("toggle-ui");
+  const item = byId("palette-toggle-ui");
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("view-menu").click();
+    await view.click();
+    await restore.waitFor();
+    await tab.locator("canvas:focus").waitFor();
+    await tab.keyboard.press("Control+k");
+    await search.fill("o");
+    await item.waitFor();
+    const active = () => search.getAttribute("aria-activedescendant");
+    for (let i = 0; i < 12 && await active() !== "choice-toggle-ui"; i++) await search.press("ArrowDown");
+    assert.equal(await active(), "choice-toggle-ui");
+    await tab.setViewportSize({ width: 390, height: 780 });
+    await tab.locator('[data-testid="palette-toggle-ui"]:disabled').waitFor();
+    await search.press("Enter");
+    assert(await search.isVisible());
+    assert(!await active());
+    await search.press("ArrowUp");
+    const last = await active();
+    assert(last);
+    await tab.setViewportSize({ width: 1100, height: 780 });
+    await tab.locator('[data-testid="palette-toggle-ui"]:enabled').waitFor();
+    assert.equal(await active(), last);
+    await search.fill("toggle ui");
+    await item.waitFor();
+    assert.equal(await search.getAttribute("aria-activedescendant"), "choice-toggle-ui");
+    await search.press("Enter");
+    await restore.waitFor({ state: "hidden" });
+    await tab.locator("canvas:focus").waitFor();
+    await byId("view-menu").press("Enter");
+    await view.focus();
+    await tab.setViewportSize({ width: 390, height: 780 });
+    await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
+    assert(await view.isDisabled());
+    await tab.keyboard.press("Escape");
+    await byId("commands").click();
+    await search.fill("toggle ui");
+    assert(await item.isDisabled());
+    await search.press("Enter");
+    assert(await search.isVisible());
+    await tab.setViewportSize({ width: 1100, height: 780 });
+    await tab.locator('[data-testid="palette-toggle-ui"]:enabled').waitFor();
+    await search.press("Enter");
+    await restore.waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
@@ -3162,7 +3224,7 @@ async function localizedToolbar(browser, engine) {
     const menu = tab.getByRole("menu", { name: "Affichage" });
     await menu.waitFor();
     assert.deepEqual(await menu.getByRole("menuitem").allTextContents(),
-      ["Zoom 100 %", "Ajuster à l'écran", "Zoom avant", "Zoom arrière", "Page précédente", "Page suivante", "Diviser à droite", "Diviser vers le bas"]);
+      ["Zoom 100 %", "Ajuster à l'écran", "Zoom avant", "Zoom arrière", "Page précédente", "Page suivante", "Basculer l’interface", "Diviser à droite", "Diviser vers le bas"]);
     await tab.keyboard.press("ArrowDown");
     await tab.locator('[data-testid="zoom-fit"]:focus').waitFor();
     await menu.screenshot({ path: capture + "/" + engine + "-view-fr.png" });
@@ -4157,6 +4219,7 @@ async function localeSearch(browser, engine) {
   await savedSidebars(browser, engine);
   await sidebarHandles(browser, engine);
   await togglePanels(browser, engine);
+  await toggleCommand(browser, engine);
   await panelScale(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
@@ -4613,7 +4676,7 @@ const commandHints = [
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
   ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
-  ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
+  ["Toggle UI", "Cmd + Backslash"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -4673,8 +4736,8 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1]], ["  ZoOm ", [12, 13, 10, 11]], ["zoom ot", [13, 10, 11]], ["zoomout", [13]],
-    ["zoon", []], ["splti", [16, 17]], ["hotkys", [18]], ["help", [18]],
-    ["o", [2, 3, 4, 5, 8, 9, 12, 13, 14, 17, 10, 18]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["zoon", []], ["splti", [17, 18]], ["hotkys", [19]], ["help", [19]],
+    ["o", [2, 3, 4, 5, 8, 9, 12, 13, 14, 16, 18, 19]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -4834,13 +4897,13 @@ async function commandPalette() {
 }
 
 async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
-  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "split-right", "split-down"];
-  const enabled = canSplit ? ids : ids.slice(0, 6);
+  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "toggle-ui", "split-right", "split-down"];
+  const enabled = canSplit ? ids : ids.slice(0, 7);
   await tab.getByTestId("view-menu").press("Enter");
   await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
   const items = tab.getByRole("menuitem");
   assert.deepEqual(await items.allTextContents(),
-    ["Zoom to 100%", "Zoom to fit", "Zoom in", "Zoom out", "Previous page", "Next page", "Split right", "Split down"]);
+    ["Zoom to 100%", "Zoom to fit", "Zoom in", "Zoom out", "Previous page", "Next page", "Toggle UI", "Split right", "Split down"]);
   for (const id of ids) assert.equal(await tab.getByTestId(id).isEnabled(), enabled.includes(id));
   const menu = tab.getByTestId("view-actions");
   await checkThemes(tab, engine, async (scheme, check) => {

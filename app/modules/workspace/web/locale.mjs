@@ -770,6 +770,21 @@ export const closeLabels = {
   "zh-CN": "未保存的更改|如果不保存就关闭，更改将丢失。|不保存|取消"
 };
 
+export const toggleLabels = {
+  "en": "Toggle UI",
+  "ar": "إظهار/إخفاء الواجهة",
+  "de": "UI umschalten",
+  "es": "Alternar interfaz",
+  "fr": "Basculer l’interface",
+  "it": "Mostra/nascondi interfaccia",
+  "ja": "UIの切り替え",
+  "ko": "UI 전환",
+  "pl": "Przełącz interfejs",
+  "pt-BR": "Alternar interface",
+  "ru": "Переключить интерфейс",
+  "zh-CN": "切换界面"
+};
+
 export const showUiLabels = {
   "en": "Show UI ({shortcut})",
   "ar": "إظهار الواجهة ({shortcut})",
