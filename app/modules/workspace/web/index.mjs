@@ -156,7 +156,11 @@ class Workspace {
   stepZoom(index, out) {
     const { scale } = this.panes[index];
     // Automatic fit can be smaller than the manual zoom floor.
-    if (out && scale <= minZoom) return;
+    if (out && scale <= minZoom) {
+      // No worker request will run the usual focus restoration.
+      this.panes[index].canvas.focus();
+      return;
+    }
     this.command("zoomPane", { index, level: scale * (out ? 0.75 : 1.25) });
   }
   command(name, args = {}) {

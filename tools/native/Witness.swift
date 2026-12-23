@@ -73,6 +73,30 @@ extension Board {
                 state?.undo == nil && state?.redo != nil && state?.rows.count == 1)
           return
         }
+        if trial == "palette-floor" {
+          split(down: false)
+          try await settle()
+          paneCommand("focusPane", index: 0)
+          try await settle()
+          zoomActive(to: minZoom)
+          try await settle()
+          guard let window, window.firstResponder === self, state?.activePane == 0 else {
+            throw Failure("Missing focused left pane")
+          }
+          let scales = panes.map { $0.scale }
+          for _ in 0..<600 where window.firstResponder === self {
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          guard window.firstResponder !== self else { throw Failure("No palette focus") }
+          for _ in 0..<600 where window.firstResponder !== self {
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          guard window.firstResponder === self, state?.activePane == 0, panes.map({ $0.scale }) == scales,
+                shortcut("=", code: 24) else { throw Failure("Zoom floor focus") }
+          try await settle()
+          print("palette-floor", panes[0].scale == minZoom * 1.25 && panes[1].scale == scales[1])
+          return
+        }
         if trial == "palette" {
           for _ in 0..<800 {
             if state?.paneSelections?.count == 2 && state?.paneCameras?.last??.zoom == 1 { break }

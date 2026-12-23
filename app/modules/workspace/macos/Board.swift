@@ -241,7 +241,12 @@ final class Board: NSView, NSTextFieldDelegate {
 
   func stepZoom(out: Bool) {
     layoutSubtreeIfNeeded()
-    if out && scale <= minZoom { return }
+    if out && scale <= minZoom {
+      // A fitted view can be below the manual floor. Keep its camera intact
+      // and return focus just as a completed zoom would.
+      window?.makeFirstResponder(self)
+      return
+    }
     zoomActive(to: scale * (out ? 0.75 : 1.25))
   }
 

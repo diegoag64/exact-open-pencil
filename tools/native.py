@@ -57,6 +57,17 @@ def launch(product, folder, trial, script, appearance=None):
     return result.stdout
 
 
+def verify_palette_focus(product, folder):
+    palette = launch(product, folder, "palette", "wait:2500;press:commands;wait:400;type:command-search:split;"
+                     "wait:300;key:\uf701:125;wait:150;key:\r:36;wait:650;press:commands;wait:400;"
+                     "press:palette-zoom-100;wait:1500")
+    assert "palette-roundtrip true" in palette
+    floor = launch(product, folder, "palette-floor",
+                   "wait:2500;press:commands;wait:400;type:command-search:zoom out;wait:300;"
+                   "press:palette-zoom-out;wait:1500", "dark")
+    assert "palette-floor true" in floor
+
+
 def verify_view_keys(product, folder):
     result = launch(product, folder, "view-keys", "wait:5500", "dark")
     assert "view-keys true" in result
@@ -233,10 +244,7 @@ def verify(product, folder, bun):
     dismissed = json.loads((folder / "palette-close.json").read_text())
     print("palette-dismiss", dismissed["dialogs_open"], dismissed["focused_test_id"], flush=True)
     assert dismissed["dialogs_open"] == 0 and dismissed["focused_test_id"] == "commands"
-    palette = launch(product, folder, "palette", "wait:2500;press:commands;wait:400;type:command-search:split;"
-                     "wait:300;key:\uf701:125;wait:150;key:\r:36;wait:650;press:commands;wait:400;"
-                     "press:palette-zoom-100;wait:1500")
-    assert "palette-roundtrip true" in palette
+    verify_palette_focus(product, folder)
     history = launch(product, folder, "palette-history", "wait:2500;press:insert;wait:800;"
                      "press:commands;wait:400;type:command-search:undo;wait:300;key:\r:36;wait:800;"
                      "press:commands;wait:400;press:palette-redo;wait:800;press:undo;wait:1500")
