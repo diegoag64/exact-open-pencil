@@ -1138,9 +1138,19 @@ async function localizedToolbar(browser, engine) {
     await tab.keyboard.press("Escape");
     await tab.locator('[data-testid="view-menu"]:focus').waitFor();
     await byId("commands").click();
-    await byId("command-search").fill("keyboard");
+    const guide = byId("palette");
+    assert.equal(await guide.getAttribute("aria-label"), "Palette de commandes");
+    const query = guide.getByRole("searchbox", { name: "Rechercher des commandes" });
+    assert.equal(await query.getAttribute("placeholder"), "Saisissez une commande ou recherchez…");
+    await query.fill("zzzzzzzz");
+    await guide.getByText("Aucune commande trouvée.", { exact: true }).waitFor();
+    await guide.screenshot({ path: capture + "/" + engine + "-empty-fr.png" });
+    await query.fill("raccourcis");
     await byId("palette-help-shortcuts").click();
     await byId("shortcuts-done").waitFor();
+    assert.equal(await guide.getAttribute("aria-label"), "Raccourcis clavier");
+    assert.equal(await byId("shortcuts-done").textContent(), "Terminé");
+    await guide.screenshot({ path: capture + "/" + engine + "-help-fr.png" });
     const list = byId("shortcut-list");
     assert.equal(await list.getByText("Diviser à droite", { exact: true }).count(), 1);
     assert.equal(await list.getByText("Annuler", { exact: true }).count(), 1);
@@ -1218,7 +1228,7 @@ async function localizedFiles(browser, engine) {
     for (const heading of ["Fichier", "Édition", "Affichage"])
       assert(await palette.getByText(heading, { exact: true }).isVisible());
     await palette.screenshot({ path: capture + "/" + engine + "-files-fr.png" });
-    await search.fill("keyboard");
+    await search.fill("raccourcis");
     await palette.getByText("Aide", { exact: true }).waitFor();
     await search.press("Escape");
     await byId("insert").click();
@@ -1705,7 +1715,7 @@ const commandHints = [
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
   ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
-  ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard Shortcuts"],
+  ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -1734,13 +1744,13 @@ async function checkSearchStatus(tab, engine) {
 
     await search.fill("zoon");
     await empty.waitFor();
-    assert.equal(await empty.textContent(), "No commands found");
+    assert.equal(await empty.textContent(), "No commands found.");
     assert.equal(await monitor.evaluate(m => m.count()), 1, "Completed empty search");
     await palette.screenshot({ path: capture + "/" + engine + "-empty.png" });
     await search.pressSequentially("qqq");
     for (let i = 0; i < 3; i++) await search.press("Backspace");
     assert.equal(await search.inputValue(), "zoon");
-    assert.equal(await empty.textContent(), "No commands found");
+    assert.equal(await empty.textContent(), "No commands found.");
     assert.equal(await monitor.evaluate(m => m.count()), 1, "Consecutive misses retain one status");
     await search.press("Backspace");
     await tab.getByTestId("palette-zoom-in").waitFor();
@@ -1824,10 +1834,10 @@ async function paletteTheme(tab, engine) {
 
 async function keyboardHelp() {
   const search = page.getByTestId("command-search");
-  const dialog = page.getByRole("dialog", { name: "Keyboard Shortcuts" });
+  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await click("commands");
   await search.fill("  KeYbOaRd ");
-  assert.equal(await page.getByRole("option", { selected: true }).textContent(), "Keyboard Shortcuts");
+  assert.equal(await page.getByRole("option", { selected: true }).textContent(), "Keyboard shortcuts");
   await search.press("Enter");
   await dialog.waitFor();
   await page.locator('[data-testid="shortcuts-done"]:focus').waitFor();

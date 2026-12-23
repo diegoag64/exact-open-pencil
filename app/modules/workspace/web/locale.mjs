@@ -241,6 +241,59 @@ export const fileLabels = {
   "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本",
 };
 
+// Catalog fields first, then local toolbar and keyboard guidance. Both hosts
+// send the same ordered fields to Contract through one event.
+export const paletteLabels = {
+  "en": [
+    "Command palette|Search commands|Type a command or search…|No commands found.|Keyboard shortcuts|Done",
+    "Commands|Canvas focused|Open commands|Navigate|Run command|Run|Use Ctrl instead of Cmd on Windows and Linux.",
+  ].join("|"),
+  "ar": [
+    "لوحة الأوامر|البحث في الأوامر|اكتب أمرًا أو ابحث…|لم يُعثر على أوامر.|اختصارات لوحة المفاتيح|تم",
+    "الأوامر|عند التركيز على اللوحة|فتح الأوامر|تنقّل|تشغيل الأمر|تشغيل|استخدم Ctrl بدلًا من Cmd على Windows وLinux.",
+  ].join("|"),
+  "de": [
+    "Befehlspalette|Befehle suchen|Befehl eingeben oder suchen…|Keine Befehle gefunden.|Tastenkürzel|Fertig",
+    "Befehle|Bei aktivem Arbeitsbereich|Befehle öffnen|Navigieren|Befehl ausführen|Ausführen|Unter Windows und Linux Strg statt Cmd verwenden.",
+  ].join("|"),
+  "es": [
+    "Paleta de comandos|Buscar comandos|Escribe un comando o busca…|No se encontraron comandos.|Atajos de teclado|Hecho",
+    "Comandos|Con el lienzo activo|Abrir comandos|Navegar|Ejecutar comando|Ejecutar|En Windows y Linux, usa Ctrl en lugar de Cmd.",
+  ].join("|"),
+  "fr": [
+    "Palette de commandes|Rechercher des commandes|Saisissez une commande ou recherchez…|Aucune commande trouvée.|Raccourcis clavier|Terminé",
+    "Commandes|Quand le canevas est actif|Ouvrir les commandes|Naviguer|Exécuter la commande|Exécuter|Sous Windows et Linux, utilisez Ctrl au lieu de Cmd.",
+  ].join("|"),
+  "it": [
+    "Tavolozza dei comandi|Cerca comandi|Digita un comando o cerca…|Nessun comando trovato.|Scorciatoie da tastiera|Fatto",
+    "Comandi|Con la tela attiva|Apri comandi|Naviga|Esegui comando|Esegui|Su Windows e Linux usa Ctrl al posto di Cmd.",
+  ].join("|"),
+  "ja": [
+    "コマンドパレット|コマンドを検索|コマンドを入力または検索…|コマンドが見つかりません。|キーボードショートカット|完了",
+    "コマンド|キャンバスにフォーカスがあるとき|コマンドを開く|移動|コマンドを実行|実行|Windows と Linux では Cmd の代わりに Ctrl を使います。",
+  ].join("|"),
+  "ko": [
+    "명령 팔레트|명령 검색|명령 입력 또는 검색…|명령을 찾을 수 없습니다.|키보드 단축키|완료",
+    "명령|캔버스에 포커스가 있을 때|명령 열기|이동|명령 실행|실행|Windows와 Linux에서는 Cmd 대신 Ctrl을 사용하세요.",
+  ].join("|"),
+  "pl": [
+    "Paleta poleceń|Szukaj poleceń|Wpisz polecenie lub wyszukaj…|Nie znaleziono poleceń.|Skróty klawiszowe|Gotowe",
+    "Polecenia|Gdy obszar roboczy jest aktywny|Otwórz polecenia|Nawiguj|Uruchom polecenie|Uruchom|W systemach Windows i Linux użyj Ctrl zamiast Cmd.",
+  ].join("|"),
+  "pt-BR": [
+    "Paleta de comandos|Pesquisar comandos|Digite um comando ou pesquise…|Nenhum comando encontrado.|Atalhos de teclado|Concluído",
+    "Comandos|Com a tela em foco|Abrir comandos|Navegar|Executar comando|Executar|No Windows e no Linux, use Ctrl em vez de Cmd.",
+  ].join("|"),
+  "ru": [
+    "Палитра команд|Поиск команд|Введите команду или выполните поиск…|Команды не найдены.|Сочетания клавиш|Готово",
+    "Команды|Когда холст в фокусе|Открыть команды|Навигация|Выполнить команду|Выполнить|В Windows и Linux используйте Ctrl вместо Cmd.",
+  ].join("|"),
+  "zh-CN": [
+    "命令面板|搜索命令|输入命令或搜索…|未找到命令。|键盘快捷键|完成",
+    "命令|画布获得焦点时|打开命令|导航|运行命令|运行|在 Windows 和 Linux 上使用 Ctrl 代替 Cmd。",
+  ].join("|"),
+};
+
 export const editLabels = {
   "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo" },
   "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة" },

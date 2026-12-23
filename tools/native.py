@@ -120,7 +120,7 @@ def verify_palette_ranking(product, folder):
     report = json.loads((folder / "ranking.json").read_text())
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
-    assert "No commands found" not in labels
+    assert "No commands found." not in labels
     start = labels.index("View")
     assert labels[start:start + 7] == [
         "View", "Zoom out", "Cmd + −", "Zoom to 100%", "Cmd + 0", "Zoom to fit", "Shift + 1",
@@ -132,7 +132,7 @@ def verify_palette_empty(product, folder):
            "type:command-search:zoon;wait:500", "light")
     report = json.loads((folder / "empty.json").read_text())
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
-    assert report["texts"].count("No commands found") == 1
+    assert report["texts"].count("No commands found.") == 1
 
 
 def verify_palette_files(product, folder):
@@ -295,7 +295,7 @@ def verify_shortcuts(product, folder):
         heading = labels.index("Command palette")
         assert labels.index("Canvas focused") < labels.index("Cmd + Y") < labels.index("Split right") < heading
         assert labels[heading + 1] == "Open commands"
-        for text in ["Keyboard Shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
+        for text in ["Keyboard shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
             assert text in report["texts"], text
     launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
     closed = json.loads((folder / "shortcuts-return.json").read_text())
@@ -480,6 +480,8 @@ def verify_home_actions(product, folder):
         ("tour", "press:tabbar-new;wait:450;press:home-tour;wait:4500;press:tour-next;wait:1800", "2 · Slots"),
         ("open", start + ";press:home-open;wait:3200", "gold-preview.fig"),
         ("toolbar", "press:open;wait:3200;press:insert;wait:900;press:close;wait:600", "gold-preview.fig"),
+        ("help", "press:open;wait:3200;press:commands;wait:500;type:command-search:raccourcis;"
+         "wait:450;key:\r:36;wait:600", "Raccourcis clavier"),
         ("files", "press:open;wait:3200;press:commands;wait:500", "Enregistrer une copie"),
         ("view", "press:open;wait:3200;press:view-menu;wait:450;key:\uf701:125;wait:400", "Affichage"),
         ("history", "press:open;wait:3200;press:insert;wait:900;press:undo;wait:850;press:redo;wait:900", "Unsaved"),
@@ -493,6 +495,9 @@ def verify_home_actions(product, folder):
             assert "Espace de travail local" in report["texts"]
             assert {"Paramètres", "Faites la visite"} <= set(report["texts"]), trial
             assert "Ouvrir…" in report["texts"] and report["dialogs_open"] == 0
+        if name == "help":
+            assert {"Palette de commandes", "Terminé", "Exécuter la commande"} <= set(report["texts"])
+            assert report["focused_test_id"] == "shortcuts-done"
         if name == "files":
             assert {"Fichier", "Édition", "Affichage", "Fermer l’onglet", "Paramètres…"} <= set(report["texts"])
             assert report["texts"].count("Enregistrer une copie") == 2

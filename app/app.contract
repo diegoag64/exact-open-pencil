@@ -388,7 +388,16 @@ component App:
   state paletteIndex = 0
   state paletteOpen = false
   state showingShortcuts = false
-  derive helpCommand = EditorCommand(id="help-shortcuts", group="Help", label="Keyboard Shortcuts", keys="", enabled=editorAvailable)
+  state paletteLabels = "Command palette|Search commands|Type a command or search…|No commands found.|Keyboard shortcuts|Done|Commands|Canvas focused|Open commands|Navigate|Run command|Run|Use Ctrl instead of Cmd on Windows and Linux."
+  action setPaletteLabels(value: string):
+    paletteLabels = value
+  derive paletteTitle = part(paletteLabels, 0)
+  derive shortcutsTitle = part(paletteLabels, 4)
+  derive commandsLabel = part(paletteLabels, 6)
+  derive navigateLabel = part(paletteLabels, 9)
+  derive runLabel = part(paletteLabels, 11)
+  derive modifierHint = part(paletteLabels, 12)
+  derive helpCommand = EditorCommand(id="help-shortcuts", group="Help", label=shortcutsTitle, keys="", enabled=editorAvailable)
   derive catalog = commands.concat([helpCommand])
   derive searchEntries = catalog.map(item => `${item.id}|${item.label}`).join("\n")
   state rankedCommands = ""
@@ -410,10 +419,10 @@ component App:
   derive viewShortcuts = viewCommands.filter(item => item.keys != "").map(item => Shortcut(label=item.label, keys=item.keys))
   derive canvasShortcuts = editShortcuts.concat(viewShortcuts)
   derive paletteShortcuts = [
-    Shortcut(label="Open commands", keys="Cmd + K"),
-    Shortcut(label="Navigate", keys="↑  ↓"),
-    Shortcut(label="Run command", keys="Enter"),
-    Shortcut(label="Close", keys="Esc")
+    Shortcut(label=part(paletteLabels, 8), keys="Cmd + K"),
+    Shortcut(label=navigateLabel, keys="↑  ↓"),
+    Shortcut(label=part(paletteLabels, 10), keys="Enter"),
+    Shortcut(label=closeTabLabel, keys="Esc")
   ]
   derive shortcuts = canvasShortcuts.concat(paletteShortcuts)
   derive choices = results.filter(item => item.enabled).map(item => item.id)
@@ -498,34 +507,34 @@ component App:
               text "Cancel"
             button(style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="primary", color="on.primary", press=answerClose("save"), testId="close-save"):
               text "Save"
-      dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? "Keyboard Shortcuts" : "Command palette"), cancel=cancelCommands, width=520, max-width="92vw", height=584, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
+      dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? shortcutsTitle : paletteTitle), cancel=cancelCommands, width=520, max-width="92vw", height=584, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
         if showingShortcuts:
           column(width="100%", height="100%", box-sizing="border-box", padding=18, gap=12):
             row(align-items="center", gap=8):
-              text("Keyboard Shortcuts", role="heading", flex=1, font-size=20, font-weight=700, color="surface")
+              text(shortcutsTitle, role="heading", flex=1, min-width=0, overflow-wrap="anywhere", font-size=20, font-weight=700, color="surface")
               button(style=[Tool], background-color="accent", color="on.accent", id="shortcuts-done", testId="shortcuts-done", press=dismissCommands):
-                text "Done"
-            column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label="Shortcut reference", testId="shortcut-list"):
-              text("Use Ctrl instead of Cmd on Windows and Linux.", font-size=14, color="muted")
+                text(part(paletteLabels, 5))
+            column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label=shortcutsTitle, testId="shortcut-list"):
+              text(modifierHint, font-size=14, color="muted")
               for binding, index in shortcuts key=binding.keys:
                 if index == 0 || index == canvasShortcuts.length:
-                  text(index == 0 ? "Canvas focused" : "Command palette", padding-top=10, font-size=14, font-weight=700, color="muted")
-                row(align-items="center", gap=8, min-height=34):
-                  text(binding.label, flex=1, font-size=15, color="surface")
+                  text(index == 0 ? part(paletteLabels, 7) : paletteTitle, padding-top=10, font-size=14, font-weight=700, color="muted")
+                row(align-items="center", gap=8, min-height=34, flex-shrink=0):
+                  text(binding.label, flex=1, min-width=0, overflow-wrap="anywhere", font-size=15, color="surface")
                   text(binding.keys, background-color="panel.field", color="surface", padding="5px 9px", border-radius=6, font-size=13, font-weight=600)
         else:
           column(width="100%", height="100%", box-sizing="border-box", padding=16, gap=10):
             row(align-items="center", gap=10):
-              input(id="command-search", testId="command-search", type="search", aria-label="Search commands", aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder="Search commands…", value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=12, border-radius=9, border-width=1, border-style="solid", background-color="panel", border-color="border", color="surface", font-size=16):
+              input(id="command-search", testId="command-search", type="search", aria-label=part(paletteLabels, 1), aria-controls="palette-list", aria-activedescendant=(highlighted == "" ? "" : `choice-${highlighted}`), placeholder=part(paletteLabels, 2), value=paletteQuery, input=searchCommands, keydown=navigateCommands, flex=1, min-width=0, height=44, padding-left=12, border-radius=9, border-width=1, border-style="solid", background-color="panel", border-color="border", color="surface", font-size=16):
                 ::placeholder
                   color="muted"
-              button(style=[Tool], testId="palette-close", aria-label="Close command palette", press=dismissCommands, background-color="panel.field", color="surface"):
-                text "Close"
+              button(style=[Tool], testId="palette-close", aria-label=`${closeTabLabel} · ${paletteTitle}`, press=dismissCommands, background-color="panel.field", color="surface"):
+                text(closeTabLabel)
             column(flex=1, min-height=0, overflow="auto", gap=4):
               if showEmptyResults:
-                text("No commands found", role="status", testId="palette-empty", padding=16, color="muted", font-size=15)
+                text(part(paletteLabels, 3), role="status", testId="palette-empty", padding=16, color="muted", font-size=15)
               else:
-                column(id="palette-list", role="listbox", aria-label="Commands", gap=4):
+                column(id="palette-list", role="listbox", aria-label=commandsLabel, gap=4):
                   for item, index in results key=item.id:
                     if index == 0 || index == fileResults.length || index == fileResults.length + editResults.length || item.group == "Help":
                       text(item.group == "View" ? viewTitle : part(fileLabels, item.group == "File" ? 0 : item.group == "Edit" ? 1 : 2), font-size=13, font-weight=600, color="muted", padding-left=12)
@@ -534,8 +543,8 @@ component App:
                       if item.keys != "":
                         text(item.keys, padding="4px 8px", background-color="panel.field", border-radius=6, font-size=13, font-weight=600)
             column(gap=4, padding-left=12):
-              text("↑ ↓  Navigate     Enter  Run     Esc  Close", color="muted", font-size=13)
-              text("Canvas shortcuts use Ctrl instead of Cmd on Windows and Linux.", color="muted", font-size=13)
+              text(`↑ ↓  ${navigateLabel}     Enter  ${runLabel}     Esc  ${closeTabLabel}`, color="muted", font-size=13)
+              text(modifierHint, color="muted", font-size=13)
       dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label="General settings", width=440, max-width="92vw", height=404, max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", height="100%", width="100%"):
           text("General settings", role="heading", font-weight=700, font-size=24, color="surface")
@@ -625,7 +634,7 @@ component App:
         else:
           if editorAvailable:
             button(style=[Tool], id="commands", testId="commands", aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
-              text "Commands"
+              text(commandsLabel, white-space="nowrap")
             button(style=[Tool], id="view-menu", testId="view-menu", aria-haspopup="menu", popovertarget="view-actions"):
               text(viewTitle, white-space="nowrap")
             column(id="view-actions", cancel=cancelView, keydown=shortcut(true), testId="view-actions", popover="auto", role="menu", aria-label=viewTitle, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
@@ -684,4 +693,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
