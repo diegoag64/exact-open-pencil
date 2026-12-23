@@ -296,6 +296,21 @@ export const paletteLabels = {
 
 // The first six fields follow the pinned catalogs. The remaining five describe
 // this dialog, its local limit and storage failures.
+export const closeLabels = {
+  "en": "Unsaved changes|Your changes will be discarded if you close without saving.|Don’t Save|Cancel",
+  "ar": "تغييرات غير محفوظة|ستُفقد تغييراتك إذا أغلقت دون حفظ.|عدم الحفظ|إلغاء",
+  "de": "Ungespeicherte Änderungen|Wenn du ohne Speichern schließt, werden deine Änderungen verworfen.|Nicht speichern|Abbrechen",
+  "es": "Cambios sin guardar|Si cierras sin guardar, se perderán los cambios.|No guardar|Cancelar",
+  "fr": "Modifications non enregistrées|Si vous fermez sans enregistrer, vos modifications seront perdues.|Ne pas enregistrer|Annuler",
+  "it": "Modifiche non salvate|Se chiudi senza salvare, le modifiche andranno perse.|Non salvare|Annulla",
+  "ja": "未保存の変更|保存せずに閉じると、変更は失われます。|保存しない|キャンセル",
+  "ko": "저장하지 않은 변경 사항|저장하지 않고 닫으면 변경 사항이 사라집니다.|저장 안 함|취소",
+  "pl": "Niezapisane zmiany|Jeśli zamkniesz dokument bez zapisywania, zmiany zostaną utracone.|Nie zapisuj|Anuluj",
+  "pt-BR": "Alterações não salvas|Suas alterações serão descartadas se você fechar sem salvar.|Não salvar|Cancelar",
+  "ru": "Несохранённые изменения|Если закрыть документ без сохранения, изменения будут потеряны.|Не сохранять|Отмена",
+  "zh-CN": "未保存的更改|如果不保存就关闭，更改将丢失。|不保存|取消"
+};
+
 export const settingsLabels = {
   "en": [
     "Language|Number of recent files|Custom…|Enter a whole number from 1 to 1000.|Apply|Done",

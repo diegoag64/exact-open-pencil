@@ -264,7 +264,7 @@ def verify_command_settings(product, folder):
         report = json.loads((work / (trial + ".json")).read_text())
         assert report["dialogs_presented"] == 2 and report["dialogs_open"] == int(not finish)
         assert report["focused_test_id"] == ("commands" if finish else "app-settings-done"), report
-        assert any("Unsaved" in t for t in report["texts"])
+        assert any(t.endswith("Unsaved") for t in report["texts"])
         if finish:
             assert (work / "limit.txt").read_text() == "37"
         if name == "escape":
@@ -317,7 +317,7 @@ def verify_command_panels(product, folder):
         assert ("outgoing sheet " + ("true" if palette else "false")) in output, trial
         assert "panel kind correct true" in output and "cancel preserved edit true" in output, trial
         report = json.loads((folder / (trial + ".json")).read_text())
-        assert report["dialogs_open"] == 0 and any("Unsaved" in t for t in report["texts"])
+        assert report["dialogs_open"] == 0 and any(t.endswith("Unsaved") for t in report["texts"])
 
 
 def verify_panel(product, folder):
@@ -328,7 +328,7 @@ def verify_panel(product, folder):
                     "wait:2500;press:insert;wait:700;press:close;wait:500;press:close-save;wait:4000")
     assert "save panel attached" in output and "panel cancelled true" in output
     report = json.loads((folder / "close-real-panel.json").read_text())
-    assert report["dialogs_open"] == 0 and any("Unsaved" in t for t in report["texts"])
+    assert report["dialogs_open"] == 0 and any(t.endswith("Unsaved") for t in report["texts"])
 
 
 def verify_palette_close(product, folder):
@@ -357,7 +357,7 @@ def verify_close(product, folder, palette=False):
         report = json.loads((folder / (trial + ".json")).read_text())
         assert report["dialogs_presented"] == (4 if palette else 2) and report["dialogs_open"] == 0
         kept = trial in ("close-panel-cancel", "close-failed")
-        assert any("Unsaved" in t for t in report["texts"]) == kept
+        assert any(t.endswith("Unsaved") for t in report["texts"]) == kept
         assert ("No document" in report["texts"]) != kept
         assert (folder / "exists.fig").read_bytes() == b"untouched"
         assert (folder / "closed.fig").exists() == (trial == "close-saved")
@@ -500,13 +500,15 @@ def verify_home_actions(product, folder):
             assert report["focused_test_id"] == "shortcuts-done"
         if name == "files":
             assert {"Fichier", "Édition", "Affichage", "Fermer l’onglet", "Paramètres…"} <= set(report["texts"])
-            assert report["texts"].count("Enregistrer une copie") == 2
+            assert report["texts"].count("Enregistrer une copie") == 3
         if name == "view":
             assert {"Zoom 100 %", "Ajuster à l'écran", "Diviser à droite"} <= set(report["texts"])
             assert report["focused_test_id"] == "zoom-fit"
         if name == "history":
             assert {"Annuler", "Rétablir"} <= set(report["texts"])
         if name == "toolbar":
+            assert {"Modifications non enregistrées", "Ne pas enregistrer", "Annuler", "Enregistrer une copie",
+                    "Si vous fermez sans enregistrer, vos modifications seront perdues."} <= set(report["texts"])
             assert {"Ouvrir…", "Fermer"} <= set(report["texts"])
             assert report["dialogs_open"] == 1 and report["focused_test_id"] == "close-cancel"
         if name == "tabs":

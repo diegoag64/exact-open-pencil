@@ -11,7 +11,7 @@ import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.t
 import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/commands.ts";
 import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
-const { settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -29,6 +29,7 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/commands.json`).json();
   const tools = code === "en" ? toolMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/tools.json`).json();
+  assert.deepEqual(closeLabels[code].split("|"), [messages.unsavedChanges, messages.saveBeforeClosingDescription, messages.discard, common.cancel]);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;
   assert.equal(prefs.length, 11);

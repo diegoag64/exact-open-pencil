@@ -858,6 +858,63 @@ async function startupRaces(browser, engine) {
   }
 }
 
+async function checkCloseButtons(dialog) {
+  const bounds = await dialog.boundingBox();
+  let previous;
+  for (const id of ["close-discard", "close-cancel", "close-save"]) {
+    const button = await dialog.getByTestId(id).boundingBox();
+    assert(button.x >= bounds.x + 19 && button.x + button.width <= bounds.x + bounds.width - 19, id);
+    assert(button.y >= bounds.y + 19 && button.y + button.height <= bounds.y + bounds.height - 19, id);
+    if (previous) {
+      assert(button.y >= previous.y + previous.height ||
+        (button.y === previous.y && button.x >= previous.x + previous.width), id);
+    }
+    previous = button;
+  }
+}
+
+async function localizedClose(browser, engine) {
+  const { closeLabels, fileLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 320, height: 480 } });
+  const byId = id => tab.getByTestId(id);
+  const dialog = byId("unsaved");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    for (const code of ["fr", ...Object.keys(closeLabels).filter(code => code !== "fr")]) {
+      await byId("settings-open").click();
+      await byId("settings-language").selectOption(code);
+      await byId("app-settings-done").click();
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await byId("close").click();
+      await dialog.waitFor();
+      const [title, warning, discard, cancel] = closeLabels[code].split("|");
+      assert.equal(await dialog.getAttribute("aria-label"), title);
+      assert.equal(await dialog.getByText(warning, { exact: true }).count(), 1);
+      assert.equal(await byId("close-discard").textContent(), discard);
+      assert.equal(await byId("close-cancel").textContent(), cancel);
+      assert.equal(await byId("close-save").textContent(), fileLabels[code].split("|")[7]);
+      assert(await byId("close-cancel").evaluate(el => el.matches(":focus")));
+      assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), code);
+      await checkCloseButtons(dialog);
+      if (code === "fr") await tab.screenshot({ path: capture + "/" + engine + "-close-fr.png" });
+      await tab.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
+      await byId("close").click();
+      await byId("close-discard").click();
+      await byId("file-search").waitFor();
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedLimits(browser, engine) {
   const { settingsLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 320, height: 640 } });
@@ -900,6 +957,7 @@ async function localizedLimits(browser, engine) {
 
 async function languageSettings(browser, engine) {
   await localizedLimits(browser, engine);
+  await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   const field = byId("file-search");
@@ -1725,9 +1783,9 @@ async function unsavedTheme(tab, engine) {
   await dialog.waitFor();
   await checkThemes(tab, engine, async (scheme, check) => {
     await check(dialog, "backgroundColor", "panel");
-    await check(dialog.getByText("Save changes?", { exact: true }), "color", "surface");
+    await check(dialog.getByText("Unsaved changes", { exact: true }), "color", "surface");
     await check(byId("closing-name"), "color", "surface");
-    await check(dialog.getByText(/Save creates a new copy/), "color", "muted");
+    await check(dialog.getByText(/Your changes will be discarded/), "color", "muted");
     await check(byId("close-discard"), "color", "muted");
     await check(byId("close-discard"), "backgroundColor", "panel");
     await check(byId("close-cancel"), "color", "surface");
@@ -1739,14 +1797,7 @@ async function unsavedTheme(tab, engine) {
   });
   const viewport = tab.viewportSize();
   await tab.setViewportSize({ width: 320, height: 360 });
-  const bounds = await dialog.boundingBox();
-  let right = bounds.x + 19;
-  for (const id of ["close-discard", "close-cancel", "close-save"]) {
-    const button = await byId(id).boundingBox();
-    assert(button.x >= right && button.y + button.height <= bounds.y + bounds.height - 19, id);
-    right = button.x + button.width;
-  }
-  assert(right <= bounds.x + bounds.width - 19);
+  await checkCloseButtons(dialog);
   await tab.setViewportSize(viewport);
 }
 

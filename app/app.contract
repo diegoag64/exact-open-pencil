@@ -276,6 +276,10 @@ component App:
       activateTab(match ids.at(next) { case some(id) => id, case none => active })
   action closeActive():
     drawing-view.closeTab(target="board")
+  state closeLabels = "Unsaved changes|Your changes will be discarded if you close without saving.|Don’t Save|Cancel"
+  action setCloseLabels(value: string):
+    closeLabels = value
+  derive closeTitle = part(closeLabels, 0)
   state closingName = ""
   state closePromptOpen = false
   action askClose(value: string):
@@ -499,19 +503,18 @@ component App:
     drawing-view.saveCopy(target="board")
   view:
     column(keydown=shortcut(false)):
-      dialog(id="unsaved", testId="unsaved", aria-label="Save changes?", cancel=cancelClose, width=460, max-width="92vw", height=230, padding=0, border-width=0, border-radius=18, background-color="panel"):
-        column(width="100%", height="100%", box-sizing="border-box", padding=20, gap=12):
-          text("Save changes?", role="heading", font-size=23, font-weight=700, color="surface")
+      dialog(id="unsaved", testId="unsaved", aria-label=closeTitle, cancel=cancelClose, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=18, background-color="panel"):
+        column(width="100%", box-sizing="border-box", padding=20, gap=12):
+          text(closeTitle, role="heading", font-size=23, font-weight=700, color="surface")
           text(closingName, testId="closing-name", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=16, font-weight=600, color="surface")
-          text("Save creates a new copy before closing. Discard loses your unsaved changes.", font-size=15, color="muted")
-          row(flex=1, align-items="flex-end", gap=8):
+          text(part(closeLabels, 1), font-size=15, color="muted")
+          row(flex-wrap="wrap", justify-content="flex-end", gap=8):
             button(style=[Tool], height=40, background-color="panel", color="muted", press=answerClose("discard"), testId="close-discard"):
-              text "Discard"
-            box(flex=1)
+              text(part(closeLabels, 2))
             button(style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="panel", color="surface", border-width=1, border-style="solid", border-color="border", id="keep-open", press=answerClose("cancel"), testId="close-cancel"):
-              text "Cancel"
+              text(part(closeLabels, 3))
             button(style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="primary", color="on.primary", press=answerClose("save"), testId="close-save"):
-              text "Save"
+              text(saveCopyLabel)
       dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? shortcutsTitle : paletteTitle), cancel=cancelCommands, width=520, max-width="92vw", height=584, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
         if showingShortcuts:
           column(width="100%", height="100%", box-sizing="border-box", padding=18, gap=12):
@@ -698,4 +701,4 @@ component App:
                       text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
-      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
+      drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", status=update, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
