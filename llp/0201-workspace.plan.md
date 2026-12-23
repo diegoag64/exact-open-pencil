@@ -301,7 +301,9 @@
 
 [Web editor appearance](../evidence/0201.md#web-editor-appearance) covers system appearance in web drawing controls and unchanged document pixels.
 
-Next in step 2, keep the second web coordinate edit when the first move is still being applied. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Queued coordinates](../evidence/0201.md#queued-coordinates) covers rapid field updates, rebasing and ordered Undo.
+
+Next in step 2, allow a web user to choose light, dark or system appearance across sessions. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

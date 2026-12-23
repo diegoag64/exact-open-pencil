@@ -1511,6 +1511,63 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function queuedCoordinates(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1440, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const fields = tab.locator('input[type="number"]');
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const values = async (x, y) => assert.deepEqual(await fields.evaluateAll(nodes => nodes.map(node => node.valueAsNumber)), [x, y], engine);
+  async function holdMove() {
+    await tab.evaluate(() => {
+      window.resumeMove = null;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (...args) {
+        Worker.prototype.postMessage = post;
+        window.resumeMove = () => post.apply(this, args);
+      };
+    });
+    await fields.first().fill("77");
+    await fields.last().focus();
+    await tab.waitForFunction(() => !!window.resumeMove);
+    await fields.last().fill("61");
+  }
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await ready(0);
+    await byId("insert").click();
+    await ready(1);
+    await holdMove();
+    await tab.evaluate(() => window.resumeMove());
+    await ready(2);
+    await values(77, 61);
+    await fields.last().blur();
+    await ready(3);
+    await byId("undo").click();
+    await ready(4);
+    await values(77, 20);
+    await byId("undo").click();
+    await ready(5);
+    await values(16, 20);
+    await holdMove();
+    await byId("tabbar-new").click();
+    await tab.evaluate(() => window.resumeMove());
+    await byId("file-search").waitFor();
+    await byId(/^tab-/).first().click();
+    await ready(7);
+    await values(77, 61);
+    await byId("undo").click();
+    await ready(8);
+    await values(77, 20);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function editorTheme(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1440, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -4930,6 +4987,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await queuedCoordinates(browser, engine);
   await editorTheme(browser, engine);
   await menuKeys(browser, engine);
   await tourCommand(browser, engine);

@@ -240,24 +240,29 @@ class Workspace {
       this.file.value = "";
       if (file) this.command("openSelected", { file });
     };
+    this.moves = [];
     this.fields.forEach((field, index) => {
+      const axis = index ? "y" : "x";
+      field.onblur = () => { if (this.draft?.field === field) this.draft = null; };
       // The first edit has no history until blur. Keep Undo clickable
       // while that move is pending so the click can queue behind it.
       field.oninput = () => {
         const row = this.selected();
         const value = field.valueAsNumber;
+        this.draft = { field, id: row?.id };
         this.publishHistory(row && Number.isFinite(value) && value !== (index ? row.y : row.x));
       };
       field.onchange = () => {
+        this.draft = null;
         const row = this.selected();
-        if (!row || !Number.isFinite(field.valueAsNumber) || this.busy) return this.inspect();
-        this.apply({
-          kind: "move",
-          id: row.id,
-          x: row.x,
-          y: row.y,
-          [index ? "y" : "x"]: field.valueAsNumber,
-        });
+        const value = field.valueAsNumber;
+        if (!row || !Number.isFinite(value)) return this.inspect();
+        if (this.editing) {
+          this.moves.push({ id: row.id, axis, value });
+          return;
+        }
+        if (this.busy) return this.inspect();
+        this.apply({ kind: "move", id: row.id, x: row.x, y: row.y, [axis]: value });
       };
     });
     this.find(".copies").onchange = () =>
@@ -463,6 +468,7 @@ class Workspace {
     } catch (error) {
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
+      this.moves.length = 0;
       this.afterEdit = undefined;
       this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
@@ -933,28 +939,39 @@ class Workspace {
   }
   apply(intent, request) {
     return this.run(async () => {
-      const state = await this.ask(this.worker, request ? { ...request, visit: this.state.visit } : {
-        op: "apply",
-        visit: this.state.visit,
-        revision: this.state.revision,
-        requestId: crypto.randomUUID(),
-        intent,
-      });
-      const images = await this.decode(state);
-      if (this.closed) {
-        for (const { bitmap } of images.values()) bitmap.close();
-        return;
+      await this.applyOnce(intent, request);
+      // Rebase each committed axis on the last reply before running the queued command.
+      while (this.moves.length && !this.closed) {
+        const { id, axis, value } = this.moves.shift();
+        const row = this.selected();
+        if (row?.id === id && row[axis] !== value) {
+          await this.applyOnce({ kind: "move", id, x: row.x, y: row.y, [axis]: value });
+        }
       }
-      for (const [id, image] of images) this.images.set(id, image);
-      const tab = this.tabs.get(this.active);
-      if (tab?.anchors && request) {
-        if (request.op === "zoomPane") delete tab.anchors[request.index];
-        if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
-        else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
-          delete tab.anchors[this.state.activePane ?? 0];
-      }
-      this.update(state);
     }, !request);
+  }
+  async applyOnce(intent, request) {
+    const state = await this.ask(this.worker, request ? { ...request, visit: this.state.visit } : {
+      op: "apply",
+      visit: this.state.visit,
+      revision: this.state.revision,
+      requestId: crypto.randomUUID(),
+      intent,
+    });
+    const images = await this.decode(state);
+    if (this.closed) {
+      for (const { bitmap } of images.values()) bitmap.close();
+      return;
+    }
+    for (const [id, image] of images) this.images.set(id, image);
+    const tab = this.tabs.get(this.active);
+    if (tab?.anchors && request) {
+      if (request.op === "zoomPane") delete tab.anchors[request.index];
+      if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
+      else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
+        delete tab.anchors[this.state.activePane ?? 0];
+    }
+    this.update(state);
   }
   async save(id = this.active) {
     const tab = this.tabs.get(id);
@@ -1113,7 +1130,10 @@ class Workspace {
     this.updateSelectionName(row);
     this.fields.forEach((field, index) => {
       field.disabled = (this.busy && !this.editing) || !row || (this.state.framed && row === this.state.rows[0]);
-      field.value = row ? (index ? row.y : row.x) : "";
+      if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
+      const axis = index ? "y" : "x";
+      const pending = this.moves.findLast(move => move.axis === axis && move.id === row?.id);
+      field.value = pending?.value ?? row?.[axis] ?? "";
     });
   }
   activeCanvas() {
