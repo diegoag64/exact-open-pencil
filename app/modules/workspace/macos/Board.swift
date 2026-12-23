@@ -6,8 +6,20 @@ final class Board: NSView, NSTextFieldDelegate {
   private let welcomeKey = "pencil.welcome.v1"
   var mirrorChanged: ((String) -> Void)?
   private let mirrorKey = "pencil.mirrorInterface"
+  private var mirrorInterface = true
+  var arabic = false {
+    didSet { updatePanelDirection() }
+  }
+  private func updatePanelDirection() {
+    let alignment: NSTextAlignment = arabic && mirrorInterface ? .right : .left
+    title.alignment = alignment
+    notice.baseWritingDirection = arabic ? .rightToLeft : .natural
+    notice.alignment = alignment
+  }
   func setMirror(_ value: String) {
     guard value == "on" || value == "off" else { return }
+    mirrorInterface = value == "on"
+    updatePanelDirection()
     recentStore.set(value, forKey: mirrorKey)
     mirrorChanged?(value)
   }
@@ -55,7 +67,8 @@ final class Board: NSView, NSTextFieldDelegate {
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed else { return }
-      mirrorChanged?(recentStore.string(forKey: mirrorKey) == "off" ? "off" : "on")
+      mirrorInterface = recentStore.string(forKey: mirrorKey) != "off"
+      mirrorChanged?(mirrorInterface ? "on" : "off")
       localize?(Locale.preferredLanguages, recentStore.string(forKey: languageKey) ?? "")
       limitChanged?(String(recentLimit))
       publishRecents()
@@ -208,7 +221,12 @@ final class Board: NSView, NSTextFieldDelegate {
   private func showRevision(_ snapshot: Snapshot) {
     let detail = formatEditor?(snapshot.revision, snapshot.nodes)
       ?? "Revision \(snapshot.revision) · \(snapshot.nodes) nodes"
-    notice.stringValue = snapshot.pageName + " · " + detail
+    if arabic && !snapshot.tour {
+      // Keep the page name and each count together in the narrow inspector.
+      notice.stringValue = snapshot.pageName + "\n" + detail.replacingOccurrences(of: " · ", with: "\n")
+    } else {
+      notice.stringValue = snapshot.pageName + " · " + detail
+    }
     operationKey = nil
     showingRevision = true
   }

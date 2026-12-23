@@ -28,6 +28,17 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .tour aside {display:none}
 .tour aside:last-child:has(output.error) {display:block;position:absolute;bottom:0}
 .tour aside:last-child > :not(output) {display:none}
+/* Text follows the interface without reversing the canvas or X/Y fields. */
+.arabic:not(.home) aside :is(header,h3,small,output,.copies,a) {direction:rtl;text-align:left}
+.arabic:not(.home) aside :is(#page,#name,.layers button) {unicode-bidi:plaintext;text-align:left}
+.mirrored:not(.home) aside :is(#page,#name,header,h3,small,output,.copies,a,.layers button) {text-align:right}
+.arabic:not(.home,.tour) .copies-hint {display:block}
+.mirrored:not(.home,.tour) .inspector a {display:block;width:fit-content;margin-left:auto}
+/* Reserve a separate icon column so bidirectional names cannot reorder the marker. */
+.arabic .layers button {position:relative;padding-left:30px}
+.arabic .layers button::before {position:absolute;left:8px;width:14px;text-align:center;margin:0}
+.mirrored .layers button {padding-left:8px;padding-right:30px}
+.mirrored .layers button::before {left:auto;right:8px}
 /* The drawing module owns the Home footer outside the Contract tree. */
 .home {display:block;color-scheme:light dark;background:light-dark(#f3f4f6,#1e1e1e);color:light-dark(#1f2328,#f0f0f0)}
 .home main,.home aside:first-child,.home aside > :is(header,strong,h3,small,.fields){display:none}

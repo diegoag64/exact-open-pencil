@@ -215,14 +215,14 @@ class Workspace {
     this.notice(this.copyText.saved.replace("{revision}", revision.toLocaleString(this.language)));
     this.savedRevision = revision;
   }
-  updateFooterDirection() {
+  updateTextDirection() {
     const shell = this.find(".shell");
     shell.classList.toggle("arabic", this.language === "ar");
     shell.classList.toggle("mirrored", this.language === "ar" && this.mirror);
   }
   publishLanguage(code) {
     this.language = code;
-    this.updateFooterDirection();
+    this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
     this.labelPanes();
@@ -278,7 +278,7 @@ class Workspace {
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
       this.mirror = args.value === "on";
-      this.updateFooterDirection();
+      this.updateTextDirection();
       try { localStorage.setItem(mirrorKey, args.value); }
       catch { this.events.emit("mirror", "unavailable"); return; }
       this.events.emit("mirror", args.value);

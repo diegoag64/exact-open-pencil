@@ -973,6 +973,80 @@ async function localizedPanes(browser, engine) {
   }
 }
 
+async function checkLayerIcon(tab, mirrored, framed) {
+  const layer = tab.locator(".layers button").first();
+  const icon = await layer.evaluate((el, mirrored) => {
+    const style = getComputedStyle(el, "::before");
+    const box = el.getBoundingClientRect();
+    const name = el.textContent;
+    try {
+      // Exercise both base directions even when the fixture uses Latin names.
+      const insets = ["مستطيل", "Rectangle"].map(label => {
+        el.textContent = label;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        return mirrored ? box.right - text.right : text.left - box.left;
+      });
+      return { content: style.content, insets };
+    } finally {
+      el.textContent = name;
+    }
+  }, mirrored);
+  assert.equal(icon.content, framed ? '"#"' : '"□"');
+  // 8 px edge padding, 14 px marker, 8 px gap. Allow one pixel for rounding.
+  assert(icon.insets.every(inset => inset >= 29), JSON.stringify(icon));
+}
+
+async function mirrorEditor(browser, engine) {
+  const tab = await browser.newPage({ locale: "ar", viewport: { width: 1100, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas").first();
+  const style = (selector, prop) => tab.locator(selector).first().evaluate((el, key) => getComputedStyle(el)[key], prop);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(fixture);
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    const geometry = await canvas.boundingBox();
+    const page = await tab.locator("#page").textContent();
+    const status = tab.locator("output");
+    const count = await status.textContent();
+    assert(count.includes("عدد العقد") && count.includes((2369).toLocaleString("ar")));
+    for (const mirrored of [true, false]) {
+      if (!mirrored) {
+        await byId("commands").click();
+        await byId("palette-settings").click();
+        await byId("settings-mirror-interface").click();
+        await byId("app-settings-done").click();
+      }
+      for (const selector of ["#layers-heading", "#position-heading", "#design-heading", ".copies-hint", "output"]) {
+        assert.equal(await style(selector, "direction"), "rtl", selector);
+        assert.equal(await style(selector, "textAlign"), mirrored ? "right" : "left", selector);
+      }
+      await checkLayerIcon(tab, mirrored, true);
+      for (const selector of ["#page", "#name", ".layers button"])
+        assert.equal(await style(selector, "textAlign"), mirrored ? "right" : "left", selector);
+      assert.equal(await tab.locator("#page").textContent(), page);
+      assert.equal(await status.textContent(), count);
+      assert.deepEqual(await canvas.boundingBox(), geometry);
+      assert.equal(await style("canvas", "direction"), "ltr");
+      assert.equal(await style(".fields input", "direction"), "ltr");
+      await tab.locator(".inspector").screenshot({ path: capture + "/" + engine + "-editor-ar-" + mirrored + ".png" });
+    }
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    assert((await status.textContent()).includes((2370).toLocaleString("ar")));
+    assert.equal(await tab.getByRole("spinbutton", { name: "X", exact: true }).inputValue(), "16");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedPanels(browser, engine) {
   const { panelLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 880, height: 620 } });
@@ -1753,6 +1827,7 @@ async function languageSettings(browser, engine) {
   await workerStartupFailure(browser, engine);
   await localizedOpenFailures(browser, engine);
   await localizedRevision(browser, engine);
+  await mirrorEditor(browser, engine);
   await localizedPanels(browser, engine);
   await localizedPanes(browser, engine);
   await localizedLimits(browser, engine);
@@ -2119,6 +2194,16 @@ async function mirrorCopyFooter(browser, engine) {
       await byId("save").click();
       await tab.locator(`[data-saved="${n}"][aria-busy="false"]`).waitFor();
     }
+    const checkDownload = async mirrored => {
+      await checkLayerIcon(tab, mirrored, false);
+      const download = tab.locator(".inspector a");
+      await download.waitFor();
+      const box = await download.boundingBox(), selector = await tab.locator(".copies").boundingBox();
+      assert(box.width < selector.width);
+      const offset = mirrored ? selector.x + selector.width - box.x - box.width : box.x - selector.x;
+      assert(Math.abs(offset) < 1, engine + " inspector download alignment");
+    };
+    await checkDownload(true);
     await byId("home").click();
     await tab.setViewportSize({ width: 320, height: 640 });
     await link.waitFor();
@@ -2156,6 +2241,7 @@ async function mirrorCopyFooter(browser, engine) {
     await byId("open").click();
     await (await choosing).setFiles(file);
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await checkDownload(false);
     assert.deepEqual(await board.boundingBox(), bounds);
     assert.equal((await board.getAttribute("data-children")).split(",").length, 1);
   } finally {

@@ -489,6 +489,25 @@ def verify_pane_labels(product, folder):
         assert f"zoom Ansicht zoomen · {path} Einpassen" in nested, nested
 
 
+def verify_mirror_editor(product, folder):
+    work = folder / "mirror-editor"
+    work.mkdir()
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("ar")
+    settings = ";press:commands;wait:450;press:palette-settings;wait:600;"
+    for name, script, expected in [
+        ("default", "", "Page 1\nالمراجعة 0\nعدد العقد 2,369"),
+        ("off", settings + "press:settings-mirror-interface;wait:400;press:app-settings-done;wait:500;"
+         "press:insert;wait:900", "Page 1\nالمراجعة 1\nعدد العقد 2,370"),
+        ("english", settings + "select:settings-language:en;wait:500;press:app-settings-done;wait:600",
+         "Page 1 · Revision 0 · 2,369 nodes"),
+    ]:
+        result = launch(product, work, "revision-ar-" + name, "wait:3000" + script, "light")
+        assert "editor-status " + expected in result, result
+    assert (work / "mirror.txt").read_text() == "off"
+
+
 def verify_editor_status(product, folder):
     work = folder / "editor-status"
     work.mkdir()
@@ -917,6 +936,7 @@ def verify(product, folder, bun):
     verify_language(product, folder)
     verify_home_actions(product, folder)
     verify_pane_labels(product, folder)
+    verify_mirror_editor(product, folder)
     verify_editor_status(product, folder)
     verify_mirror_toolbar(product, folder)
     verify_tab_language(product, folder)

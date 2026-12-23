@@ -57,6 +57,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       try? emitLanguage("unavailable")
       return
     }
+    board.arabic = code == "ar"
     board.savePanel = .init(prompt: prompt, suffix: suffix, message: message)
     board.operationLabels = operations
     let names = module.forProperty("paneNames")
