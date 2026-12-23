@@ -74,8 +74,7 @@ class Workspace {
     this.file.onchange = () => {
       const file = this.file.files[0];
       this.file.value = "";
-      if (!file || this.busy) return;
-      this.run(() => this.open(file));
+      if (file) this.command("openSelected", { file });
     };
     this.fields.forEach((field, index) => {
       // The first edit has no history until blur. Keep Undo clickable
@@ -176,7 +175,9 @@ class Workspace {
       return this.command("zoomPane", { index, level: name === "zoomFit" ? null : 1 });
     }
     // A toolbar click can blur a number input and start a move before the click fires.
-    if (this.editing && ["saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
+    // Keep the picker inside the user gesture. Only the selected file can wait for a move.
+    if (name === "choose" && this.editing && !this.closed) return this.file.click();
+    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -217,6 +218,7 @@ class Workspace {
       }
       await this.changeRecent(key, "promote");
     });
+    if (name === "openSelected") return void this.run(() => this.open(args.file));
     if (name === "choose") {
       this.file.click();
       return;

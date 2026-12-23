@@ -44,6 +44,11 @@ extension Board {
   }
 
   func testOpen() {
+    if trial == "palette-open" || trial == "palette-cancel", state != nil {
+      print("picker requested")
+      if trial == "palette-open" { open(folder.appendingPathComponent("other.fig")) }
+      return
+    }
     let name = ["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig"
     open(folder.appendingPathComponent(name))
     if trial == "close-real-panel" { return }

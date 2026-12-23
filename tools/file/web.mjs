@@ -416,6 +416,44 @@ async function paletteFiles(tab, engine) {
   assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
 }
 
+// Continue paletteFiles with the dirty original at revision 9.
+async function paletteOpen(tab, engine) {
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/);
+  const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  for (const cancel of [true, false]) {
+    await x.fill(cancel ? "85" : "86");
+    await tab.keyboard.press("Control+k");
+    const search = byId("command-search");
+    await search.fill("open");
+    assert.equal(await search.getAttribute("aria-activedescendant"), "choice-open");
+    if (cancel) await byId("palette").screenshot({ path: capture + "/" + engine + "-open-command.png" });
+    const pending = tab.waitForEvent("filechooser");
+    if (cancel) await tab.keyboard.press("Enter");
+    else await byId("palette-open").click();
+    await (await pending).setFiles(cancel ? [] : fixture);
+    assert(await byId("palette").isHidden());
+    if (cancel) {
+      await ready(10);
+      assert.equal(await tabs.count(), 1);
+      assert.equal(await x.inputValue(), "85");
+    }
+  }
+  await ready(0);
+  assert.equal(await tabs.count(), 2);
+  assert.match(await tabs.last().innerText(), /gold-preview.fig/);
+  assert.equal(await tabs.last().getAttribute("aria-pressed"), "true");
+  assert.match(await tabs.first().innerText(), /Unsaved/);
+  await tab.screenshot({ path: capture + "/" + engine + "-open-tabs.png" });
+  await byId("close").click();
+  await ready(11);
+  assert.equal(await x.inputValue(), "86");
+  await byId("undo").click();
+  await ready(12);
+  assert.equal(await x.inputValue(), "85");
+}
+
 async function paletteClose(browserType, engine) {
   // Ephemeral WebKit sessions reject IndexedDB File writes. Use a disposable profile.
   const profile = await browserType.launchPersistentContext("", { viewport: { width: 1200, height: 800 } });
@@ -522,6 +560,7 @@ async function webkitTour() {
     await historyKeys(tab, "webkit");
     await inspectorCommands(tab, "webkit");
     await paletteFiles(tab, "webkit");
+    await paletteOpen(tab, "webkit");
     await paletteClose(webkit, "webkit");
     await tab.getByTestId("close").click();
     await unsavedTheme(tab, "webkit");
@@ -584,15 +623,15 @@ async function shortPalette() {
   await page.setViewportSize({ width: 1800, height: 440 });
   await click("commands");
   await search.press("ArrowUp");
-  await checkSelection("help-shortcuts");
+  await checkSelection("split-down");
   await search.press("Escape");
   await click("commands");
   await page.screenshot({ path: capture + "/short-palette.png" });
   await checkSelection("new-design");
   await search.press("ArrowUp");
-  await checkSelection("help-shortcuts");
+  await checkSelection("split-down");
   await search.press("o");
-  await checkSelection("close-tab");
+  await checkSelection("open");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
   await search.press("ArrowUp");
   await checkSelection("help-shortcuts");
@@ -818,7 +857,7 @@ async function unsavedTheme(tab, engine) {
 }
 
 const commandHints = [
-  ["New Design"], ["New Tab"], ["Close Tab"],
+  ["New Design"], ["New Tab"], ["Open…"], ["Close Tab"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to Fit", "Shift + 1"],
   ["Zoom In", "Cmd + ="], ["Zoom Out", "Cmd + −"],
@@ -846,7 +885,7 @@ async function checkSearchStatus(tab, engine) {
     await search.pressSequentially("zoom");
     await tab.getByTestId("palette-zoom-in").waitFor();
     await search.fill("");
-    assert.equal(await palette.getByRole("option").count(), commandHints.length);
+    assert.equal(await palette.getByRole("option").count(), 12);
     assert.equal(await monitor.evaluate(m => m.count()), 0, "Matching prefixes and clearing");
 
     await search.fill("zoon");
@@ -869,7 +908,7 @@ async function checkSearchStatus(tab, engine) {
     assert.equal(await monitor.evaluate(m => m.count()), 2, "A new empty result after matches");
     await search.fill("");
     assert.equal(await empty.count(), 0);
-    assert.equal(await palette.getByRole("option").count(), commandHints.length);
+    assert.equal(await palette.getByRole("option").count(), 12);
   } finally {
     await monitor.evaluate(m => m.stop());
     await monitor.dispose();
@@ -881,9 +920,9 @@ async function checkRanking(tab, engine) {
   const options = tab.getByTestId("palette").getByRole("option");
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
-    ["new", [0, 1]], ["  ZoOm ", [7, 8, 5, 6]], ["zoom ot", [8, 5, 6]], ["zoomout", [8]],
-    ["zoon", []], ["splti", [9, 10]], ["hotkys", [11]], ["help", [11]],
-    ["o", [2, 3, 4, 7, 8, 10, 5, 6, 11]], ["   ", commandHints.map((_, i) => i)],
+    ["new", [0, 1]], ["  ZoOm ", [8, 9, 6, 7]], ["zoom ot", [9, 6, 7]], ["zoomout", [9]],
+    ["zoon", []], ["splti", [10, 11]], ["hotkys", [12]], ["help", [12]],
+    ["o", [2, 3, 4, 5, 8, 9, 11, 6, 7, 12]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -909,7 +948,7 @@ async function paletteTheme(tab, engine) {
     await check(byId("palette-close"), "backgroundColor", "panel-field");
     await check(byId("palette-undo"), "color", "muted");
     const options = byId("palette").getByRole("option");
-    assert.deepEqual(await options.allTextContents(), commandHints.map(row => row.join("")));
+    assert.deepEqual(await options.allTextContents(), commandHints.slice(0, 12).map(row => row.join("")));
     assert(await options.evaluateAll(rows => rows.every(row =>
       row.getBoundingClientRect().right <= row.parentElement.getBoundingClientRect().right + 1)));
     await check(byId("palette-redo").getByText("Cmd + Shift + Z"), "backgroundColor", "panel-field");
@@ -988,9 +1027,9 @@ async function commandPalette() {
   await page.keyboard.press("Control+k");
   await search.waitFor();
   assert(await search.evaluate(el => el === document.activeElement));
-  assert.equal(await options.count(), commandHints.length);
+  assert.equal(await options.count(), 12);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), [7, 8, 5, 6].map(i => commandHints[i].join("")));
+  assert.deepEqual(await options.allTextContents(), [8, 9, 6, 7].map(i => commandHints[i].join("")));
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-in");
   await search.press("ArrowUp");
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-fit");
@@ -1515,6 +1554,8 @@ try {
   log.push({ stage: "inspector-commands" });
   await paletteFiles(historyTab, "chromium");
   log.push({ stage: "palette-files" });
+  await paletteOpen(historyTab, "chromium");
+  log.push({ stage: "palette-open" });
   await historyTab.close();
   await paletteClose(chromium, "chromium");
   log.push({ stage: "palette-close-tab" });

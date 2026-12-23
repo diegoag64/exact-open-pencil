@@ -135,18 +135,33 @@ def verify_palette_files(product, folder):
             assert report["focused_test_id"] == "file-search"
 
 
+def verify_palette_open(product, folder):
+    shutil.copy(folder / "gold-preview.fig", folder / "other.fig")
+    for trial, action in [("palette-cancel", "type:command-search:open;wait:400;key:\r:36"),
+                          ("palette-open", "press:palette-open")]:
+        result = launch(product, folder, trial, "wait:2500;press:insert;wait:800;press:commands;wait:450;"
+                        + action + ";wait:2600", "light")
+        assert result.count("picker requested") == 1
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 0
+        labels = report["texts"]
+        assert any("gold-preview.fig" in t and "Unsaved" in t for t in labels)
+        assert any("other.fig" in t and "Saved" in t for t in labels) == (trial == "palette-open")
+
+
 def verify_palette_hints(product, folder):
     launch(product, folder, "hints", "wait:2500;press:commands;wait:650", "light")
     report = json.loads((folder / "hints.json").read_text())
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
-    assert labels[labels.index("File"):labels.index("Keyboard Shortcuts") + 1] == [
-        "File", "New Design", "New Tab", "Close Tab",
+    assert labels[labels.index("File"):labels.index("Split down") + 1] == [
+        "File", "New Design", "New Tab", "Open…", "Close Tab",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
         "View", "Zoom to 100%", "Cmd + 0", "Zoom to Fit", "Shift + 1",
         "Zoom In", "Cmd + =", "Zoom Out", "Cmd + −", "Split right", "Cmd + Shift + Backslash",
-        "Split down", "Help", "Keyboard Shortcuts",
+        "Split down",
     ]
+    assert "Keyboard Shortcuts" not in labels
 
 
 def verify_shortcuts(product, folder):
@@ -325,6 +340,7 @@ def verify(product, folder, bun):
     verify_palette_ranking(product, folder)
     verify_palette_empty(product, folder)
     verify_palette_files(product, folder)
+    verify_palette_open(product, folder)
     verify_palette_hints(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"

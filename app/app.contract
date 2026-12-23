@@ -182,6 +182,7 @@ component App:
   derive fileCommands = [
     EditorCommand(id="new-design", group="File", label="New Design", keys="", enabled=editorAvailable),
     EditorCommand(id="new-tab", group="File", label="New Tab", keys="", enabled=editorAvailable),
+    EditorCommand(id="open", group="File", label="Open…", keys="", enabled=editorAvailable),
     EditorCommand(id="close-tab", group="File", label="Close Tab", keys="", enabled=editorAvailable)
   ]
   derive editCommands = [
@@ -217,6 +218,8 @@ component App:
         newDesign()
       elif id == "new-tab":
         newTab()
+      elif id == "open":
+        chooseFile()
       elif id == "close-tab":
         closeActive()
       elif id == "undo":
@@ -246,7 +249,7 @@ component App:
   // Keep the last completed empty status mounted while the next query ranks.
   state showEmptyResults = false
   derive matchesByRank = rankedCommands.split("|").filter(id => id != "").map(id => match catalog.filter(item => item.id == id).at(0) { case some(item) => item, case none => helpCommand })
-  derive ordered = paletteQuery.trim() == "" ? catalog : matchesByRank
+  derive ordered = paletteQuery.trim() == "" ? catalog.slice(0, 12) : matchesByRank.slice(0, 12)
   derive fileResults = ordered.filter(item => item.group == "File")
   derive editResults = ordered.filter(item => item.group == "Edit")
   derive viewResults = ordered.filter(item => item.group == "View")
