@@ -921,6 +921,61 @@ async function localizedClose(browser, engine) {
   }
 }
 
+async function localizedPanels(browser, engine) {
+  const { panelLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  const tab = await browser.newPage({ locale: "fr", viewport: { width: 880, height: 620 } });
+  const byId = id => tab.getByTestId(id);
+  const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  const settings = async () => {
+    await byId("commands").click();
+    await byId("palette-settings").click();
+  };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await ready(0);
+    assert.equal(await tab.locator("#name").textContent(), "Aucune sélection");
+    const pageName = await tab.locator("#page").textContent();
+    const title = await byId("document").innerText();
+    await settings();
+    for (const [code, labels] of Object.entries(panelLabels)) {
+      await byId("settings-language").selectOption(code);
+      assert.equal(await tab.locator("#name").textContent(), labels.noSelection);
+      assert.equal(await tab.locator("#page").textContent(), pageName);
+      assert.equal(await tab.locator("#layers-heading").textContent(), labels.layers);
+      assert.equal(await tab.locator("#design-heading").textContent(), labels.design);
+      assert.equal(await tab.locator("#position-heading").textContent(), labels.position);
+    }
+    await byId("settings-language").selectOption("fr");
+    await byId("app-settings-done").click();
+    assert.equal(await byId("document").innerText(), title);
+    await byId("insert").click();
+    await ready(1);
+    const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+    await x.fill("92");
+    await x.press("Enter");
+    await ready(2);
+    await settings();
+    await byId("settings-language").selectOption("es");
+    await byId("app-settings-done").click();
+    const layers = tab.getByRole("complementary", { name: "Capas" });
+    const inspector = tab.getByRole("complementary", { name: "Diseño" });
+    assert.equal(await layers.locator(".layers button").innerText(), "Port witness");
+    assert.equal(await inspector.locator("#name").textContent(), "Port witness");
+    assert.equal(await x.inputValue(), "92");
+    assert.equal(await tab.locator("#page").textContent(), pageName);
+    await tab.screenshot({ path: capture + "/" + engine + "-panels-es.png" });
+    await byId("undo").click();
+    await ready(3);
+    assert.equal(await x.inputValue(), "16");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function localizedRevision(browser, engine) {
   const tab = await browser.newPage({ locale: "fr", viewport: { width: 1200, height: 720 } });
   const byId = id => tab.getByTestId(id);
@@ -1136,6 +1191,7 @@ async function languageSettings(browser, engine) {
   await localizedTour(browser, engine);
   await localizedStatus(browser, engine);
   await localizedRevision(browser, engine);
+  await localizedPanels(browser, engine);
   await localizedLimits(browser, engine);
   await localizedClose(browser, engine);
   const tab = await browser.newPage({ locale: "fr-CA", viewport: { width: 1200, height: 800 } });

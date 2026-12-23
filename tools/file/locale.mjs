@@ -11,9 +11,10 @@ import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.t
 import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/commands.ts";
 import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
+import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { panelLabels, editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -72,6 +73,10 @@ for (const code of AVAILABLE_LOCALES) {
   assert(counts.includes((12345).toLocaleString(code)) && counts.includes((67890).toLocaleString(code)), code);
   const statuses = tabLabels[code].split("|");
   assert(statuses.length === 4 && statuses.every(Boolean) && statuses[0] !== statuses[1]);
+  const panels = code === "en" ? panelMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels.json`).json();
+  for (const key of ["layers", "pages", "design", "position", "noSelection"])
+    assert.equal(panelLabels[code][key], panels[key], code + " " + key);
   const slides = code === "en" ? slideMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/slides.json`).json();
   const [readOnly, ...navigation] = tourLabels[code].split("|");

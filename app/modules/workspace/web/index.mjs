@@ -1,4 +1,4 @@
-import { editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -31,6 +31,7 @@ class Workspace {
     this.active = "";
     this.untitled = 0;
     this.recent = [];
+    this.panelText = panelLabels.en;
     this.copyText = copyLabels.en;
     this.copyErrors = copyErrors.en;
     this.host = document.createElement("div");
@@ -39,7 +40,7 @@ class Workspace {
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
-        <aside><header id="page">Pages</header><div class="single-zoom"></div><h3>Layers</h3><div class="layers"></div></aside>
+        <aside aria-labelledby="layers-heading"><header id="page"></header><div class="single-zoom"></div><h3 id="layers-heading"></h3><div class="layers"></div></aside>
         <main>
           ${["Left", "Right", "Third", "Fourth"].map((side, index) => `
             <section ${index ? "hidden" : ""}>
@@ -50,9 +51,9 @@ class Workspace {
               <canvas aria-label="${index ? "Right view" : "Drawing"}" tabindex="0"></canvas>
             </section>`).join("")}
         </main>
-        <aside>
-          <header>Inspector</header><strong id="name">No selection</strong>
-          <h3>Position</h3>
+        <aside class="inspector">
+          <header id="design-heading"></header><strong id="name"></strong>
+          <h3 id="position-heading"></h3>
           <div class="fields"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
           <output role="status"></output>
@@ -201,6 +202,12 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.panelText = panelLabels[code];
+    this.find("#layers-heading").textContent = this.panelText.layers;
+    this.find("#design-heading").textContent = this.panelText.design;
+    this.find("#position-heading").textContent = this.panelText.position;
+    if (!this.state) this.find("#page").textContent = this.panelText.pages;
+    this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
     if (this.showingRevision) this.showRevision();
     this.copyErrors = copyErrors[code];
@@ -416,7 +423,8 @@ class Workspace {
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
       for (const { canvas } of this.panes) canvas.width = canvas.width;
-      this.find("#page").textContent = "Pages";
+      this.find(".inspector").removeAttribute("aria-labelledby");
+      this.find("#page").textContent = this.panelText.pages;
       this.find(".layers").replaceChildren();
       this.notice("");
     }
@@ -568,6 +576,7 @@ class Workspace {
     if (state.tour) this.events.emit("tourTab", this.filename + "  ·  " + pageName);
     else this.events.emit(dirty ? "dirtyTab" : "savedTab", this.filename);
     this.find(".shell").classList.toggle("tour", state.tour);
+    this.find(".inspector").setAttribute("aria-labelledby", "design-heading");
     this.find("#page").textContent = pageName;
     this.layoutPanes();
     this.find(".layers").classList.toggle("framed", state.framed);
@@ -592,10 +601,13 @@ class Workspace {
     const { undo, redo } = this.state;
     this.events.emit("history", this.state.tour ? "tour" : draft ? "undo" : undo ? (redo ? "both" : "undo") : (redo ? "redo" : "none"));
   }
+  updateSelectionName(row = this.selected()) {
+    this.find("#name").textContent = row?.name ?? this.panelText.noSelection;
+  }
   inspect() {
     this.publishHistory();
     const row = this.selected();
-    this.find("#name").textContent = row?.name || "No selection";
+    this.updateSelectionName(row);
     this.fields.forEach((field, index) => {
       field.disabled = (this.busy && !this.editing) || !row || (this.state.framed && row === this.state.rows[0]);
       field.value = row ? (index ? row.y : row.x) : "";

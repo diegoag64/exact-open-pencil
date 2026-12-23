@@ -294,6 +294,22 @@ export const paletteLabels = {
   ].join("|"),
 };
 
+// OpenPencil panels catalog. Page and layer names belong to the document.
+export const panelLabels = {
+  "en": {"layers": "Layers", "pages": "Pages", "design": "Design", "position": "Position", "noSelection": "No selection"},
+  "ar": {"layers": "الطبقات", "pages": "الصفحات", "design": "التصميم", "position": "الموضع", "noSelection": "لا يوجد تحديد"},
+  "de": {"layers": "Ebenen", "pages": "Seiten", "design": "Design", "position": "Position", "noSelection": "Keine Auswahl"},
+  "es": {"layers": "Capas", "pages": "Páginas", "design": "Diseño", "position": "Posición", "noSelection": "Sin selección"},
+  "fr": {"layers": "Calques", "pages": "Pages", "design": "Design", "position": "Position", "noSelection": "Aucune sélection"},
+  "it": {"layers": "Livelli", "pages": "Pagine", "design": "Design", "position": "Posizione", "noSelection": "Nessuna selezione"},
+  "ja": {"layers": "レイヤー", "pages": "ページ", "design": "デザイン", "position": "位置", "noSelection": "選択なし"},
+  "ko": {"layers": "레이어", "pages": "페이지", "design": "디자인", "position": "위치", "noSelection": "선택된 항목 없음"},
+  "pl": {"layers": "Warstwy", "pages": "Strony", "design": "Design", "position": "Pozycja", "noSelection": "Brak zaznaczenia"},
+  "pt-BR": {"layers": "Camadas", "pages": "Páginas", "design": "Design", "position": "Posição", "noSelection": "Nenhuma seleção"},
+  "ru": {"layers": "Слои", "pages": "Страницы", "design": "Дизайн", "position": "Позиция", "noSelection": "Ничего не выделено"},
+  "zh-CN": {"layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
+};
+
 // Local editor status. Both hosts use the selected language for integer formatting.
 const revisionLabels = {
   en: ["Revision", { one: "node", other: "nodes" }],
