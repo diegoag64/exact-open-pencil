@@ -496,6 +496,28 @@ extension Board {
           print("commands-key true")
           return
         }
+        if trial == "inactive" {
+          let document = active
+          newTab()
+          let picker = active
+          newTab()
+          let current = active
+          closeInactive(document)
+          guard active == current, tabs[document] == nil, paths[document] == nil,
+                order == [picker, current] else { throw Failure("Inactive document close") }
+          closeInactive(current)
+          closeInactive(picker)
+          guard active == current, pickers == [current], order == [current] else { throw Failure("Picker close") }
+          newDesign()
+          try await settle()
+          insert()
+          try await settle()
+          let dirty = active
+          activate("")
+          closeInactive(dirty)
+          print("inactive", active.isEmpty && tabs[dirty]?.state.dirty == true && order == [dirty])
+          return
+        }
         if trial == "panel-position" {
           func positions() -> [CGRect] {
             (panes.isEmpty ? [singlePane] : panes).map { $0.project(CGRect(x: 120, y: 140, width: 80, height: 60)) }

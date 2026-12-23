@@ -870,13 +870,20 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
+  func closeInactive(_ id: String) {
+    guard !busy, !closed, start == nil, resizing == nil, id != active,
+          pickers.contains(id) || tabs[id]?.state.dirty == false,
+          let index = order.firstIndex(of: id) else { return }
+    removeTab(at: index)
+  }
+
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
     hiddenPanels.remove(id)
     pickers.remove(id)
     paths.removeValue(forKey: id)
     removed?(id)
-    activate(order.isEmpty ? "" : order[min(index, order.count - 1)])
+    if id == active { activate(order.isEmpty ? "" : order[min(index, order.count - 1)]) }
     tabs.removeValue(forKey: id)?.engine.close()
   }
 

@@ -164,6 +164,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .setInterfaceScale, .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
       case .closeTab: board.closeTab()
+      case .closeInactive(let key): board.closeInactive(key)
       case .resolveClose(let choice): board.resolveClose(choice)
       case .tour: board.tour()
       case .nextChapter: board.chapter(forward: true)

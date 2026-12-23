@@ -29,6 +29,7 @@ module:
     command activate(key: string, focusTab: bool) once
     event tabFocus(value: string)
     command closeTab() once
+    command closeInactive(key: string) once
     event unsaved(value: string)
     command resolveClose(choice: string) once
     command tour() once

@@ -1128,6 +1128,7 @@ def verify(product, folder, bun):
     verify_mirror_editor(product, folder)
     verify_editor_status(product, folder)
     verify_mirror_toolbar(product, folder)
+    assert "inactive true" in launch(product, folder, "inactive", "wait:6000", "light")
     verify_tab_keys(product, folder)
     verify_clear_search(product, folder)
     verify_settings_opener(product, folder)

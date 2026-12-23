@@ -381,6 +381,10 @@ component App:
       scrollIntoView("home", block="nearest", inline="nearest")
   action removeTab(value: string):
     tabs = tabs.filter(t => t.id != value)
+    if value != active:
+      focusActiveTab(active)
+  action closeInactive(id: string):
+    drawing-view.closeInactive(target="board", key=id)
   // The Mac host does not report Tab and first-responder changes on buttons.
   action webHistoryChanged(value: string):
     let target = toolbarFocus == "toolbar-undo" && value == "redo" ? "toolbar-redo" : toolbarFocus == "toolbar-redo" && value == "undo" ? "toolbar-undo" : ""
@@ -855,8 +859,12 @@ component App:
               if active == "":
                 text(part(tabLabels, 3), testId="document", font-size=13, color="muted")
               for tab in tabs key=tab.id:
-                button(style=[Tool], press=activateTab(tab.id), keydown=navigateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
-                  text(tab.picker ? pickerTitle : tabTitle(tab.label, tab.status, tabLabels), testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
+                row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", flex-shrink=0):
+                  button(style=[Tool], press=activateTab(tab.id), keydown=navigateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
+                    text(tab.picker ? pickerTitle : tabTitle(tab.label, tab.status, tabLabels), testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
+                  if active != tab.id && (tab.picker || tab.status == "saved" || tab.status == "tour"):
+                    button(style=[Tool], press=closeInactive(tab.id), testId=`dismiss-${tab.id}`, aria-label=`${closeTabLabel} · ${tab.picker ? pickerTitle : tab.label}`, width=30, padding-left=0, padding-right=0):
+                      text("×", font-size=16)
           button(style=[Tool], press=newTab, id="toolbar-tabbar-new", focus=markToolbar("toolbar-tabbar-new"), blur=markToolbar(""), testId="tabbar-new", aria-label=pickerTitle):
             text("+", font-size=20)
           button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), id="toolbar-close", focus=markToolbar("toolbar-close"), blur=markToolbar(""), testId="close"):

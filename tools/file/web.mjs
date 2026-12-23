@@ -1503,12 +1503,57 @@ async function checkSelectedTab(tab, engine) {
   await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const selected = tab.getByTestId("toolbar").locator('[data-testid^="tab-"][aria-pressed="true"]');
   assert(await selected.evaluate(el => {
-    const box = el.getBoundingClientRect(), strip = el.parentElement.parentElement.getBoundingClientRect();
+    const box = el.getBoundingClientRect(), strip = el.parentElement.parentElement.parentElement.getBoundingClientRect();
     // Browsers round scroll positions to whole pixels.
     return box.width > 0 && box.left >= Math.max(0, strip.left) - 1 &&
       box.right <= Math.min(innerWidth, strip.right) + 1 &&
       el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   }), engine + " selected picker after relabeling");
+}
+
+async function inactiveTabs(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1100, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/), dismiss = byId(/^dismiss-/);
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("tabbar-new").click();
+    await byId("tabbar-new").click();
+    await byId("file-search").fill("preserve");
+    await dismiss.first().waitFor();
+    assert.equal(await dismiss.count(), 2);
+    const selected = await tabs.last().getAttribute("data-testid");
+    await dismiss.first().click();
+    await tab.locator('[aria-pressed="true"][data-testid^="tab-"]:focus').waitFor();
+    assert.equal(await tabs.count(), 2);
+    assert.equal(await byId(selected).getAttribute("aria-pressed"), "true");
+    assert.equal(await byId("file-search").inputValue(), "preserve");
+    await dismiss.press("Enter");
+    await dismiss.waitFor({ state: "hidden" });
+    assert.equal(await byId(selected).getAttribute("aria-pressed"), "true");
+    assert.equal(await byId("file-search").inputValue(), "preserve");
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await byId("tabbar-new").click();
+    assert.equal(await dismiss.count(), 0);
+    await tabs.first().click();
+    await tab.locator("canvas:focus").waitFor();
+    await dismiss.click();
+    assert.equal(await tabs.count(), 1);
+    assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
+    await byId("close").click();
+    await byId("unsaved").waitFor();
+  } finally {
+    await tab.close();
+  }
 }
 
 async function tabKeys(browser, engine) {
@@ -1884,7 +1929,7 @@ async function resizeCommands(browser, engine) {
       }
       // A translated title may exceed the strip. Keep its visible portion selected.
       assert(await active.evaluate(el => {
-        const rect = el.getBoundingClientRect(), strip = el.parentElement.parentElement.getBoundingClientRect();
+        const rect = el.getBoundingClientRect(), strip = el.parentElement.parentElement.parentElement.getBoundingClientRect();
         const left = Math.max(0, strip.left), right = Math.min(innerWidth, strip.right);
         const visible = Math.min(right, rect.right) - Math.max(left, rect.left);
         return el.matches('[aria-pressed="true"]') && visible >= Math.min(rect.width, right - left) - 1 &&
@@ -4197,6 +4242,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await inactiveTabs(browser, engine);
   await tabKeys(browser, engine);
   await clearSearch(browser, engine);
   await settingsOpener(browser, engine);
@@ -5782,7 +5828,7 @@ try {
     // No locator action here should scroll the target on the user's behalf.
     assert(await current.evaluate(label => {
       const button = label.closest("button");
-      const strip = button.parentElement.parentElement.getBoundingClientRect();
+      const strip = button.parentElement.parentElement.parentElement.getBoundingClientRect();
       const box = button.getBoundingClientRect();
       return box.left >= strip.left - 1 && box.right <= strip.right + 1;
     }), name);

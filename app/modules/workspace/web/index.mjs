@@ -647,7 +647,7 @@ class Workspace {
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
-    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "newTab", "newDesign", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["openSelected", "saveCopy", "undo", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -659,6 +659,11 @@ class Workspace {
     }
     if (name === "activate") return this.activate(args.key, args.focusTab);
     if (name === "closeTab") return this.closeTab();
+    if (name === "closeInactive") {
+      const tab = this.tabs.get(args.key);
+      if (args.key !== this.active && (tab?.picker || tab?.state?.dirty === false)) this.removeTab(args.key);
+      return;
+    }
     if (name === "resolveClose") return this.resolveClose(args.choice);
     if (name === "tour") return void this.run(() => this.open(null, undefined, true));
     if (name === "newDesign") return void this.run(() => this.open(null));
@@ -847,7 +852,7 @@ class Workspace {
     this.release(this.tabs.get(id));
     this.tabs.delete(id);
     this.events.emit("removed", id);
-    this.activate(keys[index + 1] ?? keys[index - 1] ?? "");
+    if (id === this.active) this.activate(keys[index + 1] ?? keys[index - 1] ?? "");
   }
   async decode(state) {
     const images = new Map();
