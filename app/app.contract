@@ -536,10 +536,10 @@ component App:
     column(keydown=shortcut(false)):
       dialog(id="unsaved", testId="unsaved", aria-label=closeTitle, cancel=cancelClose, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=18, background-color="panel"):
         column(width="100%", box-sizing="border-box", padding=20, gap=12):
-          text(closeTitle, role="heading", font-size=23, font-weight=700, color="surface")
-          text(closingName, testId="closing-name", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=16, font-weight=600, color="surface")
-          text(part(closeLabels, 1), font-size=15, color="muted")
-          row(flex-wrap="wrap", justify-content="flex-end", gap=8):
+          text(closeTitle, role="heading", font-size=23, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+          text(closingName, testId="closing-name", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=16, font-weight=600, color="surface", text-align=(mirrored ? "right" : "left"))
+          text(part(closeLabels, 1), font-size=15, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+          row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", justify-content="flex-end", gap=8):
             button(style=[Tool], height=40, background-color="panel", color="muted", press=answerClose("discard"), testId="close-discard"):
               text(part(closeLabels, 2))
             button(style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="panel", color="surface", border-width=1, border-style="solid", border-color="border", id="keep-open", press=answerClose("cancel"), testId="close-cancel"):
@@ -638,21 +638,21 @@ component App:
       // Keep the open modal mounted when the tour replaces Home.
       dialog(id="welcome", testId="welcome", aria-label=welcomeTitle, cancel=cancelWelcome, close=finishWelcome, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", width="100%"):
-          row(align-items="center", gap=10):
+          row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=10):
             box(testId="welcome-mark", width=26, height=26, border-radius=8, background-color="accent")
             text("OpenPencil", font-weight=700, color="surface", font-size=17)
           column(gap=10):
-            text(welcomeTitle, overflow-wrap="anywhere", role="heading", font-weight=700, font-size=26, color="surface")
+            text(welcomeTitle, overflow-wrap="anywhere", role="heading", font-weight=700, font-size=26, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             if welcomeMode == "demo":
-              text(part(welcomeLabels, 5), color="muted", font-size=15)
+              text(part(welcomeLabels, 5), color="muted", font-size=15, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             else:
-              text(part(welcomeLabels, 3), color="muted", font-size=15)
+              text(part(welcomeLabels, 3), color="muted", font-size=15, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
           column(justify-content="center"):
             if welcomeMode == "retry":
-              text(part(welcomeLabels, 7), role="alert", testId="welcome-error", color="error", font-size=14)
+              text(part(welcomeLabels, 7), role="alert", testId="welcome-error", color="error", font-size=14, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             elif welcomeMode != "demo":
-              text(part(welcomeLabels, 4), color="muted", font-size=14)
-          row(gap=10, flex-wrap="wrap", justify-content="flex-end"):
+              text(part(welcomeLabels, 4), color="muted", font-size=14, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+          row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=10, flex-wrap="wrap", justify-content="flex-end"):
             if welcomeMode != "demo":
               button(style=[Tool], background-color="panel.field", color="surface", padding-left=8, padding-right=8, height=42, press=welcomeTour, disabled=startingTour, testId="welcome-tour"):
                 text(startingTour ? part(welcomeLabels, 6) : homeTourLabel)

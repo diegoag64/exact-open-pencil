@@ -149,7 +149,8 @@ extension Board {
       if trial == "palette-open" { open(folder.appendingPathComponent("other.fig")) }
       return
     }
-    let name = ["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig"
+    let name = trial.hasPrefix("rtl-close-") ? "Design-تصميم-42.fig" :
+      (["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig")
     open(folder.appendingPathComponent(name))
     if trial == "close-real-panel" { return }
     Task { @MainActor in

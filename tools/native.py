@@ -611,6 +611,35 @@ def verify_home_actions(product, folder):
             assert "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil." in report["texts"]
 
 
+def verify_mirror_dialogs(product, folder):
+    work = folder / "mirror-dialogs"
+    work.mkdir()
+    (work / "language.txt").write_text("ar")
+    original = work / "Design-تصميم-42.fig"
+    shutil.copy(SOURCE / FIXTURE, original)
+    launch(product, work, "welcome-rtl-first", "wait:650", "light")
+    report = json.loads((work / "welcome-rtl-first.json").read_text())
+    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "welcome-skip"
+    assert not (work / "welcome.done").exists()
+    launch(product, work, "welcome-rtl-escape", "wait:500;key:\x1b:53;wait:650")
+    assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
+
+    request = "wait:2600;press:insert;wait:800;press:close;wait:600"
+    launch(product, work, "rtl-close-prompt", request, "light")
+    report = json.loads((work / "rtl-close-prompt.json").read_text())
+    assert report["dialogs_open"] == 1 and report["focused_test_id"] == "close-cancel"
+    assert original.name in report["texts"]
+    for choice in ["discard", "save"]:
+        trial = "rtl-close-" + choice
+        launch(product, work, trial, request + ";press:close-cancel;wait:450;press:close;wait:500;"
+               f"press:close-{choice};wait:1900")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_presented"] == 2 and report["dialogs_open"] == 0
+        assert "لا يوجد مستند" in report["texts"]
+        assert (work / "closed.fig").exists() == (choice == "save")
+        assert original.read_bytes() == (SOURCE / FIXTURE).read_bytes()
+
+
 def verify_mirror_home(product, folder):
     work = folder / "mirror-home"
     work.mkdir()
@@ -799,6 +828,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
+    verify_mirror_dialogs(product, folder)
     verify_mirror_home(product, folder)
     verify_mirror(product, folder)
     verify_language(product, folder)

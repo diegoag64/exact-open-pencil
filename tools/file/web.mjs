@@ -857,7 +857,7 @@ async function startupRaces(browser, engine) {
   }
 }
 
-async function checkCloseButtons(dialog) {
+async function checkCloseButtons(dialog, mirrored = false) {
   const bounds = await dialog.boundingBox();
   let previous;
   for (const id of ["close-discard", "close-cancel", "close-save"]) {
@@ -865,8 +865,8 @@ async function checkCloseButtons(dialog) {
     assert(button.x >= bounds.x + 19 && button.x + button.width <= bounds.x + bounds.width - 19, id);
     assert(button.y >= bounds.y + 19 && button.y + button.height <= bounds.y + bounds.height - 19, id);
     if (previous) {
-      assert(button.y >= previous.y + previous.height ||
-        (button.y === previous.y && button.x >= previous.x + previous.width), id);
+      const follows = mirrored ? button.x + button.width <= previous.x : button.x >= previous.x + previous.width;
+      assert(button.y >= previous.y + previous.height || (button.y === previous.y && follows), id);
     }
     previous = button;
   }
@@ -900,7 +900,7 @@ async function localizedClose(browser, engine) {
       assert.equal(await byId("close-save").textContent(), fileLabels[code].split("|")[7]);
       assert(await byId("close-cancel").evaluate(el => el.matches(":focus")));
       assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), code);
-      await checkCloseButtons(dialog);
+      await checkCloseButtons(dialog, code === "ar");
       if (code === "fr") await tab.screenshot({ path: capture + "/" + engine + "-close-fr.png" });
       await tab.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
@@ -1353,6 +1353,66 @@ async function localizedLimits(browser, engine) {
     assert.equal(await draft.inputValue(), "10");
   } finally {
     await tab.close();
+  }
+}
+
+async function mirrorDialogs(browser, engine) {
+  for (const mirrored of [true, false]) {
+    const profile = await browser.browserType().launchPersistentContext("", {
+      locale: "ar", viewport: { width: 1100, height: 780 },
+    });
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    const byId = id => tab.getByTestId(id);
+    const x = async id => (await byId(id).boundingBox()).x;
+    const checkHeading = async id => {
+      const heading = byId(id).getByRole("heading");
+      assert.equal(await heading.evaluate(el => getComputedStyle(el).direction), "rtl");
+      assert.equal(await heading.evaluate(el => getComputedStyle(el).textAlign), mirrored ? "right" : "left");
+    };
+    const name = "Design-تصميم-42.fig";
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      if (!mirrored) await tab.addInitScript(() => localStorage.setItem("pencil.mirrorInterface", "off"));
+      await tab.goto(origin);
+      await byId("welcome-skip").waitFor();
+      assert(await byId("welcome-skip").evaluate(el => el.matches(":focus")));
+      assert.equal(await x("welcome-tour") > await x("welcome-skip"), mirrored);
+      await checkHeading("welcome");
+      if (mirrored) await byId("welcome").screenshot({ path: capture + "/" + engine + "-welcome-ar.png" });
+      await tab.keyboard.press("Escape");
+      await byId("welcome").waitFor({ state: "hidden" });
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles({ name, mimeType: "application/octet-stream", buffer: await readFile(fixture) });
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      for (const choice of ["escape", "cancel", mirrored ? "save" : "discard"]) {
+        await byId("close").click();
+        await byId("unsaved").waitFor();
+        assert(await byId("close-cancel").evaluate(el => el.matches(":focus")));
+        await checkHeading("unsaved");
+        assert.equal(await byId("closing-name").textContent(), name);
+        assert.equal(await x("close-discard") > await x("close-cancel"), mirrored);
+        assert.equal(await x("close-cancel") > await x("close-save"), mirrored);
+        if (mirrored && choice === "save")
+          await byId("unsaved").screenshot({ path: capture + "/" + engine + "-unsaved-ar.png" });
+        if (choice === "escape") await tab.keyboard.press("Escape");
+        else await byId("close-" + choice).click();
+        await byId("unsaved").waitFor({ state: "hidden" });
+        if (choice === "escape" || choice === "cancel")
+          assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "true");
+      }
+      await byId("file-search").waitFor();
+      if (mirrored) {
+        await byId("recent-1").click();
+        await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+        assert.equal(await tab.locator("[data-page]").getAttribute("data-children"), "1:3461,4242:1");
+      } else await byId("recent-empty").waitFor();
+    } finally {
+      await profile.close();
+    }
   }
 }
 
@@ -2043,6 +2103,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
   await languageSettings(browser, engine);
