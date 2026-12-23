@@ -464,12 +464,19 @@ def verify_editor_status(product, folder):
     switch = ("press:commands;wait:400;press:palette-settings;wait:650;"
               "select:settings-language:de;wait:500;press:app-settings-done;wait:600")
     for name, script, expected in [
+        ("operation", "", "Révision 1 · 2\u202f370 nœuds"),
         ("open", "", "Révision 0 · 2\u202f369 nœuds"),
         ("switch", switch, "Revision 0 · 2.369 Knoten"),
         ("edit", switch + ";press:insert;wait:850", "Revision 1 · 2.370 Knoten"),
     ]:
         (work / "language.txt").write_text("fr")
         result = launch(product, work, "revision-" + name, "wait:3000;" + script + ";wait:300", "light")
+        if name == "operation":
+            for text in ["working-fr Traitement en cours…", "working-de Wird verarbeitet…",
+                         "finished-de Page 1 · Revision 0 · 2.369 Knoten",
+                         "suffix-de Wähle einen Dateinamen mit der Endung .fig.",
+                         "suffix-fr Choisissez un nom de fichier se terminant par .fig."]:
+                assert text in result, result
         assert any(line.startswith("editor-status ") and line.endswith(expected)
                    for line in result.splitlines()), result
 

@@ -1,4 +1,4 @@
-import { paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -147,6 +147,7 @@ class Workspace {
   setProps() {}
   notice(message, error = false) {
     const output = this.find("output");
+    this.showingWorking = false;
     this.showingRevision = false;
     this.savedRevision = undefined;
     this.copyFailure = message instanceof CopyFailure ? message : undefined;
@@ -165,7 +166,8 @@ class Workspace {
     }
     this.editing = editing;
     this.host.setAttribute("aria-busy", "true");
-    this.notice("Working…");
+    this.notice(operationLabels[this.language].working);
+    this.showingWorking = true;
     try {
       await action();
       followUp = this.afterEdit;
@@ -202,6 +204,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
     this.labelPanes();
     this.find("#layers-heading").textContent = this.panelText.layers;

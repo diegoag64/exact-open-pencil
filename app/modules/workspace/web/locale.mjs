@@ -345,6 +345,22 @@ export const panelLabels = {
   "zh-CN": {"layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+// Local messages for pending document operations and Mac save validation.
+export const operationLabels = {
+  en: { working: "Working…", suffix: "Choose a filename ending in .fig." },
+  ar: { working: "جارٍ العمل…", suffix: "اختر اسم ملف ينتهي بالامتداد ⁦.fig⁩." },
+  de: { working: "Wird verarbeitet…", suffix: "Wähle einen Dateinamen mit der Endung .fig." },
+  es: { working: "Procesando…", suffix: "Elige un nombre de archivo que termine en .fig." },
+  fr: { working: "Traitement en cours…", suffix: "Choisissez un nom de fichier se terminant par .fig." },
+  it: { working: "Elaborazione in corso…", suffix: "Scegli un nome di file che termini con .fig." },
+  ja: { working: "処理中…", suffix: "末尾が .fig のファイル名を指定してください。" },
+  ko: { working: "처리 중…", suffix: ".fig로 끝나는 파일 이름을 선택하세요." },
+  pl: { working: "Przetwarzanie…", suffix: "Wybierz nazwę pliku z rozszerzeniem .fig." },
+  "pt-BR": { working: "Processando…", suffix: "Escolha um nome de arquivo que termine em .fig." },
+  ru: { working: "Обработка…", suffix: "Выберите имя файла с расширением .fig." },
+  "zh-CN": { working: "处理中…", suffix: "请选择以 .fig 结尾的文件名。" },
+};
+
 // Local editor status. Both hosts use the selected language for integer formatting.
 const revisionLabels = {
   en: ["Revision", { one: "node", other: "nodes" }],

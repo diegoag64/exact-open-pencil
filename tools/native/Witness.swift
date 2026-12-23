@@ -163,6 +163,24 @@ extension Board {
         guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "revision-operation" {
+          run { [self] in
+            print("working-fr", notice.stringValue)
+            localize?([], "de")
+            print("working-de", notice.stringValue)
+            guard let state else { throw Failure("Missing document") }
+            present(state)
+          }
+          try await settle()
+          print("finished-de", notice.stringValue)
+          save(to: folder.appendingPathComponent("invalid.txt"))
+          print("suffix-de", notice.stringValue)
+          localize?([], "fr")
+          print("suffix-fr", notice.stringValue)
+          insert()
+          try await settle()
+          return
+        }
         if trial == "palette-design" || trial == "palette-tab" {
           let original = active
           insert()

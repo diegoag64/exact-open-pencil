@@ -14,7 +14,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { paneNames, panelLabels, editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { operationLabels, paneNames, panelLabels, editorFormatter, copyErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -69,6 +69,8 @@ for (const code of AVAILABLE_LOCALES) {
   assert(copy.heading && copy.selector && copy.hint);
   assert(copy.option.includes("{id}") && copy.saved.includes("{revision}"));
   assert(copy.download.toLowerCase().includes(common.download.toLowerCase()) && copy.download.includes("FIG"), code);
+  assert.ok(operationLabels[code].working.endsWith("…"));
+  assert.ok(operationLabels[code].suffix.includes(".fig"));
   const counts = editorFormatter(code)(12345, 67890);
   assert(counts.includes((12345).toLocaleString(code)) && counts.includes((67890).toLocaleString(code)), code);
   const statuses = tabLabels[code].split("|");

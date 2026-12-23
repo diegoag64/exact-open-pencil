@@ -1045,9 +1045,25 @@ async function localizedRevision(browser, engine) {
     tab.on("pageerror", error => errors.push(error.message));
     await tab.goto(origin);
     await byId("welcome-skip").click();
+    await tab.evaluate(() => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async function () {
+        await new Promise(resolve => { window.finishReading = resolve; });
+        return read.call(this);
+      };
+    });
     const pending = tab.waitForEvent("filechooser");
     await byId("open").click();
     await (await pending).setFiles(fixture);
+    await tab.waitForFunction(() => !!window.finishReading);
+    assert.equal(await status.textContent(), "Traitement en cours…");
+    await byId("settings-open").click();
+    await byId("settings-language").selectOption("de");
+    assert.equal(await status.textContent(), "Wird verarbeitet…");
+    await byId("settings-language").selectOption("fr");
+    await byId("app-settings-done").click();
+    await tab.screenshot({ path: capture + "/" + engine + "-working-fr.png" });
+    await tab.evaluate(() => window.finishReading());
     await ready(0);
     assert.equal(await status.textContent(), "Révision 0 · 2\u202f369 nœuds");
     await byId("commands").click();

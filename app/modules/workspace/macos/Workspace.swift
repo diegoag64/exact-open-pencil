@@ -30,6 +30,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let label = module.forProperty("searchLabels")?.forProperty(code), label.isString,
           let clear = module.forProperty("clearLabels")?.forProperty(code), clear.isString,
           let empty = module.forProperty("noMatchLabels")?.forProperty(code), empty.isString,
+          let operations = module.forProperty("operationLabels")?.forProperty(code)?.toDictionary() as? [String: String],
           let intro = module.forProperty("homeIntro")?.forProperty(code)?.toDictionary() as? [String: String],
           let homeTab = intro["home"],
           let homeTitle = intro["title"], let pickerTitle = intro["newTab"], let homeHint = intro["hint"],
@@ -54,6 +55,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       try? emitLanguage("unavailable")
       return
     }
+    board.operationLabels = operations
     let names = module.forProperty("paneNames")
     board.paneNames = { path in
       names?.call(withArguments: [code, path])?.toDictionary() as? [String: String] ?? [:]

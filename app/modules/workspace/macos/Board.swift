@@ -185,6 +185,12 @@ final class Board: NSView, NSTextFieldDelegate {
       needsLayout = true
     }
   }
+  private var operationKey: String?
+  var operationLabels = ["working": "Working…", "suffix": "Choose a filename ending in .fig."] {
+    didSet {
+      if let operationKey, let text = operationLabels[operationKey] { notice.stringValue = text }
+    }
+  }
   private var showingRevision = false
   var formatEditor: ((Int, Int) -> String?)? {
     didSet {
@@ -195,9 +201,11 @@ final class Board: NSView, NSTextFieldDelegate {
     let detail = formatEditor?(snapshot.revision, snapshot.nodes)
       ?? "Revision \(snapshot.revision) · \(snapshot.nodes) nodes"
     notice.stringValue = snapshot.pageName + " · " + detail
+    operationKey = nil
     showingRevision = true
   }
-  private func showNotice(_ text: String) {
+  private func showNotice(_ text: String, key: String? = nil) {
+    operationKey = key
     showingRevision = false
     notice.stringValue = text
   }
@@ -639,7 +647,7 @@ final class Board: NSView, NSTextFieldDelegate {
     guard !closed, !busy, start == nil else { return }
     busy = true
     if !editingPosition { inspect() }
-    showNotice("Working…")
+    showNotice(operationLabels["working"] ?? "Working…", key: "working")
     Task { @MainActor in
       var followUp: (() -> Void)?
       do {
@@ -822,7 +830,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   func save(to url: URL, closeAfter: Bool = false) {
     guard url.pathExtension.lowercased() == "fig" else {
-      showNotice("Choose a filename ending in .fig.")
+      showNotice(operationLabels["suffix"] ?? "Choose a filename ending in .fig.", key: "suffix")
       return
     }
     guard let state, let engine else { return }
