@@ -1315,6 +1315,19 @@ async function localizedTour(browser, engine) {
     await byId("welcome-tour").click();
     await chapter("1 · Hello");
     assert.equal(await byId("tour-prev").textContent(), "Précédent");
+    for (const [id, width] of [["tour-prev", 320], ["tour-next", 350]]) {
+      const control = byId(id);
+      await control.focus();
+      await tab.setViewportSize({ width, height: 640 });
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert(await control.evaluate(el => el.matches(":focus") && el.getBoundingClientRect().left >= -1 &&
+        el.getBoundingClientRect().right <= innerWidth + 1), engine + " visible " + id);
+      await control.press("Enter");
+      await chapter(id === "tour-prev" ? "8 · Yours" : "1 · Hello");
+      assert(await control.evaluate(el => el.matches(":focus") && el.getBoundingClientRect().left >= -1 &&
+        el.getBoundingClientRect().right <= innerWidth + 1), engine + " activated " + id);
+    }
+    await tab.setViewportSize({ width: 1024, height: 640 });
     for (const code of ["fr", "de", "ar", "zh-CN"]) {
       if (code !== "fr") {
         await byId("settings-open").click();
@@ -1636,6 +1649,90 @@ async function settingsOpener(browser, engine) {
     }
   } finally {
     await tab.close();
+  }
+}
+
+async function resizeView(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 390, height: 720 } });
+  const byId = id => tab.getByTestId(id);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await byId("view-menu").press("Enter");
+    await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
+    for (const width of [376, 320]) {
+      await tab.setViewportSize({ width, height: 720 });
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert(await byId("zoom-100").evaluate(el => el.matches(":focus") &&
+        el.getBoundingClientRect().left >= -1 && el.getBoundingClientRect().right <= innerWidth + 1),
+      engine + " View item at " + width);
+    }
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-testid="view-menu"]:focus').waitFor();
+    assert(await byId("view-menu").evaluate(el => el.getBoundingClientRect().left >= -1 &&
+      el.getBoundingClientRect().right <= innerWidth + 1), engine + " View after Escape");
+    // Leave history available after each step so the focused button stays enabled.
+    for (const [revision, id] of ["insert", "insert", "insert", "undo", "undo", "redo"].entries()) {
+      await byId(id).press("Enter");
+      await tab.locator(`[data-revision="${revision + 1}"][aria-busy="false"]`).waitFor();
+      assert(await byId(id).evaluate(el => el.matches(":focus") && el.getBoundingClientRect().left >= -1 &&
+        el.getBoundingClientRect().right <= innerWidth + 1), engine + " activated " + id);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
+async function retainFocus(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "fr", viewport: { width: 880, height: 820 },
+  });
+  const tab = profile.pages()[0];
+  const byId = id => tab.getByTestId(id);
+  async function visible(control, phase) {
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await control.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.matches(":focus") && rect.left >= -1 && rect.right <= innerWidth + 1 &&
+        el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    }), engine + " " + phase);
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const save = byId("save");
+    await save.press("Enter");
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    await visible(save, "after saving");
+    await tab.setViewportSize({ width: 710, height: 820 });
+    await visible(save, "after shrinking");
+    await byId("toolbar").screenshot({ path: capture + "/" + engine + "-saved-focus.png" });
+    await tab.setViewportSize({ width: 1540, height: 820 });
+    for (let i = 0; i < 2; i++) {
+      await byId("tabbar-new").click();
+      await byId("home-new-design").click();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    }
+    const first = byId(/^tab-/).first();
+    await first.press("Control+k");
+    await byId("palette-settings").click();
+    await byId("app-settings-done").waitFor();
+    await tab.setViewportSize({ width: 710, height: 820 });
+    await tab.keyboard.press("Escape");
+    await visible(first, "after Settings");
+    assert.equal(await first.getAttribute("aria-pressed"), "false");
+  } finally {
+    await profile.close();
   }
 }
 
@@ -2837,6 +2934,8 @@ async function localeSearch(browser, engine) {
   await resizeCommands(browser, engine);
   await saveFocus(browser, engine);
   await compactPrompt(browser, engine);
+  await resizeView(browser, engine);
+  await retainFocus(browser, engine);
   await mirrorToolbar(browser, engine);
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);

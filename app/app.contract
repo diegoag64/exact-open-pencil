@@ -142,7 +142,7 @@ component App:
   action dismissSettings():
     settingsOpen = false
     close("settings")
-    revealActiveTab()
+    revealTabButton(dialogTab == "" || returnToCommands ? destinationTab : dialogTab)
     if settingsOpener != "" && browsing && !pendingSearchFocus:
       focus(settingsOpener)
     settingsOpener = ""
@@ -234,13 +234,13 @@ component App:
   derive commandPrompt = part(paletteLabels, compactCommands ? 6 : 2)
   action resizeToolbar(width: number, height: number):
     compactCommands = width < 520
-    if mirrored && !settingsOpen && !paletteOpen:
-      if focusedTab != "":
-        revealTabButton(focusedTab)
+    if !settingsOpen && !paletteOpen:
+      if focusedViewItem != "":
+        scrollIntoView("view-menu", block="nearest", inline="center")
       else:
-        revealActiveTab()
-      if toolbarFocus != "":
-        scrollIntoView(toolbarFocus, block="nearest", inline="nearest")
+        revealTabButton(focusedTab == "" ? destinationTab : focusedTab)
+        if toolbarFocus != "":
+          scrollIntoView(toolbarFocus, block="nearest", inline="nearest")
   action revealTabButton(id: string):
     scrollIntoView(id == "home" ? "home" : `tab-${id}`, block="nearest", inline="nearest")
   action revealActiveTab():
@@ -418,7 +418,9 @@ component App:
     updateTab(value, "tour")
   action updateTab(value: string, status: string):
     tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=value, status=status, query="", picker=false) : t)
-    scrollIntoView(`tab-${active}`, block="nearest", inline="nearest")
+    revealActiveTab()
+    if toolbarFocus != "":
+      scrollIntoView(toolbarFocus, block="nearest", inline="nearest")
   action chooseFile():
     drawing-view.choose(target="board")
   state splitEnabled = false
@@ -473,6 +475,7 @@ component App:
     preventDefault()
     hidePopover("view-actions")
     focus("view-menu")
+    scrollIntoView("view-menu", block="nearest", inline="nearest")
   action moveInView(id: string, key: string):
     if key == "Escape":
       cancelView()
@@ -783,9 +786,9 @@ component App:
             text(closeTabLabel, white-space="nowrap")
           if historyState == "tour":
             text(part(tourLabels, 0), testId="tour-read-only", white-space="nowrap", color="muted", font-size=13)
-            button(style=[Tool], press=previousChapter, testId="tour-prev"):
+            button(style=[Tool], press=previousChapter, id="tour-prev", focus=markToolbar("tour-prev"), blur=markToolbar(""), testId="tour-prev"):
               text(part(tourLabels, 1), white-space="nowrap")
-            button(style=[Primary], press=nextChapter, testId="tour-next"):
+            button(style=[Primary], press=nextChapter, id="tour-next", focus=markToolbar("tour-next"), blur=markToolbar(""), testId="tour-next"):
               text(part(tourLabels, 2), white-space="nowrap")
           else:
             if editorAvailable:

@@ -215,16 +215,14 @@
 
 [Compact command search](../evidence/0201.md#compact-command-search) covers the visible prompt and accessible name.
 
-Next in step 2, keep the focused toolbar control visible after saving, resizing again and returning from Settings opened through Commands. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Toolbar focus after updates](../evidence/0201.md#toolbar-focus-after-updates) covers saves, further resizes and returning from Settings.
 
-On macOS arm64 with Exact 157af20c, a signed background trial using `resize:1024:640;press:commands;resize:320:640` in the editor left most of Commands offscreen on both builds. Compare an isolated dialog during scripted and manual resize before proposing a host issue. Manual interaction remains untested.
+Next in step 2, keep long shortcut labels and key combinations readable in the German guide at 320 px. Check mirroring and keyboard dismissal. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+
+[Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 
-After saving with Enter at 880 or 710 px, check whether the tab status update hides the still-focused Save Copy button. Both browser engines saved successfully but scrolled away from the button in French.
-
-Two existing cases remain from the final resize recheck. In Polish, shrink again after closing Commands and check for a clipped focused control or hidden selection. With an unselected tab focused, open Settings through Commands and check whether dismissal hides that tab before the next resize. Reproduce both at 320 and 710 px in Chromium and WebKit.
-
-Review the Russian download wording with a fluent speaker. Revisit the tight bottom spacing after a German tour failure on Mac and the German and Polish tour terminology. Include the range validation period in Arabic punctuation checks. Check German shortcut row spacing at 320 px and the Arabic percent sign in Zoom to 100% during responsive and RTL work. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+Check focus fallback after the last Undo disables itself. Review the Russian download wording with a fluent speaker. Revisit the tight bottom spacing after a German tour failure on Mac and the German and Polish tour terminology. Include the range validation period in Arabic punctuation checks. Check the Arabic percent sign in Zoom to 100% during responsive and RTL work. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
