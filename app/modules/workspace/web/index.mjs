@@ -1,4 +1,4 @@
-import { operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -483,11 +483,12 @@ class Workspace {
     }, !request);
   }
   async save() {
+    // A language switch while the worker serializes must not rename this copy.
+    const name = this.filename.replace(/\.fig$/i, "") + savePanelLabels(this.language).suffix + ".fig";
     const { revision, data } = await this.ask(this.worker, {
       op: "save",
       revision: this.state.revision,
     });
-    const name = this.filename.replace(/\.fig$/i, "") + " copy.fig";
     let key;
     try {
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));

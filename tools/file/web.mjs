@@ -651,14 +651,7 @@ async function dialogReturn(browserType, engine, hasTouch) {
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       await byId("close").click();
       // Keep Save pending until another dialog owns focus.
-      await tab.evaluate(() => {
-        const post = Worker.prototype.postMessage;
-        Worker.prototype.postMessage = function (message, ...args) {
-          if (message.op !== "save") return post.call(this, message, ...args);
-          Worker.prototype.postMessage = post;
-          window.resumeSave = () => post.call(this, message, ...args);
-        };
-      });
+      await holdNextSave(tab);
       await byId("close-save").click();
       await tab.waitForFunction(() => typeof window.resumeSave === "function");
       if (opener === "commands") await button.click();
@@ -1750,6 +1743,17 @@ async function localizedCopyFailures(browser, engine) {
   }
 }
 
+async function holdNextSave(tab) {
+  await tab.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message.op !== "save") return post.call(this, message, ...args);
+      Worker.prototype.postMessage = post;
+      window.resumeSave = () => post.call(this, message, ...args);
+    };
+  });
+}
+
 async function localizedFiles(browser, engine) {
   // Like paletteClose, use a disposable profile for IndexedDB File writes in WebKit.
   const profile = await browser.browserType().launchPersistentContext("", {
@@ -1798,6 +1802,7 @@ async function localizedFiles(browser, engine) {
     await copies.selectOption("1");
     const link = tab.getByRole("link", { name: "Télécharger FIG" });
     await link.waitFor();
+    assert.equal(await link.getAttribute("download"), "Untitled copie.fig");
     const href = await link.getAttribute("href");
     assert.equal(await byId("document").innerText(), "Untitled.fig · Enregistré");
     await run("Paramètres", "settings");
@@ -1819,11 +1824,12 @@ async function localizedFiles(browser, engine) {
     assert.deepEqual(await copies.locator("option").allTextContents(), ["Kopie 2", "Kopie 1"]);
     const translated = tab.getByRole("link", { name: "FIG herunterladen" });
     assert.equal(await translated.getAttribute("href"), href);
+    assert.equal(await translated.getAttribute("download"), "Untitled copie.fig");
     await tab.locator("aside").last().screenshot({ path: capture + "/" + engine + "-copies-de.png" });
     const downloading = tab.waitForEvent("download");
     await translated.click();
     const file = await downloading;
-    assert.equal(file.suggestedFilename(), "Untitled copy.fig");
+    assert.equal(file.suggestedFilename(), "Untitled copie.fig");
     const downloaded = capture + "/" + engine + "-selected.fig";
     await file.saveAs(downloaded);
     assert.equal(await byId("document").innerText(), "Untitled.fig · Gespeichert");
@@ -1836,9 +1842,28 @@ async function localizedFiles(browser, engine) {
     await byId("close").click();
     await byId("recent-1").click();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
-    assert.equal(await byId("document").innerText(), "Untitled copy.fig · Gespeichert");
+    assert.equal(await byId("document").innerText(), "Untitled copie.fig · Gespeichert");
     assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "false");
     assert.equal(await tab.locator("[data-page]").getAttribute("data-children"), "4242:1");
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await holdNextSave(tab);
+    await byId("save").click();
+    await tab.waitForFunction(() => typeof window.resumeSave === "function");
+    await byId("commands").click();
+    await byId("palette-settings").click();
+    await byId("settings-language").selectOption("ja");
+    await byId("app-settings-done").click();
+    await tab.evaluate(() => window.resumeSave());
+    await tab.locator('a[download="Untitled copie Kopie.fig"]').waitFor();
+    await byId("home").click();
+    await byId("recent-3").getByText("Untitled copie Kopie.fig", { exact: true }).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-copy-names.png" });
+    await tab.reload();
+    await byId("recent-1").getByText("Untitled copie.fig", { exact: true }).waitFor();
+    await byId("recent-3").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.match(await byId("document").innerText(), /^Untitled copie Kopie\.fig/);
   } finally {
     await profile.close();
   }
