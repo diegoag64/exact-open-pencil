@@ -1356,6 +1356,67 @@ async function localizedLimits(browser, engine) {
   }
 }
 
+async function mirrorHome(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "ar", viewport: { width: 1280, height: 820 },
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const search = byId("file-search");
+  const x = async id => (await byId(id).boundingBox()).x;
+  async function check(on) {
+    for (const [a, b] of [["home-title", "home-open"], ["recent-heading", "home-tour"],
+                          ["file-search", "clear-search"], ["recent-1", "forget-1"]])
+      assert.equal(await x(a) > await x(b), on, a);
+    assert.equal(await search.evaluate(el => getComputedStyle(el).textAlign), on ? "right" : "left");
+    assert((await byId("recent-1").innerText()).includes("Design-تصميم-42 نسخة.fig"));
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("file-search").fill("Design");
+    assert.equal(await x("file-search") > await x("clear-search"), true);
+    await byId("clear-search").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles({ name: "Design-تصميم-42.FIG", mimeType: "application/octet-stream",
+      buffer: await readFile(fixture) });
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await byId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    await byId("home").click();
+    await search.fill("تصميم");
+    await check(true);
+    await tab.screenshot({ path: capture + "/" + engine + "-home-ar.png" });
+    await byId("tabbar-new").click();
+    await search.fill("42");
+    await check(true);
+    await byId("settings-open").press("Enter");
+    await byId("settings-mirror-interface").click();
+    await byId("app-settings-done").click();
+    await tab.locator('[data-testid="settings-open"]:focus').waitFor();
+    assert.equal(await search.inputValue(), "42");
+    await check(false);
+    await byId("home").click();
+    assert.equal(await search.inputValue(), "تصميم");
+    await check(false);
+    await byId("settings-open").press("Enter");
+    await byId("settings-mirror-reset").click();
+    await byId("app-settings-done").click();
+    await tab.locator('[data-testid="settings-open"]:focus').waitFor();
+    await check(true);
+    await byId("recent-1").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert((await byId("document").innerText()).includes("Design-تصميم-42 نسخة.fig"));
+  } finally {
+    await profile.close();
+  }
+}
+
 async function mirrorSettings(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 900, height: 740 } });
   const byId = id => tab.getByTestId(id);
@@ -1982,6 +2043,7 @@ async function localeSearch(browser, engine) {
   await narrowViewSearch(browser, engine);
   await localizedToolbar(browser, engine);
   await localizedActions(browser, engine);
+  await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [

@@ -18,6 +18,9 @@ private final class TestRecents {
   func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? {
+    if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
+      return ["Design-تصميم-42.fig", "Other.fig"].map { marker.deletingLastPathComponent().appendingPathComponent($0).path }
+    }
     if ProcessInfo.processInfo.environment["TRIAL"] == "welcome-long-folders" {
       let prefix = String(repeating: "Project", count: 25)
       return ["A", "B"].map { marker.deletingLastPathComponent()

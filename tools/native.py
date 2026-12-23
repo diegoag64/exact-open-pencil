@@ -611,6 +611,27 @@ def verify_home_actions(product, folder):
             assert "Créez un design vierge ou ouvrez un fichier FIG sur cet appareil." in report["texts"]
 
 
+def verify_mirror_home(product, folder):
+    work = folder / "mirror-home"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("ar")
+    for name, steps in [
+        ("default", "type:file-search:Design;wait:450"),
+        ("picker", "press:tabbar-new;wait:500;type:file-search:42;wait:450;press:settings-open;"
+                   "wait:450;press:settings-mirror-interface;wait:450;press:app-settings-done;wait:550"),
+        ("reset", "type:file-search:Design;wait:450;press:settings-open;wait:450;"
+                  "press:settings-mirror-reset;wait:450;key:\x1b:53;wait:550"),
+    ]:
+        trial = "welcome-rtl-home-" + name
+        launch(product, work, trial, steps, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert "Design-تصميم-42.fig" in report["texts"] and "Other.fig" not in report["texts"], name
+        assert report["dialogs_open"] == 0 and report["focused_test_id"] == "file-search", (name, report["focused_test_id"])
+        if name != "default":
+            assert (work / "mirror.txt").read_text() == ("off" if name == "picker" else "on")
+
+
 def verify_mirror(product, folder):
     work = folder / "mirror"
     work.mkdir()
@@ -778,6 +799,7 @@ def verify(product, folder, bun):
     verify_search(product, folder)
     verify_recent_theme(product, folder)
     verify_settings(product, folder)
+    verify_mirror_home(product, folder)
     verify_mirror(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)

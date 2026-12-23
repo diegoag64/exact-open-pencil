@@ -179,7 +179,9 @@
 
 [Arabic Settings mirroring](../evidence/0201.md#arabic-settings-mirroring) covers the preference, row order, reset, persistence and browser storage failure.
 
-Next in step 2, apply the mirror preference to Home and New tab on both hosts. Check search, recent files, mixed-script filenames and returning from Settings. Keep canvas coordinates left to right. Full document direction, remaining chrome and bidirectional punctuation are still open.
+[Arabic Home and New tab](../evidence/0201.md#arabic-home-and-new-tab) covers mirrored search, recent files, separate queries and focus after changing the preference.
+
+Next in step 2, apply mirroring to the welcome and unsaved changes dialogs on both hosts. Check focus, dismissal, mixed-script filenames and save choices. Full document direction, remaining chrome and bidirectional punctuation are still open. During keyboard navigation work, check held Enter on mirror reset. A simulated repeat activated the newly focused toggle again in both browsers. On Mac recheck focus after closing Settings from the custom field without changing mirroring.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 

@@ -91,6 +91,8 @@ component App:
   derive mirrored = language == "ar" && mirrorInterface
   action setMirror(value: bool):
     mirrorInterface = value
+    if settingsFromSearch && browsing:
+      pendingSearchFocus = true
     drawing-view.setMirror(target="board", value=(value ? "on" : "off"))
   action resetMirror():
     setMirror(true)
@@ -697,26 +699,26 @@ component App:
       if browsing:
         column(testId="recent-files-home", height="calc(100vh - 114px)", overflow="auto", background-color="canvas", align-items="center"):
           column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
-            row(align-items="center", gap=10):
+            row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=10):
               box(width=18, height=18, border-radius=5, background-color="accent")
-              text("Pencil", flex=1, font-size=21, font-weight=700, color="surface")
+              text("Pencil", text-align=(mirrored ? "right" : "left"), flex=1, font-size=21, font-weight=700, color="surface")
               button(style=[Card], height=38, press=showSettings, testId="settings-open"):
                 text(homeSettingsLabel, font-size=14, font-weight=600, color="primary")
-            row(testId="home-actions", background-color="panel", border-radius=18, padding=32, align-items="center", flex-wrap="wrap", gap=16):
+            row(flex-direction=(mirrored ? "row-reverse" : "row"), testId="home-actions", background-color="panel", border-radius=18, padding=32, align-items="center", flex-wrap="wrap", gap=16):
               column(flex=1, min-width=200, gap=10):
-                text(picking ? pickerTitle : homeTitle, testId="home-title", overflow-wrap="anywhere", font-weight=700, font-size=32, color="surface")
-                text(homeHint, testId="home-hint", overflow-wrap="anywhere", font-size=15, color="muted")
+                text(picking ? pickerTitle : homeTitle, text-align=(mirrored ? "right" : "left"), testId="home-title", overflow-wrap="anywhere", font-weight=700, font-size=32, color="surface")
+                text(homeHint, text-align=(mirrored ? "right" : "left"), testId="home-hint", overflow-wrap="anywhere", font-size=15, color="muted")
               button(style=[Card], height=46, background-color="primary", color="on.primary", press=newDesign, aria-label=homeNewLabel, testId="home-new-design"):
                 text(`+  ${homeNewLabel}`, font-size=15, font-weight=650)
               button(style=[Card], height=46, background-color="panel.field", press=chooseFile, testId="home-open"):
                 text(homeOpenLabel, font-size=15, font-weight=600, color="surface")
-            row(align-items="center", flex-wrap="wrap", gap=8):
-              text(recentHeading, testId="recent-heading", flex=1, min-width=144, overflow-wrap="anywhere", font-size=20, font-weight=650, color="surface")
+            row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", flex-wrap="wrap", gap=8):
+              text(recentHeading, text-align=(mirrored ? "right" : "left"), testId="recent-heading", flex=1, min-width=144, overflow-wrap="anywhere", font-size=20, font-weight=650, color="surface")
               button(style=[Card], height=38, press=tour, testId="home-tour"):
                 text(homeTourLabel, font-size=14, font-weight=600, color="primary")
-            row(align-items="center", gap=10):
+            row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=10):
               for prompt in [searchLabel] key=prompt:
-                input(id="file-search", type="search", testId="file-search", aria-label=searchLabel, placeholder=prompt, focus=markSearch(true), blur=markSearch(false), value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
+                input(id="file-search", text-align=(mirrored ? "right" : "left"), type="search", testId="file-search", aria-label=searchLabel, placeholder=prompt, focus=markSearch(true), blur=markSearch(false), value=query, input=search, flex=1, min-width=0, height=44, padding-left=16, padding-right=16, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="input", color="surface", font-size=15):
                   ::placeholder
                     color="muted"
               if query != "":
@@ -724,19 +726,19 @@ component App:
                   text(clearLabel, font-size=14, font-weight=600)
             if needle != "" && matches.length == 0:
               column(testId="no-matches-panel", background-color="panel", padding=16, border-radius=10):
-                text(noMatchLabel.split("{query}").join(query.trim()), testId="no-matches", white-space="normal", overflow-wrap="anywhere", color="muted", font-size=15)
+                text(noMatchLabel.split("{query}").join(query.trim()), text-align=(mirrored ? "right" : "left"), testId="no-matches", white-space="normal", overflow-wrap="anywhere", color="muted", font-size=15)
             elif recentList.length == 0:
               column(testId="recent-empty", background-color="panel", border-radius=12, padding=32, gap=8):
-                text(recentEmpty, testId="recent-empty-title", overflow-wrap="anywhere", font-size=16, font-weight=600, color="surface")
-                text(recentHint, testId="recent-empty-hint", overflow-wrap="anywhere", font-size=14, color="muted")
+                text(recentEmpty, text-align=(mirrored ? "right" : "left"), testId="recent-empty-title", overflow-wrap="anywhere", font-size=16, font-weight=600, color="surface")
+                text(recentHint, text-align=(mirrored ? "right" : "left"), testId="recent-empty-hint", overflow-wrap="anywhere", font-size=14, color="muted")
             column(gap=8):
               for entry in matches key=entry:
-                row(align-items="center", background-color="panel", border-radius=12):
-                  button(style=[Card], flex=1, min-width=0, min-height=56, padding-top=6, padding-bottom=6, gap=8, padding-left=10, padding-right=6, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
+                row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", background-color="panel", border-radius=12):
+                  button(style=[Card], flex-direction=(mirrored ? "row-reverse" : "row"), flex=1, min-width=0, min-height=56, padding-top=6, padding-bottom=6, gap=8, padding-left=10, padding-right=6, press=reopen(part(entry, 0)), testId=`recent-${part(entry, 0)}`):
                     text("FIG", font-size=11, font-weight=700, color="primary", background-color="panel.field", padding=9, border-radius=6)
                     column(flex=1, min-width=0, gap=4):
-                      text(part(entry, 1), text-align="left", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=15, font-weight=600)
-                      text(recentDetail(entry, recentLocation), text-align="left", overflow-wrap="anywhere", color="muted", font-size=13)
+                      text(part(entry, 1), text-align=(mirrored ? "right" : "left"), white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=15, font-weight=600)
+                      text(recentDetail(entry, recentLocation), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(style=[Card], min-height=68, max-width="44%", padding-left=8, padding-right=10, press=forget(part(entry, 0)), aria-label=`${recentRemove} — ${part(entry, 1)} (${recentDetail(entry, recentLocation)})`, testId=`forget-${part(entry, 0)}`):
                     text(recentRemove, overflow-wrap="anywhere", font-size=13, color="muted")
       drawing-view(ranked=ranked, unsaved=askClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, width="100%", height=(browsing ? "56px" : "calc(100vh - 58px)"))
