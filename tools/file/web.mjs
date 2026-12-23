@@ -2935,6 +2935,82 @@ async function localizedFiles(browser, engine) {
   }
 }
 
+async function pageCanvas(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    viewport: { width: 1360, height: 760 }, locale: "en-US",
+  });
+  const tab = await profile.newPage();
+  tab.setDefaultTimeout(5000);
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas");
+  const active = tab.locator("section.current canvas");
+  const details = tab.locator("#page").filter({ hasText: /^Details$/ });
+  const idle = tab.locator('[data-page][aria-busy="false"]');
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.pages.fig");
+    await idle.waitFor();
+    const first = await idle.getAttribute("data-page");
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await canvas.nth(1).waitFor();
+    await active.press("Shift+PageDown");
+    assert.equal(await idle.getAttribute("data-page"), first);
+    await active.press("PageDown");
+    await details.waitFor();
+    assert(await active.evaluate(c => c.matches(":focus")));
+    const second = await idle.getAttribute("data-page");
+    assert.notEqual(first, second);
+    const pixel = (c, x, y) => c.evaluate((el, [x, y]) =>
+      [...el.getContext("2d").getImageData(x ?? el.width / 2 - 60, y ?? el.height / 2, 1, 1).data], [x, y]);
+    assert.deepEqual(await pixel(canvas.first()), [255, 0, 0, 255]);
+    assert.deepEqual(await pixel(active, 50, 60), [0, 255, 0, 255]);
+    await tab.screenshot({ path: capture + "/" + engine + "-pages.png" });
+    await active.press("PageDown");
+    await tab.locator("output.error").filter({ hasText: "Unsupported page contents" }).waitFor();
+    assert.equal(await idle.getAttribute("data-page"), second);
+    await active.press("PageUp");
+    await details.waitFor({ state: "hidden" });
+    await active.press("PageDown");
+    await details.waitFor();
+    await canvas.first().click();
+    await tab.locator('[data-page="' + first + '"][aria-busy="false"]').waitFor();
+    await canvas.nth(1).click({ position: { x: 50, y: 60 } });
+    await tab.locator('[data-page="' + second + '"][aria-busy="false"]').waitFor();
+    assert.equal(await idle.getAttribute("data-selection"), await idle.getAttribute("data-children"));
+    const scales = () => tab.locator("section .zoom").evaluateAll(
+      controls => controls.map(zoom => zoom.selectedOptions[0].text));
+    const original = await scales();
+    await tab.locator("section.current .zoom").selectOption("2");
+    await idle.waitFor();
+    assert.deepEqual(await scales(), [original[0], "200%"]);
+    await active.press("PageUp");
+    await details.waitFor({ state: "hidden" });
+    assert.deepEqual(await scales(), [original[0], original[0]]);
+    await active.press("PageDown");
+    await details.waitFor();
+    assert.deepEqual(await scales(), [original[0], "200%"]);
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await byId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    await byId("home").click();
+    await byId("recent-1").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await active.press("PageDown");
+    await details.waitFor();
+    assert.equal(await tab.locator(".layers button").count(), 2);
+    assert.equal(await idle.getAttribute("data-dirty"), "false");
+  } finally {
+    await profile.close();
+  }
+}
+
 async function pageWorker(browser, engine) {
   const tab = await browser.newPage();
   try {
@@ -3013,6 +3089,7 @@ async function pageWorker(browser, engine) {
 
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
+  await pageCanvas(browser, engine);
   await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);

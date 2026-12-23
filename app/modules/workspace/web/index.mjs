@@ -359,6 +359,11 @@ class Workspace {
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
       return;
     }
+    if (name === "previousPage" || name === "nextPage") {
+      if ((name === "nextPage" ? this.state.hasNextPage : this.state.hasPreviousPage))
+        return this.apply(null, { op: name, revision: this.state.revision });
+      return;
+    }
     if (["splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
       const zooming = name === "zoomPane";
       const splitting = name === "splitRight" || name === "splitDown";
@@ -504,8 +509,9 @@ class Workspace {
   }
   apply(intent, request) {
     return this.run(async () => {
-      const state = await this.ask(this.worker, request ?? {
+      const state = await this.ask(this.worker, request ? { ...request, visit: this.state.visit } : {
         op: "apply",
+        visit: this.state.visit,
         revision: this.state.revision,
         requestId: crypto.randomUUID(),
         intent,
@@ -519,6 +525,7 @@ class Workspace {
     const name = this.filename.replace(/\.fig$/i, "") + savePanelLabels(this.language).suffix + ".fig";
     const { revision, data } = await this.ask(this.worker, {
       op: "save",
+      visit: this.state.visit,
       revision: this.state.revision,
     });
     let key;
@@ -722,7 +729,7 @@ class Workspace {
       const active = index === (this.state.activePane ?? 0);
       section.classList.toggle("current", active);
       activate.setAttribute("aria-pressed", active);
-      activate.textContent = count > 1 ? this.state.pageName : "";
+      activate.textContent = count > 1 ? this.state.panePages?.[index].name ?? this.state.pageName : "";
     });
   }
   bindDivider(pair, divider, { id, down }, ratios, initial) {
@@ -766,7 +773,7 @@ class Workspace {
       ratio = devicePixelRatio;
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
-    const { framed, rows } = this.state;
+    const { framed, rows } = this.state.panePages?.[index] ?? this.state;
     if (!width || !height) return;
     let { x, y, width: w, height: h } = rows[0] ?? { x: 0, y: 0, width: 1, height: 1 };
     // Top-level boxes include siblings outside the frame, not its raster overflow.
@@ -798,7 +805,7 @@ class Workspace {
     const left = pane.left = offset(width, x, w, 32, camera?.x);
     const top = pane.top = offset(height, y, h, 40, camera?.y);
     ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
-    for (const row of this.state.rows) {
+    for (const row of rows) {
       const { x, y } = this.drag?.id === row.id ? this.drag : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
       ctx.drawImage(bitmap, x + dx, y + dy);
@@ -819,7 +826,7 @@ class Workspace {
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button !== 0) return;
       const x = (e.offsetX - pane.left) / pane.scale,
         y = (e.offsetY - pane.top) / pane.scale;
-      const hit = [...this.state.rows]
+      const hit = [...(this.state.panePages?.[index] ?? this.state).rows]
         .reverse()
         .find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
       if (this.state.paneSelections && index !== this.state.activePane) {
@@ -866,6 +873,12 @@ class Workspace {
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
+      if (!mod && !e.shiftKey && (key === "pageup" || key === "pagedown")) {
+        e.preventDefault();
+        if (index === (this.state.activePane ?? 0))
+          this.command(key === "pageup" ? "previousPage" : "nextPage");
+        return;
+      }
       // Use the digit row even on layouts where Shift prints a symbol.
       if (mod !== e.shiftKey && (e.code === "Digit0" || e.code === "Digit1")) {
         e.preventDefault();
