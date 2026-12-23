@@ -2086,6 +2086,83 @@ async function narrowViewSearch(browser, engine) {
   }
 }
 
+async function mirrorCopyFooter(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "ar", viewport: { width: 1100, height: 780 },
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const board = tab.locator("[data-page]");
+  const footer = tab.locator(".home .inspector");
+  const copies = footer.locator(".copies");
+  const link = footer.getByRole("link");
+  const output = footer.locator("output");
+  async function check(mirrored) {
+    const select = await copies.boundingBox(), download = await link.boundingBox();
+    assert.equal(select.x > download.x, mirrored);
+    for (const box of [select, download]) {
+      assert(box.x >= 0 && box.x + box.width <= 320 && box.y >= 0 && box.y + box.height <= 640);
+    }
+    assert(await footer.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth));
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    const bounds = await board.boundingBox();
+    for (const n of [1, 2]) {
+      await byId("insert").click();
+      await tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+      await byId("save").click();
+      await tab.locator(`[data-saved="${n}"][aria-busy="false"]`).waitFor();
+    }
+    await byId("home").click();
+    await tab.setViewportSize({ width: 320, height: 640 });
+    await link.waitFor();
+    await check(true);
+    await tab.evaluate(() => {
+      const keys = IDBObjectStore.prototype.getAllKeys;
+      IDBObjectStore.prototype.getAllKeys = function () {
+        IDBObjectStore.prototype.getAllKeys = keys;
+        throw Error("StorageUnavailable".repeat(12));
+      };
+      window.dispatchEvent(new StorageEvent("storage", { key: "pencil.recent" }));
+    });
+    await output.filter({ hasText: "StorageUnavailable" }).waitFor();
+    await check(true);
+    assert(await output.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth));
+    await footer.screenshot({ path: capture + "/" + engine + "-footer-ar.png" });
+    await output.focus();
+    await tab.keyboard.press("End");
+    await tab.waitForFunction(el => el.scrollTop > 0, await output.elementHandle());
+    await copies.selectOption("1");
+    await link.waitFor();
+    const href = await link.getAttribute("href");
+    await byId("settings-open").click();
+    await byId("settings-mirror-interface").click();
+    await byId("app-settings-done").click();
+    await check(false);
+    assert.equal(await copies.inputValue(), "1");
+    assert.equal(await link.getAttribute("href"), href);
+    const pending = tab.waitForEvent("download");
+    await link.click();
+    const file = capture + "/" + engine + "-footer.fig";
+    await (await pending).saveAs(file);
+    await tab.setViewportSize({ width: 1100, height: 780 });
+    const choosing = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await choosing).setFiles(file);
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await board.boundingBox(), bounds);
+    assert.equal((await board.getAttribute("data-children")).split(",").length, 1);
+  } finally {
+    await profile.close();
+  }
+}
+
 async function localizedCopyFailures(browser, engine) {
   const { documentErrors } = await import("../../app/modules/workspace/web/locale.mjs");
   const profile = await browser.browserType().launchPersistentContext("", {
@@ -2306,6 +2383,7 @@ async function localizedFiles(browser, engine) {
 }
 
 async function localeSearch(browser, engine) {
+  await mirrorCopyFooter(browser, engine);
   await localizedCopyFailures(browser, engine);
   await localizedFiles(browser, engine);
   await narrowViewSearch(browser, engine);

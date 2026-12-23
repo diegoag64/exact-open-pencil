@@ -32,11 +32,14 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .home {display:block;color-scheme:light dark;background:light-dark(#f3f4f6,#1e1e1e);color:light-dark(#1f2328,#f0f0f0)}
 .home main,.home aside:first-child,.home aside > :is(header,strong,h3,small,.fields){display:none}
 .home aside {display:flex;height:100%;align-items:center;gap:16px;padding:0 6%;justify-content:flex-end}
+.home.mirrored .inspector {flex-direction:row-reverse}
+.home.arabic .inspector :is(output,select,a) {direction:rtl}
+.home.arabic:not(.mirrored) output {text-align:left}
 .home output {flex:1;color:light-dark(#5f6673,#a6a6a6)}
-.home aside:has(output.error) {flex-wrap:wrap;align-content:flex-start;gap:4px 12px}
-.home output.error {flex:1 0 210px;max-width:100%;margin:0;color:light-dark(#b91c1c,#fa8585)}
+.home aside:has(output.error) {flex-wrap:wrap;align-content:center;gap:6px 12px}
+.home output.error {flex:0 0 100%;min-width:0;max-height:68px;overflow:auto;margin:0;color:light-dark(#b91c1c,#fa8585)}
 .home select {background:light-dark(#ffffff,#2a2a2a);width:auto;max-width:35%}
-.home a {color:light-dark(#1d4ed8,#60a5fa);white-space:nowrap}
+.home a {margin:0;color:light-dark(#1d4ed8,#60a5fa);white-space:nowrap}
 button,input,select {font:inherit;color:inherit;background:#f2f4f7;border:0;border-radius:6px;padding:8px;min-width:0;max-width:100%}
 button {cursor:pointer;text-align:left}
 button:hover {background:#e9eef8}

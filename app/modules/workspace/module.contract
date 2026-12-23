@@ -31,6 +31,7 @@ module:
     event language(value: string)
     command setMirror(value: string) once
     event mirror(value: string)
+    event footerError(value: bool)
     event homeNewLabel(value: string)
     event tourLabels(value: string)
     event welcomeLabels(value: string)

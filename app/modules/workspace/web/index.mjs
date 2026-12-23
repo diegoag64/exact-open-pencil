@@ -133,7 +133,8 @@ class Workspace {
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
       let mirror;
       try { mirror = localStorage.getItem(mirrorKey); } catch {}
-      this.events.emit("mirror", mirror === "off" ? "off" : "on");
+      this.mirror = mirror !== "off";
+      this.events.emit("mirror", this.mirror ? "on" : "off");
       this.publishLanguage(resolveLocale(languages, saved));
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
@@ -159,6 +160,14 @@ class Workspace {
       ? [this.documentErrors[message.kind], message.message].filter(Boolean).join(" ")
       : message;
     output.className = error ? "error" : "";
+    const expanded = error && this.find(".shell").classList.contains("home");
+    if (expanded !== Boolean(this.footerError)) {
+      this.footerError = expanded;
+      this.events.emit("footerError", expanded);
+      if (expanded) output.tabIndex = 0;
+      else output.removeAttribute("tabindex");
+    }
+    output.scrollTop = 0;
   }
   async run(action, editing = false) {
     if (this.busy || this.closed) return;
@@ -206,8 +215,14 @@ class Workspace {
     this.notice(this.copyText.saved.replace("{revision}", revision.toLocaleString(this.language)));
     this.savedRevision = revision;
   }
+  updateFooterDirection() {
+    const shell = this.find(".shell");
+    shell.classList.toggle("arabic", this.language === "ar");
+    shell.classList.toggle("mirrored", this.language === "ar" && this.mirror);
+  }
   publishLanguage(code) {
     this.language = code;
+    this.updateFooterDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
     this.labelPanes();
@@ -262,6 +277,8 @@ class Workspace {
   command(name, args = {}) {
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
+      this.mirror = args.value === "on";
+      this.updateFooterDirection();
       try { localStorage.setItem(mirrorKey, args.value); }
       catch { this.events.emit("mirror", "unavailable"); return; }
       this.events.emit("mirror", args.value);
