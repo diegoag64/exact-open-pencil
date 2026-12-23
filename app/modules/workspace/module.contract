@@ -34,6 +34,9 @@ module:
     event picker(value: string)
     command setLanguage(value: string) once
     event language(value: string)
+    event motion(value: string)
+    event motionLabels(value: string)
+    command setMotion(value: string) once
     command setMirror(value: string) once
     event mirror(value: string)
     event footerError(value: bool)

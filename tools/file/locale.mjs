@@ -14,7 +14,7 @@ import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -34,6 +34,7 @@ for (const code of AVAILABLE_LOCALES) {
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/tools.json`).json();
   assert.deepEqual(closeLabels[code].split("|"), [messages.unsavedChanges, messages.saveBeforeClosingDescription, messages.discard, common.cancel]);
   assert.equal(panelLabels[code].navigation, settings.mobilePanelNavigation);
+  assert.deepEqual(motionLabels[code].split("|"), [settings.animations, settings.animationsSystem, settings.animationsOff]);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;
   if (code === "ar") assert.deepEqual(prefs.slice(11), [settings.mirrorInterface, settings.resetToDefault]);

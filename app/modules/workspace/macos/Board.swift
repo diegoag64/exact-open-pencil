@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 final class Board: NSView, NSTextFieldDelegate {
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
+  var motionChanged: ((String) -> Void)?
+  private let motionKey = "pencil.animations"
+  func setMotion(_ value: String) {
+    guard value == "system" || value == "off" else { return }
+    recentStore.set(value, forKey: motionKey)
+    motionChanged?(value)
+  }
   var mirrorChanged: ((String) -> Void)?
   private let mirrorKey = "pencil.mirrorInterface"
   private var mirrorInterface = true
@@ -67,6 +74,7 @@ final class Board: NSView, NSTextFieldDelegate {
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed else { return }
+      motionChanged?(recentStore.string(forKey: motionKey) == "off" ? "off" : "system")
       mirrorInterface = recentStore.string(forKey: mirrorKey) != "off"
       mirrorChanged?(mirrorInterface ? "on" : "off")
       localize?(Locale.preferredLanguages, recentStore.string(forKey: languageKey) ?? "")

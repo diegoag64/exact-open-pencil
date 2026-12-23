@@ -874,6 +874,22 @@ def verify_mirror_home(product, folder):
             assert (work / "mirror.txt").read_text() == ("off" if name == "picker" else "on")
 
 
+def verify_motion(product, folder):
+    work = folder / "motion"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("de")
+    for name, change, expected in [("off", "off", "off"), ("restart", "", "off"), ("system", "system", "system")]:
+        trial = "welcome-motion-" + name
+        script = "press:settings-open;wait:700"
+        if change:
+            script += ";select:settings-motion:" + change + ";wait:500"
+        launch(product, work, trial, script, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1 and "Animationen" in report["texts"], report
+        assert (work / "motion.txt").read_text() == expected
+
+
 def verify_mirror(product, folder):
     work = folder / "mirror"
     work.mkdir()
@@ -1094,6 +1110,7 @@ def verify(product, folder, bun):
     verify_mirror_dialogs(product, folder)
     verify_mirror_home(product, folder)
     verify_mirror(product, folder)
+    verify_motion(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)
     verify_workspace_scenario(product, folder)

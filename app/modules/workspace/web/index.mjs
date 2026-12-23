@@ -1,4 +1,4 @@
-import { savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -29,6 +29,12 @@ class Workspace {
   constructor({ element, events }) {
     this.events = events;
     const html = document.documentElement;
+    this.initialMotion = html.getAttribute("data-motion");
+    this.motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+    this.updateMotion = () => {
+      html.dataset.motion = this.motionOff || this.motionQuery.matches ? "off" : "full";
+    };
+    this.motionQuery.addEventListener("change", this.updateMotion);
     this.initialLanguage = html.getAttribute("lang");
     this.initialDirection = html.getAttribute("dir");
     this.tabs = new Map();
@@ -223,6 +229,9 @@ class Workspace {
       let saved;
       try { saved = localStorage.getItem(languageKey); } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
+      try { this.motionOff = localStorage.getItem("pencil.animations") === "off"; } catch {}
+      this.updateMotion();
+      this.events.emit("motion", this.motionOff ? "off" : "system");
       let mirror;
       try { mirror = localStorage.getItem(mirrorKey); } catch {}
       this.mirror = mirror !== "off";
@@ -471,6 +480,7 @@ class Workspace {
     this.events.emit("tourLabels", tourLabels[code]);
     this.events.emit("welcomeLabels", welcomeLabels[code]);
     this.events.emit("closeLabels", closeLabels[code]);
+    this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
     this.events.emit("fileLabels", fileLabels[code]);
@@ -501,6 +511,14 @@ class Workspace {
     this.events.emit("recentLocation", recentLabels[code].browserCopy);
   }
   command(name, args = {}) {
+    if (name === "setMotion") {
+      if (args.value !== "off" && args.value !== "system") return;
+      this.motionOff = args.value === "off";
+      this.updateMotion();
+      try { localStorage.setItem("pencil.animations", args.value); }
+      catch { return this.events.emit("motion", "unavailable"); }
+      return this.events.emit("motion", args.value);
+    }
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
       this.mirror = args.value === "on";
@@ -1162,7 +1180,8 @@ class Workspace {
     this.loading?.terminate();
     if (this.url) URL.revokeObjectURL(this.url);
     this.host.remove();
-    for (const [name, value] of [["lang", this.initialLanguage], ["dir", this.initialDirection]]) {
+    this.motionQuery.removeEventListener("change", this.updateMotion);
+    for (const [name, value] of [["data-motion", this.initialMotion], ["lang", this.initialLanguage], ["dir", this.initialDirection]]) {
       if (value == null) document.documentElement.removeAttribute(name);
       else document.documentElement.setAttribute(name, value);
     }

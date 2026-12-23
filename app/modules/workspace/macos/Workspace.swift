@@ -40,6 +40,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let chapters = module.forProperty("tourLabels")?.forProperty(code), chapters.isString,
           let onboarding = module.forProperty("welcomeLabels")?.forProperty(code), onboarding.isString,
           let closing = module.forProperty("closeLabels")?.forProperty(code), closing.isString,
+          let motion = module.forProperty("motionLabels")?.forProperty(code), motion.isString,
           let preferences = module.forProperty("settingsLabels")?.forProperty(code), preferences.isString,
           let palette = module.forProperty("paletteLabels")?.forProperty(code), palette.isString,
           let files = module.forProperty("fileLabels")?.forProperty(code), files.isString,
@@ -76,6 +77,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitTourLabels(chapters.toString())
     try? emitWelcomeLabels(onboarding.toString())
     try? emitCloseLabels(closing.toString())
+    try? emitMotionLabels(motion.toString())
     try? emitSettingsLabels(preferences.toString())
     try? emitPaletteLabels(palette.toString())
     try? emitFileLabels(files.toString())
@@ -104,6 +106,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   override func update(_ props: Props) {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
+    board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusToolbar = { [weak self] id in try? self?.emitToolbarFocus(id) }
@@ -133,6 +136,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
   }
   override func perform(_ command: Command) throws {
+    if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .setMirror(let value) = command { board.setMirror(value); return }
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }
     if case .finishWelcome = command { board.finishWelcome(); return }
@@ -150,7 +154,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      case .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .setMotion, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
       case .closeTab: board.closeTab()
       case .resolveClose(let choice): board.resolveClose(choice)

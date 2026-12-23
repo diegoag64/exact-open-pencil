@@ -2226,6 +2226,64 @@ async function mirrorHome(browser, engine) {
   }
 }
 
+async function motionSettings(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", reducedMotion: "reduce", viewport: { width: 920, height: 740 } });
+  tab.setDefaultTimeout(5000);
+  const byId = id => tab.getByTestId(id);
+  const motion = byId("settings-motion");
+  const policy = value => tab.locator('html[data-motion="' + value + '"]').waitFor();
+  const { motionLabels } = await import("../../app/modules/workspace/web/locale.mjs");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").click();
+    await policy("off");
+    assert.equal(await motion.inputValue(), "system");
+    await tab.emulateMedia({ reducedMotion: "no-preference" });
+    await policy("full");
+    await tab.emulateMedia({ reducedMotion: "reduce" });
+    await policy("off");
+    await tab.emulateMedia({ reducedMotion: "no-preference" });
+    await policy("full");
+    await motion.selectOption("off");
+    assert.equal(await byId("settings").evaluate(el => getComputedStyle(el).animationName), "none");
+    await policy("off");
+    for (const [locale, labels] of Object.entries(motionLabels)) {
+      const [title, ...options] = labels.split("|");
+      await byId("settings-language").selectOption(locale);
+      assert.equal(await motion.getAttribute("aria-label"), title);
+      assert.deepEqual(await motion.locator("option:enabled").allTextContents(), options);
+      assert.equal(await motion.inputValue(), "off");
+    }
+    await byId("settings-language").selectOption("de");
+    await byId("settings").screenshot({ path: capture + "/" + engine + "-motion.png" });
+    await byId("app-settings-done").click();
+    await tab.reload();
+    await byId("settings-open").click();
+    await policy("off");
+    assert.equal(await motion.inputValue(), "off");
+    await motion.selectOption("system");
+    await policy("full");
+    await tab.evaluate(() => {
+      Storage.prototype.setItem = () => { throw Error("unavailable"); };
+    });
+    await motion.selectOption("off");
+    await byId("motion-error").waitFor();
+    await policy("off");
+    await tab.reload();
+    await policy("full");
+    await tab.evaluate(() => localStorage.setItem("pencil.animations", "invalid"));
+    await tab.reload();
+    await policy("full");
+    await byId("settings-open").click();
+    assert.equal(await motion.inputValue(), "system");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function mirrorSettings(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 900, height: 740 } });
   const byId = id => tab.getByTestId(id);
@@ -2242,6 +2300,14 @@ async function mirrorSettings(browser, engine) {
       assert.equal(await text.evaluate(el => getComputedStyle(el).textAlign), on ? "right" : "left");
     }
     assert.equal(await byId("custom-limit").evaluate(el => getComputedStyle(el).direction), "ltr");
+    if (!on && !(await byId("mirror-error").count())) {
+      const hint = byId("settings").getByText("أدخل عددًا صحيحًا من 1 إلى 1000.", { exact: true });
+      assert(await hint.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const scroller = el.closest("#settings-body").parentElement.getBoundingClientRect();
+        return box.bottom <= scroller.bottom + 1;
+      }), engine + " clipped Arabic range hint");
+    }
     assert.equal(await mirror.getAttribute("aria-pressed"), String(on));
     assert.equal(await reset.count(), on ? 0 : 1);
     for (const [a, b] of [["limit-10", "limit-100"], ["custom-limit", "apply-limit"],
@@ -3564,6 +3630,7 @@ async function localeSearch(browser, engine) {
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
+  await motionSettings(browser, engine);
   await languageSettings(browser, engine);
   for (const [languages, saved, label] of [
     [["pt-PT", "en"], null, "Buscar arquivos…"],

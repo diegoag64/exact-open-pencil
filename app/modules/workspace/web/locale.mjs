@@ -770,6 +770,21 @@ export const closeLabels = {
   "zh-CN": "未保存的更改|如果不保存就关闭，更改将丢失。|不保存|取消"
 };
 
+export const motionLabels = {
+  "en": "Animations|Follow system|Off",
+  "ar": "الحركات|اتباع النظام|إيقاف",
+  "de": "Animationen|Systemeinstellung|Aus",
+  "es": "Animaciones|Seguir al sistema|Desactivadas",
+  "fr": "Animations|Suivre le système|Désactivées",
+  "it": "Animazioni|Segui il sistema|Disattivate",
+  "ja": "アニメーション|システム設定に従う|オフ",
+  "ko": "애니메이션|시스템 설정 따름|끔",
+  "pl": "Animacje|Zgodnie z systemem|Wyłączone",
+  "pt-BR": "Animações|Seguir o sistema|Desativadas",
+  "ru": "Анимации|Как в системе|Выключены",
+  "zh-CN": "动画|跟随系统|关闭"
+};
+
 // The first six fields follow the pinned catalogs. The remaining five describe
 // this dialog, its local limit and storage failures.
 export const settingsLabels = {
