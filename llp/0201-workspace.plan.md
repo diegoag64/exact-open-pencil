@@ -299,7 +299,9 @@
 
 [Menu keyboard navigation](../evidence/0201.md#menu-keyboard-navigation) covers movement between open menus and Enter key repeat.
 
-Next in step 2, follow the system theme in the web drawing panels and compact controls without changing the document pixels. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Web editor appearance](../evidence/0201.md#web-editor-appearance) covers system appearance in web drawing controls and unchanged document pixels.
+
+Next in step 2, keep the second web coordinate edit when the first move is still being applied. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

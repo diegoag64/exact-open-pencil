@@ -1511,6 +1511,47 @@ async function checkSelectedTab(tab, engine) {
   }), engine + " selected picker after relabeling");
 }
 
+async function editorTheme(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1440, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.mouse.move(0, 0);
+    const pixels = await tab.locator("canvas").evaluate(el => el.toDataURL());
+    await checkThemes(tab, engine, async (scheme, check) => {
+      await check(tab.locator(".shell"), "backgroundColor", "panel");
+      await check(tab.locator(".shell"), "color", "surface");
+      await check(tab.locator(".shell main"), "backgroundColor", "canvas");
+      await check(tab.locator("#layers-heading"), "color", "muted");
+      await check(tab.locator('.layers button[aria-pressed="true"]'), "backgroundColor", "panel-selected-muted");
+      await check(tab.locator('input[type="number"]').first(), "backgroundColor", "panel-field");
+      await check(tab.locator('input[type="number"]').first(), "color", "surface");
+      assert(await tab.locator("canvas").evaluate((el, previous) => el.toDataURL() === previous, pixels));
+      await tab.screenshot({ path: capture + "/" + engine + "-editor-" + scheme + ".png" });
+    });
+    await tab.setViewportSize({ width: 390, height: 720 });
+    await tab.locator(".mobile-file").click();
+    await tab.locator("#mobile-files").waitFor();
+    await checkThemes(tab, engine, async (scheme, check) => {
+      await check(tab.locator(".mobile-history"), "backgroundColor", "canvas");
+      await check(tab.locator("#mobile-files"), "color", "surface");
+      await check(tab.locator("#mobile-files"), "backgroundColor", "panel");
+      await check(tab.locator(".drawer button").first(), "backgroundColor", "panel");
+      await tab.screenshot({ path: capture + "/" + engine + "-compact-" + scheme + ".png" });
+    });
+  } finally {
+    await tab.close();
+  }
+}
+
 async function menuKeys(browser, engine) {
   for (const locale of ["en", "ar"]) {
     const tab = await browser.newPage({ locale, viewport: { width: 710, height: 780 } });
@@ -4889,6 +4930,7 @@ async function localeSearch(browser, engine) {
   await inactiveTabs(browser, engine);
   await inactiveDirty(browser, engine);
   await middleClose(browser, engine);
+  await editorTheme(browser, engine);
   await menuKeys(browser, engine);
   await tourCommand(browser, engine);
   await helpMenu(browser, engine);
