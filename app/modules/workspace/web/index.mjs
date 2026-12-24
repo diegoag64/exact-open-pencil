@@ -31,20 +31,51 @@ function smoothOutline(node) {
 
 // The rulers follow the display camera, including transient pan and zoom.
 // Use bounded screen steps so large world coordinates cannot stall a loop.
-function drawRulers(svg, width, height, scale, left, top, visible) {
+function drawRulers(svg, width, height, scale, left, top, visible, outlines, ctx) {
   svg.style.display = visible ? "block" : "none";
   if (!visible) return;
-  const key = [width, height, scale, left, top].join(",");
+  const bounds = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const { row, x, y } of outlines) {
+    const box = row.bounds ?? row;
+    const minX = box.x + (x - row.x), minY = box.y + (y - row.y);
+    bounds[0] = Math.min(bounds[0], minX);
+    bounds[1] = Math.max(bounds[1], minX + box.width);
+    bounds[2] = Math.min(bounds[2], minY);
+    bounds[3] = Math.max(bounds[3], minY + box.height);
+  }
+  const key = [width, height, scale, left, top, ...bounds].join(",");
   if (svg.dataset.camera === key) return;
   svg.dataset.camera = key;
   svg.setAttribute("height", height);
   const raw = 100 / scale;
   const magnitude = 10 ** Math.floor(Math.log10(raw));
   const step = magnitude * [1, 2, 5, 10].find(n => raw / magnitude <= n);
-  const ticks = [], labels = [];
+  const ticks = [], labels = [], marks = [];
   for (const vertical of [false, true]) {
     const offset = vertical ? top : left;
     const extent = vertical ? height : width;
+    const values = vertical ? bounds.slice(2) : bounds.slice(0, 2);
+    const edges = values.map(value => value * scale + offset);
+    if (outlines.length && edges[1] >= 20 && edges[0] <= extent) {
+      const near = Math.max(20, edges[0]), far = Math.min(extent, edges[1]);
+      const band = vertical ? `y="${near}" width="20" height="${far - near}"`
+        : `x="${near}" height="20" width="${far - near}"`;
+      marks.push(`<rect ${band} fill="#285df6" opacity=".3"/>`);
+      const names = values.map(value => String(Math.round(value * 1000) / 1000));
+      ctx.save();
+      ctx.font = "10px system-ui";
+      const sizes = names.map(name => ctx.measureText(name).width + 6);
+      ctx.restore();
+      const gap = Math.max(0, (sizes[0] + sizes[1]) / 2 + 2 - (edges[1] - edges[0]));
+      for (let i = 0; i < 2; i++) {
+        const at = edges[i] + (i ? gap : -gap) / 2;
+        if (at < 20 || at > extent) continue;
+        const place = vertical ? `translate(10 ${at}) rotate(-90)` : `translate(${at} 10)`;
+        marks.push(`<g class="edge" transform="${place}"><rect x="${-sizes[i] / 2}" y="-7"
+          width="${sizes[i]}" height="14" rx="2" fill="#285df6"/>
+          <text fill="white" text-anchor="middle" y="3">${names[i]}</text></g>`);
+      }
+    }
     const spacing = step * scale / 5;
     const start = Math.ceil((20 - offset) / spacing);
     for (let i = 0; i <= Math.ceil(extent / spacing); i++) {
@@ -54,7 +85,7 @@ function drawRulers(svg, width, height, scale, left, top, visible) {
       const major = index % 5 === 0;
       const size = major ? 10 : 5;
       ticks.push(vertical ? `M20 ${at}h-${size}` : `M${at} 20v-${size}`);
-      if (!major) continue;
+      if (!major || edges.some(edge => Math.abs(edge - at) < 30)) continue;
       const placement = vertical ? `transform="translate(13 ${at - 2}) rotate(-90)" y="3"`
         : `x="${at + 2}" y="13"`;
       labels.push(`<text ${placement}>${Math.round(index / 5 * step)}</text>`);
@@ -62,7 +93,8 @@ function drawRulers(svg, width, height, scale, left, top, visible) {
   }
   svg.innerHTML = `<path fill="var(--panel)" d="M0 0H${width}V20H20V${height}H0Z"/>
     <path stroke="var(--border)" d="M0 19.5H${width}M19.5 0V${height}"/>
-    <path stroke="var(--muted)" d="${ticks.join("")}"/>${labels.join("")}`;
+    <path stroke="var(--muted)" d="${ticks.join("")}"/>${labels.join("")}${marks.join("")}
+    <rect width="19" height="19" fill="var(--panel)"/>`;
 }
 
 // Canvas2D counterpart of core/canvas/overlays/pixel-grid.sksl.
@@ -1631,8 +1663,6 @@ class Workspace {
     const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
     const preview = this.drag?.canvas === canvas && this.drag.pan;
     const displayScale = preview?.zoom ?? scale;
-    drawRulers(canvas.nextElementSibling, width, height, displayScale, preview?.left ?? left, preview?.top ?? top,
-      !this.state.tour && !this.tabs.get(this.active)?.hideRulers);
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
     const moving = this.drag ?? this.pendingMove;
@@ -1652,6 +1682,8 @@ class Workspace {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
       }
     }
+    drawRulers(canvas.nextElementSibling, width, height, displayScale, preview?.left ?? left, preview?.top ?? top,
+      !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
     ctx.lineWidth = 2 / displayScale;

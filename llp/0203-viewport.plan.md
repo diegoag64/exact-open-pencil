@@ -137,4 +137,6 @@
 
 [Web ruler ticks and camera motion](../evidence/0203.md#web-ruler-ticks-and-camera-motion) checks scale changes, pan previews and Shift+R.
 
-Next in step 2, check selection markers on web rulers.
+[Selection edges on rulers](../evidence/0203.md#selection-edges-on-rulers) checks drag previews, rounded labels and keyboard focus.
+
+Next in step 2, check input on web ruler bands.

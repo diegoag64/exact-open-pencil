@@ -6266,6 +6266,11 @@ async function rulerTicks(browser, engine) {
       const labels = () => ruler.locator("text:not([transform])").evaluateAll(nodes =>
         nodes.map(node => [Number(node.textContent), Number(node.getAttribute("x"))]));
       await canvas.focus();
+      await tab.keyboard.press("Tab");
+      await tab.keyboard.press("Shift+Tab");
+      await canvas.focus();
+      assert(await ruler.evaluate(el => getComputedStyle(el).outlineStyle === "solid"), engine + " focus above scale");
+      assert(await ruler.locator(":scope > rect:last-child").count(), engine + " corner cover");
       const initial = await labels();
       assert(initial.length >= 3, engine + " horizontal scale");
       assert.equal(initial[1][0] - initial[0][0], 100);
@@ -6528,6 +6533,8 @@ async function turnedHit(browser, engine) {
     assert.equal(await board.getAttribute("data-selection"), "", engine + " outside turn");
     await canvas.click({ position: { x: 112, y: 60 } });
     assert.equal(await board.getAttribute("data-selection"), id, engine + " inside turn");
+    const labels = () => tab.locator(".rulers .edge text").allTextContents();
+    assert.deepEqual(await labels(), ["60", "100", "-60", "100"], engine + " rotated edges");
     const edge = await canvas.evaluate(c => [...c.getContext("2d").getImageData(91, 60, 1, 1).data]);
     assert(edge[2] > edge[0] && edge[3] === 255, engine + " rotated selection");
     const { x, y } = await canvas.boundingBox();
@@ -6539,6 +6546,7 @@ async function turnedHit(browser, engine) {
     await tab.mouse.move(x + 112, y + 60);
     await tab.mouse.down();
     await tab.mouse.move(x + 122, y + 80);
+    assert.deepEqual(await labels(), ["70", "110", "-40", "120"], engine + " moving edges");
     await tab.mouse.up();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     const fields = tab.getByRole("spinbutton");
@@ -6548,6 +6556,7 @@ async function turnedHit(browser, engine) {
     await fields.first().press("Tab");
     await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
     assert.equal(await fields.first().inputValue(), "76.13");
+    assert.deepEqual(await labels(), ["76.126", "116.126", "-40", "120"], engine + " exact edges");
     assert.equal(await fields.last().inputValue(), "-40");
     await fields.first().focus();
     await fields.first().press("Tab");
