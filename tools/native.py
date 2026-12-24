@@ -806,6 +806,23 @@ def verify_cover_reversals(product, work):
             assert "wheel reversals passed 49 10" in result, result
 
 
+def blend_samples(target, filename, width, y, xs):
+    image = target / filename
+    scale, remainder = divmod(int.from_bytes(image.read_bytes()[16:20], "big"), width)
+    assert not remainder and scale in (1, 2)
+    line = target / "sample.bmp"
+    subprocess.run(["sips", "--matchTo", "/System/Library/ColorSync/Profiles/sRGB Profile.icc",
+                    "-c", "1", str(width * scale), "--cropOffset", str(y * scale), "0",
+                    "-s", "format", "bmp", image, "--out", line],
+                   stdout=subprocess.DEVNULL, check=True)
+    data = line.read_bytes()
+    start = int.from_bytes(data[10:14], "little")
+    stride = int.from_bytes(data[28:30], "little") // 8
+    samples = [list(data[i:i + 3][::-1]) for i in
+               (start + x * scale * stride for x in xs)]
+    return scale, samples
+
+
 def verify_paint(product, work):
     work.mkdir(exist_ok=True)
     (work / "welcome.done").touch()
@@ -820,19 +837,7 @@ def verify_paint(product, work):
         result = launch(product, target, "paint-roots", "wait:5000", "light")
         assert "paint roots passed" in result, result
         for filename in ("roots.png", "direct.png"):
-            image = target / filename
-            scale, remainder = divmod(int.from_bytes(image.read_bytes()[16:20], "big"), 150)
-            assert not remainder and scale in (1, 2)
-            line = target / "sample.bmp"
-            subprocess.run(["sips", "--matchTo", "/System/Library/ColorSync/Profiles/sRGB Profile.icc",
-                            "-c", "1", str(150 * scale), "--cropOffset", str(50 * scale), "0",
-                            "-s", "format", "bmp", image, "--out", line],
-                           stdout=subprocess.DEVNULL, check=True)
-            data = line.read_bytes()
-            start = int.from_bytes(data[10:14], "little")
-            stride = int.from_bytes(data[28:30], "little") // 8
-            samples = [list(data[i:i + 3][::-1]) for i in
-                       (start + x * scale * stride for x in (25, 75, 125))]
+            scale, samples = blend_samples(target, filename, 150, 50, (25, 75, 125))
             print(mode, scale, samples, "Core", blends[mode])
             assert len(samples) == len(blends[mode])
             for sample, expected in zip(samples, blends[mode]):
@@ -840,6 +845,35 @@ def verify_paint(product, work):
                 if expected[:3] == [0, 255, 255] and sample == [3, 255, 255]:
                     continue
                 assert len(sample) == 3 and max(abs(a - b) for a, b in zip(sample, expected)) <= 2, sample
+    rows = json.loads((work / "overlap-modes.json").read_text())
+    target = work / "modes"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    (work / "overlap-modes.fig").rename(target / "gold-preview.fig")
+    result = launch(product, target, "paint-modes", "wait:5000", "light")
+    assert "paint roots passed" in result, result
+    errors = []
+    for filename in ("roots.png", "direct.png"):
+        for index, y in enumerate((60, 140)):
+            scale, samples = blend_samples(target, filename, 850, y, [row["x"] for row in rows])
+            for row, sample in zip(rows, samples):
+                expected = row["pixels"][index][:3]
+                assert len(sample) == 3
+                error = max(abs(a - b) for a, b in zip(sample, expected))
+                print(filename, row["mode"], y, error, sample, "Core", expected)
+                errors.append(error)
+    swatches = json.loads((work / "overlap-swatches.json").read_text())
+    for filename in ("roots.png", "direct.png"):
+        for y in sorted({point["y"] for point in swatches}):
+            points = [point for point in swatches if point["y"] == y]
+            _, samples = blend_samples(target, filename, 850, y, [point["x"] for point in points])
+            deltas = []
+            for point, sample in zip(points, samples):
+                assert len(sample) == 3
+                deltas.append(max(abs(a - b) for a, b in zip(sample, point["rgba"])))
+            print(filename, "swatches", y, deltas)
+            errors.extend(deltas)
+    assert max(errors) <= 2, errors
     images = work / "images"
     images.mkdir()
     (images / "welcome.done").touch()

@@ -197,6 +197,13 @@ const stripPage = strips.getPages()[0];
 const ink = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
 const ground = ink(0.24, 0.48, 0.72);
 setPageBackgrounds(strips, stripPage, [ground]);
+// Two colors in a single layer expose an upside-down image inside a correctly placed box.
+const band = strips.createNode("FRAME", stripPage.id, {
+  x: 640, y: 240, width: 80, height: 96, fills: [ink(1, 0, 0)],
+});
+strips.createNode("RECTANGLE", band.id, {
+  x: 0, y: 48, width: 80, height: 48, fills: [ink(0, 0, 1)],
+});
 strips.createNode("RECTANGLE", stripPage.id, {
   x: 0, y: 0, width: 850, height: 100, fills: [ink(0.87, 0.43, 0.19)],
 });
@@ -231,6 +238,7 @@ for (const [index, [back, source]] of [
     swatches.push({ x: x + 16, y: y + 16, blendMode });
   }
 }
+swatches.push({ x: 680, y: 256 }, { x: 680, y: 320 });
 await Bun.write(path + "-modes.fig", (await figFormat.writeDocument(strips)).data);
 const modeView = new SkiaRenderer(ck, ck.MakeSurface(850, 340));
 try {

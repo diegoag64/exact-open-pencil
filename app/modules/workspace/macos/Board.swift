@@ -647,10 +647,76 @@ final class Board: NSView, NSTextFieldDelegate {
     return Overview(map: map ?? Pane(bounds: bounds, origin: origin, scale: scale), viewport: viewport)
   }
 
+  private func blend(_ layer: Layer) -> CGBlendMode {
+    switch layer.blendMode {
+    case "LINEAR_DODGE": return .plusLighter
+    case "LINEAR_BURN": return .plusDarker
+    case "COLOR_BURN": return .colorBurn
+    case "SOFT_LIGHT": return .softLight
+    case "DARKEN": return .darken
+    case "MULTIPLY": return .multiply
+    case "LIGHTEN": return .lighten
+    case "SCREEN": return .screen
+    case "COLOR_DODGE": return .colorDodge
+    case "OVERLAY": return .overlay
+    case "HARD_LIGHT": return .hardLight
+    case "DIFFERENCE": return .difference
+    case "EXCLUSION": return .exclusion
+    case "HUE": return .hue
+    case "SATURATION": return .saturation
+    case "COLOR": return .color
+    case "LUMINOSITY": return .luminosity
+    default: return .normal
+    }
+  }
+
+  // For modes that differ in Quartz, sample the source only where it
+  // intersects this patch. Both pixel buffers are premultiplied sRGB RGBA.
+  private func blendPixels(_ image: CGImage, in rect: CGRect, mode: CGBlendMode,
+                           onto buffer: CGContext, space: CGColorSpace) -> Bool {
+    let box = rect.applying(buffer.ctm)
+    let area = box.integral.intersection(CGRect(x: 0, y: 0, width: buffer.width, height: buffer.height))
+    if area.isEmpty { return true }
+    guard let source = CGContext(data: nil, width: Int(area.width), height: Int(area.height),
+                                 bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                 bitmapInfo: buffer.bitmapInfo.rawValue) else { return false }
+    source.draw(image, in: box.offsetBy(dx: -area.minX, dy: -area.minY))
+    source.flush()
+    buffer.flush()
+    guard let src = source.data, let dst = buffer.data else { return false }
+    let top = buffer.height - Int(area.maxY)
+    for y in 0..<source.height {
+      let input = src.advanced(by: y * source.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+      let out = dst.advanced(by: (top + y) * buffer.bytesPerRow + Int(area.minX) * 4)
+                   .assumingMemoryBound(to: UInt8.self)
+      for offset in stride(from: 0, to: source.width * 4, by: 4) {
+        let alpha = Double(input[offset + 3])
+        if alpha == 0 { continue }
+        for k in offset..<(offset + 3) {
+          let d = Double(out[k]) / 255, s = Double(input[k]) / alpha
+          let delta: Double
+          if mode == .colorBurn {
+            let burn = d == 1 ? 1 : s == 0 ? 0 : max(0, 1 - (1 - d) / s)
+            delta = burn - d
+          } else if mode == .colorDodge {
+            let dodge = d == 0 ? 0 : s == 1 ? 1 : min(1, d / (1 - s))
+            delta = dodge - d
+          } else {
+            let curve = s >= 0.5 ? d * (1 - d) :
+              d <= 0.25 ? ((16 * d - 12) * d + 3) * d : sqrt(d) - d
+            delta = (2 * s - 1) * curve
+          }
+          out[k] = UInt8(clamping: Int((255 * d + alpha * delta).rounded()))
+        }
+      }
+    }
+    return true
+  }
+
   // Quartz otherwise blends in the display profile. Composite in sRGB
   // before the final color conversion, one device-aligned patch at a time.
   private func composite(_ layers: [Layer], page: PagePaint, target: (Layer) -> CGRect?) -> Bool {
-    guard layers.contains(where: { $0.blendMode == "MULTIPLY" || $0.blendMode == "SCREEN" }),
+    guard layers.contains(where: { blend($0) != .normal }),
           let display = NSGraphicsContext.current?.cgContext,
           let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
     let clip = display.convertToDeviceSpace(display.boundingBoxOfClipPath).integral
@@ -661,7 +727,7 @@ final class Board: NSView, NSTextFieldDelegate {
       let rect = display.convertToDeviceSpace(box)
       if !clip.intersects(rect) { continue }
       guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
-      let mode: CGBlendMode = row.blendMode == "MULTIPLY" ? .multiply : row.blendMode == "SCREEN" ? .screen : .normal
+      let mode = blend(row)
       sources.append((pixels, box, mode))
     }
     display.saveGState()
@@ -683,6 +749,10 @@ final class Board: NSView, NSTextFieldDelegate {
         for (image, box, mode) in sources {
           let rect = CGRect(x: box.minX, y: -box.maxY, width: box.width, height: box.height)
           if !view.intersects(rect) { continue }
+          if mode == .softLight || mode == .colorBurn || mode == .colorDodge {
+            guard blendPixels(image, in: rect, mode: mode, onto: buffer, space: space) else { return false }
+            continue
+          }
           buffer.setBlendMode(mode)
           buffer.draw(image, in: rect)
         }

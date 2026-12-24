@@ -135,4 +135,6 @@
 
 [Check live caps and joins on dashed outlines](../evidence/0205.md#check-live-caps-and-joins-on-dashed-outlines) checks changes and reversals on web.
 
-Next in step 1, compare the expanded blend set on AppKit.
+[Compare seventeen blend modes on AppKit](../evidence/0205.md#compare-seventeen-blend-modes-on-appkit) checks both contexts and image orientation.
+
+Next in step 1, refresh nested masks after graph edits.

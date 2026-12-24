@@ -512,8 +512,9 @@ extension Board {
           try await testGroupSize(hidden: trial == "hidden-size")
           return
         }
-        if trial == "paint-roots" {
-          let patch = project(CGRect(x: 0, y: 0, width: 150, height: 100))
+        if trial == "paint-roots" || trial == "paint-modes" {
+          let modes = trial == "paint-modes"
+          let patch = project(CGRect(x: 0, y: 0, width: modes ? 850 : 150, height: modes ? 340 : 100))
           guard scale == 1, bounds.contains(patch), let rep = bitmapImageRepForCachingDisplay(in: bounds)
             else { throw Failure("Blend capture") }
           cacheDisplay(in: bounds, to: rep)
