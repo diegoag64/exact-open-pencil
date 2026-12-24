@@ -407,4 +407,6 @@
 
 [Share document resources across split panes](../evidence/0203.md#share-document-resources-across-split-panes) checks live counts before and after closing a split.
 
-Next in step 3, replay navigation reversals on the card scenes.
+[Replay web gestures on large navigation scenes](../evidence/0203.md#replay-web-gestures-on-large-navigation-scenes) checks the initial fit and settled camera at each reversal.
+
+Next in step 3, replay the same gestures on the macOS card scenes.

@@ -6199,25 +6199,43 @@ async function frameCards(browser, engine) {
   assert(large.pathMs <= Math.max(small.pathMs * ratio * 2, 10), engine + " replay scaling");
 }
 
-async function navigationReversals(browser, engine) {
+async function navigationReversals(browser, engine, leaves = 0) {
+  if (!leaves) {
+    for (const size of [500, 2000]) await navigationReversals(browser, engine, size);
+  }
+  const checkpoints = [];
+  let events = 0;
   for (const name of ["momentum-pan", "pinch", "repeated-pinch"]) {
     const file = resolve(source, "tests/fixtures/navigation/gestures/synthetic-" + name + "-reversal.json");
     const { wheel, environment } = JSON.parse(await readFile(file, "utf8"));
+    events += wheel.length;
     const { viewportWidth, viewportHeight, devicePixelRatio } = environment;
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor: devicePixelRatio,
       viewport: { width: viewportWidth, height: viewportHeight } });
-    tab.setDefaultTimeout(6000);
+    tab.setDefaultTimeout(leaves ? 30000 : 6000);
     try {
       await tab.route("**/*", localOnly);
       tab.on("pageerror", error => errors.push(error.message));
       await tab.goto(origin);
       await tab.getByTestId("welcome-skip").click();
-      await tab.getByTestId("home-new-design").click();
-      await tab.getByTestId("insert").click();
-      const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+      if (leaves) {
+        const pending = tab.waitForEvent("filechooser");
+        await tab.getByTestId("home-open").click();
+        await (await pending).setFiles(capture + "/geometry.fig." + leaves + ".fig");
+      } else {
+        await tab.getByTestId("home-new-design").click();
+        await tab.getByTestId("insert").click();
+      }
+      const board = tab.locator(`[data-revision="${leaves ? 0 : 1}"][aria-busy="false"]`);
       await board.waitFor();
+      const cards = (await board.getAttribute("data-children")).split(",");
+      assert.equal(cards.length, leaves ? leaves / 10 : 1);
+      if (leaves) {
+        await tab.locator(".layers button").last().click();
+        await board.waitFor();
+      }
       const selected = await board.getAttribute("data-selection");
-      assert(selected && selected === await board.getAttribute("data-children"));
+      assert(selected && selected === cards.at(-1));
       const canvas = tab.locator("canvas[tabindex]:visible");
       const box = await canvas.boundingBox();
       const camera = () => canvas.evaluate(el => {
@@ -6225,7 +6243,15 @@ async function navigationReversals(browser, engine) {
         return [a, e, f].map(v => v / devicePixelRatio);
       });
       let [zoom, x, y] = await camera();
-      assert.deepEqual([zoom, x, y], [1, 32, 40]);
+      if (leaves) {
+        // Pinned large-document.ts uses 240 by 236 cards with 32 point gaps.
+        const columns = Math.ceil(Math.sqrt(cards.length));
+        const width = columns * 272 - 32, height = Math.ceil(cards.length / columns) * 268 - 32;
+        const [w, h] = await canvas.evaluate(el => [el.clientWidth, el.clientHeight]);
+        const fit = Math.min((w - 64) / width, (h - 80) / height);
+        assert(Math.abs(zoom - fit) < 0.00001 && x === Math.round((w - width * fit) / 2) &&
+          y === Math.round((h - height * fit) / 2), engine + " initial card fit " + leaves);
+      } else assert.deepEqual([zoom, x, y], [1, 32, 40]);
       // Pause at each reversal. Preserve the intervals within each burst.
       for (let i = 0; i < wheel.length;) {
         const start = i;
@@ -6260,12 +6286,19 @@ async function navigationReversals(browser, engine) {
         }, [zoom, x, y]);
         await board.waitFor();
         assert.equal(await board.getAttribute("data-selection"), selected, engine + " " + name + " event " + i);
-        assert.equal(await board.getAttribute("data-undo"), "Create rectangle");
+        assert.equal(await board.getAttribute("data-undo"), leaves ? "" : "Create rectangle");
+        const actual = await camera();
+        assert(Math.abs(actual[0] - zoom) < 0.00001 && Math.hypot(actual[1] - x, actual[2] - y) < 0.01,
+          engine + " settled camera " + leaves + " " + name + " event " + i);
+        checkpoints.push({ name, events: i, selected, expected: [zoom, x, y], actual });
       }
     } finally {
       await tab.close();
     }
   }
+  assert.equal(events, 49);
+  assert.equal(checkpoints.length, 10);
+  await writeFile(capture + "/" + engine + "-reversals-" + leaves + ".json", JSON.stringify(checkpoints, null, 2));
 }
 
 async function zoomSpeedSettings(browser, engine) {
