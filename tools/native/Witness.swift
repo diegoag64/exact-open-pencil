@@ -399,7 +399,7 @@ extension Board {
           print("wheel zoom passed")
           return
         }
-        if trial == "middle-pan" || trial == "space-pan" {
+        if ["middle-pan", "space-pan", "split-pan"].contains(trial) {
           guard let window, let row = state?.rows.first else { throw Failure("Missing middle target") }
           apply(["kind": "select", "ids": [row.id]])
           try await settle()
@@ -416,6 +416,46 @@ extension Board {
               return NSEvent(cgEvent: mouse)!
             }
             return event
+          }
+          if trial == "split-pan" {
+            split(down: false)
+            try await settle()
+            guard panes.count == 2, state?.activePane == 1 else { throw Failure("Missing pan split") }
+            let before = panes
+            @MainActor func crop(_ index: Int) throws -> Data {
+              let pane = panes[index]
+              let rect = CGRect(x: pane.bounds.midX - 128, y: pane.bounds.midY - 96, width: 256, height: 192)
+              guard let rep = bitmapImageRepForCachingDisplay(in: rect) else { throw Failure("Missing pan crop") }
+              cacheDisplay(in: rect, to: rep)
+              guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing pan pixels") }
+              return data
+            }
+            let left = try crop(0), right = try crop(1)
+            for cancel in [true, false] {
+              otherMouseDown(with: event(.otherMouseDown, 0, 0))
+              otherMouseDragged(with: event(.otherMouseDragged, 56, 24))
+              let moved = try crop(0)
+              guard moved != left, try crop(1) == right, panes == before, state?.activePane == 1
+                else { throw Failure("Split pan preview") }
+              if cancel { cancelOperation(nil) }
+              otherMouseUp(with: event(.otherMouseUp, 56, 24))
+              // No yield yet. Force a draw before the engine can reply.
+              guard try crop(0) == (cancel ? left : moved), try crop(1) == right
+                else { throw Failure("Split pan flash") }
+              if !cancel {
+                let middle = before[0].bounds
+                let x = middle.midX + 92 - 130, y = middle.midY + 24 - 130
+                mouseDown(with: event(.leftMouseDown, x, y))
+                mouseUp(with: event(.leftMouseUp, x, y))
+              }
+              try await settle()
+              guard state?.activePane == (cancel ? 1 : 0), panes[1] == before[1],
+                    try crop(0) == (cancel ? left : moved), try crop(1) == right,
+                    state?.paneSelections == [[row.id], []], state?.revision == 0, state?.dirty == false
+                else { throw Failure("Split pan settle") }
+            }
+            print("split pan passed")
+            return
           }
           for mode in ["escape", "blur", "release"] {
             if trial == "space-pan" {

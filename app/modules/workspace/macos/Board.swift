@@ -802,9 +802,8 @@ final class Board: NSView, NSTextFieldDelegate {
       NSBezierPath(rect: pane.bounds).addClip()
       (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
       pane.bounds.fill()
-      if let panDrag, panDrag.index == index {
-        NSGraphicsContext.current?.cgContext.translateBy(x: panDrag.delta.x, y: panDrag.delta.y)
-      }
+      let delta = displayedPan(in: index)
+      NSGraphicsContext.current?.cgContext.translateBy(x: delta.x, y: delta.y)
       let selection = state.paneSelections?[index] ?? state.selection
       for row in state.visibleLayers(in: index) {
         let box = row.id == moving ? preview ?? row.box : row.box
@@ -1380,6 +1379,13 @@ final class Board: NSView, NSTextFieldDelegate {
     var factor: CGFloat = 1
   }
   private var wheelSteps: [WheelStep] = []
+  private var pendingPan: WheelStep?
+
+  private func displayedPan(in index: Int) -> CGPoint {
+    if let panDrag, panDrag.index == index { return panDrag.delta }
+    if let pendingPan, pendingPan.index == index { return pendingPan.delta }
+    return .zero
+  }
   private var sendingWheel = false
 
   override func scrollWheel(with event: NSEvent) {
@@ -1458,7 +1464,13 @@ final class Board: NSView, NSTextFieldDelegate {
     clearHover()
     sendingWheel = true
     run { [self] in
-      defer { sendingWheel = false }
+      defer {
+        sendingWheel = false
+        if pendingPan != nil {
+          pendingPan = nil
+          needsDisplay = true
+        }
+      }
       do {
         let result: Snapshot = try await engine.request(["op": "zoomPane", "revision": state.revision,
           "visit": state.visit, "index": index, "camera": camera])
@@ -1523,6 +1535,8 @@ final class Board: NSView, NSTextFieldDelegate {
     // Use the same camera commit as wheel navigation with raw screen motion.
     var step = WheelStep(index: drag.index)
     step.delta = drag.delta
+    // Keep the preview visible during the asynchronous camera request.
+    pendingPan = step
     wheelSteps.append(step)
     flushWheel()
   }
@@ -1552,7 +1566,9 @@ final class Board: NSView, NSTextFieldDelegate {
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
-    let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
+    let delta = displayedPan(in: index)
+    let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
     let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world, scale: pane.scale, secondary: secondary) }.first
     if secondary || sendingWheel {
       // Select what was visible at press time, without starting a drag

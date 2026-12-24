@@ -251,4 +251,6 @@
 
 [Check flipped macOS border winding](../evidence/0203.md#check-flipped-macos-border-winding) checks the two mirrored maximum edges.
 
-Next in step 3, check the macOS split pan preview.
+[Keep the split pan visible through release](../evidence/0203.md#keep-the-split-pan-visible-through-release) checks both crops while the camera request is pending.
+
+Next in step 3, check macOS Hand release and split dividers.
