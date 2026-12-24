@@ -12681,6 +12681,26 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintCustom(browser, engine) {
+  await withPaintFixture(browser, engine, "custom", async (canvas, tab) => {
+    const refs = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id).slice(1).map(node =>
+        (node.fills.at(-1) ?? node.strokes[0]).customEffectAssetRef);
+    });
+    console.log(engine, "custom references", refs);
+    assert.deepEqual(refs, Array(3).fill({ key: "abc", version: "v1" }));
+    const layers = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      return [0, 8, 16].map(x => [...ctx.getImageData(e + x, f, 4, 4).data]);
+    });
+    const red = [255, 0, 0, 255], solid = [51, 153, 102, 255];
+    for (const [i, pixels] of layers.entries()) assert.deepEqual(pixels, Array(16).fill(i ? red : solid).flat());
+    console.log(engine, "custom fallback passed");
+  });
+}
+
 async function paintPosters(browser, engine) {
   await withPaintFixture(browser, engine, "posters", async (canvas, tab) => {
     const types = await tab.workers()[0].evaluate(() => {
@@ -13148,6 +13168,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintCustom(browser, engine);
   await paintPosters(browser, engine);
   await paintTexture(browser, engine);
   await paintGlass(browser, engine);

@@ -574,3 +574,18 @@ for (const [index, paint] of [
   posters.createNode("RECTANGLE", frame.id, { width: 20, height: 20, fills: [], ...paint });
 }
 await Bun.write(path + "-posters.fig", (await figFormat.writeDocument(posters)).data);
+
+// Figma stores the shader program separately. Keep the reference without drawing a substitute.
+const customGraph = new SceneGraph();
+const customPage = customGraph.getPages()[0].id;
+const shader = { ...ink(0, 0, 0), type: "CUSTOM", opacity: 0.5,
+  customEffectAssetRef: { key: "abc", version: "v1" } };
+customGraph.createNode("RECTANGLE", customPage, { width: 20, height: 4, fills: [ink(1, 0, 0)] });
+for (const [index, paint] of [
+  { fills: [ink(0.2, 0.6, 0.4), shader] },
+  { fills: [shader] },
+  { strokes: [{ ...shader, opacity: 1, weight: 4, align: "INSIDE" }], strokeWeight: 4, strokeAlign: "INSIDE" },
+].entries()) {
+  customGraph.createNode("RECTANGLE", customPage, { x: index * 8, width: 4, height: 4, fills: [], ...paint });
+}
+await Bun.write(path + "-custom.fig", (await figFormat.writeDocument(customGraph)).data);
