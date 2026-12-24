@@ -176,6 +176,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     // changePage also handles inspector commits and can wait for history.
     if case .previousPage = command { board.changePage(next: false); return }
     if case .nextPage = command { board.changePage(next: true); return }
+    if case .activate(let key, let focusTab) = command {
+      board.requestActivation(key, focusTab: focusTab)
+      return
+    }
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
@@ -184,7 +188,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         board.window?.makeFirstResponder(board)
       case .toggleUI: board.toggleUI()
       case .scrollTabs, .setInterfaceScale, .setRecentView, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
-      case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
+      case .activate: break
       case .closeTab(let fromMenu):
         if fromMenu {
           board.closeTab { [weak self] name in try? self?.emitMenuUnsaved(name) }

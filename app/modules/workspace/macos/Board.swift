@@ -1520,6 +1520,20 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
+  func requestActivation(_ id: String, focusTab: Bool) {
+    let switchTab: () -> Void = { [weak self] in self?.activate(id, focusTab: focusTab) }
+    // A press can send select or focusPane before starting a move.
+    // End the gesture now so mouseUp cannot enqueue a move while
+    // the selection reply is still destined for the outgoing tab.
+    if busy, moveTarget != nil, !closed, active != id,
+       id.isEmpty || pickers.contains(id) || tabs[id] != nil, afterEdit == nil {
+      cancelOperation(nil)
+      afterEdit = switchTab
+    } else {
+      afterInspector(switchTab)
+    }
+  }
+
   func activate(_ id: String, focusTab: Bool = false) {
     guard !busy, !closed, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
     // A delayed mouse-up belongs to the outgoing document. Cancel

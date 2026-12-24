@@ -361,4 +361,6 @@
 
 [Step through sibling layers on web](../evidence/0203.md#step-through-sibling-layers-on-web) checks Tab and Shift+Tab with a selected canvas layer.
 
-Next in step 3, check macOS line wheel input.
+[Cancel a pending macOS move on tab activation](../evidence/0203.md#cancel-a-pending-macos-move-on-tab-activation) checks activation before the selection reply.
+
+Next in step 3, check macOS canvas wheel lines.

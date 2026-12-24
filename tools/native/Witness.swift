@@ -1441,7 +1441,7 @@ extension Board {
           print("selection keys passed")
           return
         }
-        if trial == "move-threshold" || trial == "switch-move" || trial == "first-move" || trial == "guide-snap" || trial == "object-snap" || trial.hasPrefix("pixel-snap-") {
+        if trial == "move-threshold" || trial == "switch-move" || trial == "switch-pending" || trial == "first-move" || trial == "guide-snap" || trial == "object-snap" || trial.hasPrefix("pixel-snap-") {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
           @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false, bypass: Bool = false) {
             let box = project(row.box)
@@ -1556,6 +1556,27 @@ extension Board {
             try await settle()
             guard state?.rows.first?.x == row.x else { throw Failure("Guide snap undo") }
             print("guide snap passed")
+            return
+          }
+          if trial == "switch-pending" {
+            let id = active
+            apply(["kind": "select", "ids": [String]()])
+            try await settle()
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 18, 0)
+            guard busy, preview != nil else { throw Failure("Missing pending move") }
+            requestActivation(id, focusTab: false)
+            requestActivation("unknown", focusTab: false)
+            guard preview != nil, afterEdit == nil else { throw Failure("Invalid pending switch") }
+            requestActivation("", focusTab: false)
+            fire(.leftMouseUp, 18, 0)
+            try await settle()
+            guard active.isEmpty, preview == nil, start == nil else { throw Failure("Pending move not cancelled") }
+            activate(id)
+            try await settle()
+            guard state?.selection == [row.id], state?.revision == 0, state?.selected?.x == row.x,
+                  state?.dirty == false, state?.undo == nil else { throw Failure("Pending move committed") }
+            print("switch pending passed")
             return
           }
           if trial == "switch-move" {
