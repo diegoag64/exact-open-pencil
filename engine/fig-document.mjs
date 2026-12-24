@@ -1,6 +1,6 @@
 import { frameLabelPlacement } from "selection-placement";
 import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
-import { getNodeLocalMatrix, getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
+import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { paintShows } from "@open-pencil/scene-graph/paints";
@@ -119,6 +119,18 @@ function container(node) {
   return node?.type === "FRAME" || node?.type === "SECTION";
 }
 
+// A transformed section can expose ordinary frames and rectangle leaves.
+// Keep other rotated container trees outside the editable page subset.
+function transformedSection(n) {
+  if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
+  const frames = graph.getChildren(n.id);
+  return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
+    frames.some(f => f.rotation || f.flipX || f.flipY)) &&
+    frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
+      f.layoutMode === "NONE" && graph.getChildren(f.id).every(c =>
+        c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
+}
+
 function supported(page) {
   const layers = page && graph.getChildren(page.id);
   return !(
@@ -126,7 +138,7 @@ function supported(page) {
     layers.some(
       (n, i) =>
         (n.type !== "RECTANGLE" && (!container(n) || (i !== 0 && !container(layers[0])))) ||
-        (n.rotation && n.type !== "RECTANGLE") ||
+        (n.rotation && n.type !== "RECTANGLE" && !(i === 0 && transformedSection(n))) ||
         (!n.visible && n.type !== "RECTANGLE") ||
         !(n.width > 0 && n.height > 0) ||
         ((n.width > 4096 || n.height > 4096) &&
@@ -161,7 +173,7 @@ function simpleFrame(c) {
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
-function hitRows(rows, sectionDepth = 0, coverage = false) {
+function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
     const { x, y } = panelPosition(n, graph);
@@ -176,12 +188,22 @@ function hitRows(rows, sectionDepth = 0, coverage = false) {
       row.width = n.width;
       row.height = n.height;
     }
+    const world = transformed || (n.type === "SECTION" && transformedSection(n));
+    if (world) {
+      // Raster offsets remain relative to the saved origin. Store the
+      // complete local-to-page placement relative to that same origin.
+      const [a, c, tx, b, d, ty] = getWorldMatrix(n, graph);
+      row.axes = [a, b, c, d, tx - row.x, ty - row.y];
+      row.bounds = getAxisAlignedWorldBounds(n, graph);
+      const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
+      row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
+    }
     if (n.type === "SECTION") {
       // Open a simple frame row for navigation only. More complex sections
       // retain the atomic cover fallback and no section owns frame guides.
-      if ((row !== rows[0] && !rows[0].section) || n.flipX || n.flipY || n.skew || n.layoutMode !== "NONE") continue;
+      if ((row !== rows[0] && !rows[0].section) || (!world && (n.flipX || n.flipY || n.skew || n.layoutMode !== "NONE"))) continue;
       const frames = graph.getChildren(n.id);
-      if (!frames.length || !frames.every(simpleFrame)) continue;
+      if (!frames.length || (!world && !frames.every(simpleFrame))) continue;
       row.section = true;
       row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
       row.clip = clipsChildren(n);
@@ -190,7 +212,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false) {
         ownsGaps: c.layoutMode !== "NONE",
         x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
       }));
-      hitRows(row.parts, 1);
+      hitRows(row.parts, 1, false, world);
       continue;
     }
     // A page-level auto-layout frame owns the gaps between its children.
@@ -214,7 +236,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false) {
       }
       continue;
     }
-    if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && (sectionDepth || n.layoutMode === "NONE")) {
+    if (row.frame && (row.nested || row === rows[0]) && (world || (!n.flipX && !n.flipY && !n.skew)) && (sectionDepth || n.layoutMode === "NONE")) {
       // Keep contents in document order for Tab and Enter. Only the
       // pointer search follows first-on-top stacking.
       if (sectionDepth && n.layoutMode !== "NONE" && n.itemReverseZIndex) row.firstOnTop = true;
@@ -249,12 +271,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false) {
           row.clip = clipsChildren(n);
           row.parts = parts;
         }
-        hitRows(parts, sectionDepth ? sectionDepth + 1 : 0);
+        hitRows(parts, sectionDepth ? sectionDepth + 1 : 0, false, world);
       }
     }
     const circle = coverage && n.type === "ELLIPSE";
     if (n.type !== "RECTANGLE" && n.type !== "TEXT" && !circle) continue;
-    if (n.rotation || n.skew || (circle && (n.flipX || n.flipY))) {
+    if (!world && (n.rotation || n.skew || (circle && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
@@ -287,6 +309,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false) {
       fills: n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
+    if (world) row.worldOutline = true;
     if (circle) {
       row.outline.arcData = n.arcData;
       row.outline.fillGeometry = [];

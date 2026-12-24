@@ -799,6 +799,14 @@ def verify_page_visits(product, folder):
     geometry = work / "geometry.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    for flags in ("00", "01", "10", "11"):
+        target = work / f"reflect-{flags}"
+        target.mkdir()
+        (target / "welcome.done").touch()
+        (work / f"geometry.fig.reflect-{flags}.fig").rename(target / "gold-preview.fig")
+        (work / f"geometry.fig.reflect-{flags}.json").rename(target / "targets.json")
+        result = launch(product, target, "reflected-section", "wait:5000", "light")
+        assert "reflected section passed" in result, result
     stacked = work / "stacked"
     stacked.mkdir()
     (stacked / "welcome.done").touch()

@@ -561,4 +561,6 @@
 
 [Check card stacking on AppKit](../evidence/0203.md#check-card-stacking-on-appkit) exercises first-on-top, overflow and Enter navigation in a signed background run.
 
-Next in step 3, project nested rotations and reflections for selection.
+[Select through rotated and reflected sections](../evidence/0203.md#select-through-rotated-and-reflected-sections) uses world transforms for hits and readable labels on simple section trees.
+
+Next in step 3, highlight auto-layout card padding on hover.

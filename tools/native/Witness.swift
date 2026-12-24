@@ -2095,6 +2095,10 @@ extension Board {
           print("card inspector passed")
           return
         }
+        if trial == "reflected-section" {
+          try await checkReflectedSection()
+          return
+        }
         if trial == "stacked-cards" {
           try await checkStackedCards()
           return
@@ -3053,6 +3057,35 @@ extension Board {
         print("second-disposed", other.closed && other.state == nil)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func checkReflectedSection() async throws {
+    guard let window, let frame = state?.rows.first?.parts?.first,
+          let ink = frame.contents?.first, ink.name == "Ink", ink.axes != nil
+      else { throw Failure("Missing transformed target") }
+    let data = try Data(contentsOf: folder.appendingPathComponent("targets.json"))
+    guard let points = try JSONSerialization.jsonObject(with: data) as? [[Any]], points.count == 5
+      else { throw Failure("Missing transform samples") }
+    for (index, sample) in points.enumerated() {
+      guard sample.count == 3, let x = sample[0] as? Double, let y = sample[1] as? Double,
+            let id = sample[2] as? String, id == (index == 4 ? state?.rows.first?.parts?.last?.id : index == 3 ? "" : ink.id)
+        else { throw Failure("Invalid target") }
+      let point = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        if type == .leftMouseDown { mouseDown(with: event) } else { mouseUp(with: event) }
+      }
+      try await settle()
+      guard state?.selection == (id.isEmpty ? [] : [id]), state?.dirty == false,
+            state?.revision == 0, state?.undo == nil else { throw Failure("Reflected hit") }
+      if !id.isEmpty {
+        apply(["kind": "select", "ids": []])
+        try await settle()
+      }
+    }
+    print("reflected section passed")
   }
 
   private func checkStackedCards() async throws {

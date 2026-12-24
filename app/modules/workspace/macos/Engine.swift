@@ -140,11 +140,16 @@ struct Layer: Decodable {
     return path
   }
 
+  private func containsPoint(_ point: CGPoint) -> Bool {
+    let local = point.applying(transform(at: box.origin).inverted())
+    return local.x >= 0 && local.x <= width && local.y >= 0 && local.y <= height
+  }
+
   // A plain press on painted padding has no selectable layer, but it
   // stops the hit search and starts a marquee inside that container.
   func marqueeScope(at point: CGPoint, scale: CGFloat) -> Layer? {
     guard let parts, hidden != true, locked != true else { return nil }
-    let inside = point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY
+    let inside = containsPoint(point)
     if section == true, inside || clip != true,
        let inner = parts.last(where: {
          $0.contents != nil && $0.hasPaint == true && $0.hit(at: point, scale: scale) != nil
@@ -223,8 +228,7 @@ struct Layer: Decodable {
         if section == true {
           if hit.ownsGaps == true { return locked == true ? self : hit }
           if hit.hasPaint == false {
-            if !deep && hasPaint == true && hit.contents == nil && empty == nil &&
-                point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY {
+            if !deep && hasPaint == true && hit.contents == nil && empty == nil && containsPoint(point) {
               empty = hit
             }
             continue

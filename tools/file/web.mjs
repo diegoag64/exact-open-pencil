@@ -10115,6 +10115,59 @@ async function cardTap(browser, engine) {
   }
 }
 
+async function reflectedSection(browser, engine) {
+  for (const flags of ["00", "01", "10", "11"]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 900 } });
+    tab.setDefaultTimeout(7000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      const path = capture + "/geometry.fig.reflect-" + flags;
+      await (await pending).setFiles(path + ".fig");
+      const canvas = tab.locator("canvas[tabindex]:visible");
+      const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+      await board.waitFor();
+      const points = JSON.parse(await readFile(path + ".json", "utf8"));
+      const labels = JSON.parse(await readFile(path + ".labels", "utf8"));
+      await observeDimensions(canvas);
+      for (const [x, y, id] of points) {
+        const position = await canvas.evaluate((c, [x, y]) => {
+          const m = c.getContext("2d").getTransform();
+          return { x: m.e + x * m.a, y: m.f + y * m.d };
+        }, [x, y]);
+        await canvas.click({ position });
+        await board.waitFor();
+        assert.equal(await board.getAttribute("data-selection"), id, engine + " reflected " + flags);
+        if (x === points[0][0] && y === points[0][1]) {
+          const [zoom, left, top] = await canvas.evaluate(c => {
+            const m = c.getContext("2d").getTransform();
+            return [m.a, m.e, m.f];
+          });
+          for (const [index, label] of labels.entries()) {
+            if (index) {
+              await canvas.press("Shift+Enter");
+              await board.waitFor();
+              assert.equal(await tab.locator("#name").textContent(), "Nested frame");
+            }
+            await checkDimensions(canvas, index ? "220 × 120" : "70 × 30",
+              left + label.x * zoom, top + label.y * zoom, label.rotation * Math.PI / 180);
+            await tab.screenshot({ path: capture + "/" + engine + "-reflect-" + flags + "-" + index + ".png" });
+          }
+        }
+        await canvas.press("Escape");
+        await board.waitFor();
+        assert.equal(await board.getAttribute("data-selection"), "");
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function stackedCards(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(8000);
@@ -11446,6 +11499,7 @@ async function viewportTests(browser, engine) {
   await insideBox(browser, engine);
   await frameChild(browser, engine);
   await cardTap(browser, engine);
+  await reflectedSection(browser, engine);
   await stackedCards(browser, engine);
   await hugCard(browser, engine);
   await frameBox(browser, engine);

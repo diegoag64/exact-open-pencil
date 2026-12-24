@@ -545,3 +545,37 @@ for (const [x, y, name] of stackPoints) {
 }
 await Bun.write(process.env.GEOMETRY + ".stacked.fig", stackData);
 await Bun.write(process.env.GEOMETRY + ".stacked.json", JSON.stringify(stackPoints));
+
+import { frameLabelPlacement } from "./packages/core/src/canvas/labels/transform.ts";
+import { nestedGeometryData, applyFixtureTransform } from "./packages/test-support/src/geometry.ts";
+for (const fx of [false, true]) for (const fy of [false, true]) {
+  const scene = new SceneGraph(), data = nestedGeometryData(fx, fy);
+  const parent = scene.createNode("SECTION", scene.getPages()[0].id, { ...data.section, fills: [solid(0.9, 0.9, 0.9)] });
+  const frame = scene.createNode("FRAME", parent.id, { ...data.frame, fills: [solid(1, 1, 1)] });
+  scene.createNode("RECTANGLE", frame.id, {
+    x: 15, y: 14, width: 70, height: 30, name: "Ink", cornerRadius: 6, fills: [solid(0.85, 0.25, 0.3)],
+  });
+  scene.createNode("FRAME", parent.id, {
+    x: 400, y: 250, width: 80, height: 80, name: "Clear", fills: [],
+  });
+  const archive = (await figFormat.writeDocument(scene)).data;
+  const { graph } = await figFormat.readDocument({ name: "turn.fig", data: archive });
+  const page = graph.getPages()[0].id;
+  const points = [[50, 29], [18, 29], [82, 29], [50, 61]].map(([x, y]) => {
+    const at = applyFixtureTransform(data.section, applyFixtureTransform(data.frame, { x, y }));
+    const hit = graph.hitTestSelectable(at.x, at.y, page, new Set(), { pad: 3.5 });
+    if (y === 61 ? hit != null : hit?.name !== "Ink") throw Error("Reference section transform");
+    return [at.x, at.y, hit?.id ?? ""];
+  });
+  const clear = applyFixtureTransform(data.section, { x: 440, y: 290 });
+  const empty = graph.hitTestSelectable(clear.x, clear.y, page, new Set(), { pad: 3.5 });
+  if (empty?.name !== "Clear") throw Error("Reference empty frame");
+  points.push([clear.x, clear.y, empty.id]);
+  const path = process.env.GEOMETRY + ".reflect-" + Number(fx) + Number(fy);
+  await Bun.write(path + ".fig", archive);
+  await Bun.write(path + ".json", JSON.stringify(points));
+  const leaf = graph.getNode(points[0][2]);
+  const labels = [leaf, graph.getNode(leaf.parentId)].map(node =>
+    frameLabelPlacement(node, graph, null, { x: 0.5, y: 1 }));
+  await Bun.write(path + ".labels", JSON.stringify(labels));
+}

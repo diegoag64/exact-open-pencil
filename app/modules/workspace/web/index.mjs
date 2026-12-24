@@ -2111,6 +2111,10 @@ class Workspace {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) {
         const dx = x - r.x, dy = y - r.y;
+        if (r.frame && r.axes) {
+          const local = new DOMMatrix(r.axes).inverse().transformPoint({ x: dx, y: dy });
+          return local.x >= 0 && local.x <= r.width && local.y >= 0 && local.y <= r.height;
+        }
         if (r.textBox) {
           const point = r.axes ? new DOMMatrix(r.axes).inverse().transformPoint({ x: dx, y: dy }) : { x: dx, y: dy };
           return point.x >= -pad && point.y >= -pad && point.x <= r.width + pad && point.y <= r.height + pad;
@@ -2123,6 +2127,10 @@ class Workspace {
       const box = r.bounds ?? r;
       if (x < box.x - reach || x > box.x + box.width + reach ||
           y < box.y - reach || y > box.y + box.height + reach) return false;
+      if (r.worldOutline) {
+        const local = new DOMMatrix(r.axes).inverse().transformPoint({ x: x - r.x, y: y - r.y });
+        return hitsShape(null, { ...r.outline, x: 0, y: 0, rotation: 0, flipX: false, flipY: false }, local.x, local.y, pad);
+      }
       // Frame children are already in page coordinates.
       return hitsShape(null, { ...r.outline, x: r.x, y: r.y }, x, y, pad);
     };
