@@ -118,6 +118,9 @@ def bundle(work, engine, fixed, entry, output):
         # Keep the production module and the message protocol unchanged.
         with (work / "engine/fig-document.mjs").open("a") as module:
             module.write("\nself.viewportTestGraph = () => graph;\n")
+            if entry == "fig-worker.mjs":
+                module.write('import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";\n'
+                             'self.testShaderOfEffect = shaderOfEffect;\n')
     demo = "public/demo.fig"
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")

@@ -775,3 +775,19 @@ for (let i = 0; i < 64; i++) cycles.createNode("RECTANGLE", cyclePage, {
   fills: [ink(1, 0, 0)],
 });
 await Bun.write(path + "-cycles.fig", (await figFormat.writeDocument(cycles)).data);
+
+// The stored frame replaces the original red layer. Its twin has no frame.
+import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+const shaders = new SceneGraph();
+const shaderFrame = shaders.createNode("FRAME", shaders.getPages()[0].id, {
+  width: 100, height: 20, fills: [],
+});
+for (const x of [0, 60]) {
+  const { effect, shader } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+  if (!x) shaders.images.set(shader.image, posterBytes);
+  const node = shaders.createNode("RECTANGLE", shaderFrame.id, {
+    name: "Card", x, width: 40, height: 20, fills: [ink(1, 0, 0)], effects: [effect],
+  });
+  shaders.updateNode(node.id, { pluginData: withShaderPaints(node, [], [shader], [effect]) });
+}
+await Bun.write(path + "-shader.fig", (await figFormat.writeDocument(shaders)).data);

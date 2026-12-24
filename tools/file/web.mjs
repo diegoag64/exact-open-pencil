@@ -13048,6 +13048,29 @@ async function paintGrain(browser, engine) {
   });
 }
 
+async function paintShader(browser, engine) {
+  await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
+    const cards = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const frame = graph.getChildren(graph.getPages()[0].id)[0];
+      return graph.getChildren(frame.id).map(node => {
+        const shader = self.testShaderOfEffect(node, node.effects[0]);
+        if (!shader?.image) throw new Error("Missing shader reference");
+        return [node.name, node.effects.map(e => e.type), graph.images.has(shader.image), shader.preset];
+      });
+    });
+    const pixels = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [10, 32, 70, 92].map(x => [...ctx.getImageData(e + x * a, f + 10 * a, 1, 1).data]);
+    });
+    console.log(engine, "shader frames", JSON.stringify({ cards, pixels }));
+    const preset = { components: [{ type: "WaveDistortion" }] };
+    assert.deepEqual(cards, [["Card", ["SHADER"], true, preset], ["Card", ["SHADER"], false, preset]]);
+    const red = [255, 0, 0, 255];
+    assert.deepEqual(pixels, [[0, 255, 0, 255], [0, 0, 255, 255], red, red]);
+  });
+}
+
 async function paintCustom(browser, engine) {
   for (let pass = 0; pass <= 2; pass++) {
     const file = pass ? engine + "-custom-" + pass : "custom";
@@ -13673,6 +13696,7 @@ async function paintCycles(browser, engine) {
 }
 
 async function paintOverlap(browser, engine) {
+  await paintShader(browser, engine);
   await paintCycles(browser, engine);
   await paintBooleans(browser, engine);
   await paintHistory(browser, engine);
