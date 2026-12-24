@@ -29,4 +29,6 @@
 
 [Web wheel pan](../evidence/0203.md#web-wheel-pan) checks the pinned direction reversal and camera persistence.
 
-Next in step 1, zoom around the web pointer with Ctrl or Meta wheel and check clamping.
+[Pointer centered web zoom](../evidence/0203.md#pointer-centered-web-zoom) checks zoom bounds and the point under the pointer.
+
+Next in step 1, check wheel navigation in split panes and keep inactive cameras independent.

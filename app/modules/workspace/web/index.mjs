@@ -935,8 +935,8 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
-      if (this.wheelPan) cancelAnimationFrame(this.wheelPan.frame);
-      this.wheelPan = null;
+      if (this.pendingWheel) cancelAnimationFrame(this.pendingWheel.frame);
+      this.pendingWheel = null;
       this.closeFileMenu();
       this.setDrawer("");
     }
@@ -1504,48 +1504,60 @@ class Workspace {
       }
     }
   }
-  panWheel(index, step) {
-    if (this.wheelPan) {
-      this.wheelPan.dx += step.dx;
-      this.wheelPan.dy += step.dy;
+  queueWheel(index, step, event) {
+    const pane = this.panes[index];
+    if (!this.pendingWheel) {
+      this.pendingWheel = {
+        target: this.active, visit: this.state.visit, dx: 0, dy: 0, factor: 1,
+        frame: requestAnimationFrame(() => this.flushWheel(index)),
+      };
+    }
+    const pending = this.pendingWheel;
+    if (step.kind === "zoom") {
+      const box = pane.canvas.getBoundingClientRect();
+      pending.point = { x: event.clientX - box.left, y: event.clientY - box.top };
+      pending.factor *= step.scale;
+    } else {
+      pending.dx += step.dx;
+      pending.dy += step.dy;
+    }
+  }
+  flushWheel(index) {
+    const pending = this.pendingWheel;
+    this.pendingWheel = null;
+    const pane = this.panes[index];
+    if (!pending || this.closed || this.active !== pending.target || this.state?.visit !== pending.visit ||
+        this.state.layout || this.drag || this.resizing || document.hidden ||
+        this.fields.includes(this.host.shadowRoot.activeElement) || pane.scale < minZoom) return;
+    if (this.busy) {
+      this.pendingWheel = pending;
+      pending.frame = requestAnimationFrame(() => this.flushWheel(index));
       return;
     }
-    const pane = this.panes[index];
-    const target = this.active;
-    const visit = this.state.visit;
-    const flush = () => {
-      const pending = this.wheelPan;
-      if (this.closed || this.active !== target || this.state?.visit !== visit ||
-          this.state.layout || this.drag || this.resizing || document.hidden ||
-          this.fields.includes(this.host.shadowRoot.activeElement) || pane.scale < minZoom) {
-        this.wheelPan = null;
-        return;
-      }
-      if (this.busy) {
-        pending.frame = requestAnimationFrame(flush);
-        return;
-      }
-      this.wheelPan = null;
-      const { dx, dy } = pending;
-      if (!dx && !dy) return;
-      const camera = {
-        x: (pane.canvas.clientWidth / 2 - pane.left + dx) / pane.scale,
-        y: (pane.canvas.clientHeight / 2 - pane.top + dy) / pane.scale,
-        zoom: pane.scale,
-      };
-      this.run(() => this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision }), false, true);
+    const { dx, dy, point, factor } = pending;
+    if (!point && !dx && !dy) return;
+    const zoom = Math.max(minZoom, Math.min(256, pane.scale * factor));
+    // As in OpenPencil, zoom wins a mixed frame. Keep the world point under
+    // the final pointer position fixed, including when the scale clamps.
+    const center = (size, offset, delta, anchor) => point
+      ? (anchor - offset) / pane.scale + (size / 2 - anchor) / zoom
+      : (size / 2 - offset + delta) / pane.scale;
+    const camera = {
+      x: center(pane.canvas.clientWidth, pane.left, dx, point?.x),
+      y: center(pane.canvas.clientHeight, pane.top, dy, point?.y),
+      zoom,
     };
-    this.wheelPan = { dx: step.dx, dy: step.dy, frame: requestAnimationFrame(flush) };
+    this.run(() => this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision }), false, true);
   }
   bindInput(c, index) {
     const pane = this.panes[index];
     const wheelStep = createWheelSteps();
     c.onwheel = event => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || this.closed ||
+      if (event.defaultPrevented || this.closed ||
           !this.state || this.state.tour || this.state.layout || this.drag || this.resizing ||
           this.fields.includes(this.host.shadowRoot.activeElement) || !(pane.scale >= minZoom)) return;
       event.preventDefault();
-      this.panWheel(index, wheelStep(event));
+      this.queueWheel(index, wheelStep(event), event);
     };
     c.onfocus = () => {
       if (this.state?.paneSelections && index !== this.state.activePane)
@@ -1635,7 +1647,7 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
-    if (this.wheelPan) cancelAnimationFrame(this.wheelPan.frame);
+    if (this.pendingWheel) cancelAnimationFrame(this.pendingWheel.frame);
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();

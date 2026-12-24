@@ -5201,6 +5201,54 @@ async function compactDrawer(browser, engine) {
   }
 }
 
+async function wheelZoom(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  const path = "tests/fixtures/navigation/gestures/synthetic-pinch-reversal.json";
+  const { wheel } = JSON.parse(await readFile(resolve(source, path), "utf8"));
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const point = { x: 129, y: 94 };
+    async function zoom(events, scale) {
+      const expected = await canvas.evaluate((el, { point, events }) => {
+        const box = el.getBoundingClientRect();
+        const clientX = Math.round(box.left + point.x), clientY = Math.round(box.top + point.y);
+        const x = clientX - box.left, y = clientY - box.top;
+        const m = el.getContext("2d").getTransform();
+        for (const init of events) {
+          const event = new WheelEvent("wheel", { cancelable: true, ...init, clientX, clientY });
+          if (el.dispatchEvent(event)) throw Error("wheel default");
+        }
+        return { x, y, worldX: (x - m.e) / m.a, worldY: (y - m.f) / m.d };
+      }, { point, events });
+      await tab.waitForFunction(scale => {
+        const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas");
+        return Math.abs(c.getContext("2d").getTransform().a - scale) < 0.00001;
+      }, scale);
+      const error = await canvas.evaluate((el, p) => {
+        const m = el.getContext("2d").getTransform();
+        return Math.hypot(m.a * p.worldX + m.e - p.x, m.d * p.worldY + m.f - p.y);
+      }, expected);
+      assert(error < 0.01, engine + " pointer drift " + error);
+    }
+    const pinch = 2 ** (5.2 / 50);
+    await zoom(wheel, pinch);
+    await zoom([{ deltaX: 20 }, { metaKey: true, deltaY: -100 }], pinch * Math.exp(0.5));
+    await zoom(Array(4).fill({ metaKey: true, deltaY: -1000 }), 256);
+    await zoom(Array(5).fill({ metaKey: true, deltaY: 1000 }), 0.02);
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function wheelPan(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -5681,6 +5729,7 @@ async function pageWorker(browser, engine) {
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
+  await wheelZoom(browser, engine);
   await wheelPan(browser, engine);
   await dragCancellation(browser, engine);
   await workspaceAccessibility(browser, engine);
