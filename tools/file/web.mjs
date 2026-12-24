@@ -7862,9 +7862,10 @@ async function frameGuide(browser, engine) {
     }
     assert.deepEqual(await positions(), both);
     assert.equal(Number(await lines.last().getAttribute("y1")), top);
-    const holdGuidePress = async () => {
+    const holdGuidePress = async (down = false) => {
       await selectLayer();
       await tab.evaluate(() => {
+        window.resumeGuidePress = null;
         const post = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function (message, ...args) {
           if (message.intent?.kind !== "select") return post.call(this, message, ...args);
@@ -7872,7 +7873,9 @@ async function frameGuide(browser, engine) {
           window.resumeGuidePress = () => post.call(this, message, ...args);
         };
       });
-      await tab.mouse.click(x + left + 55, y + top + 55);
+      await tab.mouse.move(x + left + 55, y + top + 55);
+      await tab.mouse.down();
+      if (!down) await tab.mouse.up();
       await tab.waitForFunction(() => !!window.resumeGuidePress);
     };
     await holdGuidePress();
@@ -7889,6 +7892,33 @@ async function frameGuide(browser, engine) {
     await tab.locator('[aria-busy="false"][data-revision]').waitFor();
     assert.deepEqual(await positions(), [["y", 160]], engine + " immediate guide Backspace");
     await idle(9);
+    await byId("undo").click();
+    await idle(10);
+    assert.equal(await tab.locator("[data-undo]").getAttribute("data-undo"), "");
+    await holdGuidePress();
+    await tab.keyboard.press("Control+z");
+    await tab.keyboard.press("Backspace");
+    await tab.evaluate(() => window.resumeGuidePress());
+    await tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    assert.deepEqual(await positions(), [["y", 160]], engine + " empty Undo before removal");
+    await idle(11);
+    await byId("undo").click();
+    await idle(12);
+    // Move the page guide, then undo it while a frame guide press is pending.
+    await tab.mouse.move(x + left + 125, y + top + 130);
+    await tab.mouse.down();
+    await tab.mouse.move(x + left + 125, y + top + 145);
+    await tab.mouse.up();
+    await idle(13);
+    assert.deepEqual(await positions(), [["y", 175], ["x", 55]]);
+    await holdGuidePress(true);
+    await tab.keyboard.press("Control+z");
+    await tab.mouse.move(x + left + 80, y + top + 55);
+    await tab.mouse.up();
+    await tab.evaluate(() => window.resumeGuidePress());
+    await tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    assert.deepEqual(await positions(), both, engine + " Undo before stale guide move");
+    await idle(14);
   } finally {
     await profile.close();
   }

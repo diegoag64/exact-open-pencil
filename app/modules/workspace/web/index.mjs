@@ -1465,12 +1465,16 @@ class Workspace {
       } finally {
         if (clearingGuide) this.clearingGuide = null;
       }
-      if (clearingGuide?.drop && !this.closed) {
-        await this.applyOnce(clearingGuide.drop, null, { visibility: clearingGuide.visibility });
-      }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide } = this.pendingEdits.shift();
+        if (guide) {
+          // A real history step may have reassigned the guide index.
+          // An empty Undo leaves it valid for the following deletion.
+          if (guide.revision === this.state.revision)
+            await this.applyOnce(guide.intent, null, { visibility: guide.visibility });
+          continue;
+        }
         if (selection) {
           await this.applyOnce({ kind: "select", ids: selection });
           continue;
@@ -2988,8 +2992,7 @@ class Workspace {
         const { guidePreview: guide, source, revision, page } = drag;
         const drop = intent => {
           if (drag !== this.clearingGuide) return this.apply(intent);
-          drag.visibility = this.tabs.get(this.active).guideVisibility ?? 0;
-          drag.drop = intent;
+          this.pendingEdits.push({ guide: { intent, revision, visibility: this.tabs.get(this.active).guideVisibility ?? 0 } });
         };
         this.drag = null;
         c.style.cursor = "";
@@ -3147,9 +3150,8 @@ class Workspace {
           if (!this.busy) return this.apply(remove);
           // A click may still be clearing the previous layer selection.
           // A released drag already owns its queued move or copy.
-          // An earlier history or selection command invalidates the guide index.
-          if (this.clearingGuide && !this.clearingGuide.drop && !this.pendingEdits.length && !this.afterEdit)
-            this.clearingGuide.drop = remove;
+          if (this.clearingGuide && this.pendingEdits.every(edit => edit.history) && !this.afterEdit)
+            this.pendingEdits.push({ guide: { intent: remove, revision: selected.revision } });
           return;
         }
       }

@@ -531,4 +531,6 @@
 
 [Respect minimap dismissal while busy](../evidence/0203.md#respect-minimap-dismissal-while-busy) limits menu restoration to a secondary press or macOS Control click.
 
-Next in step 3, preserve command order while a guide press clears the layer selection.
+[Keep guide mutations in history order](../evidence/0203.md#keep-guide-mutations-in-history-order) queues a guide release or deletion behind earlier edits and rejects stale guide indices after a revision change.
+
+Next in step 3, check overlapping frames around visible and hidden circles.
