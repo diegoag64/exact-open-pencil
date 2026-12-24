@@ -295,6 +295,15 @@ final class Board: NSView, NSTextFieldDelegate {
       if (panDrag == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) }
     }
   }
+  private struct Marquee {
+    let index: Int
+    let pane: Pane
+    let rows: [Layer]
+    let nested: Bool
+    var rect: CGRect?
+    var ids = [String]()
+  }
+  private var marquee: Marquee?
   private var moveTarget: Layer?
   private var moveScale: CGFloat = 1
   private var moveSelection = [String]()
@@ -813,7 +822,8 @@ final class Board: NSView, NSTextFieldDelegate {
       pane.bounds.fill()
       let delta = displayedPan(in: index)
       NSGraphicsContext.current?.cgContext.translateBy(x: delta.x, y: delta.y)
-      let selection = state.paneSelections?[index] ?? state.selection
+      let boxDrag = marquee?.index == index ? marquee : nil
+      let selection = Set(boxDrag?.ids ?? state.paneSelections?[index] ?? state.selection)
       for row in state.visibleLayers(in: index) {
         let box = displayedBox(row)
         if let (image, offset) = pictures[row.id] {
@@ -852,6 +862,15 @@ final class Board: NSView, NSTextFieldDelegate {
           border.lineWidth = highlighted ? 1 : 2
           border.stroke()
         }
+      }
+      if let rect = boxDrag?.rect {
+        let color = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
+        color.withAlphaComponent(34/255).setFill()
+        rect.fill()
+        color.setStroke()
+        let border = NSBezierPath(rect: rect)
+        border.lineWidth = 1
+        border.stroke()
       }
       NSGraphicsContext.restoreGraphicsState()
     }
@@ -1597,6 +1616,15 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     let selected = state.paneSelections?[index] ?? state.selection
     let rows = state.panePages?[index].rows ?? state.rows
+    if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
+      guard window?.makeFirstResponder(self) == true else { return }
+      let container = rows.first { $0.parts != nil && $0.hasPaint == true &&
+        $0.locked != true && $0.hidden != true && $0.box.contains(world) }
+      start = p
+      marquee = Marquee(index: index, pane: pane, rows: container?.parts ?? rows, nested: container != nil)
+      needsDisplay = true
+      return
+    }
     // Read-only cards can participate in a selection but never move.
     if let hit, hit.frame == true, hit.parts == nil, event.modifierFlags.contains(.shift),
        selected.allSatisfy({ id in rows.contains { $0.id == id && $0.frame == true } }) {
@@ -1663,6 +1691,23 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
+    if var box = marquee {
+      let rect = CGRect(x: min(p.x, start.x), y: min(p.y, start.y),
+                        width: abs(p.x - start.x), height: abs(p.y - start.y))
+      box.rect = rect
+      box.ids = box.rows.compactMap { row in
+        guard row.hidden != true, row.locked != true else { return nil }
+        let bounds = box.pane.project(row.worldBox)
+        if !box.nested && row.frame == true && row.emptyFrame != true {
+          return rect.contains(bounds) ? row.id : nil
+        }
+        return bounds.minX < rect.maxX && bounds.maxX > rect.minX &&
+               bounds.minY < rect.maxY && bounds.maxY > rect.minY ? row.id : nil
+      }
+      marquee = box
+      needsDisplay = true
+      return
+    }
     var dx = p.x - start.x, dy = p.y - start.y
     if cardRemoval != nil {
       if dx * dx + dy * dy >= 9 { cardRemoval?.dragged = true }
@@ -1683,6 +1728,15 @@ final class Board: NSView, NSTextFieldDelegate {
     if resizing != nil {
       mouseDragged(with: event)
       resizing = nil
+      return
+    }
+    if let box = marquee {
+      cancelOperation(nil)
+      if box.index != (state?.activePane ?? 0) {
+        paneCommand("focusPane", index: box.index, ids: box.ids)
+      } else {
+        apply(["kind": "select", "ids": box.ids])
+      }
       return
     }
     if let removal = cardRemoval {
@@ -1726,6 +1780,7 @@ final class Board: NSView, NSTextFieldDelegate {
     panDrag = nil
     resizing = nil
     cardRemoval = nil
+    marquee = nil
     moveTarget = nil
     moveSelection = []
     movable = []

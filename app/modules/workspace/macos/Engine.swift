@@ -9,7 +9,7 @@ struct Layer: Decodable {
   let panel: Panel?
   let axes: [CGFloat]?
   let parts: [Layer]?
-  let nested, clip, frame, hasPaint: Bool?
+  let nested, clip, frame, emptyFrame, hasPaint: Bool?
 
   struct Outline: Decodable {
     let cornerRadius: CGFloat

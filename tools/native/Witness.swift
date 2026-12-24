@@ -588,6 +588,31 @@ extension Board {
           print(trial + " passed")
           return
         }
+        if trial == "frame-box" {
+          guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
+                children.count == 4 else { throw Failure("Expected scoped marquee scene") }
+          @MainActor func drag(_ x: CGFloat, _ y: CGFloat, _ tx: CGFloat, _ ty: CGFloat) async throws {
+            @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+              let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+              return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            mouseDown(with: event(.leftMouseDown, x, y))
+            mouseDragged(with: event(.leftMouseDragged, tx, ty))
+            mouseUp(with: event(.leftMouseUp, tx, ty))
+            try await settle()
+          }
+          try await drag(60, 40, 340, 180)
+          guard state?.selection == [children[0].id, children[1].id] else { throw Failure("Child scope") }
+          try await drag(370, 250, 100, 50)
+          guard state?.selection == [rows[1].id] else { throw Failure("Partial frame") }
+          try await drag(370, 250, 40, 20)
+          guard state?.selection == rows.map({ $0.id }), state?.revision == 0, state?.dirty == false
+            else { throw Failure("Enclosed frame") }
+          print("frame box passed")
+          return
+        }
         if trial == "selection-keys" {
           guard let window, let frame = state?.rows.first, let parts = frame.parts,
                 parts.count == 4, window.makeFirstResponder(self) else { throw Failure("Expected frame children") }
@@ -857,6 +882,7 @@ extension Board {
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             mouseDown(with: click)
+            release(click)
             try await settle()
           }
           try await press(195)
@@ -899,7 +925,7 @@ extension Board {
           print("turned rectangle passed")
           return
         }
-        if trial == "shift-move" || trial == "split-move" {
+        if ["shift-move", "split-move", "box-select"].contains(trial) {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
           let first = rows[0], second = rows[1]
           let ids = [first.id, second.id]
@@ -914,6 +940,41 @@ extension Board {
             case .leftMouseDragged: mouseDragged(with: event)
             default: mouseUp(with: event)
             }
+          }
+          if trial == "box-select" {
+            apply(["kind": "select", "ids": [first.id]])
+            try await settle()
+            @MainActor func pixels() throws -> Data {
+              let rect = CGRect(x: box.minX + 240, y: box.maxY + 8, width: 10, height: 10)
+              guard let rep = bitmapImageRepForCachingDisplay(in: rect) else { throw Failure("Missing marquee crop") }
+              cacheDisplay(in: rect, to: rep)
+              guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing marquee pixels") }
+              return data
+            }
+            let initial = try pixels()
+            for mode in ["cancel", "both", "second"] {
+              fire(.leftMouseDown, 260, 80)
+              fire(.leftMouseDragged, mode == "second" ? 160 : 20, 30)
+              guard !busy, start != nil else { throw Failure("Missing local marquee") }
+              guard try pixels() != initial else { throw Failure("Invisible marquee") }
+              if mode == "both", let rep = bitmapImageRepForCachingDisplay(in: bounds) {
+                cacheDisplay(in: bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("marquee.png"))
+              }
+              if mode == "cancel" { cancelOperation(nil) }
+              fire(.leftMouseUp, 0, 0)
+              try await settle()
+              guard try pixels() == initial else { throw Failure("Stale marquee") }
+              let expected = mode == "cancel" ? [first.id] : (mode == "both" ? ids : [second.id])
+              guard state?.selection == expected, state?.revision == 0, state?.dirty == false
+                else { throw Failure("Marquee " + mode) }
+            }
+            fire(.leftMouseDown, 260, 80)
+            fire(.leftMouseUp, 260, 80)
+            try await settle()
+            guard state?.selection == [] else { throw Failure("Empty press") }
+            print("box select passed")
+            return
           }
           if trial == "split-move" {
             apply(["kind": "select", "ids": ids])

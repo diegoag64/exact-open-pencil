@@ -261,4 +261,6 @@
 
 [Move rectangles on the first press in another macOS pane](../evidence/0203.md#move-rectangles-on-the-first-press-in-another-macos-pane) checks two scales and selections while activating.
 
-Next in step 3, select macOS rectangles with a marquee.
+[Select macOS rectangles with a marquee](../evidence/0203.md#select-macos-rectangles-with-a-marquee) checks overlap, frame enclosure and cancellation.
+
+Next in step 3, shift-select macOS frame children.
