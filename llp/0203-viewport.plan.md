@@ -41,4 +41,6 @@
 
 [Two-finger canvas zoom](../evidence/0203.md#two-finger-canvas-zoom) checks a moving midpoint, touchcancel and persistence.
 
-Next in step 1, check the remaining finger after a pinch.
+[Continue a touchscreen pinch](../evidence/0203.md#continue-a-touchscreen-pinch) checks the transition to one finger and back.
+
+Next in step 1, check momentum after a deliberate one-finger pan.

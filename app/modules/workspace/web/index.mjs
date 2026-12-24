@@ -1611,27 +1611,38 @@ class Workspace {
       };
     };
     c.addEventListener("touchstart", event => {
-      if (tracking()) {
-        if (event.targetTouches.length !== 2) this.cancelMove();
+      const continuing = tracking();
+      if (event.targetTouches.length !== 2) {
+        if (continuing) this.cancelMove();
         return;
       }
-      if (event.targetTouches.length !== 2 || this.closed || !this.state || this.state.tour ||
+      if (this.closed || !this.state || this.state.tour ||
           index !== (this.state.activePane ?? 0) || this.resizing || pane.scale < minZoom ||
-          (this.drag && (!this.drag.touch || this.drag.canvas !== c))) return;
+          (!continuing && this.drag && (!this.drag.touch || this.drag.canvas !== c))) return;
       event.preventDefault();
-      this.cancelMove();
+      if (!continuing) this.cancelMove();
       const start = measure(event.targetTouches);
-      if (!start.distance || this.busy) return;
+      if (!start.distance || this.busy) return this.cancelMove();
       c.focus();
       if (this.busy) return;
-      const { scale, left, top } = pane;
-      this.drag = { canvas: c, pan: { zoom: scale, left, top }, pinch: {
-        distance: start.distance, scale, x: (start.x - left) / scale, y: (start.y - top) / scale,
+      const pan = continuing ? this.drag.pan : { zoom: pane.scale, left: pane.left, top: pane.top };
+      this.drag = { canvas: c, pan, pinch: {
+        distance: start.distance, scale: pan.zoom,
+        x: (start.x - pan.left) / pan.zoom, y: (start.y - pan.top) / pan.zoom,
       } };
     }, { passive: false });
     c.addEventListener("touchmove", event => {
       const start = tracking();
-      if (!start || event.targetTouches.length !== 2) return;
+      if (!start) return;
+      if (start.remaining) {
+        if (event.targetTouches.length !== 1) return;
+        event.preventDefault();
+        const [finger] = event.targetTouches;
+        this.drag.pan.left = finger.clientX - start.x;
+        this.drag.pan.top = finger.clientY - start.y;
+        return this.paint();
+      }
+      if (event.targetTouches.length !== 2) return;
       event.preventDefault();
       const { x, y, distance } = measure(event.targetTouches);
       const zoom = Math.max(minZoom, Math.min(256, start.scale * distance / start.distance));
@@ -1645,6 +1656,11 @@ class Workspace {
       if (!tracking()) return;
       event.preventDefault();
       const { left, top, zoom } = this.drag.pan;
+      if (event.targetTouches.length === 1) {
+        const [finger] = event.targetTouches;
+        this.drag.pinch = { remaining: true, x: finger.clientX - left, y: finger.clientY - top };
+        return;
+      }
       this.drag = null;
       if (zoom === pane.scale && left === pane.left && top === pane.top) return;
       this.navigate(index, {

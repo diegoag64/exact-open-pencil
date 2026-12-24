@@ -5411,6 +5411,49 @@ async function splitWheel(browser, engine) {
   }
 }
 
+async function pinchContinuation(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    const transform = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    });
+    const before = await transform();
+    const touch = (type, xs) => canvas.evaluate((c, { type, xs }) => {
+      const box = c.getBoundingClientRect();
+      const targetTouches = xs.map(x => ({ clientX: box.left + x, clientY: box.top + 100 }));
+      c.dispatchEvent(Object.assign(new Event("touch" + type, { cancelable: true }), { targetTouches }));
+    }, { type, xs });
+    for (const end of ["cancel", "end"]) {
+      await touch("start", [80, 160]);
+      await touch("move", [60, 220]);
+      await touch("end", [220]);
+      await touch("move", [244]);
+      const moved = [2, before[1] * 2 - 76, before[2] * 2 - 100];
+      assert.deepEqual(await transform(), moved, engine + " remaining finger");
+      await touch("start", [84, 244]);
+      await touch("move", [124, 204]);
+      await touch("end", [124]);
+      const settled = [1, before[1] + 44, before[2]];
+      assert.deepEqual(await transform(), settled, engine + " resumed pinch");
+      await touch(end, []);
+      await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await transform(), end === "cancel" ? before : settled, engine + " " + end);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function touchPinch(browser, engine) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6108,6 +6151,7 @@ async function localeSearch(browser, engine) {
   await wheelZoom(browser, engine);
   await gestureZoom(browser, engine);
   await touchPinch(browser, engine);
+  await pinchContinuation(browser, engine);
   await splitWheel(browser, engine);
   await dragPan(browser, engine);
   await splitDragPan(browser, engine);
