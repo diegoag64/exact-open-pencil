@@ -512,6 +512,36 @@ extension Board {
           try await testGroupSize(hidden: trial == "hidden-size")
           return
         }
+        if trial == "paint-roots" {
+          let patch = project(CGRect(x: 0, y: 0, width: 150, height: 100))
+          guard scale == 1, bounds.contains(patch), let rep = bitmapImageRepForCachingDisplay(in: bounds)
+            else { throw Failure("Blend capture") }
+          cacheDisplay(in: bounds, to: rep)
+          let ratio = CGFloat(rep.pixelsWide) / bounds.width
+          let crop = patch.applying(CGAffineTransform(scaleX: ratio, y: ratio))
+          guard let pixels = rep.cgImage?.cropping(to: crop),
+                let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:])
+            else { throw Failure("Blend pixels") }
+          try png.write(to: folder.appendingPathComponent("roots.png"))
+          // Also exercise a y-up device context, as in layer-backed drawing.
+          guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                let dest = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh,
+                                     bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw Failure("Blend context") }
+          dest.translateBy(x: 0, y: CGFloat(rep.pixelsHigh))
+          dest.scaleBy(x: ratio, y: -ratio)
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(cgContext: dest, flipped: true)
+          draw(bounds)
+          NSGraphicsContext.restoreGraphicsState()
+          guard let direct = dest.makeImage()?.cropping(to: crop),
+                let data = NSBitmapImageRep(cgImage: direct).representation(using: .png, properties: [:])
+            else { throw Failure("Direct blend pixels") }
+          try data.write(to: folder.appendingPathComponent("direct.png"))
+          print("paint roots passed")
+          return
+        }
         if trial == "paint-images" {
           try testPaintImages()
           return

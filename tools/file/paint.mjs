@@ -164,6 +164,7 @@ await Bun.write(path + "-roots.fig", (await figFormat.writeDocument(roots)).data
 const reference = {};
 for (const mode of ["MULTIPLY", "SCREEN"]) {
   roots.updateNode(front.id, { blendMode: mode });
+  if (mode === "SCREEN") await Bun.write(path + "-screen.fig", (await figFormat.writeDocument(roots)).data);
   const view = new SkiaRenderer(ck, ck.MakeSurface(160, 100));
   try {
     Object.assign(view, { viewportWidth: 160, viewportHeight: 100, dpr: 1, pageId: rootPage.id,

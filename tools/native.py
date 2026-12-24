@@ -811,6 +811,35 @@ def verify_paint(product, work):
     (work / "welcome.done").touch()
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "PAINT": str(work / "overlap")})
+    blends = json.loads((work / "overlap-roots.json").read_text())
+    for mode, name in [("MULTIPLY", "roots"), ("SCREEN", "screen")]:
+        target = work / name
+        target.mkdir()
+        (target / "welcome.done").touch()
+        (work / f"overlap-{name}.fig").rename(target / "gold-preview.fig")
+        result = launch(product, target, "paint-roots", "wait:5000", "light")
+        assert "paint roots passed" in result, result
+        for filename in ("roots.png", "direct.png"):
+            image = target / filename
+            scale, remainder = divmod(int.from_bytes(image.read_bytes()[16:20], "big"), 150)
+            assert not remainder and scale in (1, 2)
+            line = target / "sample.bmp"
+            subprocess.run(["sips", "--matchTo", "/System/Library/ColorSync/Profiles/sRGB Profile.icc",
+                            "-c", "1", str(150 * scale), "--cropOffset", str(50 * scale), "0",
+                            "-s", "format", "bmp", image, "--out", line],
+                           stdout=subprocess.DEVNULL, check=True)
+            data = line.read_bytes()
+            start = int.from_bytes(data[10:14], "little")
+            stride = int.from_bytes(data[28:30], "little") // 8
+            samples = [list(data[i:i + 3][::-1]) for i in
+                       (start + x * scale * stride for x in (25, 75, 125))]
+            print(mode, scale, samples, "Core", blends[mode])
+            assert len(samples) == len(blends[mode])
+            for sample, expected in zip(samples, blends[mode]):
+                # A pure cyan control round-trips through 8-bit Display P3 as (3, 255, 255).
+                if expected[:3] == [0, 255, 255] and sample == [3, 255, 255]:
+                    continue
+                assert len(sample) == 3 and max(abs(a - b) for a, b in zip(sample, expected)) <= 2, sample
     images = work / "images"
     images.mkdir()
     (images / "welcome.done").touch()

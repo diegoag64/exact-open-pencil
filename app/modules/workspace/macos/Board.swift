@@ -647,18 +647,71 @@ final class Board: NSView, NSTextFieldDelegate {
     return Overview(map: map ?? Pane(bounds: bounds, origin: origin, scale: scale), viewport: viewport)
   }
 
+  // Quartz otherwise blends in the display profile. Composite in sRGB
+  // before the final color conversion, one device-aligned patch at a time.
+  private func composite(_ layers: [Layer], page: PagePaint, target: (Layer) -> CGRect?) -> Bool {
+    guard layers.contains(where: { $0.blendMode != nil }),
+          let display = NSGraphicsContext.current?.cgContext,
+          let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+    let clip = display.convertToDeviceSpace(display.boundingBoxOfClipPath).integral
+    guard !clip.isEmpty, !clip.isInfinite, !clip.isNull else { return false }
+    var sources: [(CGImage, CGRect, CGBlendMode)] = []
+    for row in layers {
+      guard let box = target(row), let (image, _) = pictures[row.id] else { continue }
+      let rect = display.convertToDeviceSpace(box)
+      if !clip.intersects(rect) { continue }
+      guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
+      let mode: CGBlendMode = row.blendMode == "MULTIPLY" ? .multiply : row.blendMode == "SCREEN" ? .screen : .normal
+      sources.append((pixels, box, mode))
+    }
+    display.saveGState()
+    defer { display.restoreGState() }
+    // Board is flipped. Keep AppKit's base transform (different for
+    // layer drawing and cacheDisplay) and return each patch in view points.
+    display.scaleBy(x: 1, y: -1)
+    for y in stride(from: clip.minY, to: clip.maxY, by: 1024) {
+      for x in stride(from: clip.minX, to: clip.maxX, by: 1024) {
+        let patch = CGRect(x: x, y: y, width: 1024, height: 1024).intersection(clip)
+        guard let buffer = CGContext(data: nil, width: Int(patch.width), height: Int(patch.height),
+                                     bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        let view = display.convertToUserSpace(patch)
+        buffer.scaleBy(x: patch.width / view.width, y: patch.height / view.height)
+        buffer.translateBy(x: -view.minX, y: -view.minY)
+        buffer.setFillColor(red: page.r, green: page.g, blue: page.b, alpha: 1)
+        buffer.fill(view)
+        for (image, box, mode) in sources {
+          let rect = CGRect(x: box.minX, y: -box.maxY, width: box.width, height: box.height)
+          if !view.intersects(rect) { continue }
+          buffer.setBlendMode(mode)
+          buffer.draw(image, in: rect)
+        }
+        guard let result = buffer.makeImage() else { return false }
+        display.draw(result, in: view)
+      }
+    }
+    return true
+  }
+
   private func drawOverview(_ view: Overview, _ index: Int, _ state: Snapshot) {
     let map = view.map
     let edge = NSBezierPath(roundedRect: map.bounds, xRadius: 8, yRadius: 8)
     NSGraphicsContext.saveGraphicsState()
     edge.addClip()
     (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
-    edge.fill()
-    for row in state.visibleLayers(in: index) {
-      guard let (image, offset) = pictures[row.id] else { continue }
+    let rows = state.visibleLayers(in: index)
+    func position(_ row: Layer) -> CGRect? {
+      guard let (image, offset) = pictures[row.id] else { return nil }
       let raster = CGRect(origin: CGPoint(x: row.x + offset.x, y: row.y + offset.y), size: image.size)
-      image.draw(in: map.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
-                 respectFlipped: true, hints: nil)
+      return map.project(raster)
+    }
+    if !composite(rows, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
+      edge.fill()
+      for row in rows {
+        guard let box = position(row) else { continue }
+        pictures[row.id]?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
+                                respectFlipped: true, hints: nil)
+      }
     }
     let marker = NSBezierPath(roundedRect: map.project(view.viewport), xRadius: 3, yRadius: 3)
     let color = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
@@ -1360,18 +1413,23 @@ final class Board: NSView, NSTextFieldDelegate {
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(rect: pane.bounds).addClip()
       (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
-      pane.bounds.fill()
       let delta = displayedPan(in: index)
       NSGraphicsContext.current?.cgContext.translateBy(x: delta.x, y: delta.y)
       let boxDrag = marquee?.index == index ? marquee : nil
       let selection = Set(boxDrag?.ids ?? state.paneSelections?[index] ?? state.selection)
-      for row in state.visibleLayers(in: index) {
+      let rows = state.visibleLayers(in: index)
+      func position(_ row: Layer) -> CGRect? {
+        guard let (image, offset) = pictures[row.id] else { return nil }
         let box = displayedBox(row)
-        if let (image, offset) = pictures[row.id] {
-          let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
-          guard let target = pane.visibleRaster(raster, delta: delta) else { continue }
-          image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
-                     respectFlipped: true, hints: nil)
+        let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
+        return pane.visibleRaster(raster, delta: delta)
+      }
+      if !composite(rows, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
+        pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y).fill()
+        for row in rows {
+          guard let box = position(row) else { continue }
+          pictures[row.id]?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
+                                  respectFlipped: true, hints: nil)
         }
       }
       if !state.tour && !hiddenGrids.contains(active) {

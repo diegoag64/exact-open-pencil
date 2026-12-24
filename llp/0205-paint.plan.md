@@ -125,4 +125,6 @@
 
 [Match web tab previews to scene blends](../evidence/0205.md#match-web-tab-previews-to-scene-blends) checks the image in the hover card.
 
-Next in step 1, composite top-level AppKit layers against their backdrop.
+[Blend AppKit layers in sRGB](../evidence/0205.md#blend-appkit-layers-in-srgb) checks Multiply and Screen over two backgrounds.
+
+Next in step 1, expand top-level web blend modes.
