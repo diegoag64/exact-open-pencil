@@ -12020,9 +12020,7 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function paintDashes(browser, engine) {
-  const rows = JSON.parse(await readFile(capture + "/overlap-dashes.json", "utf8"));
-  assert.equal(rows.length, 6);
+async function withPaintFixture(browser, engine, fixture, check) {
   const tab = await browser.newPage({ locale: "en", colorScheme: "light",
     viewport: { width: 2000, height: 1200 }, deviceScaleFactor: 1 });
   tab.setDefaultTimeout(8000);
@@ -12033,10 +12031,42 @@ async function paintDashes(browser, engine) {
     await tab.getByTestId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
     await tab.getByTestId("home-open").click();
-    await (await pending).setFiles(capture + "/overlap-dashes.fig");
+    await (await pending).setFiles(capture + "/overlap-" + fixture + ".fig");
     await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
     const canvas = tab.locator("canvas[tabindex]:visible");
-    await tab.screenshot({ path: capture + "/" + engine + "-dashes.png" });
+    await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + ".png" });
+    await check(canvas);
+  } finally {
+    await tab.close();
+  }
+}
+
+async function paintImages(browser, engine) {
+  await withPaintFixture(browser, engine, "images", async canvas => {
+    const [original, enlarged, reduced] = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected 1× at 100%");
+      const line = (x, width) => [...ctx.getImageData(e + x, f + 56, width, 1).data];
+      return [line(40, 32), line(100, 128), line(260, 32)];
+    });
+    const left = [250, 245, 230, 255], right = [40, 90, 200, 255];
+    for (const line of [original, enlarged]) {
+      for (let i = 0; i < line.length; i += 4)
+        assert.deepEqual(line.slice(i, i + 4), i < line.length / 2 ? left : right);
+    }
+    // Each reduced pixel spans two light and two dark stripes.
+    for (const [i, value] of reduced.entries()) {
+      const mean = (left[i % 4] + right[i % 4]) / 2;
+      assert(Math.abs(value - mean) <= 0.5, engine + " stripe average at byte " + i);
+    }
+    console.log(engine, "image rows passed", original.length / 4, enlarged.length / 4, reduced.length / 4);
+  });
+}
+
+async function paintDashes(browser, engine) {
+  const rows = JSON.parse(await readFile(capture + "/overlap-dashes.json", "utf8"));
+  assert.equal(rows.length, 6);
+  await withPaintFixture(browser, engine, "dashes", async canvas => {
     for (const row of rows) {
       const samples = await canvas.evaluate((c, { x, y, alpha }) => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
@@ -12049,12 +12079,11 @@ async function paintDashes(browser, engine) {
       console.log(engine, row.name, "max", Math.max(...delta), "rms", rms);
       assert(Math.max(...delta) <= 10 && rms <= 3, engine + " dashed outline " + row.name);
     }
-  } finally {
-    await tab.close();
-  }
+  });
 }
 
 async function paintOverlap(browser, engine) {
+  await paintImages(browser, engine);
   await paintDashes(browser, engine);
   const expected = JSON.parse(await readFile(capture + "/overlap.json", "utf8"));
   for (const deviceScaleFactor of [1, 2]) {

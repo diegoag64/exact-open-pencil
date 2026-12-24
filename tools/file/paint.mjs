@@ -1,3 +1,4 @@
+import { encodeImage, imageFill, stripesImage, twoColourImage } from "./packages/core/tests/helpers/images.ts";
 import { LABEL_FONT_SIZE, SIZE_FONT_SIZE } from "@open-pencil/core/constants";
 // Run inside the pinned checkout. The reference draws both layers together,
 // independently of the port's per-layer worker images.
@@ -92,3 +93,24 @@ dashed("bevelJoin", { strokeJoin: "BEVEL" }, 67, 110, 160);
 dashed("smoothed", { width: 170, height: 100, cornerRadius: 25, cornerSmoothing: 0.6 }, 66, 112, 170);
 await Bun.write(path + "-dashes.fig", (await figFormat.writeDocument(dashes)).data);
 await Bun.write(path + "-dashes.json", JSON.stringify(rows));
+
+const images = new SceneGraph();
+const picture = (source, x, width) => {
+  const bytes = encodeImage(ck, source);
+  const hash = new Bun.CryptoHasher("sha1").update(bytes).digest("hex");
+  images.images.set(hash, bytes);
+  images.createNode("RECTANGLE", images.getPages()[0].id, {
+    x, y: 40, width, height: width, fills: [imageFill(hash)],
+  });
+};
+picture(twoColourImage(32), 40, 32);
+picture(twoColourImage(32), 100, 128);
+// Repeat light, dark, dark, light. A center-only linear sample
+// would hit two dark pixels instead of the mean of the four.
+const stripes = stripesImage(128);
+for (let i = 0; i < stripes.pixels.length; i += 16) {
+  stripes.pixels.copyWithin(i + 8, i + 4, i + 8);
+  stripes.pixels.copyWithin(i + 12, i, i + 4);
+}
+picture(stripes, 260, 32);
+await Bun.write(path + "-images.fig", (await figFormat.writeDocument(images)).data);
