@@ -114,6 +114,7 @@ button {cursor:pointer;text-align:left}
 button:hover {background:var(--hover)}
 button:disabled {cursor:default;color:var(--muted)}
 .layers button {display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--panel)}
+.layers button:hover {background:var(--hover)}
 .layers button[aria-pressed=true]{background:var(--selected);color:var(--surface)}
 .layers button::before {content:"□";margin-right:8px}
 .layers.framed button:first-child::before {content:"#"}

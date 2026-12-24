@@ -6085,6 +6085,52 @@ async function wheelPan(browser, engine) {
   }
 }
 
+async function splitHover(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const row = tab.locator(".layers button").first();
+    const color = () => row.evaluate(el => getComputedStyle(el).backgroundColor);
+    const selected = await color();
+    await row.hover();
+    assert.equal(await color(), selected, engine + " selected row");
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    const right = canvas.nth(1);
+    await right.waitFor();
+    await right.click({ position: { x: 195, y: 180 } });
+    await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+    const normal = await color();
+    await row.hover();
+    assert.notEqual(await color(), normal, engine + " row hover");
+    const read = () => canvas.evaluateAll(els => els.map(el => el.toDataURL()));
+    const before = await read();
+    await right.hover({ position: { x: 80, y: 80 } });
+    const over = await read();
+    assert.equal(await color(), normal, engine + " row exit");
+    assert(over[1] !== before[1] && over[0] === before[0], engine + " pane-local outline");
+    await canvas.first().hover({ position: { x: 80, y: 80 } });
+    const after = await read();
+    assert(after[0] === before[0] && after[1] === before[1], engine + " selected in other pane");
+    assert(await right.evaluate(c => c.matches("section.current canvas:focus")));
+    assert.equal(await board.getAttribute("data-selection"), "");
+    assert.equal(await board.getAttribute("data-revision"), "1");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function layerHover(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6587,6 +6633,7 @@ async function localeSearch(browser, engine) {
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
   await layerHover(browser, engine);
+  await splitHover(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);
