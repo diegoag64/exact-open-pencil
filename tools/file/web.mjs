@@ -12681,6 +12681,30 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintMask(browser, engine) {
+  const stages = JSON.parse(await readFile(capture + "/overlap-mask.json", "utf8"));
+  await withPaintFixture(browser, engine, "mask", async (canvas, tab) => {
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    for (const { changes, pixels } of stages) {
+      await tab.locator(".layers button").first().click();
+      await idle.waitFor();
+      await tab.workers()[0].evaluate(changes => {
+        const graph = self.viewportTestGraph();
+        const frame = graph.getChildren(graph.getPages()[0].id)[0];
+        graph.updateNode(graph.getChildren(frame.id)[0].id, changes);
+      }, changes);
+      await canvas.press("Escape");
+      await idle.waitFor();
+      const actual = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [40, 120].map(x => [...ctx.getImageData(e + x * a, f + 50 * a, 1, 1).data]);
+      });
+      console.log(engine, "nested mask", changes, actual, "Core", pixels);
+      assert.deepEqual(actual, pixels);
+    }
+  });
+}
+
 async function paintBlend(browser, engine) {
   const samples = JSON.parse(await readFile(capture + "/overlap-blend.json", "utf8"));
   assert.deepEqual(samples, { NORMAL: [0, 0, 255, 255], MULTIPLY: [0, 0, 0, 255], SCREEN: [255, 0, 255, 255] });
@@ -12840,6 +12864,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintMask(browser, engine);
   await paintBlend(browser, engine);
   await paintImages(browser, engine);
   await paintDashes(browser, engine);

@@ -278,3 +278,39 @@ try {
 } finally {
   modeView.destroy();
 }
+
+// Mask changes affect the raster owned by the parent frame.
+const masks = new SceneGraph();
+const maskPage = masks.getPages()[0];
+const maskFrame = masks.createNode("FRAME", maskPage.id, {
+  x: 0, y: 0, width: 160, height: 100, fills: [ink(1, 0, 0)],
+});
+const bar = masks.createNode("RECTANGLE", maskFrame.id, {
+  x: 20, y: 10, width: 60, height: 80, fills: [ink(0, 0, 0)], isMask: true, maskType: "ALPHA",
+});
+masks.createNode("RECTANGLE", maskFrame.id, {
+  x: 0, y: 0, width: 160, height: 100, fills: [ink(0, 0, 1)],
+});
+await Bun.write(path + "-mask.fig", (await figFormat.writeDocument(masks)).data);
+const stages = [];
+for (const changes of [{}, { maskType: "LUMINANCE" }, { isMask: false },
+                       { isMask: true }, { maskType: "ALPHA" }]) {
+  masks.updateNode(bar.id, changes);
+  const view = new SkiaRenderer(ck, ck.MakeSurface(160, 100));
+  try {
+    view.renderSceneToCanvas(view.surface.getCanvas(), masks, maskPage.id);
+    view.surface.flush();
+    const image = view.surface.makeImageSnapshot();
+    try {
+      stages.push({ changes, pixels: [40, 120].map(x => Array.from(image.readPixels(x, 50, {
+        width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+      }))) });
+    } finally {
+      image.delete();
+    }
+  } finally {
+    view.destroy();
+  }
+}
+await Bun.write(path + "-mask.json", JSON.stringify(stages));
