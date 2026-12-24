@@ -423,4 +423,6 @@
 
 [Check a wide text box against the export budget](../evidence/0203.md#check-a-wide-text-box-against-the-export-budget) checks a large text box whose ink still fits.
 
-Next in step 3, replay the same covers in the background macOS host.
+[Replay real FIG covers in the background macOS host](../evidence/0203.md#replay-real-fig-covers-in-the-background-macos-host) checks the pinned cover IDs and all ten reversal pauses.
+
+Next in step 3, check the macOS fifty-step zoom burst.

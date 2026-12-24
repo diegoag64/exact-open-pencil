@@ -768,12 +768,24 @@ def verify_card_profiles(work):
     assert large["pathMs"] <= max(10, small["pathMs"] * ratio * 2), profiles
 
 
-def verify_card_reversals(product, case):
+def verify_card_reversals(product, case, children=None):
     gestures = SOURCE / "tests/fixtures/navigation/gestures"
     for trace, name in (("momentum-pan", "momentum"), ("pinch", "pinch"), ("repeated-pinch", "repeated-pinch")):
         shutil.copy(gestures / f"synthetic-{trace}-reversal.json", case / f"{name}.json")
-    result = launch(product, case, "wheel-reversals", "wait:12500", "light")
+    wait = "wait:30000" if children else "wait:12500"
+    result = launch(product, case, "wheel-reversals", wait, "light")
+    if children:
+        assert f'"children":"{children}"' in result, result
     assert "wheel reversals passed 49 10" in result, result
+
+
+def verify_cover_reversals(product, work):
+    for name, children in (("material3", "55870:2704"), ("nuxtui", "3740:114479,3724:67")):
+        case = work / name
+        case.mkdir()
+        (case / "welcome.done").touch()
+        shutil.copy(SOURCE / f"tests/fixtures/{name}.fig", case / "gold-preview.fig")
+        verify_card_reversals(product, case, children)
 
 
 def verify_page_visits(product, folder):
@@ -793,6 +805,8 @@ def verify_page_visits(product, folder):
         assert trial + " passed" in result, result
         verify_card_reversals(product, case)
     verify_card_profiles(work)
+    if os.environ.get("PENCIL_LARGE_FIG") == "1":
+        verify_cover_reversals(product, work)
     for kind in ("hidden", "clear", "turnclip", "turnoverflow"):
         case = work / kind
         case.mkdir()
