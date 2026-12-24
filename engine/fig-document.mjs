@@ -16,7 +16,7 @@ import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-penc
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { fontManager, withTextInkMeasurer } from "@open-pencil/core/text";
 
-import { bindDocument } from "./session.mjs";
+import { bindDocument, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -524,6 +524,8 @@ async function projection(index = chapter, prepared) {
   if (!chapters) {
     hitRows(state.rows);
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
+    (state.paneSelections ?? [state.selection]).forEach((ids, i) =>
+      pickRows((state.panePages?.[i] ?? state).rows, ids));
   }
   for (const image of images) rememberRaster(image.id);
   // Opacity, fill and stroke changes invalidate these empty entries.
@@ -664,12 +666,39 @@ async function render(rows) {
   return { images, clearedImages };
 }
 
+// Frame navigation can select a frame in a section that stays closed. List it
+// on the section for the outline and inspector, apart from the rows used for hits.
+function pickRows(rows, ids) {
+  const known = new Set();
+  const walk = row => {
+    known.add(row.id);
+    [...(row.parts ?? row.contents ?? []), ...(row.picked ?? [])].forEach(walk);
+  };
+  rows.forEach(walk);
+  for (const id of ids) {
+    if (known.has(id)) continue;
+    const n = graph.getNode(id);
+    const owner = rows.find(row => graph.isDescendant(id, row.id));
+    if (!n || !owner) continue;
+    const [a, c, x, b, d, y] = getWorldMatrix(n, graph);
+    const row = { id, name: n.name, nested: true, frame: true, locked: n.locked, x, y, width: n.width, height: n.height };
+    const at = panelPosition(n, graph);
+    row.panel = { x: panelNumber(at.x), y: panelNumber(at.y), dx: n.x - at.x, dy: n.y - at.y };
+    if (a !== 1 || b !== 0 || c !== 0 || d !== 1) {
+      row.axes = [a, b, c, d, 0, 0];
+      row.bounds = getAxisAlignedWorldBounds(n, graph);
+      const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
+      row.sizeAnchor = [label.x - x, label.y - y, label.rotation];
+    }
+    (owner.picked ??= []).push(row);
+  }
+}
+
 function visit(pane, id) {
   const reply = pane.apply(pane.request({ kind: "page", id }));
   if (reply.reason) throw Error(reply.reason);
 }
 
-const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 function topLevelFrames(parent) {
   return graph.getChildren(parent).flatMap(node => {
     if (!node.visible) return [];
@@ -685,21 +714,10 @@ function selectAdjacentFrame(page, selection, step) {
     .map(node => ({ id: node.id, at: graph.getAbsolutePosition(node.id) }))
     .sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y);
   const ids = frames.map(frame => frame.id);
-  // Pass over frames without a layer row, such as those in a section that
-  // also holds components. Neither host could show them as selected.
-  const { rows } = view.snapshot();
-  hitRows(rows);
-  const shown = new Set();
-  const visit = row => {
-    shown.add(row.id);
-    (row.parts ?? row.contents)?.forEach(visit);
-  };
-  rows.forEach(visit);
   const current = selection.length ? graph.closest(selection[0], node => ids.includes(node.id)) : undefined;
   let index = current ? ids.indexOf(current.id) : step > 0 ? -1 : ids.length;
   for (let tries = ids.length; tries--;) {
     index = (index + step + ids.length) % ids.length;
-    if (!shown.has(ids[index])) continue;
     if (!view.apply(view.request({ kind: "select", ids: [ids[index]] })).reason) return true;
   }
   return false;

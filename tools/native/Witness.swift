@@ -2905,6 +2905,25 @@ extension Board {
           print("frame menu passed")
           return
         }
+        if trial == "frame-cover" {
+          window.makeFirstResponder(self)
+          // Sections after a leading frame stay closed, but their frames still show.
+          let boxes = [("Cover", CGRect(x: 0, y: 0, width: 200, height: 200)), ("One", CGRect(x: 320, y: 40, width: 200, height: 200)),
+                       ("Two", CGRect(x: 560, y: 40, width: 200, height: 200)), ("Deep", CGRect(x: 970, y: 90, width: 120, height: 90))]
+          for (name, box) in boxes + [boxes[0]] {
+            guard shortcut("n", code: 45, flags: []) else { throw Failure("N ignored") }
+            try await settle()
+            guard let row = state?.selected, row.name == name, row.box == box, title.stringValue == name,
+                  state?.visibleLayers(in: 0).flatMap(\.selectionRows).contains(where: { $0.id == row.id }) == true else {
+              throw Failure("\(name) not shown: \(state?.selected?.name ?? "nothing") \(title.stringValue)")
+            }
+          }
+          frameCommand("previousFrame")
+          try await settle()
+          guard let deep = state?.selected, state?.rows.parentOf(deep.id)?.name == "Outer" else { throw Failure("Section not found") }
+          print("frame cover passed")
+          return
+        }
         if trial == "frame-zoom" {
           window.makeFirstResponder(self)
           layoutSubtreeIfNeeded()
@@ -2922,7 +2941,8 @@ extension Board {
             }
           }
           let boxes = [("Left", CGRect(x: 0, y: 100, width: 100, height: 300)), ("Upper", CGRect(x: 320, y: 90, width: 100, height: 50)),
-                       ("Lower", CGRect(x: 320, y: 300, width: 100, height: 100)), ("Right", CGRect(x: 900, y: 0, width: 200, height: 100))]
+                       ("Lower", CGRect(x: 320, y: 300, width: 100, height: 100)), ("Right", CGRect(x: 900, y: 0, width: 200, height: 100)),
+                       ("Part", CGRect(x: 1220, y: 40, width: 80, height: 80)), ("Beside", CGRect(x: 1400, y: 40, width: 80, height: 80))]
           let idle = singlePane.scale
           guard shortcut("@", code: 19, flags: .shift) else { throw Failure("Shift+2 ignored") }
           try await settle()

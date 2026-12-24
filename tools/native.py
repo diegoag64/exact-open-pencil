@@ -156,6 +156,12 @@ def verify_frame_zoom(product, folder):
     (work / "geometry.fig.frame-tour.fig").rename(work / "gold-preview.fig")
     result = launch(product, work, "frame-zoom", "wait:9000", "light")
     assert "frame zoom passed" in result, result
+    cover = work / "cover"
+    cover.mkdir()
+    (cover / "welcome.done").touch()
+    (work / "geometry.fig.frame-cover.fig").rename(cover / "gold-preview.fig")
+    result = launch(product, cover, "frame-cover", "wait:6000", "light")
+    assert "frame cover passed" in result, result
     result = launch(product, work, "frame-menu", "wait:2500;press:view-menu;wait:400;press:next-frame;wait:2000;"
                     "press:view-menu;wait:400;press:zoom-selection;wait:1500;press:view-menu;wait:400", "light")
     assert "frame menu passed" in result, result

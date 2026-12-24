@@ -2275,7 +2275,7 @@ final class Board: NSView, NSTextFieldDelegate {
       return true
     }
     guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
-          state.rows.contains(where: { $0.parts != nil || $0.contents != nil }) else { return false }
+          state.rows.contains(where: \.opened) else { return false }
     var ids = [String]()
     for id in state.selection {
       if flags.contains(.shift) {
@@ -2816,7 +2816,7 @@ final class Board: NSView, NSTextFieldDelegate {
     // A nested selection cannot start a rectangle move. As on web,
     // Shift adds the child in place of its parent, keeping other IDs.
     if let hit, event.modifierFlags.contains(.shift), !busy,
-       rows.contains(where: { $0.parts != nil || $0.contents != nil }),
+       rows.contains(where: \.opened),
        hit.nested == true || selected.contains(where: { rows.parentOf($0) != nil }) {
       let ancestors = rows.ancestors(of: hit.id)
       let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }

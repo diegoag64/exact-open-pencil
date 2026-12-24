@@ -174,6 +174,7 @@ function drawWideLayers(ctx, layers, color) {
 
 function parentOf(rows, id) {
   for (const row of rows) {
+    if (row.picked?.some(child => child.id === id)) return row;
     const children = row.parts ?? row.contents;
     if (!children) continue;
     if (children.some(child => child.id === id)) return row;
@@ -185,15 +186,16 @@ function parentOf(rows, id) {
 function findLayer(rows, id) {
   for (const row of rows) {
     if (row.id === id) return row;
-    if (!row.parts && !row.contents) continue;
+    if (!row.parts && !row.contents && !row.picked) continue;
     const child = layerRows(row).find(layer => layer.id === id);
     if (child) return child;
   }
 }
 
 function layerRows(row) {
-  const children = row.parts ?? row.contents;
-  return children ? [row, ...children.flatMap(layerRows)] : [row];
+  // Selected frames in a closed section have no part of their own.
+  const children = [...(row.parts ?? row.contents ?? []), ...(row.picked ?? [])];
+  return [row, ...children.flatMap(layerRows)];
 }
 
 // Page guides apply to the whole moving selection. Nested layers are
@@ -307,9 +309,8 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide) 
       }
     }
     if (selection.includes(row.id)) outlines.push({ x, y, row });
-    const children = row.parts ?? row.contents;
-    if (children && selection.length) {
-      for (const child of children.flatMap(layerRows)) {
+    if (selection.length && (row.parts || row.contents || row.picked)) {
+      for (const child of layerRows(row).slice(1)) {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
       }
     }
@@ -3606,7 +3607,7 @@ class Workspace {
             return this.apply({ kind: "select", ids }).finally(() => { this.steppingCanvas = null; });
           }
         }
-        if (e.key === "Enter" && !e.repeat && rows.some(r => r.parts || r.contents)) {
+        if (e.key === "Enter" && !e.repeat && rows.some(r => r.parts || r.contents || r.picked)) {
           const selected = this.state.selection;
           const ids = e.shiftKey
             ? [...new Set(selected.map(id => parentOf(rows, id)?.id ?? id))]

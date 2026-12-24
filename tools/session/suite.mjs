@@ -138,6 +138,32 @@ test("direct section frames can be selected without gaining edit rights", () => 
   session.close();
 });
 
+test("frames in nested sections can be selected for navigation only", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const outer = graph.createNode("SECTION", page.id, {});
+  const inner = graph.createNode("SECTION", outer.id, {});
+  const deep = graph.createNode("FRAME", inner.id, {});
+  const part = graph.createNode("COMPONENT", inner.id, {});
+  const chip = graph.createNode("RECTANGLE", part.id, {});
+  const secret = graph.createNode("SECTION", outer.id, { internalOnly: true });
+  const hidden = graph.createNode("FRAME", secret.id, {});
+  const other = graph.addPage("Other");
+  const session = bindDocument("nested", graph);
+  const a = session.attach("canvas");
+  for (const id of [deep.id, part.id]) {
+    equal(send(a, select(id)).selection, [id]);
+    reject(a, move(id, 10), "unknown-layer");
+    reject(a, { kind: "delete", id }, "unknown-layer");
+    equal(a.beginDrag(id), null);
+  }
+  for (const id of [inner.id, chip.id, hidden.id]) reject(a, select(id), "unknown-layer");
+  equal(a.snapshot().dirty, false);
+  send(a, { kind: "page", id: other.id });
+  reject(a, select(deep.id), "unknown-layer");
+  session.close();
+});
+
 test("card labels can be selected but cannot become top-level edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -809,6 +835,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 });
 
-if (passed.length !== 22) throw Error("incomplete session suite");
+if (passed.length !== 23) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

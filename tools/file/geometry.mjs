@@ -635,51 +635,59 @@ await Bun.write(process.env.GEOMETRY + ".nested-board.fig", (await figFormat.wri
 depthCards.updateNode(roundCard, { cornerRadius: 24 });
 await Bun.write(process.env.GEOMETRY + ".round-card.fig", (await figFormat.writeDocument(depthCards)).data);
 
-// Let the pinned editor walk every frame. It skips the hidden one. The port also
-// passes over the Mixed section, whose frames it cannot show as selected yet.
+// Let the pinned editor walk every frame, including those in sections that
+// stay closed here: a section after a leading frame, a mixed or a nested one.
 import { createEditor } from "@open-pencil/core";
-const tour = new SceneGraph(), tourPage = tour.getPages()[0].id;
-const tourFrame = (parent, name, x, y, width, height, more) => tour.createNode("FRAME", parent, {
-  name, x, y, width, height, fills: [solid(0.9, 0.9, 0.9)], ...more,
-});
-const tourSection = tour.createNode("SECTION", tourPage, {
-  name: "Group", x: 300, y: 50, width: 500, height: 400, fills: [solid(1, 1, 1)],
-});
-const lower = tourFrame(tourSection.id, "Lower", 20, 250, 100, 100);
-tourFrame(tourSection.id, "Upper", 20, 40, 100, 50);
-tourFrame(tourSection.id, "Hidden", 200, 40, 100, 50, { visible: false });
-tourFrame(tourPage, "Right", 900, 0, 200, 100);
-const mixedSection = tour.createNode("SECTION", tourPage, {
-  name: "Mixed", x: 1200, y: 0, width: 400, height: 200, fills: [solid(1, 1, 1)],
-});
-const unshown = [
-  tour.createNode("COMPONENT", mixedSection.id, { name: "Part", x: 20, y: 40, width: 80, height: 80 }).id,
-  tourFrame(mixedSection.id, "Beside", 200, 40, 80, 80).id,
-];
-const chip = tour.createNode("RECTANGLE", lower.id, { name: "Chip", x: 10, y: 10, width: 20, height: 20,
-  fills: [solid(0.2, 0.3, 0.6)] });
-tourFrame(tourPage, "Left", 0, 100, 100, 300);
 // The reference keeps 50 px clear for its bottom toolbar. Ours sits above the canvas.
 const tourSize = { width: 1056, height: 700 };
-const guide = createEditor({ graph: tour, getViewportSize: () => ({ ...tourSize, height: tourSize.height + 50 }) });
-const seen = [];
-const record = op => {
-  const { selectedIds, zoom, panX, panY } = guide.state;
-  seen.push({ op, name: tour.getNode([...selectedIds][0]).name, zoom, panX, panY });
-};
-const go = op => {
-  const run = { nextFrame: guide.zoomToNextFrame, previousFrame: guide.zoomToPreviousFrame }[op];
-  run();
-  while (unshown.some(id => guide.state.selectedIds.has(id))) run();
-  record(op);
-};
-for (let i = 0; i < 5; i++) go("nextFrame");
-for (let i = 0; i < 5; i++) go("previousFrame");
-guide.select([chip.id]);
-guide.zoomToSelection();
-record("zoomSelection");
-go("nextFrame");
-if (seen.map(step => step.name).join() !== "Left,Upper,Lower,Right,Left,Right,Lower,Upper,Left,Right,Chip,Right")
-  throw Error("Reference frame order changed " + seen.map(step => step.name));
-await Bun.write(process.env.GEOMETRY + ".frame-tour.json", JSON.stringify({ size: tourSize, steps: seen }));
-await Bun.write(process.env.GEOMETRY + ".frame-tour.fig", (await figFormat.writeDocument(tour)).data);
+const tourFrame = (graph, parent, name, x, y, width, height, more) => graph.createNode("FRAME", parent, {
+  name, x, y, width, height, fills: [solid(0.9, 0.9, 0.9)], ...more,
+});
+const tourSection = (graph, parent, name, x, y, width, height) =>
+  graph.createNode("SECTION", parent, { name, x, y, width, height, fills: [solid(1, 1, 1)] }).id;
+async function writeTour(file, graph, order, chip) {
+  const editor = createEditor({ graph, getViewportSize: () => ({ ...tourSize, height: tourSize.height + 50 }) });
+  const steps = [];
+  const go = (op, run) => {
+    run();
+    const { selectedIds, zoom, panX, panY } = editor.state;
+    const node = graph.getNode([...selectedIds][0]);
+    steps.push({ op, name: node.name, zoom, panX, panY, box: getAxisAlignedWorldBounds(node, graph) });
+  };
+  for (let i = 0; i <= order.length; i++) go("nextFrame", editor.zoomToNextFrame);
+  for (let i = 0; i <= order.length; i++) go("previousFrame", editor.zoomToPreviousFrame);
+  const back = [...order].reverse();
+  if (steps.map(step => step.name).join() !== [...order, order[0], ...back, back[0]].join())
+    throw Error("Reference frame order changed " + steps.map(step => step.name));
+  if (chip) {
+    editor.select([chip]);
+    go("zoomSelection", editor.zoomToSelection);
+    go("nextFrame", editor.zoomToNextFrame);
+  }
+  await Bun.write(process.env.GEOMETRY + "." + file + ".json", JSON.stringify({ size: tourSize, steps }));
+  await Bun.write(process.env.GEOMETRY + "." + file + ".fig", (await figFormat.writeDocument(graph)).data);
+}
+
+const tour = new SceneGraph(), tourPage = tour.getPages()[0].id;
+const group = tourSection(tour, tourPage, "Group", 300, 50, 500, 400);
+const lower = tourFrame(tour, group, "Lower", 20, 250, 100, 100);
+tourFrame(tour, group, "Upper", 20, 40, 100, 50);
+tourFrame(tour, group, "Hidden", 200, 40, 100, 50, { visible: false });
+tourFrame(tour, tourPage, "Right", 900, 0, 200, 100);
+const mixedGroup = tourSection(tour, tourPage, "Mixed", 1200, 0, 400, 200);
+tour.createNode("COMPONENT", mixedGroup, { name: "Part", x: 20, y: 40, width: 80, height: 80 });
+tourFrame(tour, mixedGroup, "Beside", 200, 40, 80, 80);
+const chip = tour.createNode("RECTANGLE", lower.id, { name: "Chip", x: 10, y: 10, width: 20, height: 20,
+  fills: [solid(0.2, 0.3, 0.6)] });
+tourFrame(tour, tourPage, "Left", 0, 100, 100, 300);
+await writeTour("frame-tour", tour, ["Left", "Upper", "Lower", "Right", "Part", "Beside"], chip.id);
+
+const coverTour = new SceneGraph(), coverPage = coverTour.getPages()[0].id;
+tourFrame(coverTour, coverPage, "Cover", 0, 0, 200, 200);
+const screens = tourSection(coverTour, coverPage, "Screens", 300, 0, 500, 300);
+tourFrame(coverTour, screens, "One", 20, 40, 200, 200);
+tourFrame(coverTour, screens, "Two", 260, 40, 200, 200);
+const outerTour = tourSection(coverTour, coverPage, "Outer", 900, 0, 500, 400);
+const innerTour = tourSection(coverTour, outerTour, "Inner", 40, 40, 400, 300);
+tourFrame(coverTour, innerTour, "Deep", 30, 50, 120, 90);
+await writeTour("frame-cover", coverTour, ["Cover", "One", "Two", "Deep"]);

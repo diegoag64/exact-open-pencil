@@ -24,7 +24,7 @@ extension Array where Element == Layer {
   func layer(_ id: String) -> Layer? {
     for row in self {
       if row.id == id { return row }
-      if row.parts != nil || row.contents != nil, let child = row.selectionRows.first(where: { $0.id == id }) { return child }
+      if row.opened, let child = row.selectionRows.first(where: { $0.id == id }) { return child }
     }
     return nil
   }
@@ -42,13 +42,16 @@ struct Layer: Decodable {
   let axes, sizeAnchor: [CGFloat]?
   let circleStart: CGFloat?
   let savedCircle: [[CGFloat]]?
-  let parts, contents, coverage: [Layer]?
+  // Selected frames in a closed section have no part of their own.
+  let parts, contents, coverage, picked: [Layer]?
+  var opened: Bool { parts != nil || contents != nil || picked != nil }
   var selectionRows: [Layer] {
-    guard let children = parts ?? contents else { return [self] }
-    return [self] + children.flatMap { $0.selectionRows }
+    guard opened else { return [self] }
+    return [self] + ((parts ?? contents ?? []) + (picked ?? [])).flatMap { $0.selectionRows }
   }
 
   func parentOf(_ child: String) -> Layer? {
+    if picked?.contains(where: { $0.id == child }) == true { return self }
     for part in parts ?? contents ?? [] {
       if part.id == child { return self }
       if let parent = part.parentOf(child) { return parent }

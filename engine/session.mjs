@@ -8,6 +8,7 @@ const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
+export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const edits = new Set(["moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -54,6 +55,16 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    // Frame navigation reaches every frame placed in sections, however deep.
+    if (frameTypes.has(node.type)) {
+      const sections = new Set();
+      let section = graph.getNode(node.parentId);
+      while (section?.type === "SECTION" && !section.internalOnly && !sections.has(section.id)) {
+        if (section.parentId === page) return true;
+        sections.add(section.id);
+        section = graph.getNode(section.parentId);
+      }
+    }
     if (!["RECTANGLE", "FRAME", "TEXT"].includes(node.type)) return false;
     // Read-only drill-in follows plain frames only. Stop at a foreign
     // page, internal layer, broken link or cycle in imported ancestry.

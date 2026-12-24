@@ -10393,8 +10393,9 @@ async function canvasAids(browser, engine) {
 }
 
 // Frames, selections and cameras must match the pinned editor in geometry.mjs.
-async function frameZoom(browser, engine) {
-  const { size, steps } = JSON.parse(await readFile(capture + "/geometry.fig.frame-tour.json"));
+async function frameZoom(browser, engine, scene = "frame-tour") {
+  if (scene === "frame-tour") await frameZoom(browser, engine, "frame-cover");
+  const { size, steps } = JSON.parse(await readFile(capture + "/geometry.fig." + scene + ".json"));
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 900 } });
   tab.setDefaultTimeout(7000);
   const byId = id => tab.getByTestId(id);
@@ -10417,7 +10418,7 @@ async function frameZoom(browser, engine) {
     await byId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
     await byId("home-open").click();
-    await (await pending).setFiles(capture + "/geometry.fig.frame-tour.fig");
+    await (await pending).setFiles(capture + "/geometry.fig." + scene + ".fig");
     await board.waitFor();
     const single = tab.locator("canvas[tabindex]:visible");
     // Give the canvas the size used by the reference.
@@ -10438,7 +10439,6 @@ async function frameZoom(browser, engine) {
     const ids = { nextFrame: "next-frame", previousFrame: "previous-frame", zoomSelection: "zoom-selection" };
     for (const [i, step] of steps.entries()) {
       if (step.op === "zoomSelection") {
-        await byId("layers").count();
         const { x, y } = await single.boundingBox();
         await tab.keyboard.press("Shift+1");
         await board.waitFor();
@@ -10459,8 +10459,35 @@ async function frameZoom(browser, engine) {
         host.shadowRoot?.querySelector(".inspector #name")?.textContent.trim() === name), step.name);
       assert.equal(await name(), step.name, engine + " step " + i);
       near(await camera(single), step, engine + " step " + i + " " + step.name);
+      // The outline shows even for a frame in a closed section.
+      const outlined = await single.evaluate((c, { box, zoom, panX, panY }) => {
+        const ratio = c.width / c.clientWidth;
+        const x = Math.round((box.x * zoom + panX) * ratio), y = Math.round(((box.y + box.height / 3) * zoom + panY) * ratio);
+        const { data } = c.getContext("2d").getImageData(x - 2, y, 5, 1);
+        return [0, 1, 2, 3, 4].some(i => data[i * 4 + 2] - data[i * 4] > 60);
+      }, step);
+      assert(outlined, engine + " outline " + step.name);
     }
-    await tab.screenshot({ path: capture + "/" + engine + "-frame-zoom.png" });
+    await tab.screenshot({ path: capture + "/" + engine + "-" + scene + ".png" });
+    if (scene === "frame-cover") {
+      // Shift+Enter goes to the section and Escape clears, as for listed frames.
+      await tab.keyboard.press("Shift+N");
+      await board.waitFor();
+      await tab.keyboard.press("n");
+      await board.waitFor();
+      await tab.keyboard.press("n");
+      await board.waitFor();
+      await tab.keyboard.press("n");
+      await board.waitFor();
+      assert.equal(await name(), "One");
+      await tab.keyboard.press("Shift+Enter");
+      await board.waitFor();
+      assert.equal(await name(), "Screens");
+      await tab.keyboard.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      return;
+    }
     // A split keeps the other view where it was.
     await tab.keyboard.press("Control+Shift+Backslash");
     await tab.getByLabel("Right view", { exact: true }).waitFor();
