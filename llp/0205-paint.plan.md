@@ -217,4 +217,6 @@
 
 [Compare 32 Boolean cells after FIG import](../evidence/0205.md#compare-32-boolean-cells-after-fig-import) checks web drawing against a pre-save raster.
 
-Next in step 1, compare the decoded Boolean matrix on AppKit.
+[Track web paint resources across 20 closes](../evidence/0205.md#track-web-paint-resources-across-20-closes) checks tile and layer handles and worker termination.
+
+Next in step 1, save and reopen the custom paint references twice.

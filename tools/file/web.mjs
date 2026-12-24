@@ -13581,7 +13581,82 @@ async function paintBooleans(browser, engine) {
   }, { height: 1600, deviceScaleFactor });
 }
 
+async function paintCycles(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 1080 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(observeBitmaps);
+    await tab.addInitScript(() => {
+      const tiles = new Set(), workers = new Set();
+      const transfer = OffscreenCanvas.prototype.transferToImageBitmap;
+      const close = ImageBitmap.prototype.close;
+      OffscreenCanvas.prototype.transferToImageBitmap = function () {
+        const tile = transfer.call(this);
+        tiles.add(tile);
+        return tile;
+      };
+      ImageBitmap.prototype.close = function () {
+        close.call(this);
+        tiles.delete(this);
+      };
+      window.Worker = class extends window.Worker {
+        constructor(...args) {
+          super(...args);
+          workers.add(this);
+        }
+        terminate() {
+          super.terminate();
+          workers.delete(this);
+        }
+      };
+      window.paintResources = () => [window.liveBitmaps(), tiles.size, workers.size];
+    });
+    await tab.goto(origin);
+    const byId = id => tab.getByTestId(id);
+    await byId("welcome-skip").click();
+    const resources = () => tab.evaluate(() => window.paintResources());
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    assert.deepEqual(await resources(), [0, 0, 0]);
+    let first;
+    for (let i = 0; i < 20; i++) {
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles(capture + "/overlap-cycles.fig");
+      await board.waitFor();
+      // Decoding can finish before the pane has a layout and builds its tiles.
+      await tab.waitForFunction(() => window.paintResources()[1] > 0);
+      const active = await resources();
+      assert.equal(active[0], 64);
+      assert(active[1] > 0 && active[1] <= 12);
+      assert.equal(active[2], 1);
+      first ??= active;
+      assert.deepEqual(active, first);
+      assert.equal(await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected unit scale");
+        for (let i = 0; i < 64; i++) {
+          const x = e + (i % 8) * 80 + 32, y = f + Math.floor(i / 8) * 80 + 32;
+          const [r, g, b, alpha] = ctx.getImageData(x, y, 1, 1).data;
+          if (r !== 255 || g || b || alpha !== 255) return i;
+        }
+        return -1;
+      }), -1);
+      await byId("commands").click();
+      await byId("palette-close-tab").click();
+      await byId("home-open").waitFor();
+      assert.deepEqual(await resources(), [0, 0, 0], engine + " close " + (i + 1));
+    }
+    console.log(engine, "20 paint cycles", first, await resources());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function paintOverlap(browser, engine) {
+  await paintCycles(browser, engine);
   await paintBooleans(browser, engine);
   await paintHistory(browser, engine);
   for (const dpr of [1, 2]) await widePaint(browser, engine, dpr);

@@ -766,3 +766,12 @@ function normalPair(scene, id) {
 }
 await p3Frame("p3-pair", normalPair, [[100, 80], [425, 80]]);
 await writePageLayers("p3-normal", normalPair);
+
+// Exactly enough visible layers to enter the tile cache at unit scale.
+const cycles = new SceneGraph();
+const cyclePage = cycles.getPages()[0].id;
+for (let i = 0; i < 64; i++) cycles.createNode("RECTANGLE", cyclePage, {
+  x: (i % 8) * 80, y: Math.floor(i / 8) * 80, width: 64, height: 64,
+  fills: [ink(1, 0, 0)],
+});
+await Bun.write(path + "-cycles.fig", (await figFormat.writeDocument(cycles)).data);
