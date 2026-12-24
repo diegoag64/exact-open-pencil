@@ -273,4 +273,6 @@
 
 [Include frame edges in card and secondary clicks](../evidence/0203.md#include-frame-edges-in-card-and-secondary-clicks) checks card hits and macOS context selection.
 
-Next in step 3, shift-select a child during a macOS position edit.
+[Shift-select a child during a macOS position edit](../evidence/0203.md#shift-select-a-child-during-a-macos-position-edit) checks the board handler while X is pending.
+
+Next in step 3, move a rectangle next to a locked macOS frame.

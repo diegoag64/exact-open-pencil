@@ -1629,7 +1629,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     // A nested selection cannot start a rectangle move. As on web,
     // Shift adds the child in place of its parent, keeping other IDs.
-    if let hit, event.modifierFlags.contains(.shift), !busy,
+    if let hit, event.modifierFlags.contains(.shift), !busy || editingPosition,
        let frame = rows.first, let children = frame.parts,
        hit.nested == true || children.contains(where: { selected.contains($0.id) }) {
       let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }

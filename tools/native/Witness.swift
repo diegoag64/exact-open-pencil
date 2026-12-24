@@ -596,7 +596,7 @@ extension Board {
           guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
                 children.count == 4 else { throw Failure("Expected child selection scene") }
           let first = children[0].id, second = children[1].id, sibling = rows[1].id
-          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], shift: Bool = true) async throws {
+          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], shift: Bool = true, revision: Int = 0) async throws {
             let box = project(rows[0].box)
             let p = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
             let event = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: shift ? [.shift] : [],
@@ -605,8 +605,8 @@ extension Board {
             mouseDown(with: event)
             release(event)
             try await settle()
-            guard state?.selection == expected, state?.revision == 0, state?.dirty == false
-              else { throw Failure("Child Shift selection") }
+            guard state?.selection == expected, state?.revision == revision, state?.dirty == (revision > 0)
+              else { throw Failure(revision == 0 ? "Child Shift selection" : "Child after X edit") }
           }
           try await press(125, 55, [second], shift: false)
           try await press(55, 55, [second, first])
@@ -617,6 +617,11 @@ extension Board {
           apply(["kind": "select", "ids": [rows[0].id]])
           try await settle()
           try await press(55, 55, [first])
+          try await press(125, 130, [sibling], shift: false)
+          try type("156", into: xField)
+          guard window.makeFirstResponder(self), busy else { throw Failure("Expected pending X edit") }
+          try await press(55, 55, [sibling, first], revision: 1)
+          guard state?.rows.last?.x == 156 else { throw Failure("Lost X edit") }
           print("child shift passed")
           return
         }
