@@ -6895,6 +6895,19 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (scene === "stack-open") {
         const front = [255, 102, 51, 255], back = [51, 153, 255, 255];
         await press(260, 180, "Front");
+        for (const visible of [false, true]) {
+          await tab.workers()[0].evaluate(({ id, visible }) => {
+            self.viewportTestGraph().updateNode(id, { visible });
+          }, { id: ids.get("Front"), visible });
+          await canvas.press("Escape");
+          await board.waitFor();
+          const pixel = await canvas.evaluate(c => {
+            const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+            return [...ctx.getImageData(e + 260, f + 180, 1, 1).data];
+          });
+          assert.deepEqual(pixel, visible ? front : back);
+          await press(260, 180, visible ? "Front" : "Back");
+        }
         // Move within Clear one axis at a time. Check both the newly
         // covered and uncovered parts of the underlying blue rectangle.
         for (const [changes, expected, hitX, hitY] of [

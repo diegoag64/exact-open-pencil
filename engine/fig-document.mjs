@@ -167,9 +167,9 @@ async function open({ name, data }) {
   // the cached owner while leaving unrelated siblings intact.
   graph.emitter.on("node:updated", (id, changes) => {
     const repaint = Object.keys(changes).some(key => rasterFields.has(key));
-    if (!repaint && !("x" in changes || "y" in changes)) return;
+    if (!repaint && !("x" in changes || "y" in changes || "visible" in changes)) return;
     const owner = graph.closest(id, node => rendered.has(node.id));
-    // A translated root reuses its image. A child's placement is baked in.
+    // Only a child's placement and visibility are baked into the image.
     if (owner && (repaint || owner.id !== id)) rendered.delete(owner.id);
   });
   await fonts();

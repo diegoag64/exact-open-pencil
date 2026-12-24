@@ -65,4 +65,6 @@
 
 [Refresh resized layers](../evidence/0205.md#refresh-resized-layers) covers width and height separately.
 
-Next in step 1, refresh nested visibility.
+[Refresh nested visibility](../evidence/0205.md#refresh-nested-visibility) checks the exposed layer on web.
+
+Next in step 1, refresh temporary previews.
