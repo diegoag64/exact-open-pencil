@@ -13782,12 +13782,16 @@ async function paintCycles(browser, engine) {
   }
 }
 
-async function paintAurora(browser, engine) {
+async function loadReferenceRasterizer(tab) {
   const { build } = await import(source + "/node_modules/esbuild/lib/main.js");
   const { outputFiles } = await build({
     entryPoints: [source + "/packages/vue/src/canvas/surface/shader/rasterizer.ts"],
     bundle: true, format: "iife", globalName: "testRasterizer", write: false,
   });
+  await tab.addScriptTag({ content: outputFiles[0].text });
+}
+
+async function paintAurora(browser, engine) {
   await withPaintFixture(browser, engine, "aurora", async (canvas, tab) => {
     const read = () => canvas.evaluate(c => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
@@ -13797,7 +13801,7 @@ async function paintAurora(browser, engine) {
     const before = await read();
     assert.deepEqual(before.slice(0, 4), [0, 255, 0, 255]);
     assert.deepEqual(before.slice(-4), [0, 0, 255, 255]);
-    await tab.addScriptTag({ content: outputFiles[0].text });
+    await loadReferenceRasterizer(tab);
     // Exercise only the pinned, input-free preset. Never execute imported code.
     const adapter = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
     const frame = await tab.evaluate(async () => {
@@ -14005,7 +14009,8 @@ async function paintProcedural(browser, engine) {
         const bitmap = await createImageBitmap(new Blob([bytes]));
         const size = [bitmap.width, bitmap.height];
         bitmap.close();
-        return { size, name: card.name };
+        const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))];
+        return { size, name: card.name, digest };
       }));
     });
     const artwork = await canvas.evaluate(c => {
@@ -14020,7 +14025,7 @@ async function paintProcedural(browser, engine) {
       });
       return { colors, clip: { x: box.x + e, y: box.y + f, width: 848, height: 312 } };
     });
-    console.log(engine, "procedural", JSON.stringify({ frames, ...artwork }));
+    console.log(engine, "procedural", JSON.stringify({ sizes: frames.map(f => f.size), ...artwork }));
     assert.deepEqual(frames.map(f => f.name), [
       "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
       "Aurora", "ImageTexture",
@@ -14033,6 +14038,27 @@ async function paintProcedural(browser, engine) {
         assert.ok(artwork.colors[i].count > 1, frame.name);
         assert.notDeepEqual(artwork.colors[i].poster, poster);
       } else assert.deepEqual(artwork.colors[i].poster, poster);
+    }
+    if (adapter) {
+      await loadReferenceRasterizer(tab);
+      const expected = await tab.evaluate(async names => {
+        const raster = testRasterizer.createShaderRasterizer();
+        const results = [];
+        try {
+          for (const type of names) {
+            const bytes = await raster.render({ components: [{ type }] }, { width: 400, height: 280 });
+            if (!bytes) throw Error("Missing source frame for " + type);
+            results.push([...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]);
+          }
+          return results;
+        } finally {
+          raster.destroy();
+        }
+      }, frames.slice(0, 8).map(f => f.name));
+      assert.equal(new Set(expected.map(digest => digest.join(","))).size, 8);
+      for (const [i, digest] of expected.entries())
+        assert.deepEqual(frames[i].digest, digest, frames[i].name);
+      console.log(engine, "procedural source matches", expected.length);
     }
     await tab.screenshot({ clip: artwork.clip, path: capture + "/" + engine + "-defaults.png" });
   });

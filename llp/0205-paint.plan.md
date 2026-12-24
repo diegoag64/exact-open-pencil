@@ -243,4 +243,6 @@
 
 [Render eight built-in procedural fills](../evidence/0205.md#render-eight-built-in-procedural-fills) checks eight WebKit replacements and two controls.
 
-Next in step 1, compare the eight procedural frames with separate source renders.
+[Compare each procedural frame with its source preset](../evidence/0205.md#compare-each-procedural-frame-with-its-source-preset) requires eight distinct WebKit frame matches.
+
+Next in step 1, track AppKit images and document engines across twenty closes.
