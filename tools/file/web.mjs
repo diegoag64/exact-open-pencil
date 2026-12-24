@@ -12798,7 +12798,12 @@ async function paintRoots(browser, engine) {
       return [c.width, c.height, ...[10, 160].map(x => [...ctx.getImageData(x, 6, 1, 1).data])];
     });
     console.log(engine, "P3 cover", samples);
-    assert.deepEqual(samples, [800, 450, [0, 255, 0, 255], [255, 0, 0, 255]]);
+    const expected = JSON.parse(await readFile(capture + "/overlap-p3-page.json", "utf8"));
+    assert.deepEqual(samples.slice(0, 2), [800, 450]);
+    assert.deepEqual(samples[3], [255, 0, 0, 255]);
+    assert.equal(samples[2][3], 255);
+    assert(expected[0] > 185);
+    assert(expected.every((value, i) => Math.abs(value - samples[2][i]) <= 2));
     await tab.mouse.move(1, 1);
     await cover.waitFor({ state: "detached" });
     const banner = tab.getByTestId("wide-gamut");

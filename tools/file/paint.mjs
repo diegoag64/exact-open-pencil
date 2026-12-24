@@ -1,4 +1,5 @@
-import { setPageBackgrounds } from "@open-pencil/core/figma-api";
+import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
+import { getPageColor, setPageBackgrounds } from "@open-pencil/core/figma-api";
 import { encodeImage, imageFill, stripesImage, twoColourImage } from "./packages/core/tests/helpers/images.ts";
 import { LABEL_FONT_SIZE, SIZE_FONT_SIZE } from "@open-pencil/core/constants";
 // Run inside the pinned checkout. The reference draws both layers together,
@@ -186,7 +187,16 @@ for (const mode of ["MULTIPLY", "SCREEN"]) {
 await Bun.write(path + "-roots.json", JSON.stringify(reference));
 
 roots.documentColorSpace = "display-p3";
-await Bun.write(path + "-p3-roots.fig", (await figFormat.writeDocument(roots)).data);
+// Saturated green clips to the same bytes in both profiles. Use a page
+// color that distinguishes a Display P3 conversion from an sRGB reinterpretation.
+setPageBackgrounds(roots, rootPage, [{ type: "SOLID", color: { r: 0.7, g: 0.3, b: 0.4, a: 1 },
+  opacity: 1, visible: true }]);
+const p3Bytes = (await figFormat.writeDocument(roots)).data;
+await Bun.write(path + "-p3-roots.fig", p3Bytes);
+const { graph: pageGraph } = await figFormat.readDocument({ name: "p3-roots.fig", data: p3Bytes });
+const pageRGB = toExtendedSRGB(getPageColor(pageGraph.getPages()[0]), pageGraph.documentColorSpace);
+await Bun.write(path + "-p3-page.json", JSON.stringify(
+  [pageRGB.r, pageRGB.g, pageRGB.b].map(channel => Math.round(channel * 255))));
 
 // Cross a colored sibling and the page with one translucent strip per mode.
 const modes = ["DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN",
