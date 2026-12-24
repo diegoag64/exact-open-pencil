@@ -12681,6 +12681,25 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintGlass(browser, engine) {
+  const rows = JSON.parse(await readFile(capture + "/overlap-glass.json", "utf8"));
+  assert.equal(rows.length, 11);
+  await withPaintFixture(browser, engine, "glass", async canvas => {
+    for (const { name, x, y, row, expected, limit, rms } of rows) {
+      const actual = await canvas.evaluate((c, { x, y, row, count }) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected unit scale");
+        const { data } = ctx.getImageData(e + x, f + y, row ? count : 1, row ? 1 : count);
+        return Array.from({ length: count }, (_, i) => data[i * 4]);
+      }, { x, y, row, count: expected.length });
+      const errors = actual.map((r, i) => Math.abs(r - expected[i]));
+      const measured = Math.sqrt(errors.reduce((sum, v) => sum + v * v, 0) / errors.length);
+      console.log(engine, "glass", name, Math.max(...errors), measured);
+      assert(Math.max(...errors) <= limit && (rms === undefined || measured <= rms));
+    }
+  });
+}
+
 async function paintFilters(browser, engine) {
   const rows = JSON.parse(await readFile(capture + "/overlap-filters.json", "utf8"));
   await withPaintFixture(browser, engine, "filters", async canvas => {
@@ -13051,6 +13070,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintGlass(browser, engine);
   await paintFilters(browser, engine);
   await paintNoise(browser, engine);
   await paintPattern(browser, engine);

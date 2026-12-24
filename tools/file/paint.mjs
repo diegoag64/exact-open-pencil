@@ -474,3 +474,66 @@ for (const [palette, cases, count] of [["COLORS", "FIGMA", 15], ["SATURATED", "F
 }
 await Bun.write(path + "-filters.fig", (await figFormat.writeDocument(photos)).data);
 await Bun.write(path + "-filters.json", JSON.stringify(filtered));
+
+const glassTest = await Bun.file("packages/core/tests/canvas/glass.test.ts").text();
+const glassGraph = new SceneGraph();
+const glassRows = [];
+for (const name of ["refraction", "'light 0°'", "'light 45°'"]) {
+  const expected = JSON.parse(glassTest.match(new RegExp(name + ": (\\[[\\d,\\s]+\\])"))[1]);
+  const stripes = name === "refraction";
+  if (expected.length !== (stripes ? 77 : 45)) throw Error("Incomplete glass reference");
+  const left = glassRows.length * 280;
+  const frame = glassGraph.createNode("FRAME", glassGraph.getPages()[0].id, {
+    x: left, width: 256, height: 256, fills: [],
+  });
+  const width = stripes ? 16 : 256;
+  for (let x = 0; x < 256; x += width) {
+    const value = stripes ? Number(x % 32 !== 0) : 128 / 255;
+    glassGraph.createNode("RECTANGLE", frame.id, { x, width, height: 256, fills: [ink(value, value, value)] });
+  }
+  glassGraph.createNode("RECTANGLE", frame.id, {
+    x: 28, y: 28, width: 200, height: 200, fills: [],
+    effects: [{
+      type: "GLASS", radius: 0, spread: 0, offset: { x: 0, y: 0 },
+      color: ink(0, 0, 0).color, visible: true, blendMode: "NORMAL", showShadowBehindNode: false,
+      glass: { refraction: stripes ? 1 : 0, depth: stripes ? 40 : 30,
+        lightAngle: name.includes("45") ? 45 : 0, lightIntensity: stripes ? 0 : 1, dispersion: 0 },
+    }],
+  });
+  glassRows.push({ name, x: left + (stripes ? 24 : 128), y: stripes ? 128 : 26,
+    row: stripes, expected, limit: stripes ? 6 : 5, rms: 2 });
+}
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+const blurTest = await Bun.file("packages/core/tests/canvas/blur/progressive.test.ts").text();
+const api = new FigmaAPI(glassGraph);
+for (const vertical of [true, false]) {
+  const frame = api.createFrame();
+  frame.resize(256, 256);
+  frame.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
+  frame.clipsContent = true;
+  const black = api.createRectangle();
+  frame.appendChild(black);
+  black.resize(vertical ? 128 : 256, vertical ? 256 : 128);
+  black.fills = [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }];
+  const pane = api.createRectangle();
+  frame.appendChild(pane);
+  pane.resize(200, 200);
+  pane.x = pane.y = 28;
+  pane.fills = [{ type: "SOLID", color: { r: 0.5, g: 0.5, b: 0.5 }, opacity: 0.004 }];
+  pane.effects = [{
+    type: "BACKGROUND_BLUR", visible: true, blurType: "PROGRESSIVE", radius: 32, startRadius: 0,
+    startOffset: vertical ? { x: 0.5, y: 0 } : { x: 0.45, y: 0.5 },
+    endOffset: vertical ? { x: 0.5, y: 1 } : { x: 0.55, y: 0.5 },
+  }];
+  frame.x = vertical ? 0 : 280;
+  frame.y = 280;
+  for (const at of vertical ? [31, 78, 128, 208] : [120, 128, 136, 160]) {
+    const name = (vertical ? "vertical row " : "horizontal column ") + at;
+    const expected = JSON.parse(blurTest.match(new RegExp("'" + name + "': (\\[[\\d,\\s]+\\])"))[1]);
+    if (expected.length !== 81) throw Error("Incomplete blur reference");
+    glassRows.push({ name, x: frame.x + (vertical ? 88 : at), y: frame.y + (vertical ? at : 88),
+      row: vertical, expected, limit: 6 });
+  }
+}
+await Bun.write(path + "-glass.fig", (await figFormat.writeDocument(glassGraph)).data);
+await Bun.write(path + "-glass.json", JSON.stringify(glassRows));
