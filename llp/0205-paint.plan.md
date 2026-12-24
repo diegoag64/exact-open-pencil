@@ -205,4 +205,6 @@
 
 [Compare translucent P3 strips in web previews](../evidence/0205.md#compare-translucent-p3-strips-in-web-previews) compares both web previews with the Core group.
 
-Next in step 1, distinguish P3 Hue and Color with different saturation.
+[Separate P3 Hue and Color samples](../evidence/0205.md#separate-p3-hue-and-color-samples) guards against identical reference colors.
+
+Next in step 1, correct the AppKit page color beneath P3 blends.

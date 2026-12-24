@@ -658,6 +658,7 @@ async function p3Frame(name, build, points) {
           alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
         })) }));
         await Bun.write(path + "-" + name + ".json", JSON.stringify(samples));
+        return samples;
       } finally {
         image.delete();
       }
@@ -727,12 +728,18 @@ function createBlendStrips(scene, id) {
   for (const [i, blendMode] of modes.entries()) {
     scene.createNode("RECTANGLE", frame.id, {
       x: i * 50 + 4, y: 20, width: 42, height: 140,
-      opacity: 0.7, blendMode, fills: [ink(0.33, 0.21, 0.92)],
+      opacity: 0.7, blendMode,
+      fills: [blendMode === "HUE" || blendMode === "COLOR" ? ink(0.48, 0.42, 0.59) : ink(0.33, 0.21, 0.92)],
     });
   }
   return { frameId: frame.id };
 }
-await p3Frame("p3-strips", createBlendStrips, modes.map((_, i) => [i * 50 + 25, 80]));
+const stripSamples = await p3Frame("p3-strips", createBlendStrips, modes.map((_, i) => [i * 50 + 25, 80]));
+// Saturated violet clips both modes to the same blue. Keep the comparison discriminating.
+const hue = stripSamples[modes.indexOf("HUE")].rgba;
+const color = stripSamples[modes.indexOf("COLOR")].rgba;
+if (!hue.slice(0, 3).some((v, i) => Math.abs(v - color[i]) >= 20))
+  throw Error("P3 Hue and Color samples are too close");
 const p3Strips = new SceneGraph();
 p3Strips.documentColorSpace = "display-p3";
 const stripsPage = p3Strips.getPages()[0].id;
