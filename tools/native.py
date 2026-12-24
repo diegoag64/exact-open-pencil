@@ -851,6 +851,8 @@ def verify_paint(product, work):
                    check=True, env={**os.environ, "PAINT": str(work / "overlap")})
     verify_p3_frame(product, work, "wide", 10)
     verify_p3_frame(product, work, "muted", 15)
+    (work / "overlap-p3-strips.json").rename(work / "overlap-p3-layers.json")
+    verify_p3_frame(product, work, "p3-layers", 17)
     blends = json.loads((work / "overlap-roots.json").read_text())
     for mode, name in [("MULTIPLY", "roots"), ("SCREEN", "screen")]:
         target = work / name

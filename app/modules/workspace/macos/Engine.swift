@@ -32,6 +32,7 @@ extension Array where Element == Layer {
 
 struct Layer: Decodable {
   let blendMode: String?
+  let p3Blend: String?
   let guides: [CanvasGuide]?
   let id, name: String
   let hidden, unpainted, locked, textBox: Bool?

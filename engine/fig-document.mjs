@@ -316,10 +316,9 @@ function savedCircle(node) {
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
-    // Native blend modes currently assume sRGB.
+    // Keep the two profile paths explicit on both hosts.
     if (graph.documentColorSpace === "srgb" && compositeModes.has(n.blendMode))
       row.blendMode = n.blendMode;
-    // The web compositor implements these modes on a separate P3 surface.
     if (graph.documentColorSpace === "display-p3" && compositeModes.has(n.blendMode))
       row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);

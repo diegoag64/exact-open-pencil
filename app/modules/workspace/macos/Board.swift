@@ -648,7 +648,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func blend(_ layer: Layer) -> CGBlendMode {
-    switch layer.blendMode {
+    switch layer.blendMode ?? layer.p3Blend {
     case "LINEAR_DODGE": return .plusLighter
     case "LINEAR_BURN": return .plusDarker
     case "COLOR_BURN": return .colorBurn
@@ -671,7 +671,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   // For modes that differ in Quartz, sample the source only where it
-  // intersects this patch. Both pixel buffers are premultiplied sRGB RGBA.
+  // intersects this patch. Both pixel buffers are premultiplied document-profile RGBA.
   private func blendPixels(_ image: CGImage, in rect: CGRect, mode: CGBlendMode,
                            onto buffer: CGContext, space: CGColorSpace) -> Bool {
     let box = rect.applying(buffer.ctm)
@@ -715,12 +715,12 @@ final class Board: NSView, NSTextFieldDelegate {
     return true
   }
 
-  // Quartz otherwise blends in the display profile. Composite in sRGB
+  // Quartz otherwise blends in the display profile. Composite in the document profile
   // before the final color conversion, one device-aligned patch at a time.
-  private func composite(_ layers: [Layer], page: PagePaint, target: (Layer) -> CGRect?) -> Bool {
+  private func composite(_ layers: [Layer], profile: String?, page: PagePaint, target: (Layer) -> CGRect?) -> Bool {
     guard layers.contains(where: { blend($0) != .normal }),
           let display = NSGraphicsContext.current?.cgContext,
-          let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+          let space = CGColorSpace(name: profile == "display-p3" ? CGColorSpace.displayP3 : CGColorSpace.sRGB) else { return false }
     let clip = display.convertToDeviceSpace(display.boundingBoxOfClipPath).integral
     guard !clip.isEmpty, !clip.isInfinite, !clip.isNull else { return false }
     var sources: [(CGImage, CGRect, CGBlendMode)] = []
@@ -777,7 +777,7 @@ final class Board: NSView, NSTextFieldDelegate {
       let raster = CGRect(origin: CGPoint(x: row.x + offset.x, y: row.y + offset.y), size: image.size)
       return map.project(raster)
     }
-    if !composite(rows, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
+    if !composite(rows, profile: state.colorSpace, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
       edge.fill()
       for row in rows {
         guard let box = position(row) else { continue }
@@ -1496,7 +1496,7 @@ final class Board: NSView, NSTextFieldDelegate {
         let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
         return pane.visibleRaster(raster, delta: delta)
       }
-      if !composite(rows, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
+      if !composite(rows, profile: state.colorSpace, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
         pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y).fill()
         for row in rows {
           guard let box = position(row) else { continue }

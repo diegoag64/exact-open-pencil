@@ -201,4 +201,6 @@
 
 [Blend seventeen P3 modes at partial opacity](../evidence/0205.md#blend-seventeen-p3-modes-at-partial-opacity) checks 17 translucent strips against Core.
 
-Next in step 1, compare all seventeen P3 blends on AppKit.
+[Composite separate AppKit layers in the document profile](../evidence/0205.md#composite-separate-appkit-layers-in-the-document-profile) checks 17 translucent strips at 2×.
+
+Next in step 1, check all seventeen P3 blends in the web minimap and cover.
