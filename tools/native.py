@@ -414,6 +414,13 @@ def verify_search(product, folder):
             assert "No recent files yet" in cleared["texts"] and "Clear" not in cleared["texts"]
 
 
+def verify_recent_menu(product, folder):
+    trial = "recent-context"
+    launch(product, folder, trial, "wait:2600;press:home;wait:650;contextmenu:file-type-0;wait:500", "light")
+    report = json.loads((folder / (trial + ".json")).read_text())
+    assert report["last_context_menu"] == ["Remove from recent"], report["last_context_menu"]
+
+
 def verify_recent_theme(product, folder):
     for appearance in ["light", "dark"]:
         for place, target in [("home", "home"), ("new", "tabbar-new")]:
@@ -1279,6 +1286,7 @@ def verify(product, folder, bun):
     picker = json.loads((folder / "welcome-picker.json").read_text())
     assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
     verify_search(product, folder)
+    verify_recent_menu(product, folder)
     verify_recent_theme(product, folder)
     verify_resize_commands(product, folder)
     verify_save_focus(product, folder)

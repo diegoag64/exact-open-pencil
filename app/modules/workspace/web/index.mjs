@@ -276,6 +276,25 @@ class Workspace {
       if (!event?.key || event.key === recentKey || event.key === limitKey)
         this.shelf().catch(error => this.notice(new DocumentFailure("storage", error), true));
     };
+    // Exact only sets a popover's anchor when opening it. A second
+    // context click must move the visible menu along with its command target.
+    this.retargetRecent = event => {
+      if (event.target.closest?.('[id^="recent-open-"]'))
+        document.querySelector("#recent-actions:popover-open")?.hidePopover();
+    };
+    document.addEventListener("contextmenu", this.retargetRecent, true);
+    // WebKit can light-dismiss the context popover on the same right-button
+    // release that opened it. Only restore it for that release over its owner.
+    this.recentRelease = event => {
+      if (event.button !== 2) return;
+      const owner = event.target.closest?.('[id^="recent-open-"]');
+      const menu = document.getElementById("recent-actions");
+      // At pointerup the dismissed menu still owns focus until WebKit
+      // finishes its default action. A normal dismissal has already lost it.
+      if (owner && menu?.contains(document.activeElement) && !menu.matches(":popover-open"))
+        menu.showPopover({ source: owner });
+    };
+    document.addEventListener("pointerup", this.recentRelease, true);
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
     this.beforeUnload = (event) => {
@@ -1526,6 +1545,8 @@ class Workspace {
     this.stopObservingTabs?.();
     this.previews.destroy();
     document.removeEventListener("mousedown", this.middleClose);
+    document.removeEventListener("contextmenu", this.retargetRecent, true);
+    document.removeEventListener("pointerup", this.recentRelease, true);
     window.removeEventListener("storage", this.refreshShelf);
     window.removeEventListener("beforeunload", this.beforeUnload);
     this.cancelDrawer();

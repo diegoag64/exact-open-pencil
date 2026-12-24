@@ -3601,6 +3601,64 @@ async function panelScale(browser, engine) {
   }
 }
 
+async function recentMenu(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1110, height: 760 } });
+  const tab = await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const menu = byId("recent-actions");
+  const item = byId("recent-menu-remove");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await byId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await byId("save").click();
+    await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+    await byId("home").click();
+    const recent = byId("recent-1");
+    await recent.click({ button: "right" });
+    await menu.waitFor();
+    const firstTop = (await menu.boundingBox()).y;
+    await byId("recent-2").click({ button: "right" });
+    await menu.waitFor();
+    assert((await menu.boundingBox()).y < firstTop - 30, engine);
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-testid="recent-2"]:focus').waitFor();
+    await recent.click({ button: "right" });
+    await menu.waitFor();
+    assert.equal(await item.innerText(), "Remove from recent");
+    await tab.screenshot({ path: capture + "/" + engine + "-recent-menu.png" });
+    await tab.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await tab.locator('[data-testid="recent-1"]:focus').waitFor();
+    await recent.press("Shift+F10");
+    await menu.waitFor();
+    await tab.locator('[data-testid="recent-menu-remove"]:focus').waitFor();
+    await tab.keyboard.press("Enter");
+    await menu.waitFor({ state: "hidden" });
+    await recent.waitFor({ state: "hidden" });
+    await tab.locator('[data-testid="file-search"]:focus').waitFor();
+    await byId("recent-2").click({ button: "right" });
+    await item.click();
+    await byId("recent-empty").waitFor();
+    await tab.reload();
+    await byId("recent-empty").waitFor();
+    await tab.locator("select.copies").waitFor();
+    assert.equal(await tab.locator("select.copies option").count(), 2);
+  } finally {
+    await profile.close();
+  }
+}
+
 async function themeCommands(browser, engine) {
   const tab = await browser.newPage({ locale: "en", colorScheme: "light", viewport: { width: 1240, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -5157,6 +5215,7 @@ async function localeSearch(browser, engine) {
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
+  await recentMenu(browser, engine);
   await themeCommands(browser, engine);
   await themeSettings(browser, engine);
   await motionSettings(browser, engine);
