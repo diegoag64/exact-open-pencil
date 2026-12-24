@@ -543,6 +543,10 @@ extension Board {
           print("paint roots passed")
           return
         }
+        if trial == "paint-cycles" {
+          try await testPaintCycles()
+          return
+        }
         if trial == "paint-boolean" {
           try testBooleanMatrix()
           return
@@ -3554,6 +3558,38 @@ extension Board {
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
     print(hidden ? "hidden size passed" : "group size passed")
+  }
+
+  private func testPaintCycles() async throws {
+    let images = NSHashTable<NSImage>.weakObjects()
+    let engines = NSHashTable<Engine>.weakObjects()
+    for cycle in 1...20 {
+      if cycle > 1 {
+        open(folder.appendingPathComponent("gold-preview.fig"))
+        try await settle()
+      }
+      guard state?.dirty == false, state?.rows.count == 64, pictures.count == 64,
+            engine != nil, order.count == 1 else { throw Failure("Missing paint resources") }
+      displayIfNeeded()
+      engines.add(engine)
+      for (image, _) in pictures.values { images.add(image) }
+      guard images.allObjects.count == 64, engines.allObjects.count == 1 else {
+        throw Failure("Paint resources not tracked")
+      }
+      closeTab()
+      guard state == nil, engine == nil, pictures.isEmpty, tabs.isEmpty, order.isEmpty else {
+        throw Failure("Document still open")
+      }
+      for _ in 0..<100 {
+        try await Task.sleep(nanoseconds: 10_000_000)
+        if images.allObjects.isEmpty && engines.allObjects.isEmpty { break }
+      }
+      print("paint retired", cycle, images.allObjects.count, engines.allObjects.count)
+      guard images.allObjects.isEmpty, engines.allObjects.isEmpty else {
+        throw Failure("Paint resources still alive")
+      }
+    }
+    print("paint cycles passed")
   }
 
   private func testBooleanMatrix() throws {

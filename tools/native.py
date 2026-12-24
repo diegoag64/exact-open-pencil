@@ -909,6 +909,12 @@ def verify_paint(product, work):
             errors.extend(deltas)
     assert max(errors) <= 2, errors
     web.boolean_matrix(runtime(), work)
+    cycles = work / "cycles"
+    cycles.mkdir()
+    (cycles / "welcome.done").touch()
+    (work / "overlap-cycles.fig").rename(cycles / "gold-preview.fig")
+    result = launch(product, cycles, "paint-cycles", "wait:30000", "light")
+    assert "paint cycles passed" in result, result
     shader = work / "shader"
     shader.mkdir()
     (shader / "welcome.done").touch()

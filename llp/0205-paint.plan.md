@@ -245,4 +245,6 @@
 
 [Compare each procedural frame with its source preset](../evidence/0205.md#compare-each-procedural-frame-with-its-source-preset) requires eight distinct WebKit frame matches.
 
-Next in step 1, track AppKit images and document engines across twenty closes.
+[Track AppKit paint resources across twenty closes](../evidence/0205.md#track-appkit-paint-resources-across-twenty-closes) checks that the images and engine are released after every close.
+
+Next in step 1, track WebGPU buffers across twenty document closes.
