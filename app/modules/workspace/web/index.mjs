@@ -322,7 +322,7 @@ class Workspace {
       const { canvas, pointer } = this.drag;
       if (this.drag.pan) canvas.style.cursor = "";
       this.drag = null;
-      if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+      if (pointer !== undefined && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
       this.paint();
     };
     this.cancelHiddenMove = () => {
@@ -1508,14 +1508,15 @@ class Workspace {
     const left = pane.left = anchor?.left ?? offset(width, x, w, 32, camera?.x);
     const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
     const preview = this.drag?.canvas === canvas && this.drag.pan;
-    ctx.setTransform(scale * ratio, 0, 0, scale * ratio,
+    const displayScale = preview?.zoom ?? scale;
+    ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
     for (const row of rows) {
       const { x, y } = this.drag?.id === row.id ? this.drag : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
       ctx.drawImage(bitmap, x + dx, y + dy);
       if ((this.state.paneSelections?.[index] ?? this.state.selection).includes(row.id)) {
-        ctx.lineWidth = 2 / scale;
+        ctx.lineWidth = 2 / displayScale;
         ctx.strokeStyle = "#285df6";
         ctx.strokeRect(x, y, row.width, row.height);
       }
@@ -1598,7 +1599,61 @@ class Workspace {
         this.focusAfterPan(pane.canvas);
     }, false, true);
   }
+  bindPinch(c, index) {
+    const pane = this.panes[index];
+    const tracking = () => this.drag?.canvas === c && this.drag.pinch;
+    const measure = ([a, b]) => {
+      const rect = c.getBoundingClientRect();
+      return {
+        x: (a.clientX + b.clientX) / 2 - rect.left,
+        y: (a.clientY + b.clientY) / 2 - rect.top,
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+      };
+    };
+    c.addEventListener("touchstart", event => {
+      if (tracking()) {
+        if (event.targetTouches.length !== 2) this.cancelMove();
+        return;
+      }
+      if (event.targetTouches.length !== 2 || this.closed || !this.state || this.state.tour ||
+          index !== (this.state.activePane ?? 0) || this.resizing || pane.scale < minZoom ||
+          (this.drag && (!this.drag.touch || this.drag.canvas !== c))) return;
+      event.preventDefault();
+      this.cancelMove();
+      const start = measure(event.targetTouches);
+      if (!start.distance || this.busy) return;
+      c.focus();
+      if (this.busy) return;
+      const { scale, left, top } = pane;
+      this.drag = { canvas: c, pan: { zoom: scale, left, top }, pinch: {
+        distance: start.distance, scale, x: (start.x - left) / scale, y: (start.y - top) / scale,
+      } };
+    }, { passive: false });
+    c.addEventListener("touchmove", event => {
+      const start = tracking();
+      if (!start || event.targetTouches.length !== 2) return;
+      event.preventDefault();
+      const { x, y, distance } = measure(event.targetTouches);
+      const zoom = Math.max(minZoom, Math.min(256, start.scale * distance / start.distance));
+      this.drag.pan = { zoom, left: x - start.x * zoom, top: y - start.y * zoom };
+      this.paint();
+    }, { passive: false });
+    c.addEventListener("touchcancel", () => {
+      if (tracking()) this.cancelMove();
+    });
+    c.addEventListener("touchend", event => {
+      if (!tracking()) return;
+      event.preventDefault();
+      const { left, top, zoom } = this.drag.pan;
+      this.drag = null;
+      if (zoom === pane.scale && left === pane.left && top === pane.top) return;
+      this.navigate(index, {
+        zoom, x: (c.clientWidth / 2 - left) / zoom, y: (c.clientHeight / 2 - top) / zoom,
+      });
+    }, { passive: false });
+  }
   bindInput(c, index) {
+    this.bindPinch(c, index);
     const pane = this.panes[index];
     const wheelStep = createWheelSteps();
     const canNavigate = () => !this.closed && this.state && !this.state.tour &&
@@ -1638,6 +1693,7 @@ class Workspace {
         this.focusPane(index);
     };
     c.onpointerdown = (e) => {
+      if (e.pointerType === "touch" && !e.isPrimary) return;
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
       if (e.button === 1 || this.hand) {
         e.preventDefault();
@@ -1670,15 +1726,23 @@ class Workspace {
       }
       if (this.busy) return;
       c.focus();
+      if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
       if (!hit || hit !== this.selected() || (this.state.framed && hit === this.state.rows[0])) {
-        this.apply({ kind: "select", ids: hit ? [hit.id] : [] });
+        const ids = hit ? [hit.id] : [];
+        // A second contact may turn the first press into a pinch. Leave the
+        // worker free and preserve selection until a single finger lifts.
+        if (e.pointerType === "touch") {
+          c.setPointerCapture(e.pointerId);
+          this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
+        } else this.apply({ kind: "select", ids });
         return;
       }
       c.setPointerCapture(e.pointerId);
-      this.drag = { ...hit, canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      this.drag = { ...hit, touch: e.pointerType === "touch", canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
     };
     c.onpointermove = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.tap) return;
       if (this.drag.pan) {
         this.drag.pan.left = e.clientX - this.drag.startX;
         this.drag.pan.top = e.clientY - this.drag.startY;
@@ -1692,8 +1756,9 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       c.onpointermove(e);
-      const { x, y, id, pan } = this.drag;
+      const { x, y, id, pan, tap } = this.drag;
       this.drag = null;
+      if (tap) return this.apply({ kind: "select", ids: tap });
       if (pan) {
         c.style.cursor = this.hand === c ? "grab" : "";
         if (pan.left === pane.left && pan.top === pane.top) {

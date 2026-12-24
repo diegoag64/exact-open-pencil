@@ -39,4 +39,6 @@
 
 [WebKit gesture zoom](../evidence/0203.md#webkit-gesture-zoom) checks absolute scale and pointer anchoring.
 
-Next in step 1, check two-finger touchscreen zoom and cancellation.
+[Two-finger canvas zoom](../evidence/0203.md#two-finger-canvas-zoom) checks a moving midpoint, touchcancel and persistence.
+
+Next in step 1, check the remaining finger after a pinch.

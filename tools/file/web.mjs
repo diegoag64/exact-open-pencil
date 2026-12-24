@@ -5411,6 +5411,93 @@ async function splitWheel(browser, engine) {
   }
 }
 
+async function touchPinch(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    const transform = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    });
+    const before = await transform();
+    const session = engine === "chromium" ? await tab.context().newCDPSession(tab) : null;
+    let box = await canvas.boundingBox();
+    const pinch = async (type, offset = 0) => {
+      const xs = type === "Start" ? [80, 160] : type === "Move" ? [60, 220] : [];
+      const touchPoints = xs.map((x, id) => ({ x: box.x + x + offset, y: box.y + 100, id }));
+      if (session) {
+        await session.send("Input.dispatchTouchEvent", { type: "touch" + type, touchPoints });
+      } else {
+        await canvas.evaluate((c, { type, touchPoints }) => {
+          const targetTouches = touchPoints.map(({ x, y }) => ({ clientX: x, clientY: y }));
+          c.dispatchEvent(Object.assign(new Event("touch" + type.toLowerCase(), { cancelable: true }), { targetTouches }));
+        }, { type, touchPoints });
+      }
+    };
+    await byId("insert").click();
+    const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await board.waitFor();
+    const selection = await board.getAttribute("data-selection");
+    assert(selection);
+    for (const end of ["Cancel", "End"]) {
+      await pinch("Start", 120);
+      await pinch("Move", 120);
+      assert.deepEqual(await transform(), [2, before[1] * 2 - 220, before[2] * 2 - 100],
+        engine + " pinch beside selection");
+      await pinch("Cancel");
+      assert.equal(await board.getAttribute("data-selection"), selection);
+      await canvas.tap({ position: { x: 210, y: 100 } });
+      await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+      await pinch("Start");
+      await pinch("Move");
+      assert.equal((await transform())[0], 2, engine + " pinch on unselected layer");
+      await pinch("Cancel");
+      assert.equal(await board.getAttribute("data-selection"), "");
+      await canvas.tap({ position: { x: 70, y: 80 } });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), selection);
+      await pinch("Start");
+      await pinch("Move");
+      const expected = [2, before[1] * 2 - 100, before[2] * 2 - 100];
+      assert.deepEqual(await transform(), expected, engine + " moving midpoint");
+      await pinch(end);
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), selection);
+      assert.deepEqual(await transform(), end === "Cancel" ? before : expected, engine + " touch" + end);
+    }
+    await byId("home").click();
+    await byId("file-search").waitFor();
+    await byId(/^tab-/).click();
+    await canvas.waitFor();
+    assert.equal((await transform())[0], 2, engine + " pinch persistence");
+    await byId("home").click();
+    const picker = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await picker).setFiles(fixture);
+    const framed = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await framed.waitFor();
+    box = await canvas.boundingBox();
+    const initial = await transform();
+    const selected = await framed.getAttribute("data-selection");
+    await pinch("Start", Math.floor(box.width / 2) - 120);
+    await pinch("Move", Math.floor(box.width / 2) - 120);
+    assert(Math.abs((await transform())[0] - 2 * initial[0]) < 0.0001, engine + " framed pinch");
+    await pinch("End");
+    await framed.waitFor();
+    assert.equal(await framed.getAttribute("data-selection"), selected);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function gestureZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6020,6 +6107,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
   await gestureZoom(browser, engine);
+  await touchPinch(browser, engine);
   await splitWheel(browser, engine);
   await dragPan(browser, engine);
   await splitDragPan(browser, engine);
