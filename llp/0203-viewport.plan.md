@@ -95,4 +95,6 @@
 
 [Paint-aware rectangle hits](../evidence/0203.md#paint-aware-rectangle-hits) checks rounded corners, hollow strokes and screen-space tolerance.
 
+[Movable members of a selection](../evidence/0203.md#movable-members-of-a-selection) checks locked members and a second press during pane activation.
+
 Next in step 1, check the hover outline against the rectangle contour.

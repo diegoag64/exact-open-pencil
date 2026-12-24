@@ -6292,6 +6292,66 @@ async function paintHit(browser, engine) {
   }
 }
 
+async function lockedPair(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.stack.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const [back, middle, front] = (await board.getAttribute("data-children")).split(",");
+    assert(back && middle && front);
+    const idle = tab.locator('[data-page][aria-busy="false"]');
+    await tab.locator(".layers button").last().click();
+    await idle.waitFor();
+    for (const offset of [20, 60]) {
+      await canvas.click({ position: { x: 32 + offset, y: 90 }, modifiers: ["Shift"] });
+      await idle.waitFor();
+    }
+    const ids = [front, back, middle].join(",");
+    assert.equal(await idle.getAttribute("data-selection"), ids);
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 52, y + 90);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 62, y + 100);
+    await tab.mouse.up();
+    await idle.waitFor();
+    assert.equal(await idle.getAttribute("data-selection"), ids, engine + " locked member");
+    assert.equal(await idle.getAttribute("data-revision"), "1");
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await canvas.nth(1).waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "focusPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.activatePair = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.first().dblclick({ position: { x: 60, y: 90 } });
+    await tab.evaluate(() => window.activatePair());
+    await idle.waitFor();
+    assert.equal(await idle.getAttribute("data-selection"), back, engine + " second press");
+    for (const [index, value] of [[0, "10"], [1, "50"], [2, "80"]]) {
+      await tab.locator(".layers button").nth(index).click();
+      await idle.waitFor();
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), value);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function overlapHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7571,6 +7631,7 @@ async function localeSearch(browser, engine) {
   await frameBox(browser, engine);
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
+  await lockedPair(browser, engine);
   await paintHit(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);

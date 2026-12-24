@@ -1879,8 +1879,14 @@ class Workspace {
       // MouseDown carries the system click count after PointerDown has
       // armed capture. A repeated press on a leaf selects it without moving it.
       const drag = this.drag;
-      if (e.button !== 0 || e.shiftKey || e.detail < 2 ||
-          drag?.canvas !== c || !drag.id || drag.touch) return;
+      if (e.button !== 0 || e.shiftKey || e.detail < 2) return;
+      if (!drag && this.busy && this.activatingGroup?.canvas === c && !this.queuedMove) {
+        const hit = this.canvasHit(index, e);
+        if (hit && this.activatingGroup.group.has(hit.id))
+          this.pendingEdits.push({ selection: [hit.id] });
+        return;
+      }
+      if (drag?.canvas !== c || !drag.id || drag.touch) return;
       e.preventDefault();
       this.cancelMove();
       if (drag.group) {
@@ -1910,8 +1916,8 @@ class Workspace {
       if (ids.length > 1) {
         const page = this.state.panePages?.[index] ?? this.state;
         drag.group = new Set(ids);
-        drag.toggleOnly = page.rows.some((row, i) =>
-          drag.group.has(row.id) && (row.locked || (page.framed && i === 0)));
+        for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
+        drag.toggleOnly = page.framed && drag.group.has(page.rows[0].id);
         // The worker can only translate unlocked rectangles together.
         // A plain press can still pick up one editable member of a mixed set.
         if (drag.toggleOnly && !shift) {
@@ -1921,11 +1927,13 @@ class Workspace {
         }
       }
       if (activate || ids !== selected) {
+        if (activate && drag.group) this.activatingGroup = drag;
         const selection = activate
           ? this.apply(null, { op: "focusPane", index, ids, revision: this.state.revision })
           : this.apply({ kind: "select", ids });
         if (activate) c.focus();
         selection.then(() => {
+          if (this.activatingGroup === drag) this.activatingGroup = null;
           if (this.closed) return;
           if (activate && this.activeCanvas() !== c && this.host.shadowRoot.activeElement === c)
             this.activeCanvas().focus({ preventScroll: true });
@@ -1979,6 +1987,9 @@ class Workspace {
         return this.paintPane(pane, index);
       }
       if (this.state.paneSelections && (index !== this.state.activePane || this.navigating)) {
+        // Preserve mousedown and its click count while the first press activates this group.
+        if (this.busy && e.pointerType === "mouse" && this.activatingGroup?.canvas === c &&
+            hit && this.activatingGroup.group.has(hit.id)) return;
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
         this.fields.find(field => field.matches(":focus"))?.blur();

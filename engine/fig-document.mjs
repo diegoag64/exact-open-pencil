@@ -322,8 +322,9 @@ export async function dispatch(message) {
   }
   if (intent.kind === "translateSelection") {
     const { ids, dx, dy } = intent;
-    if (!Array.isArray(ids) || ids.length < 2 || ids.length !== current.selection.length ||
-        !ids.every((id, i) => id === current.selection[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
+    const movable = current.selection.filter(id => !graph.getNode(id)?.locked);
+    if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
+        !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
       throw Error("Invalid selection move");
     const items = ids.map(id => {
       const node = graph.getNode(id);
