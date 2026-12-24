@@ -2513,6 +2513,8 @@ class Workspace {
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      // WebKit can navigate back on a repeat after the guide is gone.
+      if (!mod && !e.shiftKey && e.code === "Backspace") e.preventDefault();
       if (!mod && !this.hand && !this.zoomKey && !this.drag && !this.busy &&
           index === (this.state.activePane ?? 0) && this.state.selection.length) {
         if (e.key === "Escape" && !e.shiftKey && !e.repeat) {

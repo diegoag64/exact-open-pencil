@@ -6468,8 +6468,21 @@ async function pageGuide(browser, engine) {
     const selected = tab.locator(".guides [data-selected]");
     await tab.mouse.click(x + 172, y + 210);
     assert.equal(await selected.getAttribute("data-axis"), "x");
-    await tab.keyboard.press("Backspace");
+    await canvas.evaluate(c => {
+      window.guideBackspaces = [];
+      c.addEventListener("keydown", e => {
+        if (e.code !== "Backspace") return;
+        window.guideBackspaces.push([e.repeat, e.defaultPrevented]);
+        e.preventDefault(); // Keep the control run on this document too.
+      });
+    });
+    await tab.keyboard.down("Backspace");
+    await tab.keyboard.down("Backspace");
+    await tab.keyboard.up("Backspace");
     await idle(1);
+    await tab.keyboard.press("Backspace");
+    assert.deepEqual(await tab.evaluate(() => window.guideBackspaces),
+      [[false, true], [true, true], [false, true]], engine + " canvas handles Backspace");
     assert.deepEqual(await positions(), [["y", 85]]);
     await tab.keyboard.press("Control+z");
     await idle(2);
@@ -6485,12 +6498,25 @@ async function pageGuide(browser, engine) {
     await tab.keyboard.press("Delete");
     await idle(3);
     assert.deepEqual(await positions(), [["x", 140]]);
+    // Crossing the threshold parallel to the line still duplicates it.
+    await tab.keyboard.down("Alt");
+    await tab.mouse.move(x + 172, y + 210);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 172, y + 245);
+    await tab.mouse.up();
+    await tab.keyboard.up("Alt");
+    await idle(4);
+    assert.deepEqual(await positions(), [["x", 140], ["x", 140]]);
+    assert.equal(await lines.last().getAttribute("data-selected"), "true");
+    await tab.keyboard.press("Delete");
+    await idle(5);
+    assert.deepEqual(await positions(), [["x", 140]]);
     await tab.mouse.move(x + 10, y + 100);
     await tab.mouse.down({ button: "middle" });
     await tab.mouse.move(x + 40, y + 130);
     await tab.mouse.up({ button: "middle" });
     assert.notEqual(await cursor(), "ew-resize", engine + " released pan");
-    await idle(3);
+    await idle(5);
     await byId("view-menu").click();
     await byId("split-right").click();
     await canvas.nth(1).waitFor();

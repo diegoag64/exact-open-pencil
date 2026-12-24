@@ -163,4 +163,6 @@
 
 [Show guide positions on rulers](../evidence/0203.md#show-guide-positions-on-rulers) checks owner coordinates during drag, hover and selection.
 
-Next in step 2, check Alt duplication at unchanged positions.
+[Keep Backspace on the canvas](../evidence/0203.md#keep-backspace-on-the-canvas) checks repeat keys and coincident guide copies.
+
+Next in step 2, fit the minimap to content and viewport.
