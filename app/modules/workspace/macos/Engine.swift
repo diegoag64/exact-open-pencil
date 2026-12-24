@@ -8,6 +8,20 @@ struct Layer: Decodable {
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
   let axes: [CGFloat]?
+  let parts: [Layer]?
+  let nested, clip: Bool?
+
+  func hit(at point: CGPoint) -> Layer? {
+    guard hidden != true, locked != true, unpainted != true else { return nil }
+    if let parts {
+      guard clip != true || box.contains(point) else { return nil }
+      for child in parts.reversed() {
+        if let hit = child.hit(at: point) { return hit }
+      }
+      return nil
+    }
+    return localBox.contains(point.applying(transform(at: box.origin).inverted())) ? self : nil
+  }
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
   func transform(at origin: CGPoint) -> CGAffineTransform {
     guard let axes, axes.count == 6 else { return CGAffineTransform(translationX: origin.x, y: origin.y) }
@@ -70,7 +84,10 @@ struct Snapshot: Decodable {
   let rows: [Layer]
   let images: [Raster]
   let undo, redo: String?
-  var selected: Layer? { rows.first { $0.id == selection.first } }
+  var selected: Layer? {
+    guard let id = selection.first else { return nil }
+    return rows.first { $0.id == id } ?? rows.first?.parts?.first { $0.id == id }
+  }
 }
 
 struct Copy: Decodable {

@@ -736,12 +736,12 @@ def verify_page_visits(product, folder):
     geometry = work / "geometry.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
-    for kind in ("hidden", "clear"):
+    for kind in ("hidden", "clear", "turnclip", "turnoverflow"):
         case = work / kind
         case.mkdir()
         (case / "welcome.done").touch()
         (work / f"geometry.fig.{kind}.fig").rename(case / "gold-preview.fig")
-        trial = kind + "-rectangles"
+        trial = kind if kind.startswith("turn") else kind + "-rectangles"
         result = launch(product, case, trial, "wait:4000", "light")
         assert trial + " passed" in result, result
     locked = work / "locked"

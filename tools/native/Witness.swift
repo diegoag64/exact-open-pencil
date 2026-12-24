@@ -332,6 +332,29 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "turnclip" || trial == "turnoverflow" {
+          guard let window, let frame = state?.rows.first else { throw Failure("Missing frame") }
+          @MainActor func press(_ x: CGFloat) async throws {
+            let target = CGRect(x: frame.x + x, y: frame.y + 40, width: 0, height: 0)
+            let point = convert(project(target).origin, to: nil)
+            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: click)
+            try await settle()
+          }
+          try await press(195)
+          guard let child = state?.selected, child.name == "Inner", child.id != frame.id,
+                !xField.isEnabled, !yField.isEnabled, xField.doubleValue == 190, yField.doubleValue == 20
+            else { throw Failure("Expected read-only rotated child") }
+          try await press(170)
+          guard state?.selection == [] else { throw Failure("Frame intercepted empty space") }
+          try await press(215)
+          guard state?.selection == (trial == "turnclip" ? [] : [child.id]), state?.revision == 0
+            else { throw Failure("Child clip boundary") }
+          print(trial + " passed")
+          return
+        }
         if trial == "turned-rectangle" {
           guard let window, let row = state?.rows.first, abs(row.worldBox.width - 40) < 0.001,
                 abs(row.worldBox.height - 160) < 0.001 else { throw Failure("Wrong rotated bounds") }

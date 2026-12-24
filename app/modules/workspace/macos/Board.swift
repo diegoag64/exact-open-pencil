@@ -738,7 +738,11 @@ final class Board: NSView, NSTextFieldDelegate {
           image.draw(in: pane.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
                      respectFlipped: true, hints: nil)
         }
-        if selection.contains(row.id) {
+      }
+      for row in state.visibleLayers(in: index) {
+        let targets = [row] + (row.parts ?? [])
+        for row in targets where row.hidden != true && selection.contains(row.id) {
+          let box = row.id == moving ? preview ?? row.box : row.box
           NSColor.controlAccentColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
@@ -771,7 +775,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let row = state?.selected
     title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
-      field.isEnabled = !busy && (state?.framed != true || row?.id != state?.rows.first?.id) && row != nil
+      field.isEnabled = !busy && row?.nested != true && (state?.framed != true || row?.id != state?.rows.first?.id) && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
@@ -1128,7 +1132,7 @@ final class Board: NSView, NSTextFieldDelegate {
     apply(["kind": kind])
   }
   @objc private func position(_ field: NSTextField) {
-    guard !closed, start == nil, let row = state?.selected,
+    guard !closed, start == nil, let row = state?.selected, row.nested != true,
           let number = Double(field.stringValue), number.isFinite else {
       inspect()
       return
@@ -1223,17 +1227,14 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
-    let hit = state.visibleLayers(in: index).reversed().first { layer in
-      layer.locked != true && layer.unpainted != true &&
-        layer.localBox.contains(world.applying(layer.transform(at: layer.box.origin).inverted()))
-    }
+    let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world) }.first
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
       return
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    if let hit, hit.id == state.selected?.id, (!state.framed || hit.id != state.rows.first?.id) {
+    if let hit, hit.nested != true, hit.id == state.selected?.id, (!state.framed || hit.id != state.rows.first?.id) {
       start = p
     } else {
       apply(["kind": "select", "ids": hit.map { [$0.id] } ?? []])

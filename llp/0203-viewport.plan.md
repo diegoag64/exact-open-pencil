@@ -131,4 +131,6 @@
 
 [Fresh hits in inactive panes](../evidence/0203.md#fresh-hits-in-inactive-panes) distinguishes new presses from restored selections.
 
-Next in step 2, check native frame child selection.
+[Select frame children on macOS](../evidence/0203.md#select-frame-children-on-macos) checks rotated child positions and the clip boundary.
+
+Next in step 2, check web ruler ticks against the camera.
