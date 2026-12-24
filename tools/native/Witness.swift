@@ -1122,6 +1122,16 @@ extension Board {
           try await press(110, 90, [children[0].id])
           guard title.stringValue == "Inset", !xField.isEnabled, Double(xField.stringValue) == 40
             else { throw Failure("Nested inspector") }
+          let box = project(rows[0].box)
+          let point = convert(CGPoint(x: box.minX + 110, y: box.minY + 90), to: nil)
+          for deep in [false, true, false] {
+            let move = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: deep ? [.command] : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!
+            mouseMoved(with: move)
+            guard let leaf = children[0].contents?.first, hover?.id == (deep ? leaf.id : nil)
+              else { throw Failure("Nested hover") }
+          }
           try await press(190, 130, [children[1].id])
           try await press(235, 125, [children[1].id])
           try await press(270, 95, [children[2].id])

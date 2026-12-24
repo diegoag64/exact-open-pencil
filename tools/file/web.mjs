@@ -7875,6 +7875,17 @@ async function nestedFrame(browser, engine) {
     };
     const inset = await click(110, 90, "Inset");
     assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "40");
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    await tab.mouse.move(left + 55, top + 45);
+    const plain = await pixels();
+    await tab.mouse.move(left + 110, top + 90);
+    assert(plain === await pixels(), engine + " plain hover inside selected Inset");
+    await tab.keyboard.down("Meta");
+    await tab.mouse.move(left + 111, top + 90);
+    assert(plain !== await pixels(), engine + " deep hover on Leaf");
+    await tab.keyboard.up("Meta");
+    await tab.mouse.move(left + 110, top + 90);
+    assert(plain === await pixels(), engine + " clear deep hover");
     await tab.screenshot({ path: capture + "/" + engine + "-nested-frame.png" });
     await tab.keyboard.press("Enter");
     await board.waitFor();

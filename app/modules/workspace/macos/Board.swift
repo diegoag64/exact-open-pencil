@@ -914,7 +914,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if guideCursorAxis != nil { clearHover() }
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     guard let row = state.layerHit(in: index, at: world, scale: pane.scale,
-                                   deep: event.modifierFlags.contains(.command), hovering: true),
+                                   deep: event.modifierFlags.contains(.command)),
           row.frame != true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
     if hover?.index == index && hover?.id == row.id { return }

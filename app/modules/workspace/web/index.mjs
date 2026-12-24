@@ -2066,8 +2066,7 @@ class Workspace {
           // bounds above also clip padded hits on its children.
           if (!guide && child.contents && !child.locked) {
             const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-            if (drill || e.metaKey || e.ctrlKey || child.contents.some(leaf => selected.includes(leaf.id)) ||
-                (!background && selected.includes(child.id))) {
+            if (drill || e.metaKey || e.ctrlKey || child.contents.some(leaf => selected.includes(leaf.id))) {
               const leaf = child.contents.findLast(hits);
               if (leaf) return leaf;
             }

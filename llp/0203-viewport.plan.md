@@ -393,4 +393,6 @@
 
 [Select painted siblings through empty frames](../evidence/0203.md#select-painted-siblings-through-empty-frames) checks clear frame fallback on both hosts.
 
-Next in step 3, check plain hover within a selected child frame.
+[Match nested hover to plain presses](../evidence/0203.md#match-nested-hover-to-plain-presses) checks ordinary and modified hover on both hosts.
+
+Next in step 3, check web secondary clicks inside a frame.
