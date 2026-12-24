@@ -307,4 +307,6 @@
 
 [Clear macOS layers when selecting guides](../evidence/0203.md#clear-macos-layers-when-selecting-guides) checks guide presses and creation with an existing selection.
 
+[Clear web layers when selecting guides](../evidence/0203.md#clear-web-layers-when-selecting-guides) checks creation, clicks and transfers after reopening.
+
 Next in step 3, show macOS guide positions on rulers.

@@ -1376,9 +1376,16 @@ class Workspace {
       throw error;
     }
   }
-  apply(intent, request) {
+  apply(intent, request, clearingGuide) {
     return this.run(async () => {
-      await this.applyOnce(intent, request);
+      try {
+        await this.applyOnce(intent, request, { keepGuide: !!clearingGuide });
+      } finally {
+        if (clearingGuide) clearingGuide.clearing = false;
+      }
+      if (clearingGuide?.drop && !this.closed) {
+        await this.applyOnce(clearingGuide.drop, null, { visibility: clearingGuide.visibility });
+      }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
         const { id, axis, value, history, fromPalette, move, selection } = this.pendingEdits.shift();
@@ -1402,8 +1409,12 @@ class Workspace {
       }
     }, !request);
   }
-  async applyOnce(intent, request) {
-    const guideVisibility = this.tabs.get(this.active)?.guideVisibility;
+  async applyOnce(intent, request, { keepGuide = false, visibility = this.tabs.get(this.active)?.guideVisibility ?? 0 } = {}) {
+    const guideVisibility = visibility;
+    if (this.state.selection.length && ["addPageGuide", "addFrameGuide"].includes(intent?.kind)) {
+      await this.applyOnce({ kind: "select", ids: [] });
+      if (this.closed) return;
+    }
     const state = await this.ask(this.worker, request ? { ...request, visit: this.state.visit } : {
       op: "apply",
       visit: this.state.visit,
@@ -1429,13 +1440,13 @@ class Workspace {
     // A new or transferred guide is appended. A move within its owner
     // retains the same index, even if its coordinate did not change.
     // Hiding then showing guides while the worker is busy also clears selection.
-    if (guideVisibility === tab.guideVisibility && !tab.hideGuides &&
+    if (guideVisibility === (tab.guideVisibility ?? 0) && !tab.hideGuides &&
         ["addPageGuide", "addFrameGuide", "moveGuide"].includes(intent?.kind)) {
       const from = intent.kind === "moveGuide" ? intent.to : intent.id;
       const guides = from ? state.rows.find(row => row.id === from)?.guides : state.guides;
       const index = intent.kind === "moveGuide" && intent.from === from ? intent.index : guides.length - 1;
       tab.selectedGuide = { from, index, revision: state.revision };
-    } else if (intent || request?.op !== "zoomPane" || state.activePane !== this.state.activePane) {
+    } else if (!keepGuide && (intent || request?.op !== "zoomPane" || state.activePane !== this.state.activePane)) {
       delete tab.selectedGuide;
     }
     this.update(state);
@@ -2560,8 +2571,12 @@ class Workspace {
         }
         c.setPointerCapture(e.pointerId);
         c.style.cursor = guideAxis === "x" ? "ew-resize" : "ns-resize";
-        this.drag = { canvas: c, pointer: e.pointerId, guideAxis, source: e.altKey ? null : source,
+        const drag = this.drag = { canvas: c, pointer: e.pointerId, guideAxis, source: e.altKey ? null : source,
           revision: this.state.revision, page: this.state.page, startX: e.clientX, startY: e.clientY };
+        if (source && this.state.selection.length) {
+          drag.clearing = true;
+          this.apply({ kind: "select", ids: [] }, null, drag);
+        }
         return;
       }
       if (this.tabs.get(this.active)?.selectedGuide) {
@@ -2740,18 +2755,24 @@ class Workspace {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.guideAxis) {
         c.onpointermove(e);
-        const { guidePreview: guide, source, revision, page } = this.drag;
+        const drag = this.drag;
+        const { guidePreview: guide, source, revision, page } = drag;
+        const drop = intent => {
+          if (!drag.clearing) return this.apply(intent);
+          drag.visibility = this.tabs.get(this.active).guideVisibility ?? 0;
+          drag.drop = intent;
+        };
         this.drag = null;
         c.style.cursor = "";
         this.paintPane(pane, index);
-        if (!guide || this.busy || revision !== this.state.revision || page !== this.state.page ||
+        if (!guide || (this.busy && !drag.clearing) || revision !== this.state.revision || page !== this.state.page ||
             index !== (this.state.activePane ?? 0)) return;
         if (!this.tabs.get(this.active)?.hideRulers && (e.offsetX < 20 || e.offsetY < 20))
-          return source ? this.apply({ kind: "removeGuide", ...source }) : undefined;
+          return source ? drop({ kind: "removeGuide", ...source }) : undefined;
         if (e.offsetX < 0 || e.offsetY < 0 || e.offsetX >= c.clientWidth || e.offsetY >= c.clientHeight) return;
         const { axis, position, id } = guide;
-        if (source) return this.apply({ kind: "moveGuide", ...source, to: id, position });
-        return this.apply({ kind: id ? "addFrameGuide" : "addPageGuide", id, axis, position });
+        if (source) return drop({ kind: "moveGuide", ...source, to: id, position });
+        return drop({ kind: id ? "addFrameGuide" : "addPageGuide", id, axis, position });
       }
       if (this.drag.boxIds) {
         const ids = this.drag.boxIds;

@@ -6531,6 +6531,12 @@ async function frameGuide(browser, engine) {
     ]));
     const box = await canvas.boundingBox();
     const left = Math.round((box.width - 300) / 2), top = Math.round((box.height - 200) / 2);
+    const selectLayer = async () => {
+      await tab.locator(".layers button").first().click();
+      await tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]').waitFor();
+    };
+    const selectedLayers = () => tab.locator("[data-selection]").getAttribute("data-selection");
+    await selectLayer();
     await tab.mouse.move(x + 10, y + 100);
     await tab.mouse.down();
     await tab.mouse.move(x + left + 300, y + top + 100);
@@ -6547,6 +6553,12 @@ async function frameGuide(browser, engine) {
     assert.equal(await tab.locator(".guides path[stroke-dasharray]").count(), 1);
     await tab.mouse.up();
     await idle(1);
+    assert.equal(await selectedLayers(), "", engine + " guide creation retained layers");
+    await selectLayer();
+    await tab.mouse.click(x + left + 55, y + top + 55);
+    await idle(1);
+    assert.equal(await selectedLayers(), "", engine + " guide press retained layers");
+    assert.equal(await lines.first().getAttribute("data-selected"), "true");
     assert.equal(await tab.locator(".guides path[stroke-dasharray]").count(), 0);
     assert.equal(Number(await lines.first().getAttribute("y1")), top);
     assert.equal(Number(await lines.first().getAttribute("y2")), top + 200);
@@ -6585,7 +6597,9 @@ async function frameGuide(browser, engine) {
       await tab.mouse.up();
       await idle(revision);
     };
+    await selectLayer();
     await transfer(left + 55, left - 40, 1);
+    assert.equal(await selectedLayers(), "", engine + " transfer retained layers");
     assert.deepEqual(await positions(), [["y", 160], ["x", 10]]);
     await transfer(left - 40, left - 60, 2);
     assert.deepEqual(await positions(), [["y", 160], ["x", -10]], engine + " moved only transferred guide");
@@ -6798,6 +6812,9 @@ async function pageGuideSnap(browser, engine) {
     await tab.mouse.down();
     await tab.mouse.move(x + 300, y + 160);
     await tab.mouse.up();
+    await idle(12);
+    // Creating the guide cleared the inserted layer. Select both explicitly.
+    await canvas.click({ position: { x: 70, y: 80 } });
     await idle(12);
     await canvas.click({ position: { x: 195, y: 80 }, modifiers: ["Shift"] });
     await idle(12);
