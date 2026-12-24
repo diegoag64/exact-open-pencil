@@ -1999,7 +1999,7 @@ class Workspace {
         const page = this.state.panePages?.[index] ?? this.state;
         this.drag.boxIds = page.rows.filter((row, i) => {
           if (row.locked) return false;
-          if (page.framed && i === 0)
+          if (page.framed && i === 0 && !row.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
         }).map(row => row.id);

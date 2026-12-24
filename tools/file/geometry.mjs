@@ -31,3 +31,18 @@ graph.createNode("RECTANGLE", second.id, {
 const unsupported = graph.addPage("Unsupported");
 graph.createNode("ELLIPSE", unsupported.id, { width: 40, height: 40 });
 await Bun.write(process.env.GEOMETRY + ".pages.fig", (await figFormat.writeDocument(graph)).data);
+
+// Identical page bounds make a partial marquee comparable with and without children.
+const selection = new SceneGraph();
+const root = selection.getPages()[0];
+const parent = selection.createNode("FRAME", root.id, {
+  width: 200, height: 160, fills: [solid(1, 0, 0)],
+});
+selection.createNode("RECTANGLE", root.id, {
+  x: 220, width: 80, height: 60, locked: true, fills: [solid(0, 0, 1)],
+});
+await Bun.write(process.env.GEOMETRY + ".empty.fig", (await figFormat.writeDocument(selection)).data);
+selection.createNode("RECTANGLE", parent.id, {
+  width: 20, height: 20, fills: [solid(0, 1, 0)],
+});
+await Bun.write(process.env.GEOMETRY + ".parent.fig", (await figFormat.writeDocument(selection)).data);

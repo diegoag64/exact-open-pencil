@@ -6249,6 +6249,42 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function frameBox(browser, engine) {
+  for (const kind of ["empty", "parent"]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    const canvas = tab.locator("canvas:visible");
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles(capture + "/geometry.fig." + kind + ".fig");
+      await canvas.waitFor();
+      const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await board.waitFor();
+      const [frame, locked] = (await board.getAttribute("data-children")).split(",");
+      assert(frame && locked);
+      const { x, y, width, height } = await canvas.boundingBox();
+      const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 160) / 2);
+      for (const full of [false, true]) {
+        await tab.mouse.move(left - 12, top - 12);
+        await tab.mouse.down();
+        await tab.mouse.move(left + (full ? 312 : 100), top + (full ? 172 : 80));
+        await tab.mouse.up();
+        await board.waitFor();
+        assert.equal(await board.getAttribute("data-selection"), full || kind === "empty" ? frame : "",
+          engine + " " + kind + " full " + full);
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function selectBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7106,6 +7142,7 @@ async function localeSearch(browser, engine) {
   await firstMove(browser, engine);
   await splitMove(browser, engine);
   await selectBox(browser, engine);
+  await frameBox(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);

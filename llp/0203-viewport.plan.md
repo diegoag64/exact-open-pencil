@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
+**Governs:** `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -77,4 +77,6 @@
 
 [Undo after switching panes](../evidence/0203.md#undo-after-switching-panes) checks a delayed activation and a rejected activation.
 
-Next in step 1, check toggling individual rectangles with Shift.
+[Empty and populated frames](../evidence/0203.md#empty-and-populated-frames) checks a partial marquee, full enclosure and locked siblings.
+
+Next in step 1, check Shift clicks on top-level rectangles.
