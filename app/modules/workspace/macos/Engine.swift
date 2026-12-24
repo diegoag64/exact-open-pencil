@@ -6,6 +6,23 @@ struct CanvasGuide: Decodable {
   let position: CGFloat
 }
 
+extension Array where Element == Layer {
+  func parentOf(_ id: String) -> Layer? {
+    for row in self {
+      if let parent = row.parentOf(id) { return parent }
+    }
+    return nil
+  }
+
+  func layer(_ id: String) -> Layer? {
+    for row in self {
+      if row.id == id { return row }
+      if row.parts != nil, let child = row.selectionRows.first(where: { $0.id == id }) { return child }
+    }
+    return nil
+  }
+}
+
 struct Layer: Decodable {
   let guides: [CanvasGuide]?
   let id, name: String
@@ -113,6 +130,18 @@ struct Layer: Decodable {
     }
     path.closeSubpath()
     return path
+  }
+
+  // A plain press on painted padding has no selectable layer, but it
+  // stops the hit search and starts a marquee inside that container.
+  func marqueeScope(at point: CGPoint, scale: CGFloat) -> Layer? {
+    guard let parts, hidden != true, locked != true else { return nil }
+    let inside = point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY
+    if section == true, inside || clip != true,
+       let inner = parts.last(where: {
+         $0.contents != nil && $0.hasPaint == true && $0.hit(at: point, scale: scale) != nil
+       }) { return inner }
+    return inside && hasPaint == true ? self : nil
   }
 
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false, deep: Bool = false) -> Layer? {
@@ -306,7 +335,10 @@ struct Snapshot: Decodable {
                 deep: Bool = false, drill: Bool = false) -> Layer? {
     // Double-click searches inside the plain hit. Only Command looks through it.
     for row in (panePages?[index].rows ?? rows).reversed() {
-      guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep) else { continue }
+      guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep) else {
+        if row.section == true && row.marqueeScope(at: point, scale: scale) != nil { return nil }
+        continue
+      }
       if hit.locked != true, let contents = hit.contents {
         let ids = paneSelections?[index] ?? selection
         if deep || drill || contents.contains(where: { ids.contains($0.id) }) {
@@ -336,7 +368,7 @@ struct Snapshot: Decodable {
   let undo, redo: String?
   var selected: Layer? {
     guard let id = selection.first else { return nil }
-    return rows.first { $0.id == id } ?? rows.first?.selectionRows.first { $0.id == id }
+    return rows.layer(id)
   }
 }
 

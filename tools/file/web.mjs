@@ -6207,7 +6207,7 @@ async function frameCards(browser, engine) {
 
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
-    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear"])
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass"])
       await sectionClicks(browser, engine, other);
   }
   const painted = scene === "section-painted";
@@ -6241,6 +6241,55 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene.startsWith("over-")) {
+      const transparent = scene === "over-glass";
+      const pixels = () => canvas.evaluate(c => c.toDataURL());
+      await tab.mouse.move(x + 25, y + 25);
+      const resting = await pixels();
+      await tab.mouse.move(x + 100, y + 110);
+      assert.equal((await pixels()) !== resting, transparent, scene + " hover through section");
+      await press(100, 110, transparent ? "Light A chip" : "Dark");
+      await press(150, 130, "");
+      await press(150, 130, "Dark A", "right");
+      await press(150, 130, "");
+      await tab.mouse.move(x + 150, y + 130);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 530, y + 230, { steps: 5 });
+      await tab.mouse.up();
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(), "Dark A chip");
+      return;
+    }
+    if (scene === "section-pair") {
+      await press(120, 100, "Light A chip");
+      await press(120, 400, "Dark A chip");
+      await press(460, 400, "Dark B chip");
+      await press(460, 400, "Dark B chip", "right");
+      async function step(key, name) {
+        await canvas.press(key);
+        await board.waitFor();
+        assert.equal(await tab.locator(".inspector #name").innerText(), name);
+        if (ids.has(name)) assert.equal(await board.getAttribute("data-selection"), ids.get(name));
+      }
+      await step("Shift+Enter", "Dark B");
+      await step("Tab", "Dark A");
+      await step("Enter", "Dark A chip");
+      await step("Shift+Enter", "Dark A");
+      await step("Shift+Enter", "Dark");
+      await tab.keyboard.down("Shift");
+      try { await press(460, 400, "Dark B chip"); } finally { await tab.keyboard.up("Shift"); }
+      await press(120, 280, "");
+      await tab.mouse.move(x + 20, y + 330);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 480, y + 460, { steps: 5 });
+      await tab.mouse.up();
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(), "Dark A, Dark B");
+      await tab.screenshot({ path: capture + "/" + engine + "-section-pair.png" });
+      await press(120, 280, "");
+      assert.equal(await board.getAttribute("data-undo"), "");
+      return;
     }
     if (scene.endsWith("-clear")) {
       const clear = scene === "both-clear";

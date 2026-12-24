@@ -445,4 +445,8 @@
 
 [Look through empty clear frames on deep presses](../evidence/0203.md#look-through-empty-clear-frames-on-deep-presses) checks the paint behind an empty frame and preserves marquee scope in its sibling.
 
-Next in step 3, check selection navigation across sibling sections.
+[Navigate between simple sibling sections](../evidence/0203.md#navigate-between-simple-sibling-sections) checks artwork, keyboard selection and marquee scope in the second section.
+
+[Stop hits at painted section padding](../evidence/0203.md#stop-hits-at-painted-section-padding) checks overlapping sections and a covered editable rectangle.
+
+Next in step 3, check nested row selection against the swatch fixture.

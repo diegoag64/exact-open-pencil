@@ -1522,7 +1522,7 @@ extension Board {
           print("guide lines passed")
           return
         }
-        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear"].contains(trial) {
+        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass"].contains(trial) {
           guard let window, let section = state?.rows.first, let children = section.parts,
                 children.count == 2 else { throw Failure("Missing section frames") }
           @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) -> NSEvent {
@@ -1543,6 +1543,66 @@ extension Board {
           @MainActor func click(_ x: CGFloat, _ y: CGFloat) {
             mouseDown(with: event(.leftMouseDown, x, y))
             mouseUp(with: event(.leftMouseUp, x, y))
+          }
+          if trial.hasPrefix("over-") {
+            guard let dark = state?.rows.last, let frame = dark.parts?.first, let chip = frame.contents?.first,
+                  let back = children.first?.contents?.first else { throw Failure("Missing overlap") }
+            click(100, 110)
+            try await check([trial == "over-glass" ? back.id : dark.id])
+            click(150, 130)
+            try await check([])
+            rightMouseDown(with: event(.rightMouseDown, 150, 130))
+            try await check([frame.id])
+            click(150, 130)
+            try await check([])
+            mouseDown(with: event(.leftMouseDown, 150, 130))
+            mouseDragged(with: event(.leftMouseDragged, 530, 230))
+            mouseUp(with: event(.leftMouseUp, 530, 230))
+            try await check([chip.id])
+            print(trial + " passed")
+            return
+          }
+          if trial == "section-pair" {
+            guard let dark = state?.rows.last, let frames = dark.parts, frames.count == 2,
+                  let lightChip = children[0].contents?.first, let a = frames[0].contents?.first,
+                  let b = frames[1].contents?.first, window.makeFirstResponder(self)
+              else { throw Failure("Missing paired sections") }
+            @MainActor func step(_ code: UInt16, shift: Bool = false) {
+              let text = code == 48 ? "\t" : "\r"
+              window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: code)!)
+            }
+            click(120, 100)
+            try await check([lightChip.id])
+            click(120, 400)
+            try await check([a.id])
+            click(460, 400)
+            try await check([b.id])
+            rightMouseDown(with: event(.rightMouseDown, 460, 400))
+            try await check([b.id])
+            step(36, shift: true)
+            try await check([frames[1].id])
+            step(48)
+            try await check([frames[0].id])
+            step(36)
+            try await check([a.id])
+            step(36, shift: true)
+            try await check([frames[0].id])
+            step(36, shift: true)
+            try await check([dark.id])
+            mouseDown(with: event(.leftMouseDown, 460, 400, [.shift]))
+            mouseUp(with: event(.leftMouseUp, 460, 400, [.shift]))
+            try await check([b.id])
+            click(120, 280)
+            try await check([])
+            mouseDown(with: event(.leftMouseDown, 20, 330))
+            mouseDragged(with: event(.leftMouseDragged, 480, 460))
+            mouseUp(with: event(.leftMouseUp, 480, 460))
+            try await check(frames.map { $0.id })
+            print(trial + " passed")
+            return
           }
           if trial.hasSuffix("-clear") {
             let clear = trial == "both-clear"

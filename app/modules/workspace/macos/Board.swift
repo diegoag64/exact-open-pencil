@@ -1950,7 +1950,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if event.keyCode == 48, flags.isEmpty || flags == [.shift], !hand, zoomKey == nil {
       let step = flags.contains(.shift) ? 1 : -1
       let ids = state.selection.map { id in
-        let parent = state.rows.first?.parentOf(id)
+        let parent = state.rows.parentOf(id)
         let siblings = parent?.contents ?? parent?.parts ?? state.rows
         guard let i = siblings.firstIndex(where: { $0.id == id }) else { return id }
         return siblings[(i + step + siblings.count) % siblings.count].id
@@ -1960,13 +1960,13 @@ final class Board: NSView, NSTextFieldDelegate {
       return true
     }
     guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
-          let frame = state.rows.first, let parts = frame.parts else { return false }
+          state.rows.first?.parts != nil else { return false }
     var ids = [String]()
     for id in state.selection {
       if flags.contains(.shift) {
-        let parent = frame.parentOf(id)?.id ?? id
+        let parent = state.rows.parentOf(id)?.id ?? id
         if !ids.contains(parent) { ids.append(parent) }
-      } else if let children = id == frame.id ? parts : parts.first(where: { $0.id == id })?.contents {
+      } else if let layer = state.rows.layer(id), let children = layer.parts ?? layer.contents {
         ids.append(contentsOf: children.map(\.id))
       } else {
         ids.append(id)
@@ -2405,9 +2405,10 @@ final class Board: NSView, NSTextFieldDelegate {
       let selected = state.paneSelections?[index] ?? state.selection
       let ids: [String]
       if let hit, finishingEdit, !secondary, event.modifierFlags.contains(.shift) {
-        let parent = (state.panePages?[index].rows ?? state.rows).first
+        let layers = state.panePages?[index].rows ?? state.rows
+        let parent = layers.parentOf(hit.id)
         ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
-          : selected.filter { hit.nested != true || ($0 != parent?.id && $0 != parent?.parentOf(hit.id)?.id) } + [hit.id]
+          : selected.filter { hit.nested != true || ($0 != parent?.id && $0 != parent.flatMap { layers.parentOf($0.id)?.id }) } + [hit.id]
       } else {
         ids = hit.map { (secondary || $0.nested == true) && selected.contains($0.id) ? selected : [$0.id] } ?? []
       }
@@ -2432,28 +2433,23 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
       guard window?.makeFirstResponder(self) == true else { return }
-      // A painted frame can own the marquee even when its section is clear.
-      let candidate = rows.first { $0.parts != nil && $0.locked != true && $0.hidden != true &&
-        world.x >= $0.box.minX && world.x <= $0.box.maxX &&
-        world.y >= $0.box.minY && world.y <= $0.box.maxY }
-      let container = candidate?.hasPaint == true ? candidate : nil
-      let inner = candidate?.section == true ? candidate?.parts?.last(where: {
-        $0.contents != nil && $0.hasPaint != false && $0.hit(at: world, scale: pane.scale) != nil
-      }) : nil
+      let scope = rows.reversed().lazy.compactMap { $0.marqueeScope(at: world, scale: pane.scale) }.first
       start = p
-      marquee = Marquee(index: index, pane: pane, rows: inner?.contents ?? container?.parts ?? rows,
-                        nested: inner != nil || container != nil, sectionOnClick: inner == nil && container?.section == true &&
-                          selected.isEmpty ? container?.id : nil)
+      marquee = Marquee(index: index, pane: pane, rows: scope?.contents ?? scope?.parts ?? rows,
+                        nested: scope != nil, sectionOnClick: scope?.section == true &&
+                          selected.isEmpty ? scope?.id : nil)
       needsDisplay = true
       return
     }
     // A nested selection cannot start a rectangle move. As on web,
     // Shift adds the child in place of its parent, keeping other IDs.
     if let hit, event.modifierFlags.contains(.shift), !busy,
-       let frame = rows.first, frame.parts != nil,
-       hit.nested == true || selected.contains(where: { frame.parentOf($0) != nil }) {
+       rows.first?.parts != nil,
+       hit.nested == true || selected.contains(where: { rows.parentOf($0) != nil }) {
+      let parent = rows.parentOf(hit.id)
+      let ancestor = parent.flatMap { rows.parentOf($0.id) }
       let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
-        : selected.filter { hit.nested != true || ($0 != frame.id && $0 != frame.parentOf(hit.id)?.id) } + [hit.id]
+        : selected.filter { hit.nested != true || ($0 != ancestor?.id && $0 != parent?.id) } + [hit.id]
       if state.activePane != nil {
         paneCommand("focusPane", index: index, ids: ids)
       } else {

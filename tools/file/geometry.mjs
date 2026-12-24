@@ -61,6 +61,48 @@ for (const painted of [true, false]) {
     (await figFormat.writeDocument(clickScene)).data);
 }
 
+const pairs = new SceneGraph();
+const pairsPage = pairs.getPages()[0].id;
+for (const [name, y] of [["Light", 0], ["Dark", 300]]) {
+  const parent = pairs.createNode("SECTION", pairsPage, {
+    name, y, width: 760, height: 260, fills: [solid(0.85, 0.85, 0.85)],
+  });
+  for (const x of [40, 380]) {
+    const label = name + (x === 40 ? " A" : " B");
+    const frame = pairs.createNode("FRAME", parent.id, {
+      name: label, x, y: 40, width: 300, height: 180, fills: [solid(1, 1, 1)],
+    });
+    pairs.createNode("RECTANGLE", frame.id, {
+      name: label + " chip", x: 40, y: 40, width: 120, height: 60,
+      fills: [y ? solid(0.2, 0.3, 0.6) : solid(0.5, 0.7, 1)],
+    });
+    if (pairs.hitTestSelectable(x + 80, y + 100, pairsPage, new Set(), { pad: 3.5 })?.name !== label + " chip")
+      throw Error("Reference sibling section changed");
+  }
+}
+await Bun.write(process.env.GEOMETRY + ".section-pair.fig", (await figFormat.writeDocument(pairs)).data);
+
+const upper = pairs.getChildren(pairsPage)[1];
+pairs.updateNode(upper.id, { x: 80, y: 80 });
+// An unlocked top-level rectangle behind painted padding must never start a move.
+const behind = pairs.createNode("RECTANGLE", pairsPage, {
+  name: "Covered", x: 90, y: 95, width: 80, height: 50, fills: [solid(1, 0.5, 0.2)],
+});
+pairs.insertChildAt(behind.id, pairsPage, 1);
+for (const transparent of [false, true]) {
+  if (transparent) {
+    pairs.deleteNode(behind.id);
+    pairs.updateNode(upper.id, { fills: [] });
+  }
+  for (const [x, y, name] of [[100, 110, transparent ? "Light A chip" : "Dark"], [150, 130, "Dark A"]]) {
+    const target = pairs.hitTestSelectable(x, y, pairsPage, new Set(), { pad: 3.5 }) ??
+      pairs.hitTestOpenContainer(x, y, pairsPage);
+    if (target?.name !== name) throw Error("Reference section overlap changed " + target?.name);
+  }
+  await Bun.write(process.env.GEOMETRY + (transparent ? ".over-glass.fig" : ".over-solid.fig"),
+    (await figFormat.writeDocument(pairs)).data);
+}
+
 const cover = new SceneGraph();
 const section = cover.createNode("SECTION", cover.getPages()[0].id, {
   name: "Cover", clipsContent: false, width: 320, height: 5576, fills: [solid(0.2, 0.3, 0.9)],

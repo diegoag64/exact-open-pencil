@@ -156,13 +156,13 @@ function hitRows(rows) {
     const n = graph.getNode(row.id);
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
-    // Only the leading frame has child and guide navigation. Additional
-    // frames are selectable as a unit, with the same read-only placement.
+    // A leading frame owns guide navigation. On section pages expose
+    // each simple section for read-only navigation.
     if (container(n)) row.frame = true;
     if (n.type === "SECTION") {
       // Open a simple frame row for navigation only. More complex sections
       // retain the atomic cover fallback and no section owns frame guides.
-      if (row !== rows[0] || n.flipX || n.flipY || n.skew || n.layoutMode !== "NONE") continue;
+      if ((row !== rows[0] && !rows[0].section) || n.flipX || n.flipY || n.skew || n.layoutMode !== "NONE") continue;
       const frames = graph.getChildren(n.id);
       if (!frames.length || !frames.every(c => c.type === "FRAME" && c.visible && !c.isMask &&
           !c.internalOnly && !c.rotation && !c.skew && !c.flipX && !c.flipY && c.layoutMode === "NONE")) continue;
