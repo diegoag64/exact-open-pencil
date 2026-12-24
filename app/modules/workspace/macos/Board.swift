@@ -1140,22 +1140,6 @@ final class Board: NSView, NSTextFieldDelegate {
           border.stroke()
         }
       }
-      if index == movePane && !snapLines.isEmpty {
-        NSColor(srgbRed: 1, green: 0, blue: 143/255, alpha: 1).setStroke()
-        for guide in snapLines {
-          let line = NSBezierPath()
-          if guide.axis == "x" {
-            let x = pane.origin.x + guide.position * pane.scale
-            line.move(to: CGPoint(x: x, y: pane.origin.y + guide.from * pane.scale))
-            line.line(to: CGPoint(x: x, y: pane.origin.y + guide.to * pane.scale))
-          } else {
-            let y = pane.origin.y + guide.position * pane.scale
-            line.move(to: CGPoint(x: pane.origin.x + guide.from * pane.scale, y: y))
-            line.line(to: CGPoint(x: pane.origin.x + guide.to * pane.scale, y: y))
-          }
-          line.stroke()
-        }
-      }
       if let rect = boxDrag?.rect {
         let color = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
         color.withAlphaComponent(34/255).setFill()
@@ -1170,6 +1154,22 @@ final class Board: NSView, NSTextFieldDelegate {
         drawGuides(page?.guides ?? state.guides, index: index, in: pane, owner: nil, delta: delta)
         if let frame = (page?.rows ?? state.rows).first, frame.parts != nil, frame.hidden != true {
           drawGuides(frame.guides, index: index, in: pane, owner: frame, delta: delta)
+        }
+      }
+      if index == movePane && !snapLines.isEmpty {
+        NSColor(srgbRed: 1, green: 0, blue: 143/255, alpha: 1).setStroke()
+        for guide in snapLines {
+          let line = NSBezierPath()
+          if guide.axis == "x" {
+            let x = pane.origin.x + guide.position * pane.scale
+            line.move(to: CGPoint(x: x, y: pane.origin.y + guide.from * pane.scale))
+            line.line(to: CGPoint(x: x, y: pane.origin.y + guide.to * pane.scale))
+          } else {
+            let y = pane.origin.y + guide.position * pane.scale
+            line.move(to: CGPoint(x: pane.origin.x + guide.from * pane.scale, y: y))
+            line.line(to: CGPoint(x: pane.origin.x + guide.to * pane.scale, y: y))
+          }
+          line.stroke()
         }
       }
       if let drag = guideDrag, drag.index == index, let position = drag.position {

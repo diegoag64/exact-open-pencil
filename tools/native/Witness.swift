@@ -1178,7 +1178,12 @@ extension Board {
             guard preview?.minX == row.x + 15, try strip() == idle else { throw Failure("Guide snap threshold") }
             fire(.leftMouseDragged, 17, 0)
             guard preview?.maxX == target else { throw Failure("Guide snap edge") }
-            guard try strip() != idle else { throw Failure("Guide snap feedback") }
+            guard let feedback = NSBitmapImageRep(data: try strip()),
+                  let pink = feedback.colorAt(x: feedback.pixelsWide / 2, y: feedback.pixelsHigh / 2)?.usingColorSpace(.sRGB),
+                  pink.redComponent > 0.8, pink.blueComponent - pink.greenComponent > 0.15
+              else { throw Failure("Covered guide snap feedback") }
+            fire(.leftMouseDragged, 17.25, 0, bypass: true)
+            guard preview?.minX == row.x + 17.25 else { throw Failure("Fractional Control bypass") }
             fire(.leftMouseDragged, 17, 0, bypass: true)
             guard preview?.minX == row.x + 17, try strip() == idle else { throw Failure("Guide snap bypass") }
             fire(.leftMouseDragged, 17 + row.box.width, 0)

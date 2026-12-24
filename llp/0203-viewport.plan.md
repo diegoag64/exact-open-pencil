@@ -319,4 +319,6 @@
 
 [Handle keys during macOS guide selection](../evidence/0203.md#handle-keys-during-macos-guide-selection) checks immediate Escape and forward Delete.
 
-Next in step 3, draw macOS snap feedback above guides.
+[Draw macOS snap feedback above guides](../evidence/0203.md#draw-macos-snap-feedback-above-guides) checks the rendered line colour and fractional bypass.
+
+Next in step 3, preserve web history order during guide selection.
