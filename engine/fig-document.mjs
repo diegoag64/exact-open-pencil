@@ -111,7 +111,7 @@ function supported(page) {
       (n, i) =>
         (n.type !== "RECTANGLE" && (i !== 0 || n.type !== "FRAME")) ||
         n.rotation ||
-        !n.visible ||
+        (!n.visible && n.type !== "RECTANGLE") ||
         !(n.width > 0 && n.height > 0) ||
         n.width > 4096 ||
         n.height > 4096,
@@ -142,6 +142,10 @@ function hitRows(rows) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
     if (n.type !== "RECTANGLE") continue;
+    if (!n.visible) {
+      row.hidden = true;
+      continue;
+    }
     const visible = { visible: true, opacity: 1 };
     row.outline = {
       type: n.type, width: n.width, height: n.height, flipX: n.flipX, flipY: n.flipY,
@@ -199,7 +203,7 @@ async function projection(index = chapter, prepared) {
 async function render(rows) {
   const images = [];
   for (const row of rows) {
-    if (rendered.has(row.id)) continue;
+    if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
     const { data } = await pngFormat.exportContent(
       { graph, target: { scope: "node", nodeId: row.id } },
       { scale: 1 },

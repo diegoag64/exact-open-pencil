@@ -72,3 +72,12 @@ smooth.createNode("RECTANGLE", smooth.getPages()[0].id, {
   width: 400, height: 400, cornerRadius: 96, cornerSmoothing: 1, fills: [solid(0, 1, 0)],
 });
 await Bun.write(process.env.GEOMETRY + ".smooth.fig", (await figFormat.writeDocument(smooth)).data);
+
+const hidden = new SceneGraph();
+const hiddenPage = hidden.getPages()[0];
+for (const [x, visible] of [[0, true], [0, false], [8000, false]]) {
+  hidden.createNode("RECTANGLE", hiddenPage.id, {
+    x, y: 0, width: 100, height: 100, visible, fills: [visible ? solid(0, 1, 0) : solid(1, 0, 0)],
+  });
+}
+await Bun.write(process.env.GEOMETRY + ".hidden.fig", (await figFormat.writeDocument(hidden)).data);

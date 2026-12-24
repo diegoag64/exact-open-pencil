@@ -332,6 +332,20 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "hidden-rectangles" {
+          guard let window, let back = state?.rows.first, state?.rows.count == 3,
+                state?.images.count == 1, scale == 1 else { throw Failure("Hidden layer bounds or paint") }
+          let box = project(back.box)
+          let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+          let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          mouseDown(with: click)
+          try await settle()
+          guard state?.selected?.id == back.id, state?.revision == 0 else { throw Failure("Hidden layer hit") }
+          print("hidden rectangles passed")
+          return
+        }
         if trial == "page-visits" { try await testPages(); return }
         if trial == "split" || trial == "down" { try await testSplit(down: trial == "down"); return }
         if trial == "tour" {
@@ -820,7 +834,7 @@ extension Board {
     try await settle()
     try await page(true)
     guard let detail = state?.rows.first, detail.name == "Detail", state?.page != first,
-          state?.revision == 0, state?.dirty == false, state?.layers(in: 0).count == 2,
+          state?.revision == 0, state?.dirty == false, state?.visibleLayers(in: 0).count == 2,
           headers[1].title.contains("Details") else { throw Failure("Page projection") }
     // Sample inside the red frame away from its children, then the green detail.
     guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing capture") }

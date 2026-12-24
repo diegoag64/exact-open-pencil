@@ -1519,7 +1519,9 @@ class Workspace {
       ratio = devicePixelRatio;
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
-    const { framed, rows, pageColor } = this.state.panePages?.[index] ?? this.state;
+    const page = this.state.panePages?.[index] ?? this.state;
+    const { framed, pageColor } = page;
+    const rows = page.rows.filter(row => !row.hidden);
     // Keep page paint under the transparent artwork and out of its raster.
     if (pageColor) {
       // OpenPencil clears the editor surface opaquely even for translucent page paint.
@@ -1646,7 +1648,7 @@ class Workspace {
     const y = (e.offsetY - pane.top) / pane.scale;
     const pad = LAYER_HIT_PAD / pane.scale;
     return (this.state.panePages?.[index] ?? this.state).rows.findLast(r => {
-      if (!includeLocked && r.locked) return false;
+      if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
       const reach = pad + strokeReach(r.outline);
       if (x < r.x - reach || x > r.x + r.width + reach ||
@@ -2096,7 +2098,7 @@ class Workspace {
         const edit = this.drag.edit;
         this.drag.boxIds = page.rows.filter((item, i) => {
           const row = edit?.id === item.id ? { ...item, [edit.axis]: edit.value } : item;
-          if (row.locked) return false;
+          if (row.hidden || row.locked) return false;
           if (page.framed && i === 0 && !row.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;

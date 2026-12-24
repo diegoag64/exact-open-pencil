@@ -6377,6 +6377,51 @@ async function roundedHover(browser, engine) {
   }
 }
 
+async function hiddenHit(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.hidden.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const [back, front, distant] = (await board.getAttribute("data-children")).split(",");
+    assert(back && front && distant);
+    assert.equal(await tab.locator(".layers button").count(), 3);
+    const [scale, red, green] = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      return [ctx.getTransform().a, ...ctx.getImageData(82, 90, 1, 1).data];
+    });
+    assert.equal(scale, 1, engine + " hidden bounds");
+    assert(green > red, engine + " hidden paint");
+    for (const button of ["left", "right"]) {
+      await canvas.click({ position: { x: 82, y: 90 }, button });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), back, engine + " " + button);
+    }
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 10, y + 10);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 160, y + 180);
+    await tab.mouse.up();
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), back, engine + " marquee");
+    await tab.locator(".layers button").nth(1).click();
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), front, engine + " layer row");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function paintHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7763,6 +7808,7 @@ async function localeSearch(browser, engine) {
   await pixelGrid(browser, engine);
   await smoothHover(browser, engine);
   await roundedHover(browser, engine);
+  await hiddenHit(browser, engine);
   await paintHit(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);

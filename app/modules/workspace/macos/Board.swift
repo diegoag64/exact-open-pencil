@@ -565,7 +565,7 @@ final class Board: NSView, NSTextFieldDelegate {
         return
       }
       let i = panes.count
-      let content = state.layers(in: i).reduce(CGRect.null) { $0.union($1.box) }
+      let content = state.visibleLayers(in: i).reduce(CGRect.null) { $0.union($1.box) }
       let side = path.joined(separator: " ")
       let rect = panelsHidden ? area : area.divided(atDistance: 38, from: .minYEdge).remainder
       if paneLabels[side] == nil { paneLabels[side] = paneNames?(side) }
@@ -682,12 +682,12 @@ final class Board: NSView, NSTextFieldDelegate {
       scale = pane.scale
       return
     }
-    guard let state, let first = state.rows.first else {
+    guard let state, let first = state.rows.first(where: { $0.hidden != true }) else {
       scale = 1
       origin = CGPoint(x: 32, y: 32)
       return
     }
-    let frame = state.rows.reduce(first.box) { $0.union($1.box) }
+    let frame = state.visibleLayers(in: 0).reduce(first.box) { $0.union($1.box) }
     scale = min(1, max(1, left - 48) / frame.width, max(1, bounds.height - 48) / frame.height)
     if !state.framed {
       // Preserve the normal origin until the content would leave the canvas.
@@ -731,7 +731,7 @@ final class Board: NSView, NSTextFieldDelegate {
       (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
       pane.bounds.fill()
       let selection = state.paneSelections?[index] ?? state.selection
-      for row in state.layers(in: index) {
+      for row in state.visibleLayers(in: index) {
         guard let (image, offset) = pictures[row.id] else { continue }
         let box = row.id == moving ? preview ?? row.box : row.box
         let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
@@ -785,8 +785,8 @@ final class Board: NSView, NSTextFieldDelegate {
     // An edit must still reveal added or moved layers in automatic fit.
     if let previous = state, previous.revision != next.revision {
       for (index, anchor) in anchors where next.paneCameras?[index] == nil {
-        let old = previous.layers(in: index)
-        let clipped = next.layers(in: index).enumerated().contains { offset, layer in
+        let old = previous.visibleLayers(in: index)
+        let clipped = next.visibleLayers(in: index).enumerated().contains { offset, layer in
           let changed = !old.indices.contains(offset) || old[offset].id != layer.id || old[offset].box != layer.box
           return changed && !anchor.after.bounds.contains(anchor.before.project(layer.box))
         }
@@ -1208,7 +1208,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
-    let hit = state.layers(in: index).reversed().first { surfaces[index].project($0.box).contains(p) }
+    let hit = state.visibleLayers(in: index).reversed().first { surfaces[index].project($0.box).contains(p) }
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
       return

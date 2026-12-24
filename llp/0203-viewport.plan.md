@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
+**Governs:** `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -103,4 +103,6 @@
 
 [Smoothed hover corners](../evidence/0203.md#smoothed-hover-corners) checks the smoothed path against a circular arc.
 
-Next in step 2, check hidden rectangle import and hit eligibility.
+[Hidden rectangles](../evidence/0203.md#hidden-rectangles) checks import, fit and selection through hidden artwork.
+
+Next in step 2, check transparent rectangles without render bounds.

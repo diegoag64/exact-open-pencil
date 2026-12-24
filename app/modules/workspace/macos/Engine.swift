@@ -3,6 +3,7 @@ import WebKit
 
 struct Layer: Decodable {
   let id, name: String
+  let hidden: Bool?
   let x, y, width, height: CGFloat
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
@@ -44,7 +45,9 @@ struct Snapshot: Decodable {
   let panePages: [PanePage]?
   let pageColor: PagePaint
   let colorSpace: String?
-  func layers(in index: Int) -> [Layer] { panePages?[index].rows ?? rows }
+  func visibleLayers(in index: Int) -> [Layer] {
+    (panePages?[index].rows ?? rows).filter { $0.hidden != true }
+  }
   let metrics: [String: Int]?
   let revision, nodes: Int
   let dirty, framed, tour: Bool

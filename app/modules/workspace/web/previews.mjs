@@ -17,7 +17,7 @@ function editedAt(time, language) {
 
 // Render the projected page without its viewport, selection or editing overlays.
 function cover(tab) {
-  const { rows } = tab.state;
+  const rows = tab.state.rows.filter(row => !row.hidden);
   if (!rows.length) return null;
   const canvas = document.createElement("canvas");
   canvas.width = 504;
