@@ -178,6 +178,15 @@ async function open({ name, data }) {
   }
   graph.emitter.on("node:updated", invalidate);
   graph.emitter.on("node:previewUpdated", invalidate);
+  function retire(id) {
+    rendered.delete(id);
+    retired.add(id);
+  }
+  graph.emitter.on("node:created", node => invalidateOwner(node.parentId));
+  graph.emitter.on("node:deleted", (id, parent) => {
+    if (graph.getNode(parent)?.type === "CANVAS") retire(id);
+    else invalidateOwner(parent);
+  });
   function changeParent(id, previous, parent) {
     invalidateOwner(parent);
     if (!previous || previous === parent) return;
@@ -185,8 +194,7 @@ async function open({ name, data }) {
     // A former root no longer has a row of its own. Drop its cached
     // image even if an earlier edit already marked it for replacement.
     if (graph.getNode(previous)?.type === "CANVAS" && graph.getNode(parent)?.type !== "CANVAS") {
-      rendered.delete(id);
-      retired.add(id);
+      retire(id);
     }
   }
   graph.emitter.on("node:reparented", changeParent);
@@ -441,6 +449,16 @@ async function projection(index = chapter, prepared) {
   // prepareForExport resolves auto layout. Even the first hit map must
   // reflect the positions used by the raster.
   const { images, clearedImages } = prepared ?? await render(state.rows);
+  // History belongs to the document. A redo in one pane can restore
+  // a deleted layer on a different page still visible in other panes.
+  const visited = new Set([state.page]);
+  for (const page of state.panePages ?? []) {
+    if (visited.has(page.page)) continue;
+    visited.add(page.page);
+    const extra = await render(page.rows);
+    images.push(...extra.images);
+    clearedImages.push(...extra.clearedImages);
+  }
   if (!chapters) {
     hitRows(state.rows);
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);

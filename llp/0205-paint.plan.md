@@ -73,4 +73,8 @@
 
 [Transfer raster ownership](../evidence/0205.md#transfer-raster-ownership) checks both parents and the released bitmap.
 
-Next in step 1, track insertion and deletion.
+[Track insertion and deletion](../evidence/0205.md#track-insertion-and-deletion) checks nested and top-level rectangles.
+
+[Redo on another visible page](../evidence/0205.md#redo-on-another-visible-page) checks shared history in split panes.
+
+Next in step 1, verify bitmap release through undo.

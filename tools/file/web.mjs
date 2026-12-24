@@ -6859,6 +6859,26 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
           }
         }
       }
+      // Add and delete the same green patch as a child and as a root.
+      for (const parent of [light, page]) {
+        let patch;
+        for (const add of [true, false]) {
+          await press(460, 400, "Dark B chip");
+          patch = await worker.evaluate(({ parent, page, patch }) => {
+            const graph = self.viewportTestGraph();
+            if (patch) return graph.deleteNode(patch);
+            const start = parent === page ? 80 : 40;
+            return graph.createNode("RECTANGLE", parent, {
+              x: start, y: start, width: 120, height: 60,
+              fills: [{ type: "SOLID", color: { r: 0, g: 1, b: 0, a: 1 }, opacity: 1, visible: true }],
+            }).id;
+          }, { parent, page, patch });
+          await canvas.press("Escape");
+          await board.waitFor();
+          assert.deepEqual(await chips(), add ? [[0, 255, 0, 255], original[1]] : original);
+          assert.equal(await tab.evaluate(() => window.liveBitmaps()), add && parent === page ? 3 : 2);
+        }
+      }
       await press(460, 400, "Dark B chip");
       await press(460, 400, "Dark B chip", "right");
       async function step(key, name) {
@@ -12100,10 +12120,30 @@ async function pageCanvas(browser, engine) {
     await active.press("PageDown");
     await details.waitFor();
     assert.deepEqual(await scales(), [original[0], "200%"]);
+    await tab.locator("section.current .zoom").selectOption("1");
+    await idle.waitFor();
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const detailPixel = () => canvas.nth(1).evaluate(el => {
+      const ctx = el.getContext("2d");
+      const point = ctx.getTransform().transformPoint({ x: 56, y: 48 });
+      return [...ctx.getImageData(point.x, point.y, 1, 1).data];
+    });
+    assert.deepEqual(await detailPixel(), [64, 128, 191, 255]);
+    await byId("undo").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await detailPixel(), [0, 255, 0, 255]);
+    await canvas.first().click();
+    await tab.locator('[data-page="' + first + '"][aria-busy="false"]').waitFor();
+    await byId("redo").click();
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.equal(await idle.getAttribute("data-page"), first);
+    assert.deepEqual(await detailPixel(), [64, 128, 191, 255]);
+    await tab.screenshot({ path: capture + "/" + engine + "-pages-redo.png" });
+    await canvas.nth(1).click();
+    await tab.locator('[data-page="' + second + '"][aria-busy="false"]').waitFor();
     await byId("save").click();
-    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
     await byId("home").click();
     await byId("recent-1").click();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
@@ -12179,7 +12219,17 @@ async function pageWorker(browser, engine) {
         const moved = await ask("apply", { intent: { kind: "move", id: detail, x: 90, y: 30 } });
         await ask("focusPane", { index: 0 });
         const undone = await ask("apply", { intent: { kind: "undo" } });
+        await ask("focusPane", { index: 1 });
+        const inserted = await ask("apply", { intent: {
+          kind: "create", name: "Cross-pane", x: 110, y: 10, width: 80, height: 60,
+        } });
+        const removed = await ask("apply", { intent: { kind: "undo" } });
+        await ask("focusPane", { index: 0 });
+        const redone = await ask("apply", { intent: { kind: "redo" } });
         return {
+          inserted: inserted.selection[0], removed: removed.clearedImages,
+          redone: redone.panePages.map(p => p.rows.at(-1).id),
+          replacements: redone.images.map(image => image.id),
           first, detail, label: start.pageName,
           stopped: edge.page === start.page && !start.hasPreviousPage && start.hasNextPage,
           destination: [next.pageName, next.rows[0].name, next.images.length, next.dirty, next.revision],
@@ -12208,6 +12258,10 @@ async function pageWorker(browser, engine) {
     assert.deepEqual(trace.restored, [true, camera, 0]);
     assert.deepEqual(trace.revisit, [true, 0, []]);
     assert.deepEqual(trace.positions, [[90, 90], [0, 0]]);
+    assert(trace.inserted);
+    assert.deepEqual(trace.removed, [trace.inserted]);
+    assert.deepEqual(trace.redone, [trace.first, trace.inserted, trace.inserted]);
+    assert.deepEqual(trace.replacements, [trace.inserted]);
   } finally {
     await tab.close();
   }
