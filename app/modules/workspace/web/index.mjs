@@ -1,4 +1,4 @@
-import { viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
+import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
@@ -58,8 +58,9 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
     }, 400);
   }
   overview.viewport = viewport;
-  const world = overview.world = minimapWorld(content, viewport, overview.world, !overview.timer);
-  const fit = fitMinimap(world, size);
+  const world = overview.world = overview.grab ? overview.world
+    : minimapWorld(content, viewport, overview.world, !overview.timer);
+  const fit = overview.fit = fitMinimap(world, size);
   const box = boundsOnMinimap(fit, viewport);
   map.style.width = size.width + "px";
   map.style.height = size.height + "px";
@@ -564,11 +565,13 @@ class Workspace {
       this.cancelWheel();
       this.releaseHand();
       if (!this.drag) return;
-      const { canvas, pointer } = this.drag;
+      const { canvas, pointer, mapPane } = this.drag;
+      const capture = mapPane?.map ?? canvas;
+      if (mapPane?.overview) delete mapPane.overview.grab;
       if (this.drag.pan || this.drag.guideAxis) canvas.style.cursor = "";
       this.drag.zoomTool?.cancel();
       this.drag = null;
-      if (pointer !== undefined && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+      if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
       this.paint();
     };
     this.cancelHiddenMove = () => {
@@ -602,7 +605,10 @@ class Workspace {
       if (demo) this.command("tour");
       else if (done && document.activeElement === document.body) this.focusHome();
     });
-    this.observer = new ResizeObserver(() => this.paint());
+    this.observer = new ResizeObserver(() => {
+      if (this.drag?.mapPane) return this.cancelMove();
+      this.paint();
+    });
     for (const { canvas } of this.panes) this.observer.observe(canvas);
   }
   bindFileMenu() {
@@ -2146,9 +2152,62 @@ class Workspace {
       });
     }, { passive: false });
   }
+  bindMinimap(pane, index) {
+    const { canvas, map } = pane;
+    const point = e => {
+      const rect = map.getBoundingClientRect();
+      return minimapToWorld(pane.overview.fit, e.clientX - rect.left, e.clientY - rect.top);
+    };
+    const owns = e => this.drag?.mapPane === pane && e.pointerId === this.drag.pointer;
+    map.onpointerdown = e => {
+      if (e.button !== 0 || !e.isPrimary || !this.state || this.closed || this.busy ||
+          this.drag || this.resizing || pane.scale < minZoom || !pane.overview) return;
+      e.preventDefault();
+      this.activeCanvas().focus({ preventScroll: true });
+      if (this.busy || !pane.overview) return;
+      this.cancelWheel();
+      this.clearHover();
+      const { x, y } = point(e);
+      const { minX, minY, maxX, maxY } = pane.overview.viewport;
+      const inside = x >= minX && x <= maxX && y >= minY && y <= maxY;
+      pane.overview.grab = inside ? { x: x - (minX + maxX) / 2, y: y - (minY + maxY) / 2 } : { x: 0, y: 0 };
+      map.setPointerCapture(e.pointerId);
+      this.drag = { canvas, pointer: e.pointerId, mapPane: pane, pan: { left: pane.left, top: pane.top } };
+      if (!inside) map.onpointermove(e);
+    };
+    map.onpointermove = e => {
+      if (!owns(e)) return;
+      const grab = pane.overview?.grab;
+      if (!grab) return this.cancelMove();
+      const { x, y } = point(e);
+      const { panX, panY } = panToCenter({ zoom: pane.scale }, x - grab.x, y - grab.y,
+        canvas.clientWidth, canvas.clientHeight);
+      this.drag.pan = { left: panX, top: panY };
+      this.paintPane(pane, index);
+    };
+    map.onpointerup = e => {
+      if (!owns(e)) return;
+      map.onpointermove(e);
+      if (!owns(e)) return;
+      const { left, top } = this.drag.pan;
+      this.drag = null;
+      delete pane.overview.grab;
+      if (Math.abs(left - pane.left) < 1e-6 && Math.abs(top - pane.top) < 1e-6) {
+        this.paintPane(pane, index);
+        if (index !== (this.state.activePane ?? 0)) this.focusPane(index);
+        return;
+      }
+      this.navigate(index, { x: (canvas.clientWidth / 2 - left) / pane.scale,
+        y: (canvas.clientHeight / 2 - top) / pane.scale, zoom: pane.scale });
+    };
+    map.onpointercancel = map.onlostpointercapture = e => {
+      if (owns(e)) this.cancelMove();
+    };
+  }
   bindInput(c, index) {
     this.bindPinch(c, index);
     const pane = this.panes[index];
+    this.bindMinimap(pane, index);
     const wheelStep = createWheelSteps();
     const canNavigate = () => !this.closed && this.state && !this.state.tour &&
       !this.drag && !this.resizing && !this.fields.includes(this.host.shadowRoot.activeElement) &&

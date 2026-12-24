@@ -169,4 +169,6 @@
 
 [Settle the minimap after camera motion](../evidence/0203.md#settle-the-minimap-after-camera-motion) checks expansion and refitting.
 
-Next in step 2, navigate by pressing and dragging the minimap.
+[Navigate by dragging the web minimap](../evidence/0203.md#navigate-by-dragging-the-web-minimap) checks centre, drag, capture and cancellation.
+
+Next in step 2, zoom around a minimap point with the wheel.

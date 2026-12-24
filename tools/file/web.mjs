@@ -6529,6 +6529,65 @@ async function pageGuide(browser, engine) {
   }
 }
 
+async function minimapDrag(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    await tab.getByTestId("insert").click();
+    const map = tab.locator(".minimap:visible");
+    const marker = map.locator("div");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await idle.waitFor();
+    const area = await canvas.boundingBox();
+    const box = await marker.boundingBox();
+    const originX = Math.round(box.x + box.width / 3);
+    const originY = Math.round(box.y + box.height / 2);
+    const camera = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.e, m.f];
+    });
+    const before = await camera();
+    for (const cancel of [true, false]) {
+      await tab.mouse.move(originX, originY);
+      await tab.mouse.down();
+      await tab.mouse.move(originX - 24, originY, { steps: 3 });
+      const moved = await marker.boundingBox();
+      assert(Math.abs(moved.x - box.x + 24) < 0.1, engine + " fixed map during grab");
+      assert(Math.abs(moved.width - box.width) < 0.1);
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+      await idle.waitFor();
+      const after = await camera();
+      if (cancel) assert.deepEqual(after, before);
+      else {
+        assert(Math.abs(after[0] - before[0] - 24 * area.width / box.width) < 0.2);
+        assert.equal(after[1], before[1]);
+      }
+    }
+    const rect = await map.boundingBox();
+    await tab.mouse.click(rect.x + rect.width - 5, originY);
+    await idle.waitFor();
+    assert((await camera())[0] < before[0], engine + " press outside viewport");
+    await tab.mouse.move(originX, originY);
+    await tab.mouse.down();
+    await tab.setViewportSize({ width: 420, height: 760 });
+    await map.waitFor({ state: "hidden" });
+    await tab.mouse.up();
+    await tab.setViewportSize({ width: 1200, height: 800 });
+    await map.waitFor();
+    await tab.getByTestId("undo").click();
+    await map.waitFor({ state: "hidden" });
+  } finally {
+    await tab.close();
+  }
+}
+
 async function minimapFit(browser, engine) {
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
@@ -8591,6 +8650,7 @@ async function localeSearch(browser, engine) {
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
   await pageGuide(browser, engine);
+  await minimapDrag(browser, engine);
   await minimapFit(browser, engine);
   await rulerTicks(browser, engine);
   await pixelGrid(browser, engine);
