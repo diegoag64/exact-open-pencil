@@ -652,7 +652,7 @@ extension Board {
           print("selection keys passed")
           return
         }
-        if trial == "move-threshold" {
+        if trial == "move-threshold" || trial == "first-move" {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
           @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false) {
             let box = project(row.box)
@@ -665,6 +665,32 @@ extension Board {
             case .leftMouseDragged: mouseDragged(with: event)
             default: mouseUp(with: event)
             }
+          }
+          if trial == "first-move" {
+            for mode in ["cancel", "fast", "slow"] {
+              if mode != "cancel" {
+                apply(["kind": "select", "ids": [String]()])
+                try await settle()
+              }
+              guard state?.selection == [] else { throw Failure("Expected empty selection") }
+              let offset: CGFloat = mode == "slow" ? 18 : 0
+              fire(.leftMouseDown, offset, 0)
+              if mode == "slow" { try await settle() }
+              fire(.leftMouseDragged, offset + 18, 0)
+              guard preview?.minX == row.x + offset + 18 else { throw Failure("Missing first preview") }
+              if mode == "cancel" { cancelOperation(nil) }
+              fire(.leftMouseUp, offset + 21, 0)
+              try await settle()
+              let count = mode == "cancel" ? 0 : (mode == "fast" ? 1 : 2)
+              guard state?.selection == [row.id], state?.revision == count,
+                    state?.selected?.x == row.x + CGFloat(count * 18), start == nil, preview == nil
+                else { throw Failure("First drag " + mode) }
+            }
+            history("undo")
+            try await settle()
+            guard state?.rows.first?.x == row.x + 18 else { throw Failure("First drag undo") }
+            print("first move passed")
+            return
           }
           fire(.leftMouseDown, 0, 0)
           fire(.leftMouseUp, 0, 0)
@@ -857,6 +883,7 @@ extension Board {
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
           mouseDown(with: click)
+          release(click)
           try await settle()
           guard state?.selection == [row.id], state?.revision == 0 else { throw Failure("Rotated hit") }
           guard xField.doubleValue == 60, yField.doubleValue == -60 else { throw Failure("Turned position") }
@@ -880,7 +907,11 @@ extension Board {
             let click = NSEvent.mouseEvent(with: right ? .rightMouseDown : .leftMouseDown, location: point, modifierFlags: control ? [.control] : [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-            if right { rightMouseDown(with: click) } else { mouseDown(with: click) }
+            if right { rightMouseDown(with: click) }
+            else {
+              mouseDown(with: click)
+              release(click)
+            }
             try await settle()
           }
           try await press(top.minX + top.width / 4)
@@ -1044,6 +1075,7 @@ extension Board {
           guard try pixels() == before else { throw Failure("Stale hover outline") }
           mouseMoved(with: move)
           mouseDown(with: click)
+          release(click)
           try await settle()
           guard state?.selected?.id == back.id, state?.revision == 0 else { throw Failure("Hidden layer hit") }
           mouseMoved(with: move)
@@ -2051,6 +2083,12 @@ extension Board {
       }
     }
   }
+  private func release(_ press: NSEvent) {
+    mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: press.locationInWindow,
+      modifierFlags: press.modifierFlags, timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: press.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!)
+  }
+
   private func drag(cancel: Bool) {
     guard let row = state?.selected, let window else { return }
     func event(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat) -> NSEvent {

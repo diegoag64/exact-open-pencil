@@ -295,6 +295,7 @@ final class Board: NSView, NSTextFieldDelegate {
       if (panDrag == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) }
     }
   }
+  private var moveTarget: Layer?
   private var start: CGPoint?
   private var cardRemoval: (index: Int, ids: [String], dragged: Bool)?
   private var preview: CGRect?
@@ -796,7 +797,7 @@ final class Board: NSView, NSTextFieldDelegate {
       let active = panes[state.activePane ?? 0].bounds
       CGRect(x: active.minX, y: active.minY - 2, width: active.width, height: 2).fill()
     }
-    let moving = preview == nil ? nil : state.selected?.id
+    let moving = preview == nil ? nil : moveTarget?.id
     for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(rect: pane.bounds).addClip()
@@ -1613,7 +1614,13 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    if let hit, hit.nested != true, hit.id == state.selected?.id, hit.frame != true {
+    if let hit, hit.nested != true, hit.frame != true {
+      // Keep the pressed row while the engine acknowledges its selection.
+      // Pointer events can finish the gesture before the reply arrives.
+      if hit.id != state.selected?.id {
+        apply(["kind": "select", "ids": [hit.id]])
+      }
+      moveTarget = hit
       start = p
     } else {
       apply(["kind": "select", "ids": hit.map { [$0.id] } ?? []])
@@ -1636,7 +1643,7 @@ final class Board: NSView, NSTextFieldDelegate {
       if dx * dx + dy * dy >= 9 { cardRemoval?.dragged = true }
       return
     }
-    guard let row = state?.selected else { return }
+    guard let row = moveTarget else { return }
     // Match drag-threshold.ts in screen points. Once crossed, keep
     // tracking the pointer even if it returns inside the threshold.
     guard preview != nil || dx * dx + dy * dy >= 9 else { return }
@@ -1664,17 +1671,24 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     // Match onMouseUp: commit the last displayed move. Modifiers
     // changed without a drag event must not change the result.
-    guard let box = preview, let row = state?.selected else {
+    guard let box = preview, let row = moveTarget else {
       if start != nil { cancelOperation(nil) }
       return
     }
     cancelOperation(nil)
-    if row.box != box { apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY]) }
+    guard row.box != box else { return }
+    let commit = { [weak self] in
+      guard let self, self.state?.selected?.id == row.id else { return }
+      self.apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY])
+    }
+    if busy { afterEdit = commit }
+    else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
     panDrag = nil
     resizing = nil
     cardRemoval = nil
+    moveTarget = nil
     preview = nil
     start = nil
     needsDisplay = true

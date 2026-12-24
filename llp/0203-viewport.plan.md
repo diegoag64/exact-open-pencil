@@ -255,4 +255,6 @@
 
 [Check macOS Hand release and split dividers](../evidence/0203.md#check-macos-hand-release-and-split-dividers) checks normal presses and divider priority.
 
-Next in step 3, move a macOS rectangle on its first press.
+[Move a macOS rectangle on its first press](../evidence/0203.md#move-a-macos-rectangle-on-its-first-press) checks drag events arriving before the selection reply.
+
+Next in step 3, shift-select and move macOS rectangles.
