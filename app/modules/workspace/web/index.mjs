@@ -705,6 +705,15 @@ class Workspace {
       if (document.hidden) this.cancelMove();
     };
     document.addEventListener("visibilitychange", this.cancelHiddenMove);
+    this.refreshHover = event => {
+      if (this.drag || event.repeat || (event.key !== "Meta" && event.key !== "Control")) return;
+      const point = this.hoverPoint;
+      if (!point || this.closed || !this.state || this.state.tour || this.hand || this.zoomKey ||
+          this.resizing || this.navigating) return;
+      this.hoverLayer(point.index, { ...point, metaKey: event.metaKey, ctrlKey: event.ctrlKey });
+    };
+    window.addEventListener("keydown", this.refreshHover);
+    window.addEventListener("keyup", this.refreshHover);
     window.addEventListener("blur", this.cancelMove);
     this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
     const demo = /^\/demo\/?$/.test(location.pathname);
@@ -1363,7 +1372,7 @@ class Workspace {
     if (changed) {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
-      this.hover = null;
+      this.hover = this.hoverPoint = null;
       this.cancelWheel();
       this.closeFileMenu();
       this.setDrawer("");
@@ -1635,7 +1644,7 @@ class Workspace {
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
     this.previews.updated(this.active);
-    this.hover = null;
+    this.hover = this.hoverPoint = null;
     this.state = state;
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
@@ -2096,7 +2105,22 @@ class Workspace {
       ctx.restore();
     }
   }
+  hoverLayer(index, event) {
+    const row = this.canvasHit(index, event);
+    const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+    const show = row && (!row.frame || row.ownsGaps || (row.nested && row.contents)) &&
+      !selected.includes(row.id);
+    if (!show || this.hover?.index !== index || this.hover.row !== row) {
+      this.clearHover();
+      if (show) {
+        this.hover = { index, row };
+        this.paintPane(this.panes[index], index);
+      }
+    }
+    this.hoverPoint = { index, offsetX: event.offsetX, offsetY: event.offsetY };
+  }
   clearHover() {
+    this.hoverPoint = null;
     if (!this.hover) return;
     const { index } = this.hover;
     this.hover = null;
@@ -2681,7 +2705,7 @@ class Workspace {
     };
     c.onpointerleave = () => {
       delete c.dataset.guideAxis;
-      if (this.hover?.index === index) this.clearHover();
+      if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
     };
     let nestedPress;
     c.onmousedown = e => {
@@ -2946,14 +2970,7 @@ class Workspace {
           return this.paintPane(pane, index);
         }
         delete c.dataset.guideAxis;
-        const row = this.canvasHit(index, e);
-        const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-        if (!row || (row.frame && !row.ownsGaps) || selected.includes(row.id))
-          return this.clearHover();
-        if (this.hover?.index === index && this.hover.row === row) return;
-        this.clearHover();
-        this.hover = { index, row };
-        return this.paintPane(pane, index);
+        return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.guideAxis) {
@@ -3282,6 +3299,8 @@ class Workspace {
   destroy() {
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
+    window.removeEventListener("keydown", this.refreshHover);
+    window.removeEventListener("keyup", this.refreshHover);
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();
     this.closed = true;

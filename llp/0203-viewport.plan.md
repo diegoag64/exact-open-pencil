@@ -571,4 +571,6 @@
 
 [Keep rapid nested clicks in order](../evidence/0203.md#keep-rapid-nested-clicks-in-order) advances the pending selection on the third press even when replies are outstanding.
 
-Next in step 3, refresh nested hover on Command without pointer motion.
+[Refresh nested hover on Command](../evidence/0203.md#refresh-nested-hover-on-command) retests a stationary pointer when the modifier changes and records the click-depth cases.
+
+Next in step 3, follow rounded frame corners on hover.

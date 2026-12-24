@@ -861,6 +861,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private var hoverArea: NSTrackingArea?
   private var hover: (index: Int, id: String)?
+  private var hoverLocation: CGPoint?
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -883,6 +884,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func clearHover() {
+    hoverLocation = nil
     guideCursorAxis = nil
     guard hover != nil || hoveredGuide != nil else { return }
     hoveredGuide = nil
@@ -893,10 +895,14 @@ final class Board: NSView, NSTextFieldDelegate {
   override func mouseExited(with event: NSEvent) { clearHover() }
 
   override func mouseMoved(with event: NSEvent) {
+    updateHover(at: event.locationInWindow, command: event.modifierFlags.contains(.command))
+  }
+
+  private func updateHover(at location: CGPoint, command: Bool) {
     guard !hand, zoomKey == nil, let state, !closed, !state.tour, !busy, start == nil, resizing == nil
       else { clearHover(); return }
     layoutSubtreeIfNeeded()
-    let p = convert(event.locationInWindow, from: nil)
+    let p = convert(location, from: nil)
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }),
           hitTest(convert(p, to: superview)) === self else { clearHover(); return }
@@ -913,6 +919,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if editable, let hit = guideHit(p, in: pane, state: state) {
       if hoveredGuide == hit { return }
+      hoverLocation = nil
       hover = nil
       hoveredGuide = hit
       guideCursorAxis = hit.axis
@@ -920,10 +927,11 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     if guideCursorAxis != nil { clearHover() }
+    defer { hoverLocation = location }
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     guard let row = state.layerHit(in: index, at: world, scale: pane.scale,
-                                   deep: event.modifierFlags.contains(.command)),
-          row.frame != true || row.ownsGaps == true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
+                                   deep: command),
+          row.frame != true || row.ownsGaps == true || (row.nested == true && row.contents != nil), !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
     if hover?.index == index && hover?.id == row.id { return }
     hover = (index, row.id)
@@ -2054,6 +2062,9 @@ final class Board: NSView, NSTextFieldDelegate {
     if zoomKey != nil || toolZoom != nil {
       zoomOutCursor = event.modifierFlags.contains(.option)
       toolZoom?.out = zoomOutCursor
+    }
+    if let hoverLocation {
+      updateHover(at: hoverLocation, command: event.modifierFlags.contains(.command))
     }
     super.flagsChanged(with: event)
   }

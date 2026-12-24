@@ -10191,6 +10191,25 @@ async function nestedBoard(browser, engine) {
       if (name) assert.equal(await tab.locator("#name").textContent(), name, engine + " depth " + name);
       else assert.equal(await board.getAttribute("data-selection"), "");
     };
+    // Change modifiers without moving the pointer. The arrow stays at
+    // the same screen point while the hovered layer changes depth.
+    const edges = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return [120, 180].map(x =>
+        Array.from(ctx.getImageData(m.e + x * m.a - 2, m.f + 200 * m.d, 5, 5).data));
+    });
+    const [plainGrid, plainLabel] = await edges();
+    await canvas.hover({ position });
+    const [grid, label] = await edges();
+    assert.notDeepEqual(grid, plainGrid, engine + " grid hover");
+    assert.deepEqual(label, plainLabel);
+    await tab.keyboard.down("Meta");
+    const [deepGrid, deepLabel] = await edges();
+    assert.deepEqual(deepGrid, plainGrid);
+    assert.notDeepEqual(deepLabel, plainLabel, engine + " label hover");
+    await tab.screenshot({ path: capture + "/" + engine + "-depth-hover.png" });
+    await tab.keyboard.up("Meta");
+    assert.deepEqual(await edges(), [grid, plainLabel], engine + " release Command");
     for (const layer of ["Grid", "Grid", "Cell", "Label"]) {
       if (layer === "Grid") await canvas.click({ position });
       else await canvas.dblclick({ position });
@@ -10203,6 +10222,10 @@ async function nestedBoard(browser, engine) {
     }
     await canvas.dblclick({ position });
     await check("Cell");
+    await canvas.press("Escape");
+    await check("");
+    await canvas.click({ position });
+    await check("Grid");
     await canvas.press("Escape");
     await check("");
     await canvas.click({ position, clickCount: 3 });

@@ -199,6 +199,104 @@
       "result": "matched"
     },
     {
+      "id": "viewport.depth.auto",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::hovering and clicking the empty area of a top-level auto layout frame selects it",
+      "owner": "0203",
+      "expected": "Auto-layout padding highlights and selects its card",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.depth.button",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::a click on a layer in a top-level auto layout frame still selects the layer",
+      "owner": "0203",
+      "expected": "The button wins over its auto-layout parent",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.depth.move",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::dragging the empty area of a top-level auto layout frame moves it",
+      "owner": "0203",
+      "expected": "Dragging auto-layout padding moves the frame",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "viewport.depth.plain",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::the empty area of a plain top-level frame stays background",
+      "owner": "0203",
+      "expected": "Plain padding has no hover, clears selection and does not move the frame",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.depth.enter",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::clicks keep the selected layer and double-clicks go one level deeper each",
+      "owner": "0203",
+      "expected": "Two clicks keep Grid and successive double-clicks enter Cell then Label",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.depth.quick",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::a run of quick clicks goes one level deeper on each click after the first",
+      "owner": "0203",
+      "expected": "Three rapid presses select Label",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.depth.hover",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::holding Cmd hovers the deepest layer, the one a Cmd-click selects",
+      "owner": "0203",
+      "expected": "Stationary Command switches hover from Grid to Label and back on release",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.depth.escape",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/selection-keys.spec.ts::Escape inside an entered container clears the selection",
+      "owner": "0203",
+      "expected": "Escape clears the entered selection and the next plain click starts at Grid",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.depth.parent",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/selection-keys.spec.ts::Shift+Enter after a click on a nested layer selects its parent",
+      "owner": "0203",
+      "expected": "Shift+Enter selects the plain card after a button click",
+      "evidence": "evidence/0203.md#refresh-nested-hover-on-command",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
       "id": "history.interleave",
       "host": "headless",
       "mode": "unit",

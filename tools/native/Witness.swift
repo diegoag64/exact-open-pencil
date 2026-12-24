@@ -3116,6 +3116,17 @@ extension Board {
       guard state?.selection == (row.map { [$0.id] } ?? []), state?.dirty == false,
             state?.revision == 0, state?.undo == nil else { throw Failure("Board depth \(row?.name ?? "clear")") }
     }
+    mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil),
+      modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+    guard hover?.id == grid.id else { throw Failure("Grid hover") }
+    for held in [true, false] {
+      flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+        modifierFlags: held ? [.command] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+        isARepeat: false, keyCode: 55)!)
+      guard hover?.id == (held ? label.id : grid.id) else { throw Failure("Command hover") }
+    }
     for (count, row) in [(1, grid), (1, grid), (1, grid), (2, cell), (1, cell), (2, label)] {
       press(count)
       try await check(row)
