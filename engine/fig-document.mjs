@@ -159,7 +159,7 @@ async function open({ name, data }) {
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
   graph.emitter.on("node:updated", (id, changes) => {
-    if (!changes.fills) return;
+    if (!changes.fills && !changes.strokes) return;
     const owner = graph.closest(id, node => rendered.has(node.id));
     if (owner) rendered.delete(owner.id);
   });

@@ -7540,6 +7540,31 @@ async function gridWheel(browser, engine) {
       } else assert(await canvas.evaluate(c => c.toDataURL()) === clean);
       assert.equal(await tab.evaluate(() => window.gridLive()), live - Number(fill === "empty"), engine + " retained replaced grid bitmap");
     }
+    // Outside strokes expand the raster and move its origin. Switch back
+    // without changing the fill to catch stale pixels and stale offsets.
+    for (const stroked of [true, false]) {
+      await tab.locator('.layers button[data-layer="' + selection + '"]').click();
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), selection);
+      await tab.workers()[0].evaluate(({ id, stroked }) => {
+        const color = { r: 0, g: 0, b: 1, a: 1 };
+        const strokes = stroked ? [{ type: "SOLID", color, visible: true, opacity: 1,
+          align: "OUTSIDE", weight: 4 }] : [];
+        self.viewportTestGraph().updateNode(id, { strokes });
+      }, { id: selection, stroked });
+      await tab.evaluate(() => { window.gridRasters = []; });
+      await canvas.press("Escape");
+      await board.waitFor();
+      const samples = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [-6, -2, 52, 56].map(x => [...ctx.getImageData(e + x * a, f + 25 * a, 1, 1).data]);
+      });
+      const blank = [0, 0, 0, 0], edge = stroked ? [0, 0, 255, 255] : blank;
+      assert.deepEqual(samples, [blank, edge, edge, blank]);
+      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), [selection]);
+      assert.equal(await tab.evaluate(() => window.gridLive()), live);
+      if (!stroked) assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    }
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 400, y + 300);
     function anchored(from, to, factor) {

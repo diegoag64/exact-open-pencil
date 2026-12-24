@@ -43,4 +43,6 @@
 
 [Refresh a nested fill](../evidence/0205.md#refresh-a-nested-fill) checks the containing section.
 
-Next in step 1, check changes to the stroke list and raster origin.
+[Change an outside stroke](../evidence/0205.md#change-an-outside-stroke) checks raster growth and placement.
+
+Next in step 1, compare independent side weights.
