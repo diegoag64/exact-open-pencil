@@ -217,16 +217,17 @@ function hitRows(rows, sectionDepth = 0) {
       }
     }
     if (n.type !== "RECTANGLE" && n.type !== "TEXT") continue;
-    if (!n.visible) {
-      row.hidden = true;
-      continue;
-    }
     if (n.rotation || n.skew) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
       row.axes = [a, b, c, d, tx, ty];
       row.bounds = getNodeWorldBounds({ ...n, x: row.x, y: row.y });
+    }
+    // Hidden members still contribute their transformed selection bounds.
+    if (!n.visible) {
+      row.hidden = true;
+      continue;
     }
     if (n.type === "TEXT") {
       // Text uses its padded layout box, independent of glyph ink.

@@ -505,4 +505,6 @@
 
 [Measure a visible selection as one group](../evidence/0203.md#measure-a-visible-selection-as-one-group) places one label below the enclosing world bounds, including during a group move.
 
+[Include hidden members in group dimensions](../evidence/0203.md#include-hidden-members-in-group-dimensions) reads selected hidden bounds separately from painted outlines.
+
 Next in step 3, show the single layer size on macOS.

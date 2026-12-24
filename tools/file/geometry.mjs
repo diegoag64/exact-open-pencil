@@ -313,6 +313,11 @@ for (const [x, visible] of [[0, true], [0, false], [8000, false]]) {
 }
 await Bun.write(process.env.GEOMETRY + ".hidden.fig", (await figFormat.writeDocument(hidden)).data);
 
+// Turn the hidden square around its center, close enough for the
+// combined size label to appear in the viewport.
+hidden.updateNode(hidden.getNode(hiddenPage.id).childIds[2], { x: 200, rotation: 45 });
+await Bun.write(process.env.GEOMETRY + ".hidden-turned.fig", (await figFormat.writeDocument(hidden)).data);
+
 const clear = new SceneGraph();
 const clearPage = clear.getPages()[0];
 for (const [x, alpha] of [[0, 1], [50, 0]]) {

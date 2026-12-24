@@ -2021,8 +2021,22 @@ class Workspace {
       ctx.strokeRect(0, 0, row.width, row.height);
       ctx.restore();
     }
-    if (!this.state.tour && selection.length === outlines.length && !(this.drag?.canvas === canvas && this.drag.boxIds))
-      drawSelectionSize(ctx, outlines, displayScale, ratio);
+    if (!this.state.tour && selection.length && !(this.drag?.canvas === canvas && this.drag.boxIds)) {
+      // A hidden member affects dimensions, never the painted outlines.
+      let members = outlines;
+      if (selection.length > outlines.length && selection.length > 1) {
+        members = outlines.slice();
+        const missing = new Set(selection);
+        for (const { row } of outlines) missing.delete(row.id);
+        for (const row of page.rows.flatMap(layerRows)) {
+          if (!missing.delete(row.id)) continue;
+          const moves = moving?.group?.has(row.id);
+          members.push({ x: row.x + (moves ? moving.dx ?? 0 : 0),
+            y: row.y + (moves ? moving.dy ?? 0 : 0), row });
+        }
+      }
+      if (members.length === selection.length) drawSelectionSize(ctx, members, displayScale, ratio);
+    }
     if (this.hover?.index === index && this.hover.row) {
       const { x, y, width, height, outline, axes } = this.hover.row;
       ctx.lineWidth = 1 / scale;

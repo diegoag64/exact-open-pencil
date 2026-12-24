@@ -9252,7 +9252,8 @@ async function insideBox(browser, engine) {
   }
 }
 
-async function hiddenHit(browser, engine) {
+async function hiddenHit(browser, engine, turned = false) {
+  if (!turned) await hiddenHit(browser, engine, true);
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   const canvas = tab.locator("canvas[tabindex]:visible");
@@ -9264,7 +9265,7 @@ async function hiddenHit(browser, engine) {
     await byId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
     await byId("home-open").click();
-    await (await pending).setFiles(capture + "/geometry.fig.hidden.fig");
+    await (await pending).setFiles(capture + (turned ? "/geometry.fig.hidden-turned.fig" : "/geometry.fig.hidden.fig"));
     await canvas.waitFor();
     const board = tab.locator('[data-revision="0"][aria-busy="false"]');
     await board.waitFor();
@@ -9312,7 +9313,13 @@ async function hiddenHit(browser, engine) {
     await canvas.click({ position: { x: 82, y: 90 }, modifiers: ["Shift"] });
     await idle.waitFor();
     assert.equal(await idle.getAttribute("data-selection"), [distant, back].join(","));
-    assert.equal(await canvas.evaluate(c => c.sizeText), undefined, "hidden member");
+    if (turned) {
+      // The hidden square extends 50√2 either side of (250,50).
+      assert.equal(await canvas.evaluate(c => c.sizeText), "320.71 × 141.42", "hidden rotation");
+      await tab.screenshot({ path: capture + "/" + engine + "-hidden-size.png" });
+      return;
+    }
+    assert.equal(await canvas.evaluate(c => c.sizeText), "8100 × 100", "hidden member");
     await tab.mouse.move(x + 82, y + 90);
     await tab.mouse.down();
     await tab.mouse.move(x + 129, y + 100);
