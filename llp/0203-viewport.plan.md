@@ -217,4 +217,6 @@
 
 [Select locked layers with secondary clicks on macOS](../evidence/0203.md#select-locked-layers-with-secondary-clicks-on-macos) checks locked overlap and empty space.
 
-Next in step 3, check secondary selection in painted and clear macOS frames.
+[Check secondary selection inside macOS frames](../evidence/0203.md#check-secondary-selection-inside-macos-frames) checks hidden and locked children and selection preservation.
+
+Next in step 3, check Shift selection on macOS frame cards.

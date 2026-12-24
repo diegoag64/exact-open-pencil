@@ -770,6 +770,15 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.scope.fig").rename(keys / "gold-preview.fig")
     result = launch(product, keys, "selection-keys", "wait:5000", "light")
     assert "selection keys passed" in result, result
+    result = launch(product, keys, "secondary-frame", "wait:5000", "light")
+    assert "secondary-frame passed" in result, result
+    for name, kind in (("clear", "clearscope"), ("locked", "lockedclear")):
+        case = work / ("secondary-" + name)
+        case.mkdir()
+        (case / "welcome.done").touch()
+        (work / ("geometry.fig." + kind + ".fig")).rename(case / "gold-preview.fig")
+        result = launch(product, case, case.name, "wait:5000", "light")
+        assert case.name + " passed" in result, result
     locked = work / "locked"
     locked.mkdir()
     (locked / "welcome.done").touch()

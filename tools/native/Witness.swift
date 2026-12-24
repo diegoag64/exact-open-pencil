@@ -447,6 +447,30 @@ extension Board {
           print("wheel pan passed")
           return
         }
+        if trial == "secondary-frame" || trial == "secondary-clear" || trial == "secondary-locked" {
+          guard let window, let frame = state?.rows.first, let parts = frame.parts, parts.count == 4
+            else { throw Failure("Expected context frame") }
+          @MainActor func press(_ part: Layer, _ ids: [String]) async throws {
+            let box = project(part.box)
+            let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            rightMouseDown(with: NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            try await settle()
+            guard state?.selection == ids, state?.revision == 0, state?.dirty == false, start == nil
+              else { throw Failure("Context selection at " + part.name) }
+          }
+          try await press(parts[2], trial == "secondary-locked" ? [frame.id] : [parts[2].id])
+          try await press(parts[3], trial == "secondary-frame" ? [frame.id] : [])
+          if trial == "secondary-frame" {
+            let ids = parts.map(\.id)
+            apply(["kind": "select", "ids": ids])
+            try await settle()
+            try await press(parts[0], ids)
+          }
+          print(trial + " passed")
+          return
+        }
         if trial == "selection-keys" {
           guard let window, let frame = state?.rows.first, let parts = frame.parts,
                 parts.count == 4, window.makeFirstResponder(self) else { throw Failure("Expected frame children") }
