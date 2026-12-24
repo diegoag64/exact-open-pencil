@@ -1,3 +1,4 @@
+import { paintBackdrop, drawRaster } from "./composition.mjs";
 import { tabEdited } from "./locale.mjs";
 
 function editedAt(time, language) {
@@ -33,9 +34,11 @@ function cover(tab) {
   }
   const scale = Math.min(480 / Math.max(1, right - left), 260 / Math.max(1, bottom - top));
   ctx.setTransform(scale, 0, 0, scale, 252 - scale * (right + left) / 2, 142 - scale * (bottom + top) / 2);
+  const color = tab.state.pageColor;
+  if (color) paintBackdrop(ctx, rows, `rgb(${color.r * 255}, ${color.g * 255}, ${color.b * 255})`);
   for (const row of rows) {
     const image = tab.images.get(row.id);
-    if (image) ctx.drawImage(image.bitmap, row.x + image.dx, row.y + image.dy);
+    if (image) drawRaster(ctx, row, image.bitmap, row.x + image.dx, row.y + image.dy);
   }
   const image = document.createElement("img");
   image.alt = "";

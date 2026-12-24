@@ -12625,6 +12625,22 @@ async function paintRoots(browser, engine) {
       assert.deepEqual(pixels, reference[mode]);
       assert.deepEqual(await map.evaluate(sample), reference[mode]);
       await canvas.screenshot({ path: capture + "/" + engine + "-roots-" + mode + ".png" });
+      await tab.getByTestId(/^tab-/).first().hover();
+      const thumbnail = tab.getByTestId("tabbar-preview").locator("img");
+      const preview = await thumbnail.evaluate(async (image, width) => {
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const scale = Math.min(480 / width, 260 / 100);
+        return [25, 75, 125].map(x =>
+          [...ctx.getImageData(252 + (x - width / 2) * scale, 142, 1, 1).data]);
+      }, mode === "SCREEN" ? 426 : 150);
+      assert.deepEqual(preview, reference[mode]);
+      await tab.mouse.move(1, 1);
+      await thumbnail.waitFor({ state: "detached" });
       console.log(engine, "top-level", mode, pixels);
     }
   });

@@ -1,3 +1,4 @@
+import { paintBackdrop, drawRaster } from "./composition.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -39,25 +40,6 @@ function resetMinimap(pane) {
   if (menu) menu.hidePopover();
   clearTimeout(pane.overview?.timer);
   pane.overview = null;
-}
-
-// CSS page paint is outside the canvas. When a top-level layer reads
-// the backdrop, include the opaque page color in this display pass only.
-function paintBackdrop(ctx, rows, color) {
-  if (!color || !rows.some(row => row.blendMode)) return;
-  ctx.save();
-  ctx.resetTransform();
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  ctx.restore();
-}
-
-function drawRaster(ctx, row, image, x, y) {
-  if (!row.blendMode) return ctx.drawImage(image, x, y);
-  ctx.save();
-  ctx.globalCompositeOperation = row.blendMode.toLowerCase();
-  ctx.drawImage(image, x, y);
-  ctx.restore();
 }
 
 // Reuse the page rasters, including their overflow, without selection chrome.
