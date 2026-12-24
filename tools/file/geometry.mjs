@@ -81,3 +81,13 @@ for (const [x, visible] of [[0, true], [0, false], [8000, false]]) {
   });
 }
 await Bun.write(process.env.GEOMETRY + ".hidden.fig", (await figFormat.writeDocument(hidden)).data);
+
+const clear = new SceneGraph();
+const clearPage = clear.getPages()[0];
+for (const [x, alpha] of [[0, 1], [50, 0]]) {
+  clear.createNode("RECTANGLE", clearPage.id, {
+    x, y: 0, width: 100, height: 100,
+    fills: [{ ...solid(1, 0, 0), color: { r: 1, g: 0, b: 0, a: alpha } }],
+  });
+}
+await Bun.write(process.env.GEOMETRY + ".clear.fig", (await figFormat.writeDocument(clear)).data);

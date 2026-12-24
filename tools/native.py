@@ -736,12 +736,14 @@ def verify_page_visits(product, folder):
     geometry = work / "geometry.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
-    hidden = work / "hidden"
-    hidden.mkdir()
-    (hidden / "welcome.done").touch()
-    (work / "geometry.fig.hidden.fig").rename(hidden / "gold-preview.fig")
-    result = launch(product, hidden, "hidden-rectangles", "wait:4000", "light")
-    assert "hidden rectangles passed" in result, result
+    for kind in ("hidden", "clear"):
+        case = work / kind
+        case.mkdir()
+        (case / "welcome.done").touch()
+        (work / f"geometry.fig.{kind}.fig").rename(case / "gold-preview.fig")
+        trial = kind + "-rectangles"
+        result = launch(product, case, trial, "wait:4000", "light")
+        assert trial + " passed" in result, result
     (work / "geometry.fig.pages.fig").rename(work / "gold-preview.fig")
     result = launch(product, work, "page-visits", "wait:8500", "light")
     assert "page-visits passed" in result, result

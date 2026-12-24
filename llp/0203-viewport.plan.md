@@ -105,4 +105,6 @@
 
 [Hidden rectangles](../evidence/0203.md#hidden-rectangles) checks import, fit and selection through hidden artwork.
 
-Next in step 2, check transparent rectangles without render bounds.
+[Transparent rectangles](../evidence/0203.md#transparent-rectangles) checks geometry without a PNG and selection through transparent paint.
+
+Next in step 2, check primary selection through locked rectangles on macOS.

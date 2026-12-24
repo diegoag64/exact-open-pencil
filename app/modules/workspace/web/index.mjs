@@ -1593,8 +1593,8 @@ class Workspace {
       const { x, y } = moving?.group?.has(row.id)
         ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
         : moving?.id === row.id ? moving : row;
-      const { bitmap, dx, dy } = this.images.get(row.id);
-      ctx.drawImage(bitmap, x + dx, y + dy);
+      const raster = this.images.get(row.id);
+      if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
       if (selection.includes(row.id)) outlines.push([x, y, row.width, row.height]);
     }
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,

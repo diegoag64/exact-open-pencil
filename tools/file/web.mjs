@@ -6377,6 +6377,47 @@ async function roundedHover(browser, engine) {
   }
 }
 
+async function clearHit(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.clear.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const [back, front] = (await board.getAttribute("data-children")).split(",");
+    assert(back && front);
+    for (const [x, expected] of [[107, back], [157, ""]]) {
+      await canvas.click({ position: { x, y: 90 } });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " clear hit");
+    }
+    const edge = () => canvas.evaluate(c => c.getContext("2d").getImageData(182, 90, 1, 1).data[3]);
+    assert.equal(await edge(), 0);
+    await tab.locator(".layers button").last().click();
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), front);
+    assert.equal(await edge(), 255, engine + " selection outline without raster");
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 200, y + 150);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 140, y + 80);
+    await tab.mouse.up();
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), front, engine + " marquee");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function hiddenHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7808,6 +7849,7 @@ async function localeSearch(browser, engine) {
   await pixelGrid(browser, engine);
   await smoothHover(browser, engine);
   await roundedHover(browser, engine);
+  await clearHit(browser, engine);
   await hiddenHit(browser, engine);
   await paintHit(browser, engine);
   await splitBox(browser, engine);

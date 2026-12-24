@@ -3,7 +3,7 @@ import WebKit
 
 struct Layer: Decodable {
   let id, name: String
-  let hidden: Bool?
+  let hidden, unpainted: Bool?
   let x, y, width, height: CGFloat
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }

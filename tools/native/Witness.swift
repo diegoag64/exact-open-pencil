@@ -332,18 +332,18 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
-        if trial == "hidden-rectangles" {
-          guard let window, let back = state?.rows.first, state?.rows.count == 3,
-                state?.images.count == 1, scale == 1 else { throw Failure("Hidden layer bounds or paint") }
+        if trial == "hidden-rectangles" || trial == "clear-rectangles" {
+          guard let window, let back = state?.rows.first, state?.rows.count == (trial == "hidden-rectangles" ? 3 : 2),
+                state?.images.count == 1, scale == 1 else { throw Failure("Unexpected layer bounds or paint") }
           let box = project(back.box)
-          let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+          let point = convert(CGPoint(x: box.midX + 25, y: box.midY), to: nil)
           let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
           mouseDown(with: click)
           try await settle()
           guard state?.selected?.id == back.id, state?.revision == 0 else { throw Failure("Hidden layer hit") }
-          print("hidden rectangles passed")
+          print(trial, "passed")
           return
         }
         if trial == "page-visits" { try await testPages(); return }

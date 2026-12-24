@@ -158,6 +158,7 @@ function hitRows(rows) {
       fills: n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
+    if (!row.outline.fills.length && !row.outline.strokes.length) row.unpainted = true;
   }
 }
 
@@ -204,13 +205,16 @@ async function render(rows) {
   const images = [];
   for (const row of rows) {
     if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
+    // A visible rectangle can have a box and no drawn pixels. Keep it
+    // selectable through Layers without requesting an empty PNG export.
+    const bounds = exportBounds(graph, [row.id]);
+    if (!bounds && graph.getNode(row.id).type === "RECTANGLE") continue;
+    if (!bounds) throw Error("Layer has no render bounds");
     const { data } = await pngFormat.exportContent(
       { graph, target: { scope: "node", nodeId: row.id } },
       { scale: 1 },
     );
     // Scale 1 preserves the raster's pixel dimensions, including overflow.
-    const bounds = exportBounds(graph, [row.id]);
-    if (!bounds) throw Error("Layer has no render bounds");
     images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y });
   }
   return images;

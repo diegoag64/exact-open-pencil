@@ -732,11 +732,12 @@ final class Board: NSView, NSTextFieldDelegate {
       pane.bounds.fill()
       let selection = state.paneSelections?[index] ?? state.selection
       for row in state.visibleLayers(in: index) {
-        guard let (image, offset) = pictures[row.id] else { continue }
         let box = row.id == moving ? preview ?? row.box : row.box
-        let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
-        image.draw(in: pane.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
-                   respectFlipped: true, hints: nil)
+        if let (image, offset) = pictures[row.id] {
+          let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
+          image.draw(in: pane.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
+                     respectFlipped: true, hints: nil)
+        }
         if selection.contains(row.id) {
           NSColor.controlAccentColor.setStroke()
           let border = NSBezierPath(rect: pane.project(box))
@@ -1208,7 +1209,9 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
-    let hit = state.visibleLayers(in: index).reversed().first { surfaces[index].project($0.box).contains(p) }
+    let hit = state.visibleLayers(in: index).reversed().first {
+      $0.unpainted != true && surfaces[index].project($0.box).contains(p)
+    }
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
       return
