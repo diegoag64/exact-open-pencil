@@ -2891,6 +2891,18 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial == "canvas-aids" {
+          let id = active
+          for _ in 0..<800 where !hiddenRulers.contains(id) || !hiddenGuides.contains(id) || !hiddenGrids.contains(id) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+          }
+          guard hiddenRulers.contains(id), hiddenGuides.contains(id), hiddenGrids.contains(id),
+                window.firstResponder === self else { throw Failure("View menu left the canvas aids on") }
+          // The key and the menu are the same switch.
+          guard shortcut("R", code: 15, flags: .shift), !hiddenRulers.contains(id) else { throw Failure("Shift+R ignored") }
+          print("canvas aids passed")
+          return
+        }
         if trial == "shortcuts" { return try await verifyShortcuts(window) }
         if trial.hasPrefix("commands-settings") {
           insert()

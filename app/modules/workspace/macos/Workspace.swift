@@ -71,6 +71,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       board.minimapLabels = labels
       try? emitMinimapLabel(labels[0])
     }
+    if let labels = module.forProperty("canvasAidLabels")?.forProperty(code), labels.isString {
+      try? emitCanvasAidLabels(labels.toString())
+    }
     if let label = module.forProperty("pixelSnapLabels")?.forProperty(code), label.isString {
       board.pixelSnapLabel = label.toString()
     }
@@ -141,6 +144,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.localize = { [weak self] languages, saved in
       self?.localize(languages, saved, persist: false)
     }
+    board.canvasAids = { [weak self] value in try? self?.emitCanvasAids(value) }
     board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
     board.minimapChanged = { [weak self] shown in try? self?.emitMinimapShown(shown) }
     board.startRecents()
@@ -173,6 +177,12 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }
     if case .finishWelcome = command { board.finishWelcome(); return }
     if case .setRecentLimit(let value) = command { board.setRecentLimit(value); return }
+    // Like their keys, these need no reply from the engine.
+    if case .toggleCanvasAid(let id) = command {
+      board.window?.makeFirstResponder(board)
+      board.toggleCanvasAid(id)
+      return
+    }
     if case .rank(let query, let entries) = command {
       guard let ids = rank?.call(withArguments: [query, entries])?.toString() else {
         throw Failure("Command search unavailable")
@@ -194,7 +204,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         board.toggleMinimap(nil)
         board.window?.makeFirstResponder(board)
       case .toggleUI: board.toggleUI()
-      case .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .toggleCanvasAid, .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate: break
       case .closeTab(let fromMenu):
         if fromMenu {

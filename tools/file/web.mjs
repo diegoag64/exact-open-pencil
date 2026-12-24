@@ -10302,6 +10302,96 @@ async function rulerTicks(browser, engine) {
   }
 }
 
+async function canvasAids(browser, engine) {
+  const aids = [["view-rulers", "Shift+r", "Rulers"], ["view-guides", "Shift+g", "Layout guides"],
+    ["view-pixel-grid", "Shift+Quote", "Pixel grid"]];
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  tab.setDefaultTimeout(7000);
+  const paint = () => tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const open = async () => { await byId("view-menu").click(); await byId("view-rulers").waitFor(); };
+  const shut = async () => { await tab.keyboard.press("Escape"); await byId("view-rulers").waitFor({ state: "hidden" }); };
+  const checks = async () => {
+    await open();
+    const values = await Promise.all(aids.map(async ([id, , label]) => {
+      assert.equal(await byId(id).getAttribute("role"), "menuitemcheckbox");
+      const on = await byId(id).getAttribute("aria-checked") === "true";
+      assert.equal(await byId(id).textContent(), (on ? "✓  " : "") + label);
+      return on;
+    }));
+    await shut();
+    return values;
+  };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    await canvas.focus();
+    await tab.keyboard.down("z");
+    for (let zoom = 1; zoom < 8; zoom *= 2) {
+      await canvas.click({ position: { x: 100, y: 100 } });
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    }
+    await tab.keyboard.up("z");
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 200, y + 8);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 200, y + 160, { steps: 4 });
+    await tab.mouse.up();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    // Hiding guides also clears the selected one, so start without it.
+    await tab.mouse.click(x + 300, y + 400);
+    await tab.locator('.guides line:not([data-selected])').first().waitFor({ state: "attached" });
+    const picture = async () => { await paint(); return canvas.evaluate(c =>
+      [c.previousElementSibling.outerHTML, c.toDataURL(), c.nextElementSibling.outerHTML].join()); };
+    assert.deepEqual(await checks(), [true, true, true]);
+    for (const [id, key] of aids) {
+      await canvas.focus();
+      const shown = await picture();
+      await tab.keyboard.press(key);
+      const hidden = await picture();
+      assert.notEqual(hidden, shown, engine + " " + id);
+      assert.deepEqual(await checks(), aids.map(aid => aid[0] !== id), engine + " " + key);
+      // The menu and the key are the same switch.
+      await open();
+      await byId(id).click();
+      await tab.locator("canvas:focus").waitFor();
+      await tab.mouse.move(x + 300, y + 400);
+      assert.equal(await picture(), shown, engine + " show " + id);
+      await open();
+      await byId(id).click();
+      await tab.locator("canvas:focus").waitFor();
+      await tab.mouse.move(x + 300, y + 400);
+      assert.equal(await picture(), hidden, engine + " hide " + id);
+      await tab.keyboard.press(key);
+    }
+    // Commands run them too, and each design keeps its own.
+    await byId("commands").click();
+    await byId("command-search").fill("rulers");
+    assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["RulersShift + R"]);
+    await byId("command-search").press("Enter");
+    await tab.locator("canvas:focus").waitFor();
+    assert.deepEqual(await checks(), [false, true, true]);
+    await byId("home").click();
+    await byId("home-new-design").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await checks(), [true, true, true]);
+    await byId(/^tab-/).first().click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await checks(), [false, true, true]);
+    await tab.setViewportSize({ width: 390, height: 800 });
+    await open();
+    for (const [id] of aids) assert(await byId(id).isEnabled(), engine + " narrow " + id);
+    await shut();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function pixelGrid(browser, engine) {
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
@@ -15106,6 +15196,7 @@ async function localeSearch(browser, engine) {
   await editMenu(browser, engine);
   await dropFiles(browser, engine);
   await fileShortcuts(browser, engine);
+  await canvasAids(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await closedDocuments(browser, engine, true);
@@ -15597,7 +15688,8 @@ const commandHints = [
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
   ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
-  ["Toggle UI", "Cmd + Backslash"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
+  ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
+  ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -15657,8 +15749,8 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1]], ["  ZoOm ", [12, 13, 10, 11]], ["zoom ot", [13, 10, 11]], ["zoomout", [13]],
-    ["zoon", []], ["splti", [17, 18]], ["hotkys", [19]], ["help", [19]],
-    ["o", [2, 3, 4, 5, 8, 9, 12, 13, 14, 16, 18, 19]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["zoon", []], ["splti", [20, 21]], ["hotkys", [22]], ["help", [22]],
+    ["o", [2, 3, 4, 8, 9, 12, 13, 14, 16, 18, 21, 22]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -15818,7 +15910,7 @@ async function commandPalette() {
 }
 
 async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
-  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "theme-light", "theme-dark", "theme-auto", "toggle-ui", "view-minimap", "split-right", "split-down"];
+  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "theme-light", "theme-dark", "theme-auto", "toggle-ui", "view-rulers", "view-guides", "view-minimap", "view-pixel-grid", "split-right", "split-down"];
   const enabled = canSplit ? ids : ids.slice(0, -2);
   await tab.getByTestId("view-menu").press("Enter");
   await tab.locator('[data-testid="zoom-100"]:focus').waitFor();

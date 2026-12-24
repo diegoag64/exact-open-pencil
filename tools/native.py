@@ -736,7 +736,7 @@ def verify_view_menu(product, folder):
     for appearance in ["light", "dark"]:
         for state, script, expected in [
             ("open", show + "key:\uf701:125", "zoom-fit"),
-            ("cap", splits + show + "key:\uf700:126", "view-minimap"),
+            ("cap", splits + show + "key:\uf700:126", "view-pixel-grid"),
         ]:
             trial = "view-" + state + "-" + appearance
             launch(product, folder, trial, "wait:2500;" + script + ";wait:400", appearance)
@@ -1101,6 +1101,13 @@ def verify_page_visits(product, folder):
     for trial in ("pixel-snap-disable", "pixel-snap-enable"):
         result = launch(product, work / "hidden", trial, "wait:5000", "light")
         assert "pixel snap passed" in result, result
+    toggles = "".join("press:view-menu;wait:400;press:view-" + aid + ";wait:400;"
+                      for aid in ("rulers", "guides", "pixel-grid"))
+    result = launch(product, work / "hidden", "canvas-aids",
+                    "wait:2200;" + toggles + "wait:1500;press:view-menu;wait:500", "light")
+    assert "canvas aids passed" in result, result
+    labels = json.loads((work / "hidden/canvas-aids.json").read_text())["texts"]
+    assert "✓  Rulers" in labels and "Layout guides" in labels and "Pixel grid" in labels, labels
     result = launch(product, work / "hidden", "minimap-hide",
                     "wait:2200;press:view-menu;wait:400;key:\uf700:126;wait:300;press:view-minimap;wait:500", "light")
     assert "minimap focus passed" in result, result

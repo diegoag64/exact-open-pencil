@@ -13,6 +13,9 @@ module:
     event minimapLabel(value: string)
     event minimapShown(value: bool)
     command toggleMinimap() once
+    event canvasAidLabels(value: string)
+    event canvasAids(value: string)
+    command toggleCanvasAid(id: string) once
     command toggleUI() once
     command zoom100() once
     command zoomFit() once

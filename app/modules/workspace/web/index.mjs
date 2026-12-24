@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -1318,6 +1318,7 @@ class Workspace {
     this.events.emit("toggleLabel", toggleLabels[code]);
     this.events.emit("viewLabels", viewLabels[code]);
     this.events.emit("minimapLabel", minimapLabels[code][0]);
+    this.events.emit("canvasAidLabels", canvasAidLabels[code]);
     this.events.emit("minimapShown", !this.hideMinimap);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
     for (const button of this.mobileHistory) {
@@ -1501,6 +1502,13 @@ class Workspace {
     // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
     if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign"].includes(name) &&
         this.fields.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
+    // Like their keys, these need no reply from the document worker.
+    if (name === "toggleCanvasAid") {
+      if (this.closed || !this.state || this.state.tour) return;
+      const canvas = this.activeCanvas();
+      canvas.focus();
+      return this.toggleCanvasAid(args.id, canvas);
+    }
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
@@ -2129,6 +2137,7 @@ class Workspace {
   layoutPanes() {
     const count = this.state.paneSelections?.length ?? 1;
     this.events.emit("canSplit", count < 4 && !this.state.tour);
+    this.publishCanvasAids();
     this.find(".single-zoom").hidden = count !== 1 || this.state.tour;
     const tab = this.tabs.get(this.active);
     const key = JSON.stringify(this.state.layout);
@@ -2887,6 +2896,29 @@ class Workspace {
     try { localStorage.setItem(pixelSnapKey, this.pixelSnapOff ? "off" : "on"); } catch {}
     this.labelPanes();
   }
+  toggleCanvasAid(id, canvas) {
+    const tab = this.tabs.get(this.active);
+    if (!tab) return;
+    if (id !== "view-pixel-grid") {
+      if (this.drag?.guideAxis) this.cancelMove();
+      delete canvas.dataset.guideAxis;
+      this.clearHover();
+    }
+    if (id === "view-rulers") tab.hideRulers = !tab.hideRulers;
+    else if (id === "view-guides") {
+      delete tab.selectedGuide;
+      tab.guideVisibility = (tab.guideVisibility ?? 0) + 1;
+      tab.hideGuides = !tab.hideGuides;
+    } else tab.hidePixelGrid = !tab.hidePixelGrid;
+    this.publishCanvasAids();
+    this.paint();
+  }
+  publishCanvasAids() {
+    const tab = this.tabs.get(this.active);
+    this.events.emit("canvasAids", [
+      !tab?.hideRulers && "rulers", !tab?.hideGuides && "guides", !tab?.hidePixelGrid && "pixel-grid",
+    ].filter(Boolean).join("|"));
+  }
   setMinimapHidden(hidden) {
     this.hideMinimap = hidden;
     this.events.emit("minimapShown", !hidden);
@@ -3600,22 +3632,7 @@ class Workspace {
       }
       if (!mod && e.shiftKey && ["Quote", "KeyR", "KeyG"].includes(e.code)) {
         e.preventDefault();
-        const tab = this.tabs.get(this.active);
-        if (tab && !e.repeat) {
-          if (e.code !== "Quote") {
-            if (this.drag?.guideAxis) this.cancelMove();
-            delete c.dataset.guideAxis;
-            this.clearHover();
-          }
-          if (e.code === "KeyR") tab.hideRulers = !tab.hideRulers;
-          else if (e.code === "KeyG") {
-            delete tab.selectedGuide;
-            tab.guideVisibility = (tab.guideVisibility ?? 0) + 1;
-            tab.hideGuides = !tab.hideGuides;
-          }
-          else tab.hidePixelGrid = !tab.hidePixelGrid;
-          this.paint();
-        }
+        if (!e.repeat) this.toggleCanvasAid({ KeyR: "view-rulers", KeyG: "view-guides", Quote: "view-pixel-grid" }[e.code], c);
         return;
       }
       if (!mod && e.key.toLowerCase() === "z") {

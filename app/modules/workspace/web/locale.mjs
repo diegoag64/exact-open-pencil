@@ -1029,6 +1029,21 @@ export const minimapLabels = {
   "zh-CN": ["小地图","隐藏小地图"],
 };
 
+export const canvasAidLabels = {
+  "en": "Rulers|Layout guides|Pixel grid",
+  "ar": "المساطر|أدلة التخطيط|شبكة البكسل",
+  "de": "Lineale|Layout-Hilfslinien|Pixelraster",
+  "es": "Reglas|Guías de diseño|Cuadrícula de píxeles",
+  "fr": "Règles|Repères de mise en page|Grille de pixels",
+  "it": "Righelli|Guide di layout|Griglia di pixel",
+  "ja": "ルーラー|レイアウトガイド|ピクセルグリッド",
+  "ko": "눈금자|레이아웃 안내선|픽셀 그리드",
+  "pl": "Linijki|Prowadnice układu|Siatka pikseli",
+  "pt-BR": "Réguas|Guias de layout|Grade de pixels",
+  "ru": "Линейки|Направляющие макета|Пиксельная сетка",
+  "zh-CN": "标尺|布局参考线|像素网格"
+};
+
 export const pixelSnapLabels = {
   "en": "Snap to pixel grid",
   "ar": "المحاذاة إلى شبكة البكسل",

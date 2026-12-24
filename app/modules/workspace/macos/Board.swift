@@ -1722,6 +1722,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func present(_ next: Snapshot) {
     canSplit?(!next.tour && (next.paneSelections?.count ?? 1) < 4)
+    publishCanvasAids()
     publishHistory(next)
     needsLayout = true
     needsDisplay = true
@@ -2149,33 +2150,39 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   // AppKit sends plain keys to keyDown and command chords to performKeyEquivalent.
+  var canvasAids: ((String) -> Void)?
+  private func publishCanvasAids() {
+    canvasAids?([("rulers", hiddenRulers), ("guides", hiddenGuides), ("pixel-grid", hiddenGrids)]
+      .filter { !$0.1.contains(active) }.map(\.0).joined(separator: "|"))
+  }
+  func toggleCanvasAid(_ id: String) {
+    guard !closed, state?.tour == false else { return }
+    if id == "view-pixel-grid" {
+      if !hiddenGrids.insert(active).inserted { hiddenGrids.remove(active) }
+    } else {
+      if guideDrag != nil { cancelOperation(nil) }
+      if id == "view-guides" {
+        guideVisibility += 1
+        selectedGuide = nil
+        if !hiddenGuides.insert(active).inserted { hiddenGuides.remove(active) }
+      } else if !hiddenRulers.insert(active).inserted { hiddenRulers.remove(active) }
+      clearHover()
+    }
+    publishCanvasAids()
+    needsDisplay = true
+  }
   private func viewShortcut(_ event: NSEvent) -> Bool {
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    if flags == [.shift], event.keyCode == 5 {
-      if guideDrag != nil { cancelOperation(nil) }
-      if !event.isARepeat {
-        guideVisibility += 1
-        selectedGuide = nil
-        if !hiddenGuides.insert(active).inserted { hiddenGuides.remove(active) }
-        clearHover()
-        needsDisplay = true
-      }
-    } else if flags == [.shift], event.keyCode == 15 {
-      if guideDrag != nil { cancelOperation(nil) }
-      if !event.isARepeat {
-        if !hiddenRulers.insert(active).inserted { hiddenRulers.remove(active) }
-        clearHover()
-        needsDisplay = true
-      }
+    if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
+      if event.isARepeat {
+        if guideDrag != nil { cancelOperation(nil) }
+      } else { toggleCanvasAid(event.keyCode == 5 ? "view-guides" : "view-rulers") }
     } else if (flags == [.command, .shift] || flags == [.control, .shift]), event.keyCode == 39 {
       if !event.isARepeat { togglePixelSnap(nil) }
     } else if flags == [.shift], event.keyCode == 39 {
-      if !event.isARepeat {
-        if !hiddenGrids.insert(active).inserted { hiddenGrids.remove(active) }
-        needsDisplay = true
-      }
+      if !event.isARepeat { toggleCanvasAid("view-pixel-grid") }
     } else if flags.isEmpty, event.keyCode == 116 || event.keyCode == 121 {
       changePage(next: event.keyCode == 121)
     } else if flags == [.command], event.keyCode == 42 {

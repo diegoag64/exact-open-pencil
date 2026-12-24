@@ -380,3 +380,5 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 [Dropped files](../evidence/0201.md#dropped-files) opens FIGs dropped on the web workspace or the Mac canvas. Home on Mac waits for file drops in the SDK.
 
 [File shortcuts](../evidence/0201.md#file-shortcuts) covers Cmd+N, T, O, S, W and comma, Ctrl+Tab in both directions, and the Mac File menu.
+
+[Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
