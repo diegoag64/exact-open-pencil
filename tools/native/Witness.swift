@@ -399,7 +399,7 @@ extension Board {
           print("wheel zoom passed")
           return
         }
-        if trial == "middle-pan" {
+        if trial == "middle-pan" || trial == "space-pan" {
           guard let window, let row = state?.rows.first else { throw Failure("Missing middle target") }
           apply(["kind": "select", "ids": [row.id]])
           try await settle()
@@ -418,8 +418,22 @@ extension Board {
             return event
           }
           for mode in ["escape", "blur", "release"] {
-            otherMouseDown(with: event(.otherMouseDown, 0, 0))
-            otherMouseDragged(with: event(.otherMouseDragged, 32, -8))
+            if trial == "space-pan" {
+              guard window.makeFirstResponder(self) else { throw Failure("Missing hand focus") }
+              @MainActor func space(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                  context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                  isARepeat: false, keyCode: 49)!
+              }
+              keyDown(with: space(.keyDown))
+              mouseDown(with: event(.leftMouseDown, 0, 0))
+              mouseDragged(with: event(.leftMouseDragged, 32, -8))
+              keyUp(with: space(.keyUp))
+            } else {
+              otherMouseDown(with: event(.otherMouseDown, 0, 0))
+              otherMouseDragged(with: event(.otherMouseDragged, 32, -8))
+            }
             guard start != nil, origin == initial, !busy else { throw Failure("Missing local pan") }
             if mode == "escape" {
               keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -429,13 +443,14 @@ extension Board {
             } else if mode == "blur" {
               NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
             }
-            otherMouseUp(with: event(.otherMouseUp, 48, -12))
+            if trial == "space-pan" { mouseUp(with: event(.leftMouseUp, 48, -12)) }
+            else { otherMouseUp(with: event(.otherMouseUp, 48, -12)) }
             try await settle()
             let expected = mode == "release" ? CGPoint(x: initial.x + 32, y: initial.y - 8) : initial
             guard start == nil, origin == expected, state?.selection == [row.id],
                   state?.revision == 0, state?.dirty == false else { throw Failure("Middle pan " + mode) }
           }
-          print("middle pan passed")
+          print(trial == "space-pan" ? "space pan passed" : "middle pan passed")
           return
         }
         if trial == "wheel-pan" {

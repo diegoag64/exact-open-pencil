@@ -754,6 +754,8 @@ def verify_page_visits(product, folder):
         assert trial + " passed" in result, result
     result = launch(product, work / "hidden", "middle-pan", "wait:5000", "light")
     assert "middle pan passed" in result, result
+    result = launch(product, work / "hidden", "space-pan", "wait:5000", "light")
+    assert "space pan passed" in result, result
     result = launch(product, work / "hidden", "move-threshold", "wait:5000", "light")
     assert "move threshold passed" in result, result
     shutil.copy(SOURCE / "tests/fixtures/navigation/gestures/synthetic-momentum-pan-reversal.json",

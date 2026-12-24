@@ -41,11 +41,13 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
     clearHover()
+    hand = false
     wheelSteps.removeAll()
     if start != nil { cancelOperation(nil) }
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    hand = false
     let center = NotificationCenter.default
     center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     if start != nil { cancelOperation(nil) }
@@ -285,7 +287,14 @@ final class Board: NSView, NSTextFieldDelegate {
   private var applyingHistory = false
   private var pendingPosition: CGPoint?
   private var afterEdit: (() -> Void)?
-  private var panDrag: (index: Int, delta: CGPoint)?
+  private var hand = false {
+    didSet { if hand != oldValue { window?.invalidateCursorRects(for: self) } }
+  }
+  private var panDrag: (index: Int, delta: CGPoint, middle: Bool)? {
+    didSet {
+      if (panDrag == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) }
+    }
+  }
   private var start: CGPoint?
   private var cardRemoval: (index: Int, ids: [String], dragged: Bool)?
   private var preview: CGRect?
@@ -632,7 +641,7 @@ final class Board: NSView, NSTextFieldDelegate {
   override func mouseExited(with event: NSEvent) { clearHover() }
 
   override func mouseMoved(with event: NSEvent) {
-    guard let state, !closed, !state.tour, !busy, start == nil, resizing == nil
+    guard !hand, let state, !closed, !state.tour, !busy, start == nil, resizing == nil
       else { clearHover(); return }
     layoutSubtreeIfNeeded()
     let p = convert(event.locationInWindow, from: nil)
@@ -651,6 +660,11 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func resetCursorRects() {
     super.resetCursorRects()
+    if panDrag != nil || hand {
+      for pane in panes.isEmpty ? [singlePane] : panes {
+        addCursorRect(pane.bounds, cursor: panDrag == nil ? .openHand : .closedHand)
+      }
+    }
     for d in dividers { addCursorRect(d.bar, cursor: d.down ? .resizeUpDown : .resizeLeftRight) }
   }
 
@@ -1320,7 +1334,26 @@ final class Board: NSView, NSTextFieldDelegate {
     return true
   }
 
+  override func resignFirstResponder() -> Bool {
+    hand = false
+    if panDrag != nil { cancelOperation(nil) }
+    return super.resignFirstResponder()
+  }
+
+  override func keyUp(with event: NSEvent) {
+    if event.keyCode == 49 && hand { hand = false; return }
+    super.keyUp(with: event)
+  }
+
   override func keyDown(with event: NSEvent) {
+    if event.keyCode == 49, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+       state?.tour == false, window?.firstResponder === self {
+      if !event.isARepeat && start == nil && resizing == nil {
+        clearHover()
+        hand = true
+      }
+      return
+    }
     if traverseDividers(event, from: self) { return }
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
@@ -1447,6 +1480,10 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func otherMouseDown(with event: NSEvent) {
     guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+    beginPan(event, middle: true)
+  }
+
+  private func beginPan(_ event: NSEvent, middle: Bool) {
     guard !closed, state?.tour == false, !busy, start == nil, resizing == nil,
           xField.currentEditor() == nil, yField.currentEditor() == nil else { return }
     layoutSubtreeIfNeeded()
@@ -1456,11 +1493,15 @@ final class Board: NSView, NSTextFieldDelegate {
           surfaces[index].scale >= minZoom, window?.makeFirstResponder(self) == true else { return }
     clearHover()
     start = point
-    panDrag = (index, .zero)
+    panDrag = (index, .zero, middle)
   }
 
   override func otherMouseDragged(with event: NSEvent) {
     guard event.buttonNumber == 2 else { return super.otherMouseDragged(with: event) }
+    if panDrag?.middle == true { updatePan(event) }
+  }
+
+  private func updatePan(_ event: NSEvent) {
     guard let start, panDrag != nil else { return }
     let point = convert(event.locationInWindow, from: nil)
     panDrag?.delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
@@ -1469,6 +1510,10 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func otherMouseUp(with event: NSEvent) {
     guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+    if panDrag?.middle == true { finishPan() }
+  }
+
+  private func finishPan() {
     guard let drag = panDrag else { return }
     cancelOperation(nil)
     if drag.delta == .zero {
@@ -1487,6 +1532,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   override func mouseDown(with event: NSEvent) {
+    if hand && !event.modifierFlags.contains(.control) { beginPan(event, middle: false); return }
     canvasPress(event, secondary: event.modifierFlags.contains(.control))
   }
 
@@ -1558,7 +1604,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   override func mouseDragged(with event: NSEvent) {
-    guard panDrag == nil else { return }
+    if let panDrag { if !panDrag.middle { updatePan(event) }; return }
     if let d = resizing {
       let point = convert(event.locationInWindow, from: nil)
       let distance = d.down ? point.y - d.area.minY : point.x - d.area.minX
@@ -1585,7 +1631,7 @@ final class Board: NSView, NSTextFieldDelegate {
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
-    guard panDrag == nil else { return }
+    if let panDrag { if !panDrag.middle { finishPan() }; return }
     if resizing != nil {
       mouseDragged(with: event)
       resizing = nil

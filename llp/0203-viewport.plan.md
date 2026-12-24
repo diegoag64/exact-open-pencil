@@ -247,4 +247,6 @@
 
 [Pan the macOS canvas with the middle button](../evidence/0203.md#pan-the-macos-canvas-with-the-middle-button) checks preview cancellation, selection and camera commit.
 
-Next in step 3, hold Space to pan the macOS canvas.
+[Hold Space to pan the macOS canvas](../evidence/0203.md#hold-space-to-pan-the-macos-canvas) checks keyboard hand panning and early key release.
+
+Next in step 3, check the macOS split pan preview.
