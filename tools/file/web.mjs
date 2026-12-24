@@ -12568,6 +12568,68 @@ async function withPaintFixture(browser, engine, fixture, check) {
   }
 }
 
+async function paintRoots(browser, engine) {
+  // Until P3 scene composition is available, leave unpainted pixels
+  // transparent over the wide-gamut CSS page in both views.
+  await withPaintFixture(browser, engine, "p3-roots", async (canvas, tab) => {
+    for (const view of [canvas, tab.locator(".minimap:visible canvas")]) {
+      const [color, alpha] = await view.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        const background = c.matches("[tabindex]") ? c : c.parentElement;
+        return [getComputedStyle(background).backgroundColor,
+          ctx.getImageData(e + 75 * a, f + 160 * a, 1, 1).data[3]];
+      });
+      assert.match(color, /display-p3/);
+      assert.equal(alpha, 0);
+    }
+    console.log(engine, "P3 backdrop preserved");
+  });
+  const reference = JSON.parse(await readFile(capture + "/overlap-roots.json", "utf8"));
+  const red = [255, 0, 0, 255], black = [0, 0, 0, 255];
+  assert.deepEqual(reference.MULTIPLY, [red, black, black]);
+  assert.deepEqual(reference.SCREEN, [red, [255, 0, 255, 255], [0, 255, 255, 255]]);
+  await withPaintFixture(browser, engine, "roots", async (canvas, tab) => {
+    await tab.setViewportSize({ width: 1600, height: 1080 });
+    const sample = c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [25, 75, 125].map(x => [...ctx.getImageData(e + x * a, f + 50 * a, 1, 1).data]);
+    };
+    const map = tab.locator(".minimap:visible canvas");
+    for (const mode of ["MULTIPLY", "SCREEN"]) {
+      if (mode === "SCREEN") {
+        const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+        await tab.locator(".layers button").first().click();
+        await idle.waitFor();
+        await canvas.evaluate(c => {
+          const ctx = c.getContext("2d"), draw = ctx.drawImage;
+          c.tileCount = 0;
+          ctx.drawImage = function (image) {
+            if (image.width === 512 && image.height === 512) c.tileCount++;
+            return draw.apply(this, arguments);
+          };
+        });
+        await tab.workers()[0].evaluate(() => {
+          const graph = self.viewportTestGraph(), page = graph.getPages()[0];
+          const front = graph.getChildren(page.id)[1];
+          graph.updateNode(front.id, { blendMode: "SCREEN" });
+          // Reach the tile threshold without changing the sampled area.
+          for (let i = 0; i < 62; i++) graph.createNode("RECTANGLE", page.id, {
+            x: 180 + i * 4, y: 0, width: 2, height: 2, fills: front.fills,
+          });
+        });
+        await canvas.press("Escape");
+        await idle.waitFor();
+        assert(await canvas.evaluate(c => c.tileCount > 0));
+      }
+      const pixels = await canvas.evaluate(sample);
+      assert.deepEqual(pixels, reference[mode]);
+      assert.deepEqual(await map.evaluate(sample), reference[mode]);
+      await canvas.screenshot({ path: capture + "/" + engine + "-roots-" + mode + ".png" });
+      console.log(engine, "top-level", mode, pixels);
+    }
+  });
+}
+
 async function paintBlend(browser, engine) {
   const samples = JSON.parse(await readFile(capture + "/overlap-blend.json", "utf8"));
   assert.deepEqual(samples, { NORMAL: [0, 0, 255, 255], MULTIPLY: [0, 0, 0, 255], SCREEN: [255, 0, 255, 255] });
@@ -12708,6 +12770,7 @@ async function paintHistory(browser, engine) {
 
 async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
+  await paintRoots(browser, engine);
   await paintBlend(browser, engine);
   await paintImages(browser, engine);
   await paintDashes(browser, engine);

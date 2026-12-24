@@ -1,3 +1,4 @@
+import { setPageBackgrounds } from "@open-pencil/core/figma-api";
 import { encodeImage, imageFill, stripesImage, twoColourImage } from "./packages/core/tests/helpers/images.ts";
 import { LABEL_FONT_SIZE, SIZE_FONT_SIZE } from "@open-pencil/core/constants";
 // Run inside the pinned checkout. The reference draws both layers together,
@@ -147,3 +148,41 @@ for (const mode of ["NORMAL", "MULTIPLY", "SCREEN"]) {
   }
 }
 await Bun.write(path + "-blend.json", JSON.stringify(samples));
+
+// Repeat across independent top-level images and the page itself.
+const roots = new SceneGraph();
+const rootPage = roots.getPages()[0];
+const green = { r: 0, g: 1, b: 0, a: 1 };
+setPageBackgrounds(roots, rootPage, [{ type: "SOLID", color: green, opacity: 1, visible: true }]);
+roots.createNode("RECTANGLE", rootPage.id, {
+  x: 0, y: 0, width: 100, height: 100, fills: back.fills,
+});
+const front = roots.createNode("RECTANGLE", rootPage.id, {
+  x: 50, y: 0, width: 100, height: 100, fills: foreground.fills, blendMode: "MULTIPLY",
+});
+await Bun.write(path + "-roots.fig", (await figFormat.writeDocument(roots)).data);
+const reference = {};
+for (const mode of ["MULTIPLY", "SCREEN"]) {
+  roots.updateNode(front.id, { blendMode: mode });
+  const view = new SkiaRenderer(ck, ck.MakeSurface(160, 100));
+  try {
+    Object.assign(view, { viewportWidth: 160, viewportHeight: 100, dpr: 1, pageId: rootPage.id,
+      pageColor: green, showRulers: false });
+    view.render(roots, new Set(), {}, 1, "scene");
+    const image = view.surface.makeImageSnapshot();
+    try {
+      reference[mode] = [25, 75, 125].map(x => Array.from(image.readPixels(x, 50, {
+        width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+      })));
+    } finally {
+      image.delete();
+    }
+  } finally {
+    view.destroy();
+  }
+}
+await Bun.write(path + "-roots.json", JSON.stringify(reference));
+
+roots.documentColorSpace = "display-p3";
+await Bun.write(path + "-p3-roots.fig", (await figFormat.writeDocument(roots)).data);

@@ -41,6 +41,25 @@ function resetMinimap(pane) {
   pane.overview = null;
 }
 
+// CSS page paint is outside the canvas. When a top-level layer reads
+// the backdrop, include the opaque page color in this display pass only.
+function paintBackdrop(ctx, rows, color) {
+  if (!color || !rows.some(row => row.blendMode)) return;
+  ctx.save();
+  ctx.resetTransform();
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.restore();
+}
+
+function drawRaster(ctx, row, image, x, y) {
+  if (!row.blendMode) return ctx.drawImage(image, x, y);
+  ctx.save();
+  ctx.globalCompositeOperation = row.blendMode.toLowerCase();
+  ctx.drawImage(image, x, y);
+  ctx.restore();
+}
+
 // Reuse the page rasters, including their overflow, without selection chrome.
 function drawMinimap(pane, rows, images, content, view, width, height, color, page, repaint) {
   const { map } = pane;
@@ -81,10 +100,11 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
   canvas.height = Math.round(size.height * ratio);
   const ctx = canvas.getContext("2d");
   ctx.setTransform(fit.scale * ratio, 0, 0, fit.scale * ratio, fit.offsetX * ratio, fit.offsetY * ratio);
+  paintBackdrop(ctx, rows, color);
   ctx.imageSmoothingQuality = "high";
   for (const row of rows) {
     const raster = images.get(row.id);
-    if (raster) ctx.drawImage(raster.bitmap, row.x + raster.dx, row.y + raster.dy);
+    if (raster) drawRaster(ctx, row, raster.bitmap, row.x + raster.dx, row.y + raster.dy);
   }
 }
 
@@ -181,6 +201,7 @@ function paintTiles(pane, ctx, snapshot, rows, images, moving, selection) {
       surface ??= new OffscreenCanvas(size, size);
       const tile = surface.getContext("2d");
       tile.setTransform(1, 0, 0, 1, -x, -y);
+      paintBackdrop(tile, rows, ctx.canvas.style.backgroundColor);
       drawScene(tile, snapshot, rows, images, null, []);
       if (tile.isContextLost?.()) {
         releaseTiles(pane);
@@ -216,7 +237,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection) {
       const { bitmap, dx, dy } = raster;
       const u = x + dx, v = y + dy;
       if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top)
-        ctx.drawImage(bitmap, u, v);
+        drawRaster(ctx, row, bitmap, u, v);
     }
     if (selection.includes(row.id)) outlines.push({ x, y, row });
     const children = row.parts ?? row.contents;
@@ -2152,8 +2173,11 @@ class Workspace {
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
-    const outlines = paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection)
-      ? [] : drawScene(ctx, page.rows, rows, this.images, moving, selection);
+    let outlines = [];
+    if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection)) {
+      paintBackdrop(ctx, rows, canvas.style.backgroundColor);
+      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection);
+    }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
     if (pane.map.hidden) resetMinimap(pane);

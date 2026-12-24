@@ -270,6 +270,10 @@ function savedCircle(node) {
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
+    // The web blend pass currently uses an sRGB surface. Leave P3 page
+    // paint on the host background until the scene can preserve its gamut.
+    if (graph.documentColorSpace === "srgb" && (n.blendMode === "MULTIPLY" || n.blendMode === "SCREEN"))
+      row.blendMode = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
     // A leading frame owns guide navigation. On section pages expose
