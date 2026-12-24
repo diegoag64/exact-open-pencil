@@ -654,3 +654,11 @@ try {
   wideView.destroy();
   ck.Free(wideBuffer);
 }
+
+const outlined = new SceneGraph();
+outlined.createNode("RECTANGLE", outlined.getPages()[0].id, {
+  x: -200, y: 50, width: 100, height: 80, fills: [ink(1, 0, 0)],
+  strokeWeight: 10, strokeAlign: "OUTSIDE",
+  strokes: [{ ...ink(0, 0, 1), weight: 10, align: "OUTSIDE" }],
+});
+await Bun.write(path + "-outlined.fig", (await figFormat.writeDocument(outlined)).data);

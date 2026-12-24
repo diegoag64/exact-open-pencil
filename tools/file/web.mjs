@@ -2188,8 +2188,10 @@ async function tabPreview(browser, engine) {
     assert(await card.locator("img").evaluate(async image => {
       await image.decode();
       const c = document.createElement("canvas").getContext("2d");
-      c.drawImage(image, -252, -142);
-      return c.getImageData(0, 0, 1, 1).data[3] > 0;
+      if (image.naturalWidth !== 800 || image.naturalHeight !== 450) return false;
+      c.drawImage(image, -400, -225);
+      const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
+      return Math.abs(r - 64) <= 1 && Math.abs(g - 128) <= 1 && Math.abs(b - 191) <= 1 && a === 255;
     }));
     assert.match(await card.locator("small").textContent(), /^Edited /);
     assert.equal(await tabs.first().getAttribute("aria-description"), await card.locator("small").textContent());
@@ -12752,6 +12754,25 @@ async function paintModes(browser, engine) {
 }
 
 async function paintRoots(browser, engine) {
+  await withPaintFixture(browser, engine, "outlined", async (_, tab) => {
+    await tab.getByTestId(/^tab-/).first().hover();
+    const cover = tab.getByTestId("tabbar-preview").locator("img");
+    // Outside stroke expands 100 × 80 to 120 × 100. At 4.5× its left edge is x=130.
+    const pixels = await cover.evaluate(async image => {
+      await image.decode();
+      const c = document.createElement("canvas");
+      c.width = image.naturalWidth;
+      c.height = image.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      return [[150, 225], [400, 20], [400, 225], [650, 225], [400, 430]].map(([x, y]) =>
+        [...ctx.getImageData(x, y, 1, 1).data]);
+    });
+    console.log(engine, "outside stroke cover", pixels);
+    const blue = [0, 0, 255, 255];
+    assert.deepEqual(pixels, [blue, blue, [255, 0, 0, 255], blue, blue]);
+    await tab.screenshot({ path: capture + "/" + engine + "-cover-stroke.png" });
+  });
   // Until P3 scene composition is available, leave unpainted pixels
   // transparent over the wide-gamut CSS page in both views.
   await withPaintFixture(browser, engine, "p3-roots", async (canvas, tab) => {
@@ -12765,6 +12786,21 @@ async function paintRoots(browser, engine) {
       assert.match(color, /display-p3/);
       assert.equal(alpha, 0);
     }
+    await tab.getByTestId(/^tab-/).first().hover();
+    const cover = tab.getByTestId("tabbar-preview").locator("img");
+    const samples = await cover.evaluate(async image => {
+      await image.decode();
+      const c = document.createElement("canvas");
+      c.width = image.naturalWidth;
+      c.height = image.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      return [c.width, c.height, ...[10, 160].map(x => [...ctx.getImageData(x, 6, 1, 1).data])];
+    });
+    console.log(engine, "P3 cover", samples);
+    assert.deepEqual(samples, [800, 450, [0, 255, 0, 255], [255, 0, 0, 255]]);
+    await tab.mouse.move(1, 1);
+    await cover.waitFor({ state: "detached" });
     const banner = tab.getByTestId("wide-gamut");
     await banner.waitFor();
     assert.match(await banner.textContent(), /Display-P3.*sRGB/);
@@ -12852,9 +12888,9 @@ async function paintRoots(browser, engine) {
         canvas.height = image.naturalHeight;
         const ctx = canvas.getContext("2d");
         ctx.drawImage(image, 0, 0);
-        const scale = Math.min(480 / width, 260 / 100);
+        const scale = Math.min(800 / width, 450 / 100);
         return [25, 75, 125].map(x =>
-          [...ctx.getImageData(252 + (x - width / 2) * scale, 142, 1, 1).data]);
+          [...ctx.getImageData(400 + (x - width / 2) * scale, 225, 1, 1).data]);
       }, mode === "SCREEN" ? 426 : 150);
       assert.deepEqual(preview, reference[mode]);
       await tab.mouse.move(1, 1);

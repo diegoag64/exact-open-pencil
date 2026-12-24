@@ -1,3 +1,9 @@
+export function pagePaint({ r, g, b }, profile) {
+  return profile === "display-p3"
+    ? `color(display-p3 ${r} ${g} ${b})`
+    : `rgb(${r * 255}, ${g * 255}, ${b * 255})`;
+}
+
 // CSS page paint is outside the canvas. When a top-level layer reads
 // the backdrop, include the opaque page color in this display pass only.
 export function paintBackdrop(ctx, rows, color) {

@@ -1,4 +1,4 @@
-import { paintBackdrop, drawRaster } from "./composition.mjs";
+import { pagePaint, drawRaster } from "./composition.mjs";
 import { tabEdited } from "./locale.mjs";
 
 function editedAt(time, language) {
@@ -21,21 +21,32 @@ function cover(tab) {
   const rows = tab.state.rows.filter(row => !row.hidden);
   if (!rows.length) return null;
   const canvas = document.createElement("canvas");
-  canvas.width = 504;
-  canvas.height = 284;
+  canvas.width = 800;
+  canvas.height = 450;
   const ctx = canvas.getContext("2d");
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const item of rows) {
-    const row = item.bounds ?? item;
+    // Cover the same image extent we draw, including paint beyond the hit box.
+    const image = tab.images.get(item.id);
+    const row = image ? {
+      x: item.x + image.dx, y: item.y + image.dy,
+      width: image.bitmap.width, height: image.bitmap.height,
+    } : item.bounds ?? item;
     left = Math.min(left, row.x);
     top = Math.min(top, row.y);
     right = Math.max(right, row.x + row.width);
     bottom = Math.max(bottom, row.y + row.height);
   }
-  const scale = Math.min(480 / Math.max(1, right - left), 260 / Math.max(1, bottom - top));
-  ctx.setTransform(scale, 0, 0, scale, 252 - scale * (right + left) / 2, 142 - scale * (bottom + top) / 2);
-  const color = tab.state.pageColor;
-  if (color) paintBackdrop(ctx, rows, `rgb(${color.r * 255}, ${color.g * 255}, ${color.b * 255})`);
+  const width = right - left, height = bottom - top;
+  if (!(width > 0 && height > 0)) return null;
+  const scale = Math.min(canvas.width / width, canvas.height / height);
+  // A cover includes the opaque page even when no blend reads it.
+  if (tab.state.pageColor) {
+    ctx.fillStyle = pagePaint(tab.state.pageColor, tab.state.colorSpace);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  ctx.setTransform(scale, 0, 0, scale, (canvas.width - scale * (right + left)) / 2,
+    (canvas.height - scale * (bottom + top)) / 2);
   for (const row of rows) {
     const image = tab.images.get(row.id);
     if (image) drawRaster(ctx, row, image.bitmap, row.x + image.dx, row.y + image.dy);

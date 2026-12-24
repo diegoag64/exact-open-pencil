@@ -1,4 +1,4 @@
-import { paintBackdrop, drawRaster } from "./composition.mjs";
+import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -2107,10 +2107,7 @@ class Workspace {
     // Keep page paint under the transparent artwork and out of its raster.
     if (pageColor) {
       // OpenPencil clears the editor surface opaquely even for translucent page paint.
-      const { r, g, b } = pageColor;
-      canvas.style.backgroundColor = this.state.colorSpace === "display-p3"
-        ? `color(display-p3 ${r} ${g} ${b})`
-        : `rgb(${r * 255}, ${g * 255}, ${b * 255})`;
+      canvas.style.backgroundColor = pagePaint(pageColor, this.state.colorSpace);
     } else canvas.style.backgroundColor = "";
     if (!width || !height) return;
     let { x, y, width: w, height: h } = rows[0]?.bounds ?? rows[0] ?? { x: 0, y: 0, width: 1, height: 1 };
