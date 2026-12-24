@@ -2274,9 +2274,28 @@ class Workspace {
     };
     c.onkeydown = (e) => {
       if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Escape" && !e.isComposing && this.drag) cancelPreview();
+      if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      if (!mod && !this.hand && !this.zoomKey && !this.drag && !this.busy &&
+          index === (this.state.activePane ?? 0) && this.state.selection.length) {
+        if (e.key === "Escape" && !e.shiftKey && !e.repeat) {
+          e.preventDefault();
+          return this.apply({ kind: "select", ids: [] });
+        }
+        const frame = this.state.rows[0];
+        if (e.key === "Enter" && frame?.parts && !e.repeat) {
+          const children = frame.parts.map(child => child.id);
+          const selected = this.state.selection;
+          const ids = e.shiftKey
+            ? [...new Set(selected.map(id => children.includes(id) ? frame.id : id))]
+            : selected.flatMap(id => id === frame.id ? children : [id]);
+          if (ids.length !== selected.length || ids.some((id, i) => id !== selected[i])) {
+            e.preventDefault();
+            return this.apply({ kind: "select", ids });
+          }
+        }
+      }
       if (!mod && e.shiftKey && e.code === "Quote") {
         e.preventDefault();
         const tab = this.tabs.get(this.active);

@@ -6544,6 +6544,54 @@ async function clearScope(browser, engine) {
   }
 }
 
+async function enterChild(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.scope.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const { x, y, width, height } = await canvas.boundingBox();
+    const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
+    const selection = () => board.getAttribute("data-selection");
+    const [frame, sibling] = (await board.getAttribute("data-children")).split(",");
+    await tab.locator(".layers button").first().click();
+    assert.equal(await selection(), frame);
+    await canvas.focus();
+    await tab.keyboard.press("Enter");
+    const children = (await selection()).split(",");
+    assert.equal(children.length, 4, engine + " open frame");
+    assert.equal(await tab.locator("#name").textContent(), "First, Second, Locked, Hidden");
+    await tab.keyboard.press("Shift+Enter");
+    assert.equal(await selection(), frame, engine + " one parent");
+    await tab.keyboard.press("Escape");
+    assert.equal(await selection(), "", engine + " clear frame");
+    await tab.mouse.click(left + 55, top + 55);
+    assert.equal(await selection(), children[0]);
+    await tab.keyboard.down("Shift");
+    await tab.mouse.click(left + 125, top + 130);
+    await tab.keyboard.up("Shift");
+    assert.equal(await selection(), [children[0], sibling].join(","), engine + " mixed selection");
+    await tab.keyboard.press("Shift+Enter");
+    assert.equal(await selection(), [frame, sibling].join(","), engine + " preserve page layer");
+    await tab.keyboard.press("Enter");
+    assert.equal(await selection(), [...children, sibling].join(","), engine + " expand frame only");
+    await tab.keyboard.press("Escape");
+    assert.equal(await selection(), "", engine + " clear children");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function childShift(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -8112,6 +8160,7 @@ async function localeSearch(browser, engine) {
   await groupDrag(browser, engine);
   await mixedPress(browser, engine);
   await clearScope(browser, engine);
+  await enterChild(browser, engine);
   await childShift(browser, engine);
   await insideBox(browser, engine);
   await frameChild(browser, engine);
