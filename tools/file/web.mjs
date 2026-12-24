@@ -7852,6 +7852,24 @@ async function gridWheel(browser, engine) {
       console.log(engine, "layer opacity", opacity, sample);
     }
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    // A shadow on the left changes the export origin. On the right
+    // it extends into the gap without shifting the underlying fill.
+    for (const offset of [-8, 8, 0]) {
+      const effects = offset ? [{
+        type: "DROP_SHADOW", color: { r: 1, g: 0, b: 0, a: 1 },
+        offset: { x: offset, y: 0 }, radius: 0, spread: 0, visible: true,
+        blendMode: "NORMAL", showShadowBehindNode: false,
+      }] : [];
+      await updateRaster({ effects }, [selection], offset < 0);
+      const pixels = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+        return [-4, 25, 54].map(x => [...ctx.getImageData(e + x, f + 25, 1, 1).data]);
+      });
+      const empty = [0, 0, 0, 0], red = [255, 0, 0, 255];
+      assert.deepEqual(pixels, [offset < 0 ? red : empty, [128, 128, 204, 255], offset > 0 ? red : empty]);
+      console.log(engine, "shadow offset", offset);
+    }
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     // Root translation only changes the placement of an existing image.
     await updateRaster({ x: 4 }, []);
     assert.deepEqual(await canvas.evaluate(c => {
