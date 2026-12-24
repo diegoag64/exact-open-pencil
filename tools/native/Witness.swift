@@ -332,6 +332,31 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "wheel-split" {
+          guard let row = state?.rows.first else { throw Failure("Missing split target") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, panes.map({ $0.scale }) == [1, 1], state?.activePane == 1
+            else { throw Failure("Expected two panes") }
+          let left = CGPoint(x: panes[0].bounds.midX, y: panes[0].bounds.midY)
+          let right = CGPoint(x: panes[1].bounds.midX, y: panes[1].bounds.midY)
+          let before = panes.map { $0.origin }
+          wheelInput(at: left, dx: 6, dy: -3, flags: [])
+          wheelInput(at: right, dx: 0, dy: 50, flags: [.control])
+          wheelInput(at: left, dx: 4, dy: 8, flags: [])
+          try await settle()
+          let projected = panes[1].origin
+          guard panes[0].origin == CGPoint(x: before[0].x + 20, y: before[0].y + 10),
+                panes[0].scale == 1, panes[1].scale == 2,
+                hypot(projected.x - 2 * before[1].x + right.x,
+                      projected.y - 2 * before[1].y + right.y) < 0.01,
+                state?.activePane == 0, state?.paneSelections == [[row.id], []],
+                state?.revision == 0, state?.dirty == false else { throw Failure("Cross-pane wheel order") }
+          print("wheel split passed")
+          return
+        }
         if trial == "wheel-zoom" {
           struct Trace: Decodable {
             struct Step: Decodable { let deltaY: CGFloat }

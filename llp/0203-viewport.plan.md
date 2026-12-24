@@ -207,4 +207,6 @@
 
 [Zoom macOS panes around the pointer](../evidence/0203.md#zoom-macos-panes-around-the-pointer) checks pinch deltas, Command zoom and scale limits.
 
-Next in step 3, check precise input across split macOS panes.
+[Route wheel input across macOS panes](../evidence/0203.md#route-wheel-input-across-macos-panes) checks independent cameras, selection and active pane order.
+
+Next in step 3, check macOS selection and UI shortcuts during wheel input.

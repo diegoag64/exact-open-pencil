@@ -762,6 +762,8 @@ def verify_page_visits(product, folder):
                 work / "hidden/pinch.json")
     result = launch(product, work / "hidden", "wheel-zoom", "wait:7500", "light")
     assert "wheel zoom passed" in result, result
+    result = launch(product, work / "hidden", "wheel-split", "wait:7500", "light")
+    assert "wheel split passed" in result, result
     keys = work / "keys"
     keys.mkdir()
     (keys / "welcome.done").touch()
