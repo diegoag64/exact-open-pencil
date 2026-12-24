@@ -427,4 +427,6 @@
 
 [Check fifty wheel steps on macOS](../evidence/0203.md#check-fifty-wheel-steps-on-macos) checks a rapid zoom and its inverse.
 
-Next in step 3, check repeated opens and resource release for Material 3 and Nuxt UI.
+[Track real cover resources across twenty opens](../evidence/0203.md#track-real-cover-resources-across-twenty-opens) checks first-page readiness and release with a dirty design retained.
+
+Next in step 3, check section clicks and marquee selection in the pinned two-frame scene.

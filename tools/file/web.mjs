@@ -1950,7 +1950,7 @@ async function launchHistory(browser, engine) {
   }
 }
 
-async function closedDocuments(browser, engine) {
+async function closedDocuments(browser, engine, heavy = false) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 780 } });
   const byId = id => tab.getByTestId(id);
   const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
@@ -1960,7 +1960,7 @@ async function closedDocuments(browser, engine) {
     await byId("open").click();
     await (await pending).setFiles(path);
   }
-  tab.setDefaultTimeout(10000);
+  tab.setDefaultTimeout(heavy ? 120000 : 10000);
   try {
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
@@ -2025,16 +2025,22 @@ async function closedDocuments(browser, engine) {
     }
     // Alternate the two navigation scenes while the dirty design stays
     // live. Measure explicit resource ownership independently of GC.
+    const scenes = heavy ? ["material3", "nuxtui"] : [500, 2000];
+    const prefix = capture + "/" + engine + (heavy ? "-covers" : "");
     const cycles = [];
     for (let cycle = 1; cycle <= 20; cycle++) {
-      const leaves = cycle % 2 ? 500 : 2000;
+      const scene = scenes[(cycle - 1) % scenes.length];
+      const ids = scene === "material3" ? "55870:2704" : "3740:114479,3724:67";
+      const expected = heavy ? ids.split(",").length : scene / 10;
       await tab.evaluate(() => { window.measureOpen = true; window.openSample = null; });
-      await open(capture + "/geometry.fig." + leaves + ".fig");
+      await open(heavy ? resolve(source, "tests/fixtures/" + scene + ".fig")
+        : capture + "/geometry.fig." + scene + ".fig");
       await ready(0);
       const opened = await counts();
       const cards = await tab.locator('[data-revision="0"][aria-busy="false"]').getAttribute("data-children");
-      assert.equal(cards.split(",").length, leaves / 10, engine + " card count");
-      assert.deepEqual(opened, [2, 1 + leaves / 10], engine + " cycle " + cycle);
+      if (heavy) assert.equal(cards, ids, engine + " " + scene);
+      assert.equal(cards.split(",").length, expected, engine + " card count");
+      assert.deepEqual(opened, [2, 1 + expected], engine + " cycle " + cycle);
       // Split each size once, before the repeated unsplit opens.
       if (cycle <= 2) {
         const panes = tab.locator("canvas[tabindex]:visible");
@@ -2055,21 +2061,21 @@ async function closedDocuments(browser, engine) {
       const sample = await tab.evaluate(() => { window.measureOpen = false; return window.openSample; });
       assert(sample && Number.isFinite(sample.readyMs) && sample.replyMs >= 0 && sample.readyMs >= sample.replyMs);
       assert.deepEqual(closed, [1, 1], engine + " retained resources after cycle " + cycle);
-      cycles.push({ cycle, leaves, opened, closed, ...sample });
+      cycles.push({ cycle, ...(heavy ? { fixture: scene } : { leaves: scene }), opened, closed, ...sample });
     }
-    await writeFile(capture + "/" + engine + "-resources.json", JSON.stringify(cycles, null, 2));
-    const summary = [500, 2000].map(leaves => {
+    await writeFile(prefix + "-resources.json", JSON.stringify(cycles, null, 2));
+    const summary = scenes.map(scene => {
       // Each open uses a fresh worker in the same browser page. Separate
       // the first open per size and retain all nine subsequent samples.
-      const [first, ...warm] = cycles.filter(c => c.leaves === leaves);
+      const [first, ...warm] = cycles.filter(c => (c.fixture ?? c.leaves) === scene);
       const ranks = key => {
         const times = warm.map(item => item[key]).sort((a, b) => a - b);
         const at = fraction => times[Math.ceil(fraction * times.length) - 1];
         return { p50: at(0.5), p95: at(0.95), p99: at(0.99), worst: times.at(-1) };
       };
-      return { leaves, first, samples: warm.length, replyMs: ranks("replyMs"), readyMs: ranks("readyMs") };
+      return { ...(heavy ? { fixture: scene } : { leaves: scene }), first, samples: warm.length, replyMs: ranks("replyMs"), readyMs: ranks("readyMs") };
     });
-    await writeFile(capture + "/" + engine + "-open.json", JSON.stringify(summary, null, 2));
+    await writeFile(prefix + "-open.json", JSON.stringify(summary, null, 2));
     await tab.evaluate(() => { window.failDecode = true; });
     await open();
     await tab.getByText(/Could not open FIG/).first().waitFor();
@@ -9928,6 +9934,7 @@ async function localeSearch(browser, engine) {
   await editMenu(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
+  if (process.env.PENCIL_LARGE_FIG === "1") await closedDocuments(browser, engine, true);
   await tabOverflow(browser, engine);
   await tabPreview(browser, engine);
   await tabKeys(browser, engine);
