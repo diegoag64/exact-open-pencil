@@ -2,6 +2,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getNodeLocalMatrix, getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
+import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { paintShows } from "@open-pencil/scene-graph/paints";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
@@ -198,21 +199,27 @@ function hitRows(rows, sectionDepth = 0) {
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && !row.nested && c.clipsContent && c.layoutMode === "NONE")));
       const supported = children.every(supportedChild);
-      // Keep a nested frame of simple circles atomic, but let a painted
-      // sibling win in the gaps. Never export hidden geometry as a hit.
+      const part = c => ({
+        id: c.id, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
+        x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
+      });
+      // Mixed frames stay atomic. Project rectangles for hit testing only,
+      // outside the tree used by Tab, Enter and double-click.
       if (!supported && row.nested && !sectionDepth && children.every(c =>
-        !c.isMask && !c.internalOnly && (!c.visible || (c.type === "ELLIPSE" && !c.arcData &&
+        !c.isMask && !c.internalOnly && (!c.visible || c.type === "RECTANGLE" || (isWholeEllipse(c) &&
           c.width === c.height && c.width > 0 && !c.skew && !c.strokes.some(paintShows))))) {
-        row.circles = children.filter(c => c.visible && c.fills.some(paintShows)).map(c => ({
+        row.circles = children.filter(c => c.visible && c.type === "ELLIPSE" && c.fills.some(paintShows)).map(c => ({
           x: row.x + c.x + c.width / 2, y: row.y + c.y + c.height / 2, radius: c.width / 2, locked: c.locked,
         }));
+        const rectangles = children.filter(c => c.visible && c.type === "RECTANGLE").map(part);
+        if (rectangles.length) {
+          hitRows(rectangles);
+          row.coverage = rectangles;
+        }
       }
       row.hasPaint = (!supported && !row.circles) || n.fills.some(paintShows) || n.strokes.some(paintShows);
       if (children.length && supported) {
-        const parts = children.map(c => ({
-          id: c.id, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
-          x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
-        }));
+        const parts = children.map(part);
         if (row.nested) {
           row.contents = parts;
           if (sectionDepth) row.clip = clipsChildren(n);

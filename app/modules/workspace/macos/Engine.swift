@@ -43,7 +43,7 @@ struct Layer: Decodable {
     let locked: Bool
   }
   let circles: [Circle]?
-  let parts, contents: [Layer]?
+  let parts, contents, coverage: [Layer]?
   var selectionRows: [Layer] {
     guard let children = parts ?? contents else { return [self] }
     return [self] + children.flatMap { $0.selectionRows }
@@ -224,7 +224,7 @@ struct Layer: Decodable {
         }
         if hit.frame == true && hit.hasPaint == false && hit.circles?.contains(where: {
           (secondary || !$0.locked) && hypot(point.x - $0.x, point.y - $0.y) <= $0.radius + (guide ? 0 : 3.5 / scale)
-        }) != true && hit.contents?.contains(where: {
+        }) != true && (hit.contents ?? hit.coverage)?.contains(where: {
           $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil
         }) != true {
           if empty == nil { empty = hit }

@@ -539,4 +539,6 @@
 
 [Narrow a selection behind a pending pan](../evidence/0203.md#narrow-a-selection-behind-a-pending-pan) replaces the matching queued press when the second press lands on the same nested layer.
 
-Next in step 3, check an explicit full circle beside a painted rectangle.
+[Hit circles and rectangles in the same clear frame](../evidence/0203.md#hit-circles-and-rectangles-in-the-same-clear-frame) checks explicit full turns and keeps rectangle coverage separate from drill-in.
+
+Next in step 3, run browser viewport replays independently of file exchange.

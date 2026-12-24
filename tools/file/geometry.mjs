@@ -372,14 +372,18 @@ const clearFrame = depth.createNode("FRAME", outer.id, {
   name: "Clear", x: 220, y: 80, width: 60, height: 70, clipsContent: true, fills: [],
 });
 await Bun.write(process.env.GEOMETRY + ".depth.fig", (await figFormat.writeDocument(depth)).data);
-// The same overlap now has a painted child with no drill-in geometry.
+// The clear frame stays atomic even with mixed painted children.
 depth.createNode("ELLIPSE", clearFrame.id, {
+  arcData: { startingAngle: 0, endingAngle: Math.PI * 2, innerRadius: 0 },
   name: "Dot", x: 5, y: 35, width: 20, height: 20, fills: [solid(0.5, 0.25, 0.8)],
 });
 depth.createNode("ELLIPSE", clearFrame.id, {
   name: "Hidden dot", x: 22, y: 53, width: 16, height: 16, visible: false, fills: [solid(1, 0, 0)],
 });
-for (const [x, y, expected] of [[235, 125, "Clear"], [254, 119, "Top"], [250, 141, "Top"], [224, 114, "Top"]]) {
+depth.createNode("RECTANGLE", clearFrame.id, {
+  name: "Tile", x: 6, y: 57, width: 10, height: 10, fills: [solid(0.2, 0.55, 0.9)],
+});
+for (const [x, y, expected] of [[235, 125, "Clear"], [231, 142, "Clear"], [254, 119, "Top"], [250, 141, "Top"], [224, 114, "Top"]]) {
   const hit = depth.hitTestSelectable(50 + x, 30 + y, depth.getPages()[0].id, new Set(), { pad: 3.5 });
   if (hit?.name !== expected) throw Error("Reference overlap " + [x, y, hit?.name, expected]);
 }
