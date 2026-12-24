@@ -409,4 +409,6 @@
 
 [Replay web gestures on large navigation scenes](../evidence/0203.md#replay-web-gestures-on-large-navigation-scenes) checks the initial fit and settled camera at each reversal.
 
-Next in step 3, replay the same gestures on the macOS card scenes.
+[Replay macOS gestures on large navigation scenes](../evidence/0203.md#replay-macos-gestures-on-large-navigation-scenes) checks wheel and pinch reversals on both sizes.
+
+Next in step 3, check the first pages of the two large FIG fixtures.

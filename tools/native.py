@@ -768,6 +768,14 @@ def verify_card_profiles(work):
     assert large["pathMs"] <= max(10, small["pathMs"] * ratio * 2), profiles
 
 
+def verify_card_reversals(product, case):
+    gestures = SOURCE / "tests/fixtures/navigation/gestures"
+    for trace, name in (("momentum-pan", "momentum"), ("pinch", "pinch"), ("repeated-pinch", "repeated-pinch")):
+        shutil.copy(gestures / f"synthetic-{trace}-reversal.json", case / f"{name}.json")
+    result = launch(product, case, "wheel-reversals", "wait:12500", "light")
+    assert "wheel reversals passed 49 10" in result, result
+
+
 def verify_page_visits(product, folder):
     work = folder / "page-visits"
     work.mkdir()
@@ -783,6 +791,7 @@ def verify_page_visits(product, folder):
         trial = f"frame-cards-{count}"
         result = launch(product, case, trial, "wait:12500", "light")
         assert trial + " passed" in result, result
+        verify_card_reversals(product, case)
     verify_card_profiles(work)
     for kind in ("hidden", "clear", "turnclip", "turnoverflow"):
         case = work / kind
