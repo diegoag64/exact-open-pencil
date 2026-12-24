@@ -271,4 +271,6 @@
 
 [Shift-select macOS rectangles with frame cards](../evidence/0203.md#shift-select-macos-rectangles-with-frame-cards) checks mixed selections and drag suppression.
 
-Next in step 3, include frame edges in card and secondary clicks.
+[Include frame edges in card and secondary clicks](../evidence/0203.md#include-frame-edges-in-card-and-secondary-clicks) checks card hits and macOS context selection.
+
+Next in step 3, shift-select a child during a macOS position edit.

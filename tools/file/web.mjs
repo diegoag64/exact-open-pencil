@@ -6465,6 +6465,11 @@ async function atomicGuide(browser, engine) {
     await idle(0);
     const board = tab.locator("[data-children]");
     const [, rect, card] = (await board.getAttribute("data-children")).split(",");
+    for (const [dx, dy, id] of [[530, 80, card], [450, 230, card], [531, 80, ""], [175, 165, rect]]) {
+      await tab.mouse.click(x + left + dx, y + top + dy);
+      await idle(0);
+      assert.equal(await board.getAttribute("data-selection"), id, engine + " card edge " + dx + "," + dy);
+    }
     for (const expected of [[rect, card], [rect]]) {
       await tab.keyboard.down("Shift");
       await tab.mouse.click(x + left + 400, y + top + 80);

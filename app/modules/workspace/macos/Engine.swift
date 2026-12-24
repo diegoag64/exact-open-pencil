@@ -108,6 +108,9 @@ struct Layer: Decodable {
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
+    if frame == true && outline == nil {
+      return local.x >= 0 && local.y >= 0 && local.x <= box.width && local.y <= box.height ? self : nil
+    }
     guard let outline, scale > 0
       else { return localBox.contains(local) ? self : nil }
     // Core LAYER_HIT_PAD is in screen points. Keep container clipping

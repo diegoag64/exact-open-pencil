@@ -567,9 +567,9 @@ extension Board {
         if trial == "secondary-frame" || trial == "secondary-clear" || trial == "secondary-locked" {
           guard let window, let frame = state?.rows.first, let parts = frame.parts, parts.count == 4
             else { throw Failure("Expected context frame") }
-          @MainActor func press(_ part: Layer, _ ids: [String]) async throws {
+          @MainActor func press(_ part: Layer, _ ids: [String], at edge: CGPoint? = nil) async throws {
             let box = project(part.box)
-            let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            let point = convert(edge ?? CGPoint(x: box.midX, y: box.midY), to: nil)
             rightMouseDown(with: NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
@@ -580,6 +580,10 @@ extension Board {
           try await press(parts[2], trial == "secondary-locked" ? [frame.id] : [parts[2].id])
           try await press(parts[3], trial == "secondary-frame" ? [frame.id] : [])
           if trial == "secondary-frame" {
+            let bounds = project(frame.box)
+            try await press(frame, [frame.id], at: CGPoint(x: bounds.maxX, y: bounds.midY))
+            try await press(frame, [], at: CGPoint(x: bounds.maxX + 1, y: bounds.midY))
+            try await press(frame, [frame.id], at: CGPoint(x: bounds.midX, y: bounds.maxY))
             let ids = parts.map(\.id)
             apply(["kind": "select", "ids": ids])
             try await settle()
@@ -821,6 +825,17 @@ extension Board {
             try await settle()
             guard state?.selection == ids, state?.revision == 0, start == nil, preview == nil
               else { throw Failure("Mixed card selection") }
+          }
+          let area = project(card.box)
+          for (x, y, ids) in [(area.maxX, area.midY, [card.id]), (area.maxX + 1, area.midY, []),
+                              (area.midX, area.maxY, [card.id])] {
+            let down = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(CGPoint(x: x, y: y), to: nil),
+              modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: down)
+            release(down)
+            try await settle()
+            guard state?.selection == ids else { throw Failure("Card edge") }
           }
           try await check(rect, [rect.id], shift: false)
           try await check(card, [rect.id, card.id])
