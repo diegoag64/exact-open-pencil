@@ -853,6 +853,8 @@ def verify_paint(product, work):
     verify_p3_frame(product, work, "muted", 15)
     (work / "overlap-p3-strips.json").rename(work / "overlap-p3-layers.json")
     verify_p3_frame(product, work, "p3-layers", 17)
+    (work / "overlap-p3-pair.json").rename(work / "overlap-p3-normal.json")
+    verify_p3_frame(product, work, "p3-normal", 2)
     page = json.loads((work / "overlap-p3-page.json").read_text())
     assert len(page) == 3 and page[0] > 185
     # Blue Screen leaves red and green intact over the opaque P3 page.

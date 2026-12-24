@@ -718,7 +718,8 @@ final class Board: NSView, NSTextFieldDelegate {
   // Quartz otherwise blends in the display profile. Composite in the document profile
   // before the final color conversion, one device-aligned patch at a time.
   private func composite(_ layers: [Layer], profile: String?, page: PagePaint, target: (Layer) -> CGRect?) -> Bool {
-    guard layers.contains(where: { blend($0) != .normal }),
+    // Source-over also needs the document profile when the destination is sRGB.
+    guard profile == "display-p3" || layers.contains(where: { blend($0) != .normal }),
           let display = NSGraphicsContext.current?.cgContext,
           let space = CGColorSpace(name: profile == "display-p3" ? CGColorSpace.displayP3 : CGColorSpace.sRGB) else { return false }
     let clip = display.convertToDeviceSpace(display.boundingBoxOfClipPath).integral

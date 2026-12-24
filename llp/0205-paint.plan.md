@@ -211,4 +211,6 @@
 
 [Blend Normal layers in Display P3 on web](../evidence/0205.md#blend-normal-layers-in-display-p3-on-web) checks source-over on the board and both previews.
 
-Next in step 1, check P3 Normal layers in direct and cached AppKit drawing.
+[Composite Normal layers in the AppKit document profile](../evidence/0205.md#composite-normal-layers-in-the-appkit-document-profile) compares source-over into two device contexts.
+
+Next in step 1, force a fresh web layer export with selection visible.
