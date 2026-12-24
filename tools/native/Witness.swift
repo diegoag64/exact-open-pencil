@@ -361,6 +361,86 @@ extension Board {
           print("wheel split passed")
           return
         }
+        if trial == "temporary-zoom" {
+          guard let window, let row = state?.rows.first, window.makeFirstResponder(self) else {
+            throw Failure("Missing zoom scene")
+          }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          let initial = singlePane
+          @MainActor func keyZoom(_ type: NSEvent.EventType, _ code: UInt16 = 6) {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: code == 6 ? "z" : "", charactersIgnoringModifiers: code == 6 ? "z" : "",
+              isARepeat: false, keyCode: code)!
+            if type == .keyDown { keyDown(with: event) } else { keyUp(with: event) }
+          }
+          @MainActor func pointerZoom(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, out: Bool = false) {
+            let event = NSEvent.mouseEvent(with: type, location: convert(CGPoint(x: x, y: y), to: nil),
+              modifierFlags: out ? [.option] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+              windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          keyZoom(.keyDown)
+          pointerZoom(.leftMouseDown, 120, 120)
+          pointerZoom(.leftMouseDragged, 122, 122)
+          pointerZoom(.leftMouseUp, 122, 122)
+          try await settle()
+          guard scale == 2, origin.x == initial.origin.x * 2 - 120, origin.y == initial.origin.y * 2 - 120
+            else { throw Failure("Zoom tool click") }
+          pointerZoom(.leftMouseDown, 120, 120, out: true)
+          pointerZoom(.leftMouseUp, 120, 120, out: true)
+          try await settle()
+          guard singlePane == initial else { throw Failure("Zoom tool Option") }
+          pointerZoom(.leftMouseDown, 400, 300)
+          pointerZoom(.leftMouseDragged, 100, 100)
+          keyZoom(.keyDown, 53)
+          pointerZoom(.leftMouseUp, 100, 100)
+          try await settle()
+          guard singlePane == initial else { throw Failure("Zoom tool Escape") }
+          pointerZoom(.leftMouseDown, 400, 300)
+          keyZoom(.keyUp)
+          pointerZoom(.leftMouseDragged, 100, 100)
+          guard singlePane == initial, start != nil else { throw Failure("Early tool zoom") }
+          pointerZoom(.leftMouseUp, 100, 100)
+          try await settle()
+          let expected = min(initial.bounds.width / 300, initial.bounds.height / 200)
+          guard abs(scale - expected) < 0.0001,
+                abs(origin.x + (250 - initial.origin.x) * scale - initial.bounds.midX) < 0.01,
+                abs(origin.y + (200 - initial.origin.y) * scale - initial.bounds.midY) < 0.01,
+                state?.selection == [row.id], state?.revision == 0, state?.dirty == false
+            else { throw Failure("Zoom tool box") }
+          paneCommand("zoomPane", index: 0)
+          try await settle()
+          keyZoom(.keyDown)
+          pointerZoom(.leftMouseDown, 120, 120)
+          pointerZoom(.leftMouseUp, 120, 120)
+          guard sendingWheel else { throw Failure("Expected pending zoom") }
+          pointerZoom(.leftMouseDown, 200, 180)
+          pointerZoom(.leftMouseUp, 200, 180)
+          try await settle()
+          guard scale == 4, origin.x == 4 * initial.origin.x - 440, origin.y == 4 * initial.origin.y - 420
+            else { throw Failure("Rapid tool anchors") }
+          pointerZoom(.leftMouseDown, 100, 100)
+          pointerZoom(.leftMouseDragged, 300, 200)
+          flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [.option],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58)!)
+          keyZoom(.keyUp)
+          pointerZoom(.leftMouseUp, 300, 200, out: true)
+          try await settle()
+          guard scale == 2, state?.selection == [row.id], state?.revision == 0 else {
+            throw Failure("Stationary Option during tool drag")
+          }
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.option],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "Ω", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!)
+          guard zoomKey == nil else { throw Failure("Option before Z") }
+          print("temporary zoom passed")
+          return
+        }
         if trial == "wheel-reversals" {
           struct Recording: Decodable {
             struct Event: Decodable {

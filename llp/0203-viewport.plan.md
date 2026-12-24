@@ -341,4 +341,6 @@
 
 [Replay wheel reversals on macOS](../evidence/0203.md#replay-wheel-reversals-on-macos) checks all three synthetic recordings at each pause.
 
-Next in step 3, use temporary zoom on macOS.
+[Use temporary zoom on macOS](../evidence/0203.md#use-temporary-zoom-on-macos) checks Z clicks, Option, Escape, rapid presses and drag fit.
+
+Next in step 3, match the macOS viewport cursors.

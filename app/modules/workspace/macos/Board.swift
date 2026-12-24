@@ -42,12 +42,14 @@ final class Board: NSView, NSTextFieldDelegate {
   @objc private func lostMoveWindow(_ notification: Notification) {
     clearHover()
     hand = false
+    zoomKey = nil
     wheelSteps.removeAll()
     if start != nil { cancelOperation(nil) }
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     hand = false
+    zoomKey = nil
     let center = NotificationCenter.default
     center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     if start != nil { cancelOperation(nil) }
@@ -328,6 +330,15 @@ final class Board: NSView, NSTextFieldDelegate {
   private var applyingHistory = false
   private var pendingPosition: CGPoint?
   private var afterEdit: (() -> Void)?
+  private struct ToolZoom {
+    let index: Int
+    var out: Bool
+    var box: CGRect?
+  }
+  private var zoomKey: UInt16? {
+    didSet { window?.invalidateCursorRects(for: self) }
+  }
+  private var toolZoom: ToolZoom?
   private var hand = false {
     didSet { if hand != oldValue { window?.invalidateCursorRects(for: self) } }
   }
@@ -826,7 +837,7 @@ final class Board: NSView, NSTextFieldDelegate {
   override func mouseExited(with event: NSEvent) { clearHover() }
 
   override func mouseMoved(with event: NSEvent) {
-    guard !hand, let state, !closed, !state.tour, !busy, start == nil, resizing == nil
+    guard !hand, zoomKey == nil, let state, !closed, !state.tour, !busy, start == nil, resizing == nil
       else { clearHover(); return }
     layoutSubtreeIfNeeded()
     let p = convert(event.locationInWindow, from: nil)
@@ -864,7 +875,11 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    if panDrag != nil || hand {
+    if zoomKey != nil || toolZoom != nil {
+      for pane in panes.isEmpty ? [singlePane] : panes {
+        addCursorRect(pane.bounds, cursor: .crosshair)
+      }
+    } else if panDrag != nil || hand {
       for pane in panes.isEmpty ? [singlePane] : panes {
         addCursorRect(pane.bounds, cursor: panDrag == nil ? .openHand : .closedHand)
       }
@@ -1276,7 +1291,8 @@ final class Board: NSView, NSTextFieldDelegate {
           border.stroke()
         }
       }
-      if let rect = boxDrag?.rect {
+      let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
+      if let rect = zoomRect ?? boxDrag?.rect {
         let color = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
         color.withAlphaComponent(34/255).setFill()
         rect.fill()
@@ -1876,17 +1892,33 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func resignFirstResponder() -> Bool {
     hand = false
+    zoomKey = nil
     if start != nil { cancelOperation(nil) }
     return super.resignFirstResponder()
   }
 
+  override func flagsChanged(with event: NSEvent) {
+    toolZoom?.out = event.modifierFlags.contains(.option)
+    super.flagsChanged(with: event)
+  }
+
   override func keyUp(with event: NSEvent) {
+    if zoomKey == event.keyCode { zoomKey = nil; return }
     if event.keyCode == 49 && hand { hand = false; return }
     super.keyUp(with: event)
   }
 
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 49, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+    if event.charactersIgnoringModifiers?.lowercased() == "z",
+       event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+       state?.tour == false, window?.firstResponder === self {
+      if !hand && !event.isARepeat && start == nil && resizing == nil {
+        clearHover()
+        zoomKey = event.keyCode
+      }
+      return
+    }
+    if zoomKey == nil, event.keyCode == 49, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
        state?.tour == false, window?.firstResponder === self {
       if !event.isARepeat && start == nil && resizing == nil {
         clearHover()
@@ -1935,6 +1967,8 @@ final class Board: NSView, NSTextFieldDelegate {
     var delta = CGPoint.zero
     var anchor: CGPoint?
     var factor: CGFloat = 1
+    var tool = false
+    var centeredBox: CGRect?
     var mapZoom: [(point: CGPoint, factor: CGFloat)] = []
   }
   private var wheelSteps: [WheelStep] = []
@@ -2010,7 +2044,7 @@ final class Board: NSView, NSTextFieldDelegate {
           surfaces[index].scale >= minZoom else { return }
     var step = WheelStep(index: index)
     if let slot = wheelSteps.lastIndex(where: { $0.index == index }),
-       wheelSteps[slot].mapZoom.isEmpty == (world == nil) {
+       !wheelSteps[slot].tool, wheelSteps[slot].mapZoom.isEmpty == (world == nil) {
       step = wheelSteps.remove(at: slot)
     }
     if let world, let zoom {
@@ -2030,7 +2064,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func flushWheel() {
-    guard !wheelSteps.isEmpty, let engine, let state, !closed else { return }
+    guard !busy, start == nil, !wheelSteps.isEmpty, let engine, let state, !closed else { return }
     layoutSubtreeIfNeeded()
     let step = wheelSteps.removeFirst()
     let index = step.index
@@ -2050,6 +2084,10 @@ final class Board: NSView, NSTextFieldDelegate {
       x = point.x + (x - point.x) * zoom / next
       y = point.y + (y - point.y) * zoom / next
       zoom = next
+    }
+    if let box = step.centeredBox {
+      x = (box.midX - pane.origin.x) / pane.scale
+      y = (box.midY - pane.origin.y) / pane.scale
     }
     let camera = ["x": x, "y": y, "zoom": zoom]
     clearHover()
@@ -2200,6 +2238,13 @@ final class Board: NSView, NSTextFieldDelegate {
       start = p
       panDrag = (index, .zero, false)
       updatePan(event)
+      return
+    }
+    if zoomKey != nil && !secondary {
+      guard !busy || (sendingWheel && afterEdit == nil), start == nil, pane.scale >= minZoom else { return }
+      selectedGuide = nil
+      start = p
+      toolZoom = ToolZoom(index: index, out: event.modifierFlags.contains(.option))
       return
     }
     if hand && !secondary { beginPan(event, middle: false); return }
@@ -2365,6 +2410,16 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
+    if var tool = toolZoom {
+      tool.out = event.modifierFlags.contains(.option)
+      if tool.box != nil || hypot(p.x - start.x, p.y - start.y) >= 3 {
+        tool.box = CGRect(x: min(p.x, start.x), y: min(p.y, start.y),
+                          width: abs(p.x - start.x), height: abs(p.y - start.y))
+      }
+      toolZoom = tool
+      needsDisplay = true
+      return
+    }
     if let drag = guideDrag {
       guard drag.lastPoint != nil || hypot(p.x - start.x, p.y - start.y) >= 3 else { return }
       guideDrag?.lastPoint = p
@@ -2468,6 +2523,21 @@ final class Board: NSView, NSTextFieldDelegate {
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
+    if let tool = toolZoom, let start {
+      let pane = panes.isEmpty ? singlePane : panes[tool.index]
+      var step = WheelStep(index: tool.index)
+      step.tool = true
+      step.factor = tool.out ? 0.5 : 2
+      if let box = tool.box {
+        step.centeredBox = box
+        if !tool.out { step.factor = min(pane.bounds.width / box.width, pane.bounds.height / box.height) }
+      } else {
+        step.anchor = start
+      }
+      wheelSteps.append(step)
+      cancelOperation(nil)
+      return
+    }
     if let panDrag {
       if mapGrab != nil { updatePan(event) }
       if !panDrag.middle { finishPan() }
@@ -2568,6 +2638,11 @@ final class Board: NSView, NSTextFieldDelegate {
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    let endingZoom = toolZoom != nil
+    if endingZoom {
+      toolZoom = nil
+      window?.invalidateCursorRects(for: self)
+    }
     mapGrab = nil
     panDrag = nil
     resizing = nil
@@ -2585,6 +2660,9 @@ final class Board: NSView, NSTextFieldDelegate {
     preview = nil
     start = nil
     needsDisplay = true
+    // A previous camera reply may have arrived during the next press.
+    // Resume committed steps on release or cancellation of that press.
+    if endingZoom { flushWheel() }
   }
   func dispose() {
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)

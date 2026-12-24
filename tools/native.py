@@ -813,6 +813,8 @@ def verify_page_visits(product, folder):
                 work / "hidden/pinch.json")
     shutil.copy(SOURCE / "tests/fixtures/navigation/gestures/synthetic-repeated-pinch-reversal.json",
                 work / "hidden/repeated-pinch.json")
+    result = launch(product, work / "hidden", "temporary-zoom", "wait:5000", "light")
+    assert "temporary zoom passed" in result, result
     result = launch(product, work / "hidden", "wheel-reversals", "wait:7500", "light")
     assert "wheel reversals passed 49 10" in result, result
     result = launch(product, work / "hidden", "wheel-zoom", "wait:7500", "light")
