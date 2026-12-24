@@ -5061,8 +5061,9 @@ extension Board {
     let batch = files(["one.fig", "notes.txt", "broken.fig", "two.fig"])
     try expect(draggingEntered(batch) == .copy && performDragOperation(batch), "accepts files")
     try expect(busy && active == original, "commits X first")
-    // A second drop during the batch waits, then shows the file that is already open.
-    try expect(performDragOperation(files(["gold-preview.fig"])), "queues")
+    // Drop again once the first file is open and the batch is still working.
+    for _ in 0..<800 where order.count < 2 { try await Task.sleep(nanoseconds: 1_000_000) }
+    try expect(busy && order.count == 2 && performDragOperation(files(["gold-preview.fig"])), "queues")
     for _ in 0..<800 where order.count < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
     try await settle()
     try expect(order.count == 3 && order.first == original && active == original, "opens in order")
