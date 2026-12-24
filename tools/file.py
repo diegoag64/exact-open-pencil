@@ -144,6 +144,48 @@ def publication_digest(dist):
     print("Publication SHA256", digest.hexdigest(), flush=True)
 
 
+def boolean_matrix(bun, capture):
+    # Adapt the pinned generator in memory. Keep the original per-cell draw,
+    # but use one graph so the same nodes can be saved together after drawing.
+    script = (SOURCE / "packages/core/tests/canvas/visual/boolean-matrix.ts").read_text()
+    for old, new in [
+        ("'#core-tests/helpers/figma-api'", "'./packages/core/tests/helpers/figma-api.ts'"),
+        ("'#core/canvas'", "'@open-pencil/core/canvas'"),
+        ("'#core/figma-api/graph'", "'./packages/core/src/figma-api/graph.ts'"),
+        ("const OUT = '/tmp/open-pencil-boolean-matrix.png'", "const OUT = process.env.MATRIX + '.png'"),
+        ("  const api = createAPI()", "  const api = shared"),
+        ("const ck = await getCanvasKit()", "const shared = createAPI(); const ck = await getCanvasKit()"),
+    ]:
+        if script.count(old) != 1:
+            raise ValueError("Unexpected Boolean matrix source: " + old)
+        script = script.replace(old, new)
+    script += """
+import { figFormat } from '@open-pencil/core/io'
+const graph = graphOf(shared)
+const page = graph.getPages()[0].id
+const nodes = graph.getChildren(page)
+if (nodes.length !== 32) throw Error("Expected 32 operations")
+const frame = graph.createNode("FRAME", page, { width, height, fills: [
+  { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }
+] })
+for (const node of nodes) graph.reparentNode(node.id, frame.id)
+// The worker exports a supersampled frame. Capture Core's export before
+// FIG serialization as well as the original single-sample visual above.
+import { renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster"
+await withHeadlessExport(async (view, kit) => {
+  await view.prepareForExport(graph, page, [frame.id])
+  const data = renderNodesToImage(kit, view, graph, page, [frame.id], {
+    scale: 1, format: "PNG", trimTransparent: false
+  })
+  if (!data) throw Error("Boolean reference export")
+  await Bun.write(process.env.MATRIX + "-export.png", data)
+})
+await Bun.write(process.env.MATRIX + ".fig", (await figFormat.writeDocument(graph)).data)
+"""
+    subprocess.run([bun, "-e", script], cwd=SOURCE, check=True,
+                   env={**os.environ, "MATRIX": str(capture / "overlap-boolean")})
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False):
     if (viewport or paint) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
@@ -153,6 +195,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False):
     if not viewport:
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
+        boolean_matrix(bun, capture)
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap")})
     if not paint:

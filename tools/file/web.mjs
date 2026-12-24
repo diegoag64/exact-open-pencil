@@ -12649,9 +12649,9 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check, { persistent = false, deviceScaleFactor = 1 } = {}) {
+async function withPaintFixture(browser, engine, fixture, check, { persistent = false, deviceScaleFactor = 1, height = 1200 } = {}) {
   const options = { locale: "en", colorScheme: "light",
-    viewport: { width: 2000, height: 1200 }, deviceScaleFactor };
+    viewport: { width: 2000, height }, deviceScaleFactor };
   const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
   try {
     const tab = await profile.newPage();
@@ -12665,7 +12665,7 @@ async function withPaintFixture(browser, engine, fixture, check, { persistent = 
     await (await pending).setFiles(capture + "/overlap-" + fixture + ".fig");
     await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
     const canvas = tab.locator("canvas[tabindex]:visible");
-    await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + ".png" });
+    await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + (fixture === "boolean" ? "-" + deviceScaleFactor : "") + ".png" });
     await check(canvas, tab);
   } finally {
     await profile.close();
@@ -13531,7 +13531,58 @@ async function paintHistory(browser, engine) {
   }
 }
 
+async function paintBooleans(browser, engine) {
+  const png = await readFile(capture + "/overlap-boolean-export.png");
+  for (const deviceScaleFactor of [1, 2]) await withPaintFixture(browser, engine, "boolean", async canvas => {
+    const result = await canvas.evaluate(async (c, encoded) => {
+      const img = new Image();
+      img.src = "data:image/png;base64," + encoded;
+      await img.decode();
+      const ref = document.createElement("canvas");
+      const scale = devicePixelRatio;
+      ref.width = 720 * scale;
+      ref.height = 1200 * scale;
+      const ctx = ref.getContext("2d");
+      ctx.drawImage(img, 0, 0, ref.width, ref.height);
+      const board = c.getContext("2d");
+      const { a, e, f } = board.getTransform();
+      const cells = [];
+      const width = 180 * scale, height = 150 * scale;
+      const diff = ctx.createImageData(width, height);
+      for (let y = 0; y < ref.height; y += height) {
+        for (let x = 0; x < ref.width; x += width) {
+          const expected = ctx.getImageData(x, y, width, height).data;
+          const actual = board.getImageData(e + x, f + y, width, height).data;
+          let colored = 0, changed = 0, max = 0;
+          for (let i = 0; i < actual.length; i += 4) {
+            if (Math.min(actual[i], actual[i + 1], actual[i + 2]) <= 245 && actual[i + 3]) colored++;
+            let error = 0;
+            for (let k = i; k < i + 4; k++) error = Math.max(error, Math.abs(actual[k] - expected[k]));
+            diff.data[i] = error ? 255 : 0;
+            diff.data[i + 3] = 255;
+            if (error) changed++;
+            max = Math.max(max, error);
+          }
+          ctx.putImageData(diff, x, y);
+          cells.push([colored, changed, max]);
+        }
+      }
+      return { size: [img.naturalWidth, img.naturalHeight], a, e, f, cells, diff: ref.toDataURL().split(",")[1] };
+    }, png.toString("base64"));
+    await writeFile(capture + "/" + engine + "-boolean-diff-" + deviceScaleFactor + ".png",
+      Buffer.from(result.diff, "base64"));
+    delete result.diff;
+    console.log(engine, "Boolean matrix", JSON.stringify(result));
+    assert.deepEqual(result.size, [720, 1200]);
+    assert.equal(result.a, deviceScaleFactor);
+    assert.equal(result.cells.length, 32);
+    assert(result.cells.every(([colored, changed]) => colored > 50 && !changed));
+    assert(result.cells.reduce((sum, [colored]) => sum + colored, 0) > 20000);
+  }, { height: 1600, deviceScaleFactor });
+}
+
 async function paintOverlap(browser, engine) {
+  await paintBooleans(browser, engine);
   await paintHistory(browser, engine);
   for (const dpr of [1, 2]) await widePaint(browser, engine, dpr);
   await withPaintFixture(browser, engine, "muted", async canvas => {
