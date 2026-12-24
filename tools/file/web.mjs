@@ -5977,6 +5977,75 @@ async function heldZoom(browser, engine) {
   }
 }
 
+async function navigationReversals(browser, engine) {
+  for (const name of ["momentum-pan", "pinch", "repeated-pinch"]) {
+    const file = resolve(source, "tests/fixtures/navigation/gestures/synthetic-" + name + "-reversal.json");
+    const { wheel, environment } = JSON.parse(await readFile(file, "utf8"));
+    const { viewportWidth, viewportHeight, devicePixelRatio } = environment;
+    const tab = await browser.newPage({ locale: "en", deviceScaleFactor: devicePixelRatio,
+      viewport: { width: viewportWidth, height: viewportHeight } });
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      await tab.getByTestId("home-new-design").click();
+      await tab.getByTestId("insert").click();
+      const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+      await board.waitFor();
+      const selected = await board.getAttribute("data-selection");
+      assert(selected && selected === await board.getAttribute("data-children"));
+      const canvas = tab.locator("canvas[tabindex]:visible");
+      const box = await canvas.boundingBox();
+      const camera = () => canvas.evaluate(el => {
+        const { a, e, f } = el.getContext("2d").getTransform();
+        return [a, e, f].map(v => v / devicePixelRatio);
+      });
+      let [zoom, x, y] = await camera();
+      assert.deepEqual([zoom, x, y], [1, 32, 40]);
+      // Pause at each reversal. Preserve the intervals within each burst.
+      for (let i = 0; i < wheel.length;) {
+        const start = i;
+        do {
+          const e = wheel[i++];
+          assert(e.clientX >= box.x && e.clientX < box.x + box.width &&
+            e.clientY >= box.y && e.clientY < box.y + box.height);
+          if (e.ctrlKey) {
+            const scale = 2 ** (-e.deltaY / 50);
+            const px = e.clientX - box.x, py = e.clientY - box.y;
+            x = px + (x - px) * scale;
+            y = py + (y - py) * scale;
+            zoom *= scale;
+          } else {
+            x -= 2 * e.deltaX;
+            y -= 2 * e.deltaY;
+          }
+        } while (i < wheel.length && wheel[i].deltaY * wheel[start].deltaY > 0);
+        await canvas.evaluate(async (el, events) => {
+          const t = performance.now() - events[0].timeMs;
+          for (const init of events) {
+            const delay = t + init.timeMs - performance.now();
+            if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+            if (el.dispatchEvent(new WheelEvent("wheel", init))) throw Error("wheel default");
+          }
+        }, wheel.slice(start, i));
+        await tab.waitForFunction(([zoom, x, y]) => {
+          const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas[tabindex]");
+          const m = c.getContext("2d").getTransform();
+          return Math.abs(m.a / devicePixelRatio - zoom) < 0.00001 &&
+            Math.hypot(m.e / devicePixelRatio - x, m.f / devicePixelRatio - y) < 0.01;
+        }, [zoom, x, y]);
+        await board.waitFor();
+        assert.equal(await board.getAttribute("data-selection"), selected, engine + " " + name + " event " + i);
+        assert.equal(await board.getAttribute("data-undo"), "Create rectangle");
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function wheelZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -9046,6 +9115,7 @@ async function pageWorker(browser, engine) {
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
+  await navigationReversals(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
   await layerHover(browser, engine);

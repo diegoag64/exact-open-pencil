@@ -189,4 +189,6 @@
 
 [Toggle pixel snapping in web Zoom](../evidence/0203.md#toggle-pixel-snapping-in-web-zoom) checks persistence, keyboard and split panes.
 
-Next in step 2, check navigation recordings against the web camera.
+[Replay web navigation reversals](../evidence/0203.md#replay-web-navigation-reversals) checks all three synthetic recordings at each change of direction.
+
+Next in step 3, probe the pinned large-document profiles on web.
