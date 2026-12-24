@@ -49,6 +49,18 @@ const swatch = [...clickScene.nodes.values()].find(node => node.name === "Child"
 clickScene.updateNode(swatch.id, { fills: [solid(0.1, 0.4, 0.8)] });
 await Bun.write(process.env.GEOMETRY + ".section-painted.fig", (await figFormat.writeDocument(clickScene)).data);
 
+const emptyFrameInSection = [...clickScene.nodes.values()].find(node => node.name === "Empty");
+clickScene.updateNode(emptyFrameInSection.id, { fills: [] });
+const sectionPage = clickScene.getPages()[0].id;
+for (const painted of [true, false]) {
+  if (!painted) clickScene.updateNode(emptyFrameInSection.parentId, { fills: [] });
+  if (clickScene.hitTestDeep(150, 155, sectionPage, 3.5)?.name !== (painted ? "Section" : undefined) ||
+      clickScene.hitTestSelectable(150, 155, sectionPage, new Set(), { pad: 3.5 })?.name !==
+        (painted ? "Empty" : undefined)) throw Error("Reference clear frame hit changed");
+  await Bun.write(process.env.GEOMETRY + (painted ? ".empty-clear.fig" : ".both-clear.fig"),
+    (await figFormat.writeDocument(clickScene)).data);
+}
+
 const cover = new SceneGraph();
 const section = cover.createNode("SECTION", cover.getPages()[0].id, {
   name: "Cover", clipsContent: false, width: 320, height: 5576, fills: [solid(0.2, 0.3, 0.9)],

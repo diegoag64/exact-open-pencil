@@ -6207,7 +6207,7 @@ async function frameCards(browser, engine) {
 
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
-    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked"])
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear"])
       await sectionClicks(browser, engine, other);
   }
   const painted = scene === "section-painted";
@@ -6241,6 +6241,28 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene.endsWith("-clear")) {
+      const clear = scene === "both-clear";
+      for (const button of ["left", "right"]) await press(150, 155, clear ? "" : "Empty", button);
+      if (!clear) {
+        await tab.mouse.dblclick(x + 150, y + 155);
+        await board.waitFor();
+        assert.equal(await board.getAttribute("data-selection"), ids.get("Empty"));
+      }
+      for (const key of ["Meta", "Control"]) {
+        await press(330, 110, "Child");
+        await tab.keyboard.down(key);
+        try { await press(150, 155, clear ? "" : "Section"); } finally { await tab.keyboard.up(key); }
+      }
+      await tab.mouse.move(x + 450, y + 180);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 140, y + 85, { steps: 5 });
+      await tab.mouse.up();
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), ids.get("Child"));
+      assert.equal(await board.getAttribute("data-undo"), "");
+      return;
     }
     if (scene.startsWith("stack-")) {
       const clip = scene === "stack-clip";

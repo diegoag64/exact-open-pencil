@@ -136,7 +136,10 @@ struct Layer: Decodable {
         guard let hit = candidate else { continue }
         if section == true {
           if hit.hasPaint == false {
-            if hit.contents == nil && empty == nil { empty = hit }
+            if !deep && hasPaint == true && hit.contents == nil && empty == nil &&
+                point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY {
+              empty = hit
+            }
             continue
           }
           return locked == true ? self : hit
@@ -150,7 +153,7 @@ struct Layer: Decodable {
         return locked == true ? self : hit
       }
       if let empty { return locked == true ? self : empty }
-      guard secondary || guide, hasPaint == true else { return nil }
+      guard secondary || guide || (deep && section == true), hasPaint == true else { return nil }
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
@@ -300,12 +303,13 @@ struct Snapshot: Decodable {
   // Layer.hit rejects hidden rows. Scan front to back without first
   // copying every visible layer, including for a hit on the front card.
   func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false,
-                deep: Bool = false) -> Layer? {
+                deep: Bool = false, drill: Bool = false) -> Layer? {
+    // Double-click searches inside the plain hit. Only Command looks through it.
     for row in (panePages?[index].rows ?? rows).reversed() {
       guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep) else { continue }
       if hit.locked != true, let contents = hit.contents {
         let ids = paneSelections?[index] ?? selection
-        if deep || contents.contains(where: { ids.contains($0.id) }) {
+        if deep || drill || contents.contains(where: { ids.contains($0.id) }) {
           for child in contents.reversed() {
             if let leaf = child.hit(at: point, scale: scale, secondary: secondary) { return leaf }
           }

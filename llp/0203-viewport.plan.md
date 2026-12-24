@@ -443,4 +443,6 @@
 
 [Cancel a marquee across section frames](../evidence/0203.md#cancel-a-marquee-across-section-frames) checks selection after cancellation on both hosts and pointer capture and paint on the web.
 
-Next in step 3, check deep presses on clear empty frames in a section.
+[Look through empty clear frames on deep presses](../evidence/0203.md#look-through-empty-clear-frames-on-deep-presses) checks the paint behind an empty frame and preserves marquee scope in its sibling.
+
+Next in step 3, check selection navigation across sibling sections.

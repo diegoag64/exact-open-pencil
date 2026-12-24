@@ -2303,7 +2303,7 @@ final class Board: NSView, NSTextFieldDelegate {
                             y: (p.y - pane.origin.y - delta.y) / pane.scale)
         guard pane.bounds.contains(p),
               state.layerHit(in: frame.index, at: world, scale: pane.scale)?.id == frame.id,
-              let target = state.layerHit(in: frame.index, at: world, scale: pane.scale, deep: true) else { return }
+              let target = state.layerHit(in: frame.index, at: world, scale: pane.scale, drill: true) else { return }
         afterEdit = { [weak self] in
           guard let self, let current = self.state, (current.activePane ?? 0) == frame.index,
                 current.selection.contains(frame.id) else { return }
@@ -2426,22 +2426,23 @@ final class Board: NSView, NSTextFieldDelegate {
     let rows = state.panePages?[index].rows ?? state.rows
     if event.clickCount == 2, !event.modifierFlags.contains(.shift),
        let hit, hit.nested == true, selected.contains(hit.id), index == (state.activePane ?? 0),
-       let target = state.layerHit(in: index, at: world, scale: pane.scale, deep: true) {
+       let target = state.layerHit(in: index, at: world, scale: pane.scale, drill: true) {
       apply(["kind": "select", "ids": [target.id]])
       return
     }
     if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
       guard window?.makeFirstResponder(self) == true else { return }
-      let container = rows.first { $0.parts != nil && $0.hasPaint == true &&
-        $0.locked != true && $0.hidden != true &&
+      // A painted frame can own the marquee even when its section is clear.
+      let candidate = rows.first { $0.parts != nil && $0.locked != true && $0.hidden != true &&
         world.x >= $0.box.minX && world.x <= $0.box.maxX &&
         world.y >= $0.box.minY && world.y <= $0.box.maxY }
-      let inner = container?.section == true ? container?.parts?.last(where: {
+      let container = candidate?.hasPaint == true ? candidate : nil
+      let inner = candidate?.section == true ? candidate?.parts?.last(where: {
         $0.contents != nil && $0.hasPaint != false && $0.hit(at: world, scale: pane.scale) != nil
       }) : nil
       start = p
       marquee = Marquee(index: index, pane: pane, rows: inner?.contents ?? container?.parts ?? rows,
-                        nested: container != nil, sectionOnClick: inner == nil && container?.section == true &&
+                        nested: inner != nil || container != nil, sectionOnClick: inner == nil && container?.section == true &&
                           selected.isEmpty ? container?.id : nil)
       needsDisplay = true
       return

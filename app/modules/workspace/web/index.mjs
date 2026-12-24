@@ -2073,8 +2073,11 @@ class Workspace {
               return background ? { ...frame, parts: frame.contents } : undefined;
             return frame;
           }
-          if (fallback) return row.locked ? row : fallback;
-          if (background && hits(row)) return row;
+          // Empty clear frames are a plain-click fallback on painted section padding.
+          if (row.hasPaint && hits(row)) {
+            if (fallback && (includeLocked || !(e.metaKey || e.ctrlKey))) return row.locked ? row : fallback;
+            if (background || e.metaKey || e.ctrlKey) return row;
+          }
           continue;
         }
         // A clear frame's empty area is a fallback behind painted siblings.
@@ -2677,7 +2680,8 @@ class Workspace {
       // Non-mouse padding presses use the normal tap path. A second
       // contact can still cancel a deferred touch selection.
       const tapSection = target?.section && e.pointerType !== "mouse" && !prior.length;
-      const hit = scope && !tapSection ? null : target;
+      const deepSection = target?.section && (e.metaKey || e.ctrlKey);
+      const hit = scope && !tapSection && !deepSection ? null : target;
       // A plain press on a selected child keeps the rest of the selection.
       const pressIds = hit?.nested && prior.includes(hit.id) ? prior : hit ? [hit.id] : [];
       if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {

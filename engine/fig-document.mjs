@@ -167,7 +167,7 @@ function hitRows(rows) {
       if (!frames.length || !frames.every(c => c.type === "FRAME" && c.visible && !c.isMask &&
           !c.internalOnly && !c.rotation && !c.skew && !c.flipX && !c.flipY && c.layoutMode === "NONE")) continue;
       row.section = true;
-      row.hasPaint = true;
+      row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
       row.clip = n.clipsContent;
       row.parts = frames.map(c => ({
         id: c.id, name: c.name, nested: true, locked: c.locked, clip: c.clipsContent,

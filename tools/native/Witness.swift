@@ -1522,14 +1522,14 @@ extension Board {
           print("guide lines passed")
           return
         }
-        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked"].contains(trial) {
+        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear"].contains(trial) {
           guard let window, let section = state?.rows.first, let children = section.parts,
                 children.count == 2 else { throw Failure("Missing section frames") }
-          @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+          @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) -> NSEvent {
             let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
             return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
           }
           @MainActor func check(_ ids: [String]) async throws {
             try await settle()
@@ -1543,6 +1543,37 @@ extension Board {
           @MainActor func click(_ x: CGFloat, _ y: CGFloat) {
             mouseDown(with: event(.leftMouseDown, x, y))
             mouseUp(with: event(.leftMouseUp, x, y))
+          }
+          if trial.hasSuffix("-clear") {
+            let clear = trial == "both-clear"
+            guard let leaf = children[1].contents?.first else { throw Failure("Missing painted child") }
+            click(150, 155)
+            try await check(clear ? [] : [children[0].id])
+            if !clear {
+              for rapid in [false, true] {
+                if rapid {
+                  click(330, 110)
+                  try await check([leaf.id])
+                  click(150, 155)
+                }
+                mouseDown(with: event(.leftMouseDown, 150, 155, count: 2))
+                mouseUp(with: event(.leftMouseUp, 150, 155, count: 2))
+                try await check([children[0].id])
+              }
+            }
+            rightMouseDown(with: event(.rightMouseDown, 150, 155))
+            try await check(clear ? [] : [children[0].id])
+            click(330, 110)
+            try await check([leaf.id])
+            mouseDown(with: event(.leftMouseDown, 150, 155, [.command]))
+            mouseUp(with: event(.leftMouseUp, 150, 155, [.command]))
+            try await check(clear ? [] : [section.id])
+            mouseDown(with: event(.leftMouseDown, 450, 180))
+            mouseDragged(with: event(.leftMouseDragged, 140, 85))
+            mouseUp(with: event(.leftMouseUp, 140, 85))
+            try await check([leaf.id])
+            print(trial + " passed")
+            return
           }
           if trial.hasPrefix("stack-") {
             guard let back = children[0].contents?.first, let front = children[1].contents?.first,
