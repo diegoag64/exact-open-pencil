@@ -2973,9 +2973,12 @@ class Workspace {
     };
     c.onpointermove = (e) => {
       if (!this.drag) {
-        // Nested selection has no drag preview. Retire the press point
-        // if the mouse moves before lift.
-        if (e.buttons && e.pointerType === "mouse") this.clearHover();
+        // A nested press has no drag preview. Keep the current point
+        // for a later modifier change even if the click drifts slightly.
+        if (e.buttons && e.pointerType === "mouse" && this.hoverPoint?.index === index) {
+          this.clearHover();
+          this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
+        }
         if (this.closed || !this.state || this.state.tour || this.hand || this.zoomKey ||
             this.resizing || this.navigating || e.buttons || e.pointerType === "touch") return;
         const target = guideTarget(e);

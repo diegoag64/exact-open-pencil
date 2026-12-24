@@ -2652,7 +2652,10 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   override func mouseDragged(with event: NSEvent) {
-    if hoverLocation != nil { clearHover() }
+    if hoverLocation != nil {
+      clearHover()
+      hoverLocation = event.locationInWindow
+    }
     if let panDrag { if !panDrag.middle { updatePan(event) }; return }
     if let d = resizing {
       let point = convert(event.locationInWindow, from: nil)

@@ -599,4 +599,6 @@
 
 [Hit saved circle outlines inside clear frames](../evidence/0203.md#hit-saved-circle-outlines-inside-clear-frames) keeps an imported cubic outline distinct from a generated circle.
 
-Next in step 3, preserve modifier hover after one pixel of drift.
+[Preserve modifier hover after one pixel of drift](../evidence/0203.md#preserve-modifier-hover-after-one-pixel-of-drift) rechecks the current point after movement with a held button.
+
+Next in step 3, pan beyond the web canvas.

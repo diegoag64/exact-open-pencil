@@ -10417,6 +10417,12 @@ async function nestedBoard(browser, engine) {
     await tab.mouse.move(rect.x + position.x, rect.y + position.y);
     await tab.mouse.down();
     await check("Grid");
+    await tab.mouse.move(rect.x + position.x + 1, rect.y + position.y);
+    await tab.mouse.up();
+    await stationary("one pixel drift");
+    await tab.mouse.move(rect.x + position.x, rect.y + position.y);
+    await tab.mouse.down();
+    await check("Grid");
     await tab.mouse.move(rect.x + position.x + 90, rect.y + position.y);
     await tab.mouse.up();
     const resting = (await edges())[1];

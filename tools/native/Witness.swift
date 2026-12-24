@@ -3174,18 +3174,20 @@ extension Board {
     for held in [true, false] { try modifiers(held, plain: nil) }
     queueNavigation(at: point, zoom: 0.5)
     try await check(grid)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
-      let location = type == .leftMouseDown ? point : CGPoint(x: point.x + 90, y: point.y)
-      let event = NSEvent.mouseEvent(with: type, location: convert(location, to: nil), modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-      if type == .leftMouseDown { mouseDown(with: event) }
-      else if type == .leftMouseDragged { mouseDragged(with: event) }
-      else { mouseUp(with: event) }
+    for distance: CGFloat in [1, 90] {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+        let location = type == .leftMouseDown ? point : CGPoint(x: point.x + distance, y: point.y)
+        let event = NSEvent.mouseEvent(with: type, location: convert(location, to: nil), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        if type == .leftMouseDown { mouseDown(with: event) }
+        else if type == .leftMouseDragged { mouseDragged(with: event) }
+        else { mouseUp(with: event) }
+      }
+      try await check(grid)
+      try modifiers(true, plain: nil, deep: distance == 1)
+      try modifiers(false, plain: nil)
     }
-    try await check(grid)
-    try modifiers(true, plain: nil, deep: false)
-    try modifiers(false, plain: nil)
     for (count, row) in [(1, grid), (1, grid), (1, grid), (2, cell), (1, cell), (2, label)] {
       press(count)
       try await check(row)
