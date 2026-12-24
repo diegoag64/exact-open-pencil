@@ -6967,7 +6967,7 @@ async function mixedPress(browser, engine) {
 }
 
 async function frameChild(browser, engine) {
-  for (const kind of ["clip", "overflow"]) {
+  for (const kind of ["clip", "overflow", "turnclip", "turnoverflow"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
     const byId = id => tab.getByTestId(id);
     const canvas = tab.locator("canvas:visible");
@@ -6986,29 +6986,33 @@ async function frameChild(browser, engine) {
       const frame = await board.getAttribute("data-children");
       const { width, height } = await canvas.boundingBox();
       const left = Math.round((width - 200) / 2), top = Math.round((height - 160) / 2);
+      const turned = kind.startsWith("turn");
+      const inside = turned ? 195 : 170, across = turned ? 215 : 230;
+      const pointY = turned ? 40 : 80;
       const click = async dx => {
-        await canvas.click({ position: { x: left + dx, y: top + 80 } });
+        await canvas.click({ position: { x: left + dx, y: top + pointY } });
         await board.waitFor();
         return board.getAttribute("data-selection");
       };
-      const child = await click(170);
+      if (turned) assert.equal(await click(170), "", engine + " outside rotated child");
+      const child = await click(inside);
       assert(child && child !== frame, engine + " frame child");
       assert.equal(await tab.locator("#name").textContent(), "Inner");
-      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "150");
-      assert.equal(await tab.getByRole("spinbutton").last().inputValue(), "60");
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), turned ? "190" : "150");
+      assert.equal(await tab.getByRole("spinbutton").last().inputValue(), turned ? "20" : "60");
       assert(await tab.getByRole("spinbutton").first().isDisabled());
       const border = await canvas.evaluate((c, [x, y]) =>
-        [...c.getContext("2d").getImageData(x, y, 1, 1).data], [left + 150, top + 80]);
+        [...c.getContext("2d").getImageData(x, y, 1, 1).data], [left + (turned ? 190 : 150), top + pointY]);
       assert(border[2] > border[1], engine + " child outline");
-      assert.equal(await click(230), kind === "clip" ? "" : child, engine + " " + kind);
-      assert.equal(await click(170), child);
+      assert.equal(await click(across), kind.endsWith("clip") ? "" : child, engine + " " + kind);
+      assert.equal(await click(inside), child);
       await byId("view-menu").click();
       await byId("split-right").click();
       await canvas.nth(1).waitFor();
       const first = canvas.first();
       const box = await first.boundingBox();
-      await first.click({ position: { x: Math.round((box.width - 200) / 2) + 170,
-        y: Math.round((box.height - 160) / 2) + 80 } });
+      await first.click({ position: { x: Math.round((box.width - 200) / 2) + inside,
+        y: Math.round((box.height - 160) / 2) + pointY } });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), child, engine + " inactive child");
     } finally {

@@ -127,4 +127,6 @@
 
 [Locked clear frame backgrounds](../evidence/0203.md#locked-clear-frame-backgrounds) checks secondary hits through empty areas.
 
-Next in step 2, check rotated children and clipping.
+[Rotated children at the clip boundary](../evidence/0203.md#rotated-children-at-the-clip-boundary) checks web input and inspector offsets.
+
+Next in step 2, check native frame child selection.

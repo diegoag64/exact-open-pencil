@@ -109,10 +109,13 @@ for (const clipsContent of [true, false]) {
   const frame = nested.createNode("FRAME", nested.getPages()[0].id, {
     x: 50, y: 30, width: 200, height: 160, clipsContent, fills: [solid(1, 0, 0)],
   });
-  nested.createNode("RECTANGLE", frame.id, {
+  const inner = nested.createNode("RECTANGLE", frame.id, {
     name: "Inner", x: 150, y: 60, width: 120, height: 40, fills: [solid(0, 1, 0)],
   });
   await Bun.write(process.env.GEOMETRY + (clipsContent ? ".clip.fig" : ".overflow.fig"),
+    (await figFormat.writeDocument(nested)).data);
+  nested.updateNode(inner.id, { rotation: 90 });
+  await Bun.write(process.env.GEOMETRY + (clipsContent ? ".turnclip.fig" : ".turnoverflow.fig"),
     (await figFormat.writeDocument(nested)).data);
 }
 
