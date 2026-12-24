@@ -8,6 +8,7 @@ module:
     event canSplit(value: bool)
     event toggleLabel(value: string)
     event modalIsolation(value: bool)
+    event commandKey(value: string)
     event toggleAvailable(value: bool)
     event minimapLabel(value: string)
     event minimapShown(value: bool)
@@ -31,6 +32,7 @@ module:
     event history(value: string)
     event webHistory(value: string)
     event mobileCommand(value: string)
+    event shortcut(value: string)
     command activate(key: string, focusTab: bool) once
     event tabOverflow(value: string)
     command scrollTabs() once

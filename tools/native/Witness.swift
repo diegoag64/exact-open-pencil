@@ -43,6 +43,9 @@ private final class TestRecents {
   func set(_ value: [String], forKey key: String) { paths = value }
 }
 
+@MainActor private var requests: [String] = []
+@MainActor private var windowsClosed = 0
+
 extension Board {
   func testFieldTraversal() {
     guard trial.hasPrefix("welcome-rtl-home-event-"), let count = Int(trial.suffix(1)), (1...4).contains(count) else { return }
@@ -172,6 +175,7 @@ extension Board {
       choose()
       return
     }
+    if trial == "shortcuts", !order.isEmpty { requests.append("open"); return }
     if trial == "palette-open" || trial == "palette-cancel", state != nil {
       print("picker requested")
       if trial == "palette-open" { open(folder.appendingPathComponent("other.fig")) }
@@ -2887,6 +2891,7 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial == "shortcuts" { return try await verifyShortcuts(window) }
         if trial.hasPrefix("commands-settings") {
           insert()
           try await settle()
@@ -4870,7 +4875,84 @@ extension Board {
     return window.performKeyEquivalent(with: key)
   }
 
+  private func verifyShortcuts(_ window: NSWindow) async throws {
+    func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async throws {
+      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+      // A hidden test window never becomes key by itself. AppKit asks the key
+      // window, then the menu bar, then types the key.
+      window.becomeKey()
+      if !window.performKeyEquivalent(with: event), NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
+        window.sendEvent(event)
+      }
+      try await Task.sleep(nanoseconds: 350_000_000)
+      try await settle()
+    }
+    func expect(_ value: Bool, _ label: String) throws {
+      guard value else {
+        throw Failure("Shortcut \(label): \(order.count) tabs, front \(order.firstIndex(of: active) ?? -1), " +
+          "revision \(state?.revision ?? -1), \(requests), \(String(describing: window.firstResponder.map { Swift.type(of: $0) }))")
+      }
+      print("shortcut", label)
+    }
+    // Hidden windows are never visible, so watch for the close itself.
+    let watcher = NotificationCenter.default.addObserver(
+      forName: NSWindow.willCloseNotification, object: window, queue: nil) { _ in
+      MainActor.assumeIsolated { windowsClosed += 1 }
+    }
+    defer { NotificationCenter.default.removeObserver(watcher) }
+    let document = active
+    insert()
+    try await settle()
+    try type("91", into: xField)
+    try await press("s", 1)
+    try expect(requests == ["save"] && state?.revision == 2 && state?.selected?.x == 91, "save commits X")
+    // Control+N moves the caret in Mac text fields.
+    try type("91", into: xField)
+    try await press("\u{e}", 45, .control)
+    try expect(order.count == 1, "leaves Control+N alone")
+    try await press("o", 31)
+    try expect(requests == ["save", "open"], "open")
+    try await press("t", 17)
+    let picker = active
+    try expect(order.count == 2 && picker != document && state == nil, "new tab")
+    try await press("s", 1)
+    try expect(requests.count == 2, "nothing to save")
+    // The new tab focuses its search field, whose editor sees Tab first.
+    try expect(window.firstResponder is NSTextView, "search focus")
+    try await press("\t", 48, .control)
+    try expect(active.isEmpty, "next wraps to Home")
+    try await press("\t", 48, .control)
+    try expect(active == document && window.firstResponder === self, "next from Home")
+    try await press("\t", 48, .control)
+    try expect(active == picker, "next from the canvas")
+    try await press("\u{19}", 48, [.control, .shift])
+    try expect(active == document, "previous")
+    try await press("\u{19}", 48, [.control, .shift])
+    try expect(active.isEmpty, "previous reaches Home")
+    try await press("w", 13)
+    try expect(windowsClosed == 0 && order.count == 2, "close on Home keeps the window")
+    try await press("n", 45)
+    try expect(order.count == 3 && state?.revision == 0, "new design")
+    try await press("w", 13)
+    try expect(windowsClosed == 0 && order.count == 2 && active == picker, "close design")
+    try await press("w", 13)
+    try expect(order == [document] && active == document, "close picker")
+    try await press(",", 43)
+    // Hidden runs draw dialogs inside the window. The report shows Settings open.
+    try await press("t", 17)
+    try await press("w", 13)
+    try expect(windowsClosed == 0 && order == [document], "settings keep the keys")
+    let file = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "File" }?.items ?? []
+    print("file menu", file.map { $0.title + ":" + $0.keyEquivalent })
+    try expect(["New design", "New tab", "Open…", "Save Copy", "Close tab", "Select previous tab", "Select next tab"]
+      .allSatisfy { title in file.contains { $0.title == title } }, "File menu")
+    print("shortcuts true")
+  }
+
   func testSave() {
+    if trial == "shortcuts" { requests.append("save"); return }
     if trial.hasPrefix("commands-panel-") {
       observePanel(opening: false)
       saveCopy()

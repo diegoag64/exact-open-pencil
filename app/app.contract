@@ -61,6 +61,10 @@ fn tabTitle(name: string, status: string, labels: string) -> string = status == 
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
 type Shortcut = { label: string, keys: string }
+// Spell a command's hint the way aria-keyshortcuts does. Browsers and the Mac
+// menu bar press the buttons that carry it.
+fn chord(keys: string, command: string) -> string = keys.split(" + ").join("+").split("Cmd").join(command).split("Ctrl").join("Control")
+
 type EditorCommand = { id: string, group: string, label: string, keys: string, enabled: bool }
 
 type CommandMenu = { id: string, title: string, items: EditorCommand[], enabled: string[] }
@@ -590,14 +594,14 @@ component App:
     fileLabels = value
   derive saveCopyLabel = part(fileLabels, 7)
   derive fileCommands = [
-    EditorCommand(id="new-design", group="File", label=homeNewLabel, keys="", enabled=editorAvailable),
-    EditorCommand(id="new-tab", group="File", label=pickerTitle, keys="", enabled=editorAvailable),
-    EditorCommand(id="open", group="File", label=homeOpenLabel, keys="", enabled=editorAvailable),
-    EditorCommand(id="save-copy", group="File", label=saveCopyLabel, keys="", enabled=editorAvailable),
-    EditorCommand(id="close-tab", group="File", label=part(fileLabels, 3), keys="", enabled=editorAvailable),
-    EditorCommand(id="previous-tab", group="File", label=part(fileLabels, 4), keys="", enabled=editorAvailable),
-    EditorCommand(id="next-tab", group="File", label=part(fileLabels, 5), keys="", enabled=editorAvailable),
-    EditorCommand(id="settings", group="File", label=part(fileLabels, 6), keys="", enabled=editorAvailable)
+    EditorCommand(id="new-design", group="File", label=homeNewLabel, keys="Cmd + N", enabled=editorAvailable),
+    EditorCommand(id="new-tab", group="File", label=pickerTitle, keys="Cmd + T", enabled=editorAvailable),
+    EditorCommand(id="open", group="File", label=homeOpenLabel, keys="Cmd + O", enabled=editorAvailable),
+    EditorCommand(id="save-copy", group="File", label=saveCopyLabel, keys="Cmd + S", enabled=editorAvailable),
+    EditorCommand(id="close-tab", group="File", label=part(fileLabels, 3), keys="Cmd + W", enabled=editorAvailable),
+    EditorCommand(id="previous-tab", group="File", label=part(fileLabels, 4), keys="Ctrl + Shift + Tab", enabled=editorAvailable),
+    EditorCommand(id="next-tab", group="File", label=part(fileLabels, 5), keys="Ctrl + Tab", enabled=editorAvailable),
+    EditorCommand(id="settings", group="File", label=part(fileLabels, 6), keys="Cmd + ,", enabled=editorAvailable)
   ]
   state rectangleLabel = "Rectangle"
   state undoLabel = "Undo"
@@ -803,7 +807,8 @@ component App:
     Shortcut(label=part(paletteLabels, 10), keys="Enter"),
     Shortcut(label=closeTabLabel, keys="Esc")
   ]
-  derive shortcuts = canvasShortcuts.concat(paletteShortcuts)
+  derive fileShortcuts = fileCommands.map(item => Shortcut(label=item.label, keys=item.keys))
+  derive shortcuts = fileShortcuts.concat(canvasShortcuts).concat(paletteShortcuts)
   derive choices = results.filter(item => item.enabled).map(item => item.id)
   derive firstChoice = match choices.at(0) { case some(id) => id, case none => "" }
   derive highlighted = paletteChoice == "" ? firstChoice : (choices.includes(paletteChoice) ? paletteChoice : "")
@@ -891,6 +896,37 @@ component App:
   state needsModalIsolation = false
   action setModalIsolation(value: bool):
     needsModalIsolation = value
+  // Control+N and its neighbours move the caret in Mac text fields.
+  state commandKey = "Meta"
+  action setCommandKey(value: string):
+    commandKey = value
+  action runShortcut(id: string):
+    if editorAvailable:
+      hidePopover("file-actions")
+      hidePopover("edit-actions")
+      hidePopover("view-actions")
+      hidePopover("help-actions")
+    if browsing:
+      hidePopover("recent-actions")
+    if id == "new-design":
+      newDesign()
+    elif id == "new-tab":
+      newTab()
+    elif id == "open":
+      chooseFile()
+    elif id == "save-copy" && editorAvailable:
+      save()
+    elif id == "close-tab" && active != "":
+      closeActive()
+    elif id == "previous-tab" || id == "next-tab":
+      selectAdjacent(id == "previous-tab")
+    elif id == "settings" && browsing:
+      openHomeSettings()
+    elif id == "settings":
+      dialogTab = focusedTab
+      paletteOpener = toolbarFocus
+      returnToCommands = false
+      showSettings()
   derive covered = needsModalIsolation && (settingsOpen || closePromptOpen || paletteOpen || welcomeMode != "")
   action insert():
     drawing-view.rectangle(target="board")
@@ -898,6 +934,13 @@ component App:
     drawing-view.saveCopy(target="board")
   view:
     column(direction="ltr", keydown=shortcut("")):
+      // Shortcuts work on every screen, so their buttons cannot live in a menu.
+      row(inert=covered, aria-hidden=true, position="absolute", width=1, height=1, overflow="hidden", opacity=0):
+        for item in fileCommands key=item.id:
+          if item.id == "settings":
+            button(-exact-menu="app", aria-label=item.label, aria-keyshortcuts=chord(item.keys, commandKey), press=runShortcut(item.id), testId=`shortcut-${item.id}`, tabindex=-1, retainFocus=true, width=1, height=1)
+          else:
+            button(-exact-menu="file", aria-label=item.label, aria-keyshortcuts=chord(item.keys, commandKey), press=runShortcut(item.id), testId=`shortcut-${item.id}`, tabindex=-1, retainFocus=true, width=1, height=1)
       dialog(id="unsaved", testId="unsaved", aria-label=closeTitle, cancel=cancelClose, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=18, background-color="panel"):
         column(width="100%", box-sizing="border-box", padding=20, gap=12):
           text(closeTitle, role="heading", font-size=23, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
@@ -920,8 +963,8 @@ component App:
             column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label=shortcutsTitle, testId="shortcut-list"):
               text(modifierHint, font-size=14, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
               for binding, index in shortcuts key=binding.keys:
-                if index == 0 || index == canvasShortcuts.length:
-                  text(index == 0 ? part(paletteLabels, 7) : paletteTitle, padding-top=10, font-size=14, font-weight=700, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                if index == 0 || index == fileShortcuts.length || index == fileShortcuts.length + canvasShortcuts.length:
+                  text(index == 0 ? part(fileLabels, 0) : index == fileShortcuts.length ? part(paletteLabels, 7) : paletteTitle, padding-top=10, font-size=14, font-weight=700, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                 row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=8, min-height=34, flex-shrink=0, flex-wrap="wrap"):
                   text(binding.label, flex-grow=1, flex-basis=132, min-width=0, overflow-wrap="anywhere", font-size=15, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                   text(binding.keys, background-color="panel.field", color="surface", padding="5px 9px", border-radius=6, font-size=13, font-weight=600)
@@ -1197,4 +1240,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(tabindex=0, style=[Card], id=`actions-${part(entry, 0)}`, width=44, height=44, padding-left=0, padding-right=0, justify-content="center", aria-haspopup="menu", popovertarget="recent-actions", press=aimActions(part(entry, 0)), keydown=guardActivationRepeat, aria-label=`${recentActions.split("{name}").join(part(entry, 1))} (${recentDetail(entry, recentLocation)})`, testId=`file-actions-${index}`):
                     text("⋯", font-size=20, color="muted")
-      drawing-view(modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

@@ -126,6 +126,14 @@ def verify_command_key(product, folder):
             assert report["dialogs_open"] == 0 and report["focused_test_id"] == "commands"
 
 
+def verify_file_shortcuts(product, folder):
+    output = launch(product, folder, "shortcuts", "wait:16000", "light")
+    assert "shortcuts true" in output, output
+    report = json.loads((folder / "shortcuts.json").read_text())
+    assert report["dialogs_presented"] == report["dialogs_open"] == 1, report["dialogs_presented"]
+    assert report["focused_test_id"] == "app-settings-done", report["focused_test_id"]
+
+
 def verify_view_keys(product, folder):
     result = launch(product, folder, "panel-position", "wait:6000", "light")
     assert "panel-position true" in result
@@ -346,7 +354,8 @@ def verify_palette_hints(product, folder):
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
     assert labels[labels.index("File"):labels.index("↑ ↓  Navigate     Enter  Run     Esc  Close")] == [
-        "File", "New design", "New tab", "Open…", "Save Copy", "Close tab", "Select previous tab", "Select next tab", "Settings…",
+        "File", "New design", "Cmd + N", "New tab", "Cmd + T", "Open…", "Cmd + O", "Save Copy", "Cmd + S", "Close tab", "Cmd + W",
+        "Select previous tab", "Ctrl + Shift + Tab", "Select next tab", "Ctrl + Tab", "Settings…", "Cmd + ,",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
         "View", "Zoom to 100%", "Cmd + 0", "Zoom to fit", "Shift + 1",
     ]
@@ -2039,6 +2048,7 @@ def verify(product, folder, bun):
     verify_toolbar(product, folder)
     verify_close(product, folder)
     verify_drop(product, folder)
+    verify_file_shortcuts(product, folder)
     verify_palette_close(product, folder)
     if FOREGROUND:
         verify_command_key(product, folder)

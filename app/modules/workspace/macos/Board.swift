@@ -2334,7 +2334,15 @@ final class Board: NSView, NSTextFieldDelegate {
       super.keyDown(with: event)
     }
   }
+  var runShortcut: ((String) -> Void)?
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // AppKit types Shift+Tab as a back-tab, which Exact's key matching does not
+    // read as Tab. The board gets the key here whatever has focus.
+    if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.control, .shift],
+       !closed, window?.attachedSheet == nil {
+      runShortcut?("previous-tab")
+      return true
+    }
     if viewShortcut(event) { return true }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     guard window?.firstResponder === self, state?.tour == false,

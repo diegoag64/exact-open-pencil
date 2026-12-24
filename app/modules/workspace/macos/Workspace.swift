@@ -141,6 +141,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.localize = { [weak self] languages, saved in
       self?.localize(languages, saved, persist: false)
     }
+    board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
     board.minimapChanged = { [weak self] shown in try? self?.emitMinimapShown(shown) }
     board.startRecents()
     board.picker = { [weak self] id, focusTab in

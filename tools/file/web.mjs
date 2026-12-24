@@ -398,7 +398,7 @@ async function paletteFiles(tab, engine) {
   assert.equal(await x.inputValue(), "83");
   await byId("commands").click();
   await search.fill("new");
-  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New design", "New tab"]);
+  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New designCmd + N", "New tabCmd + T"]);
   await byId("palette-new-tab").click();
   await byId("file-search").waitFor();
   assert(await byId("file-search").evaluate(el => el.matches(":focus")));
@@ -2109,6 +2109,112 @@ async function dropFiles(browser, engine) {
 
 // Long enough for a navigation or a new tab to start.
 const settledDrop = tab => tab.waitForTimeout(600);
+
+async function fileShortcuts(browser, engine) {
+  for (const [platform, mod, other] of [["MacIntel", "Meta", "Control"], ["Linux x86_64", "Control", "Meta"]]) {
+    // WebKit can only store a copy in a real profile.
+    const context = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1200, height: 780 } });
+    const tab = context.pages()[0] ?? await context.newPage();
+    const byId = id => tab.getByTestId(id);
+    const tabs = byId(/^tab-/);
+    const press = key => tab.keyboard.press(mod + "+" + key);
+    const settle = () => tab.waitForTimeout(250);
+    const front = () => tab.evaluate(() => {
+      const buttons = [...document.querySelectorAll('[data-testid="home"],[data-testid^="tab-"]')];
+      return buttons.findIndex(button => button.getAttribute("aria-pressed") === "true");
+    });
+    const reaches = async (key, index) => {
+      await tab.keyboard.press(key);
+      for (let i = 0; i < 40 && await front() !== index; i++) await tab.waitForTimeout(50);
+      assert.equal(await front(), index, `${engine} ${platform} ${key}`);
+    };
+    tab.setDefaultTimeout(7000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.addInitScript(platform => {
+        Object.defineProperty(navigator, "platform", { get: () => platform });
+        window.addEventListener("keydown", event => { window.lastKey = event; });
+      }, platform);
+      const claimed = () => tab.evaluate(() => window.lastKey.defaultPrevented);
+      await tab.goto(origin);
+      await byId("welcome-skip").waitFor();
+      // A dialog keeps every command except the browser's own Save away.
+      await press("n");
+      await press("s");
+      assert(await claimed());
+      await settle();
+      assert.equal(await tabs.count(), 0);
+      await byId("welcome-skip").click();
+      await tab.locator('[data-testid="file-search"]:focus').waitFor();
+      // Nothing to save on Home, and the other platform's key does nothing.
+      await press("s");
+      assert(await claimed());
+      await tab.keyboard.press(other + "+n");
+      await settle();
+      assert.equal(await tabs.count(), 0);
+      await press(",");
+      await byId("settings").waitFor();
+      await tab.keyboard.press("Escape");
+      await tab.locator('[data-testid="file-search"]:focus').waitFor();
+      await press("n");
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      // Save writes a coordinate that is still being typed.
+      const x = tab.getByLabel("X", { exact: true });
+      await x.fill("91");
+      await press("s");
+      await tab.locator('[data-revision="2"][data-saved="2"][aria-busy="false"]').waitFor();
+      assert.equal(await x.inputValue(), "91");
+      await tab.locator("canvas:focus").waitFor();
+      // A held key opens one tab, and an open menu closes.
+      await byId("file-menu").click();
+      await byId("file-new-tab").waitFor();
+      assert.equal(await byId("file-new-tab").innerText().then(text => text.replace(/\s+/g, " ").trim()), "New tab");
+      await tab.keyboard.down(mod);
+      await tab.keyboard.down("t");
+      await tab.keyboard.down("t");
+      await tab.keyboard.up("t");
+      await tab.keyboard.up(mod);
+      await tab.locator('[data-testid="file-search"]:focus').waitFor();
+      await settle();
+      assert.equal(await tabs.count(), 2);
+      assert(!await byId("file-new-tab").isVisible());
+      // Home counts as a tab, and both directions wrap.
+      for (const index of [0, 1, 2]) await reaches("Control+Tab", index);
+      for (const index of [1, 0, 2]) await reaches("Control+Shift+Tab", index);
+      await press("w");
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      assert.equal(await tabs.count(), 1);
+      const chosen = tab.waitForEvent("filechooser");
+      await press("o");
+      await (await chosen).setFiles({ name: "opened.fig", mimeType: "application/octet-stream", buffer: await readFile(fixture) });
+      await tab.locator('[data-nodes="2369"][aria-busy="false"]').waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await press(",");
+      await byId("settings").waitFor();
+      await tab.keyboard.press("Escape");
+      await byId("settings").waitFor({ state: "hidden" });
+      await press("w");
+      await byId("unsaved").waitFor();
+      await press("w");
+      await press("n");
+      await tab.keyboard.press("Control+Tab");
+      await settle();
+      assert.equal(await tabs.count(), 2);
+      assert(await byId("unsaved").isVisible());
+      await byId("close-discard").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      assert.equal(await tabs.count(), 1);
+    } catch (error) {
+      throw new Error(`${platform}: ${error.message}`, { cause: error });
+    } finally {
+      await context.close();
+    }
+  }
+}
 
 async function launchHistory(browser, engine) {
   const tab = await browser.newPage({ locale: "en" });
@@ -5251,8 +5357,8 @@ async function localizedFiles(browser, engine) {
     await byId("commands").click();
     assert.equal(await byId("save").textContent(), "Enregistrer une copie");
     assert.deepEqual((await palette.getByRole("option").allTextContents()).slice(0, 8),
-      ["Nouveau design", "Nouvel onglet", "Ouvrir…", "Enregistrer une copie", "Fermer l’onglet",
-       "Onglet précédent", "Onglet suivant", "Paramètres…"]);
+      ["Nouveau designCmd + N", "Nouvel ongletCmd + T", "Ouvrir…Cmd + O", "Enregistrer une copieCmd + S",
+       "Fermer l’ongletCmd + W", "Onglet précédentCtrl + Shift + Tab", "Onglet suivantCtrl + Tab", "Paramètres…Cmd + ,"]);
     for (const heading of ["Fichier", "Édition", "Affichage"])
       assert(await palette.getByText(heading, { exact: true }).isVisible());
     await palette.screenshot({ path: capture + "/" + engine + "-files-fr.png" });
@@ -14978,6 +15084,7 @@ async function localeSearch(browser, engine) {
   await fileMenu(browser, engine);
   await editMenu(browser, engine);
   await dropFiles(browser, engine);
+  await fileShortcuts(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await closedDocuments(browser, engine, true);
@@ -15463,8 +15570,8 @@ async function unsavedTheme(tab, engine) {
 }
 
 const commandHints = [
-  ["New design"], ["New tab"], ["Open…"], ["Save Copy"], ["Close tab"],
-  ["Select previous tab"], ["Select next tab"], ["Settings…"],
+  ["New design", "Cmd + N"], ["New tab", "Cmd + T"], ["Open…", "Cmd + O"], ["Save Copy", "Cmd + S"], ["Close tab", "Cmd + W"],
+  ["Select previous tab", "Ctrl + Shift + Tab"], ["Select next tab", "Ctrl + Tab"], ["Settings…", "Cmd + ,"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
   ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
@@ -15596,7 +15703,7 @@ async function keyboardHelp() {
   await dialog.waitFor();
   await page.locator('[data-testid="shortcuts-done"]:focus').waitFor();
   const list = page.getByTestId("shortcut-list");
-  for (const key of ["Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
+  for (const key of ["Cmd + S", "Cmd + W", "Ctrl + Tab", "Cmd + ,", "Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
     assert(await list.getByText(key, { exact: true }).isVisible(), key);
   await page.screenshot({ path: capture + "/shortcuts.png" });
   await page.keyboard.press("Control+k");

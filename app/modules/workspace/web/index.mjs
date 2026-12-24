@@ -563,6 +563,7 @@ const minimapKey = "pencil.showMinimap";
 const mirrorKey = "pencil.mirrorInterface";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
+const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
 const recentKey = "pencil.recent";
 const minZoom = 0.02;
 const recentViewKey = "open-pencil:home-files-view";
@@ -849,6 +850,11 @@ class Workspace {
       this.drops.push(...event.dataTransfer.files);
       this.openDrops();
     };
+    // Without this, Save behind a dialog offers to save the web page.
+    this.claimSave = event => {
+      if (event.key.toLowerCase() === "s" && event.metaKey !== event.ctrlKey && !event.altKey) event.preventDefault();
+    };
+    window.addEventListener("keydown", this.claimSave);
     window.addEventListener("dragover", this.dragFiles);
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
@@ -1250,7 +1256,7 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
-    const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd" : "Ctrl";
+    const modifier = appleKeys ? "Cmd" : "Ctrl";
     this.find(".restore-panels button").textContent = showUiLabels[code].replace("{shortcut}", modifier + " + Backslash");
     this.find(".drawer-grip").setAttribute("aria-label", this.panelText.navigation);
     this.drawerButtons[0].textContent = this.panelText.layers;
@@ -1293,6 +1299,7 @@ class Workspace {
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
     this.events.emit("fileLabels", fileLabels[code]);
+    this.events.emit("commandKey", appleKeys ? "Meta" : "Control");
     this.events.emit("toggleAvailable", !this.compact.matches);
     this.events.emit("toggleLabel", toggleLabels[code]);
     this.events.emit("viewLabels", viewLabels[code]);
@@ -1477,6 +1484,9 @@ class Workspace {
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
     }
+    // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
+    if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign"].includes(name) &&
+        this.fields.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
@@ -3651,6 +3661,7 @@ class Workspace {
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("keydown", this.refreshHover);
+    window.removeEventListener("keydown", this.claimSave);
     window.removeEventListener("keyup", this.refreshHover);
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();
