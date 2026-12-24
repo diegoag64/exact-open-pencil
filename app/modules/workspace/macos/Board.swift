@@ -306,6 +306,13 @@ final class Board: NSView, NSTextFieldDelegate {
     var rect: CGRect?
     var ids = [String]()
   }
+  private struct GuideDrag {
+    let index: Int
+    let pane: Pane
+    let axis: String
+    var position: CGFloat?
+  }
+  private var guideDrag: GuideDrag?
   private var marquee: Marquee?
   private var moveTarget: Layer?
   private var moveScale: CGFloat = 1
@@ -1029,6 +1036,20 @@ final class Board: NSView, NSTextFieldDelegate {
           drawGuides(frame.guides, in: pane, owner: frame, delta: delta)
         }
       }
+      if let drag = guideDrag, drag.index == index, let position = drag.position {
+        NSColor(srgbRed: 26/255, green: 115/255, blue: 242/255, alpha: 1).setStroke()
+        let path = NSBezierPath()
+        if drag.axis == "x" {
+          let x = pane.origin.x + position * pane.scale
+          path.move(to: CGPoint(x: x, y: pane.bounds.minY))
+          path.line(to: CGPoint(x: x, y: pane.bounds.maxY))
+        } else {
+          let y = pane.origin.y + position * pane.scale
+          path.move(to: CGPoint(x: pane.bounds.minX, y: y))
+          path.line(to: CGPoint(x: pane.bounds.maxX, y: y))
+        }
+        path.stroke()
+      }
       if rulersVisible { drawRulers(in: pane, delta: delta, selection: selectedBounds) }
       NSGraphicsContext.restoreGraphicsState()
     }
@@ -1452,11 +1473,13 @@ final class Board: NSView, NSTextFieldDelegate {
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
     if flags == [.shift], event.keyCode == 5 {
+      if guideDrag != nil { cancelOperation(nil) }
       if !event.isARepeat {
         if !hiddenGuides.insert(active).inserted { hiddenGuides.remove(active) }
         needsDisplay = true
       }
     } else if flags == [.shift], event.keyCode == 15 {
+      if guideDrag != nil { cancelOperation(nil) }
       if !event.isARepeat {
         if !hiddenRulers.insert(active).inserted { hiddenRulers.remove(active) }
         clearHover()
@@ -1774,6 +1797,11 @@ final class Board: NSView, NSTextFieldDelegate {
     if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
       if !secondary, let active = state.activePane, active != index {
         paneCommand("focusPane", index: index)
+      } else if !secondary, !busy, !state.framed, !hiddenGuides.contains(active),
+                (p.x < pane.bounds.minX + 20) != (p.y < pane.bounds.minY + 20),
+                window?.makeFirstResponder(self) == true, !busy {
+        start = p
+        guideDrag = GuideDrag(index: index, pane: pane, axis: p.x < pane.bounds.minX + 20 ? "x" : "y")
       }
       return
     }
@@ -1902,6 +1930,12 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
+    if let drag = guideDrag {
+      guard drag.position != nil || hypot(p.x - start.x, p.y - start.y) >= 3 else { return }
+      guideDrag?.position = (drag.axis == "x" ? p.x - drag.pane.origin.x : p.y - drag.pane.origin.y) / drag.pane.scale
+      needsDisplay = true
+      return
+    }
     if var box = marquee {
       let rect = CGRect(x: min(p.x, start.x), y: min(p.y, start.y),
                         width: abs(p.x - start.x), height: abs(p.y - start.y))
@@ -1939,6 +1973,15 @@ final class Board: NSView, NSTextFieldDelegate {
     if resizing != nil {
       mouseDragged(with: event)
       resizing = nil
+      return
+    }
+    if let drag = guideDrag {
+      let point = convert(event.locationInWindow, from: nil)
+      cancelOperation(nil)
+      let area = drag.pane.bounds
+      guard let position = drag.position, position.isFinite, area.contains(point),
+            point.x >= area.minX + 20, point.y >= area.minY + 20 else { return }
+      apply(["kind": "addPageGuide", "axis": drag.axis, "position": position])
       return
     }
     if let box = marquee {
@@ -1991,6 +2034,7 @@ final class Board: NSView, NSTextFieldDelegate {
     panDrag = nil
     resizing = nil
     cardRemoval = nil
+    guideDrag = nil
     marquee = nil
     moveTarget = nil
     moveSelection = []

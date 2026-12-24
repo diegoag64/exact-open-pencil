@@ -754,6 +754,43 @@ extension Board {
           print("child shift passed")
           return
         }
+        if trial == "page-guide" {
+          guard let window, scale == 1 else { throw Failure("Guide window") }
+          @MainActor func fire(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+            let e = NSEvent.mouseEvent(with: type, location: convert(CGPoint(x: x, y: y), to: nil),
+              modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            switch type {
+            case .leftMouseDown: mouseDown(with: e)
+            case .leftMouseDragged: mouseDragged(with: e)
+            default: mouseUp(with: e)
+            }
+          }
+          for mode in ["cancel", "return", "outside", "commit"] {
+            fire(.leftMouseDown, 10, 90)
+            fire(.leftMouseDragged, 70, 90)
+            guard start != nil, !busy else { throw Failure("Guide press") }
+            if mode == "cancel" { cancelOperation(nil) }
+            fire(.leftMouseUp, mode == "return" ? 10 : mode == "outside" ? bounds.width : 71, 90)
+            try await settle()
+            guard start == nil, state?.revision == (mode == "commit" ? 1 : 0) else { throw Failure("Guide release") }
+          }
+          guard state?.guides?.first?.axis == "x", state?.guides?.first?.position == 70 - origin.x
+            else { throw Failure("Guide X") }
+          zoomActive(to: 2)
+          try await settle()
+          fire(.leftMouseDown, 90, 10)
+          fire(.leftMouseDragged, 90, 122)
+          fire(.leftMouseUp, 90, 122)
+          try await settle()
+          guard state?.guides?.count == 2, state?.guides?.last?.axis == "y",
+                state?.guides?.last?.position == (122 - origin.y) / 2 else { throw Failure("Guide Y") }
+          history("undo")
+          try await settle()
+          guard state?.guides?.count == 1, state?.revision == 3 else { throw Failure("Page guide undo") }
+          print("page guide passed")
+          return
+        }
         if trial == "guide-lines" {
           guard let window, let frame = state?.rows.first, frame.parts != nil, scale == 1
             else { throw Failure("Expected guide frame") }
