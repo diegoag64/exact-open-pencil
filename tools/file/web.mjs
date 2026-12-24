@@ -12681,6 +12681,57 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintTexture(browser, engine) {
+  let baseline;
+  for (const profile of ["srgb", "display-p3"]) {
+    await withPaintFixture(browser, engine, "texture-" + profile, async (canvas, tab) => {
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      assert.equal(await tab.workers()[0].evaluate(() => self.viewportTestGraph().documentColorSpace), profile);
+      for (const clipped of [false, true]) {
+        if (clipped) {
+          await tab.locator(".layers button").first().click();
+          await idle.waitFor();
+          await tab.workers()[0].evaluate(() => {
+            const graph = self.viewportTestGraph();
+            const frame = graph.getChildren(graph.getPages()[0].id)[0];
+            const child = graph.getChildren(frame.id)[0];
+            const effect = child.effects[0];
+            graph.updateNode(child.id, { effects: [{ ...effect, texture: { ...effect.texture, clipToShape: true } }] });
+          });
+          await canvas.press("Escape");
+          await idle.waitFor();
+        }
+        const red = await canvas.evaluate(c => {
+          const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+          if (a !== 1) throw Error("Expected unit scale");
+          const { data } = ctx.getImageData(e, f, 160, 160);
+          return Array.from({ length: 160 * 160 }, (_, i) => {
+            if (data[i * 4 + 3] !== 255) throw Error("Missing texture backing");
+            return data[i * 4];
+          });
+        });
+        let outside = 0, missing = 0;
+        for (let y = 0; y < 160; y++) for (let x = 0; x < 160; x++) {
+          const white = red[y * 160 + x] / 255;
+          if (x >= 20 && x < 140 && y >= 20 && y < 140) missing += white;
+          else outside += 1 - white;
+        }
+        console.log(engine, "texture", profile, clipped, outside, missing);
+        if (clipped) assert(outside < 40 && missing < 40);
+        else {
+          assert(outside > 120 && missing > 120);
+          if (profile === "srgb") baseline = red;
+          else {
+            const moved = red.filter((v, i) => Math.abs(v - baseline[i]) > 1).length;
+            console.log(engine, "texture moved", moved);
+            assert(moved <= 8);
+          }
+        }
+      }
+    });
+  }
+}
+
 async function paintGlass(browser, engine) {
   const rows = JSON.parse(await readFile(capture + "/overlap-glass.json", "utf8"));
   assert.equal(rows.length, 11);
@@ -13070,6 +13121,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintTexture(browser, engine);
   await paintGlass(browser, engine);
   await paintFilters(browser, engine);
   await paintNoise(browser, engine);

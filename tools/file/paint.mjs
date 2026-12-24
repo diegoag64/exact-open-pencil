@@ -434,7 +434,7 @@ const tiledGroup = tiled.createNode("FRAME", tiledPage, { y: 100, width: 120, he
 tiled.createNode("RECTANGLE", tiledGroup.id, { width: 120, height: 80, fills: [patternOf(tile.id)] });
 await Bun.write(path + "-pattern.fig", (await figFormat.writeDocument(tiled)).data);
 
-import { noise } from "@open-pencil/design-jsx";
+import { noise, texture } from "@open-pencil/design-jsx";
 for (const profile of ["srgb", "display-p3"]) {
   const grains = new SceneGraph();
   grains.documentColorSpace = profile;
@@ -537,3 +537,16 @@ for (const vertical of [true, false]) {
 }
 await Bun.write(path + "-glass.fig", (await figFormat.writeDocument(glassGraph)).data);
 await Bun.write(path + "-glass.json", JSON.stringify(glassRows));
+
+for (const profile of ["srgb", "display-p3"]) {
+  const rough = new SceneGraph();
+  rough.documentColorSpace = profile;
+  const host = rough.createNode("FRAME", rough.getPages()[0].id, {
+    width: 160, height: 160, fills: [ink(1, 1, 1)],
+  });
+  rough.createNode("RECTANGLE", host.id, {
+    x: 20, y: 20, width: 120, height: 120, fills: [ink(0, 0, 1)],
+    effects: [texture({ noiseSize: 2, radius: 4, clipToShape: false })],
+  });
+  await Bun.write(path + "-texture-" + profile + ".fig", (await figFormat.writeDocument(rough)).data);
+}
