@@ -13048,28 +13048,59 @@ async function paintGrain(browser, engine) {
   });
 }
 
+function shaderSamples(canvas) {
+  return canvas.evaluate(c => {
+    const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+    return [10, 32, 70, 92].map(x => [...ctx.getImageData(e + x * a, f + 10 * a, 1, 1).data]);
+  });
+}
+
 async function paintShader(browser, engine) {
-  await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
-    const cards = await tab.workers()[0].evaluate(() => {
+  const saved = pass => engine + "-shader-saved-" + pass;
+  let original;
+  const check = async pass => withPaintFixture(browser, engine, pass ? saved(pass) : "shader", async (canvas, tab) => {
+    const { count, cards, bytes } = await tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
-      const frame = graph.getChildren(graph.getPages()[0].id)[0];
-      return graph.getChildren(frame.id).map(node => {
+      const rows = graph.getChildren(graph.getPages()[0].id);
+      const [frame] = rows;
+      const bytes = [];
+      const cards = graph.getChildren(frame.id).map(node => {
         const shader = self.testShaderOfEffect(node, node.effects[0]);
         if (!shader?.image) throw new Error("Missing shader reference");
+        bytes.push(Array.from(graph.images.get(shader.image) ?? []));
         return [node.name, node.effects.map(e => e.type), graph.images.has(shader.image), shader.preset];
       });
+      return { count: rows.length, cards, bytes };
     });
-    const sample = () => canvas.evaluate(c => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      return [10, 32, 70, 92].map(x => [...ctx.getImageData(e + x * a, f + 10 * a, 1, 1).data]);
-    });
-    const pixels = await sample();
+    const pixels = await shaderSamples(canvas);
     console.log(engine, "shader frames", JSON.stringify({ cards, pixels }));
     const preset = { components: [{ type: "WaveDistortion" }] };
     assert.deepEqual(cards, [["Card", ["SHADER"], true, preset], ["Card", ["SHADER"], false, preset]]);
     const red = [255, 0, 0, 255];
     assert.deepEqual(pixels, [[0, 255, 0, 255], [0, 0, 255, 255], red, red]);
 
+    assert.equal(count, 1 + pass);
+    assert.ok(bytes[0].length && !bytes[1].length);
+    if (pass === 0) original = bytes;
+    else {
+      assert.deepEqual(bytes, original);
+      console.log(engine, "reopened shader bytes", pass, bytes.map(data => data.length));
+      if (pass === 2) return;
+    }
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + saved(pass + 1) + ".fig");
+  }, { persistent: true });
+  for (let pass = 0; pass <= 2; pass++) await check(pass);
+}
+
+async function paintShaderUpdates(browser, engine) {
+  await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
+    const red = [255, 0, 0, 255];
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
     await tab.locator(".layers button").first().click();
     await idle.waitFor();
@@ -13083,7 +13114,7 @@ async function paintShader(browser, engine) {
     }, Array.from(await readFile(capture + "/overlap-next.png")));
     await canvas.press("Escape");
     await idle.waitFor();
-    const changed = await sample();
+    const changed = await shaderSamples(canvas);
     console.log(engine, "shader replacement", JSON.stringify(changed));
     assert.deepEqual(changed, [[255, 255, 0, 255], [255, 0, 255, 255], red, red]);
 
@@ -13113,14 +13144,14 @@ async function paintShader(browser, engine) {
     await tab.waitForFunction(() => window.resumeDecode !== undefined);
     assert.equal(await pan(-12), false);
     await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.deepEqual(await sample(), changed);
+    assert.deepEqual(await shaderSamples(canvas), changed);
     await tab.evaluate(() => window.resumeDecode());
     await tab.waitForFunction(x => {
       const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas");
       return c.getContext("2d").getTransform().e === x;
     }, start + 40);
     await idle.waitFor();
-    const settled = await sample();
+    const settled = await shaderSamples(canvas);
     console.log(engine, "shader mid-pan", start, start + 40, JSON.stringify(settled));
     assert.deepEqual(settled, [...changed.slice(0, 2), ...changed.slice(0, 2)]);
     await tab.screenshot({ path: capture + "/" + engine + "-shader-pan.png" });
@@ -13753,6 +13784,7 @@ async function paintCycles(browser, engine) {
 
 async function paintOverlap(browser, engine) {
   await paintShader(browser, engine);
+  await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);
   await paintBooleans(browser, engine);
   await paintHistory(browser, engine);

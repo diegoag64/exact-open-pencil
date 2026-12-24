@@ -229,4 +229,6 @@
 
 [Deliver the missing frame during a pan](../evidence/0205.md#deliver-the-missing-frame-during-a-pan) checks the old and settled web samples.
 
-Next in step 1, reopen stored and missing shader frames after a web save.
+[Keep shader frames across two web saves](../evidence/0205.md#keep-shader-frames-across-two-web-saves) checks presets and PNG bytes across four downloads.
+
+Next in step 1, check both shader cards on AppKit.
