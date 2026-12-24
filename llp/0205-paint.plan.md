@@ -31,4 +31,6 @@
 
 [Hover and drag over the blue layer](../evidence/0205.md#hover-and-drag-over-the-blue-layer) checks web hover, marquee and cancellation.
 
-Next in step 1, compare the same hover and drag on AppKit.
+[Drag along one axis](../evidence/0205.md#drag-along-one-axis) checks that an empty marquee leaves the web canvas unchanged.
+
+Next in step 1, compare hover and drag on AppKit.

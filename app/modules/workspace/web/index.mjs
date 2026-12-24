@@ -2117,7 +2117,7 @@ class Workspace {
       ctx.restore();
     }
     const marquee = this.drag?.canvas === canvas && this.drag.marquee;
-    if (marquee) {
+    if (marquee && marquee.width > 0 && marquee.height > 0) {
       const { x, y, width, height } = marquee;
       // A pending zoom can put the marquee in a newer camera than the
       // artwork. Draw it in the press transform until the reply catches up.

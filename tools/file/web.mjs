@@ -12012,6 +12012,13 @@ async function paintOverlap(browser, engine) {
       const move = (x, y) => tab.mouse.move(box.x + position.x + x - 60, box.y + position.y + y - 60);
       await move(180, 140);
       await tab.mouse.down();
+      // Core skips a marquee with either dimension zero. Stay outside
+      // the artwork so the live selection cannot change the scene.
+      for (const [x, y] of [[180, 70], [118, 140]]) {
+        await move(x, y);
+        assert(await canvas.evaluate(c => c.toDataURL()) === clean,
+          engine + " unexpected marquee at " + [x, y]);
+      }
       await move(118, 70);
       const drag = await sample();
       console.log(engine, deviceScaleFactor, "marquee", drag[5], drag[3], "Core", marquee[5], marquee[3]);
