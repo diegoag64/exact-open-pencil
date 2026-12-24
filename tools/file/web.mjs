@@ -12681,6 +12681,40 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintMesh(browser, engine) {
+  const edits = JSON.parse(await readFile(capture + "/overlap-mesh.json", "utf8"));
+  await withPaintFixture(browser, engine, "mesh", async (canvas, tab) => {
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    for (const [index, pluginData] of [null, ...edits].entries()) {
+      if (pluginData) {
+        await tab.locator(".layers button").first().click();
+        await idle.waitFor();
+        await tab.workers()[0].evaluate(pluginData => {
+          const graph = self.viewportTestGraph();
+          const row = graph.getChildren(graph.getPages()[0].id)[0];
+          graph.updateNode(row.id, { pluginData });
+        }, pluginData);
+        await canvas.press("Escape");
+        await idle.waitFor();
+      }
+      const pixels = await canvas.evaluate((c, reverse) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected unit scale");
+        return [25, 50, 100, 150].map(x =>
+          [...ctx.getImageData(e + (reverse ? 199 - x : x), f + 100, 1, 1).data]);
+      }, index === 1);
+      console.log(engine, "mesh", index, pixels);
+      // pen.dev ramp from Core's test, reflected around the pixel centers for the edit.
+      for (const [i, [r, g, b, a]] of pixels.entries()) {
+        assert.equal(a, 255);
+        assert.equal(g, r);
+        assert.equal(b, r);
+        assert(Math.abs(r - [15, 47, 128, 209][i]) <= 2);
+      }
+    }
+  });
+}
+
 async function paintStack(browser, engine) {
   await withPaintFixture(browser, engine, "stack", async (canvas, tab) => {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
@@ -12926,6 +12960,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintMesh(browser, engine);
   await paintStack(browser, engine);
   await paintGradients(browser, engine);
   await paintMask(browser, engine);

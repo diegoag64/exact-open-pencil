@@ -407,3 +407,19 @@ for (const [index, fill] of [horizontal, vertical, gradient("GRADIENT_RADIAL", o
   });
 }
 await Bun.write(path + "-ramps.fig", (await figFormat.writeDocument(ramp)).data);
+
+import { createMeshPaint, meshOfPaint, uniformMesh, withMeshPaints } from "@open-pencil/scene-graph/mesh";
+const meshes = new SceneGraph();
+const meshNode = meshes.createNode("RECTANGLE", meshes.getPages()[0].id, { width: 200, height: 200 });
+const meshRamp = flip => uniformMesh(2, 2, column =>
+  Boolean(column) !== flip ? ink(1, 1, 1).color : ink(0, 0, 0).color);
+const { paint, mesh } = createMeshPaint(meshRamp(false));
+meshes.updateNode(meshNode.id, { fills: [paint], pluginData: withMeshPaints(meshNode, [paint], [mesh]) });
+const meshData = (await figFormat.writeDocument(meshes)).data;
+await Bun.write(path + "-mesh.fig", meshData);
+const { graph: savedMesh } = await figFormat.readDocument({ name: "mesh.fig", data: meshData });
+const savedNode = savedMesh.getChildren(savedMesh.getPages()[0].id)[0];
+const savedPaint = meshOfPaint(savedNode, savedNode.fills[0]);
+if (!savedPaint) throw Error("Mesh did not round trip");
+const reversedMesh = withMeshPaints(savedNode, savedNode.fills, [{ ...savedPaint, mesh: meshRamp(true) }]);
+await Bun.write(path + "-mesh.json", JSON.stringify([reversedMesh, savedNode.pluginData]));
