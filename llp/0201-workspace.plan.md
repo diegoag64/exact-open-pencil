@@ -321,7 +321,9 @@
 
 [Recent file menu](../evidence/0201.md#recent-file-menu) covers per-entry context actions and preserving local copies.
 
-Next in step 2, open the same recent-file menu from a localized actions button. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Recent actions button](../evidence/0201.md#recent-actions-button) covers opening the same menu from a named button and returning focus.
+
+Next in step 2, offer grid and list views of local recent files. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

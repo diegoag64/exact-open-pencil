@@ -78,6 +78,7 @@ module:
     event recentHeading(value: string)
     event recentEmpty(value: string)
     event recentHint(value: string)
+    event recentActions(value: string)
     event recentRemove(value: string)
     event recentLocation(value: string)
     event searchFocus(value: string)

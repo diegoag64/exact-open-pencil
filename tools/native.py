@@ -420,6 +420,20 @@ def verify_recent_menu(product, folder):
     report = json.loads((folder / (trial + ".json")).read_text())
     assert report["last_context_menu"] == ["Remove from recent"], report["last_context_menu"]
 
+    start = "wait:2600;press:home;wait:650;press:file-actions-0;wait:550;"
+    for name, suffix, focus in [
+        ("open", "", "recent-menu-remove"),
+        ("close", "key:\x1b:53;wait:450", "file-actions-0"),
+        ("remove", "press:recent-menu-remove;wait:700", "file-search"),
+    ]:
+        trial = "recent-button-" + name
+        launch(product, folder, trial, start + suffix, "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
+        if name == "remove":
+            assert "No recent files yet" in report["texts"]
+            assert (folder / "gold-preview.fig").read_bytes() == (SOURCE / FIXTURE).read_bytes()
+
 
 def verify_recent_theme(product, folder):
     for appearance in ["light", "dark"]:

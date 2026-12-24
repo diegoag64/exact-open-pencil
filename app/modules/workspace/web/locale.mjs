@@ -49,6 +49,7 @@ export const recentLabels = {
   "en": {
     heading: "Recent files",
     empty: "No recent files yet",
+    actions: "Actions for {name}",
     remove: "Remove from recent",
     browserCopy: "Browser copy {id}",
     macLocation: "On this Mac",
@@ -58,6 +59,7 @@ export const recentLabels = {
   "ar": {
     heading: "الملفات الأخيرة",
     empty: "لا توجد ملفات حديثة بعد",
+    actions: "إجراءات {name}",
     remove: "إزالة من الأخيرة",
     browserCopy: "نسخة المتصفح {id}",
     macLocation: "على جهاز Mac هذا",
@@ -67,6 +69,7 @@ export const recentLabels = {
   "de": {
     heading: "Zuletzt verwendete Dateien",
     empty: "Noch keine zuletzt verwendeten Dateien",
+    actions: "Aktionen für {name}",
     remove: "Aus „Zuletzt verwendet“ entfernen",
     browserCopy: "Browserkopie {id}",
     macLocation: "Auf diesem Mac",
@@ -76,6 +79,7 @@ export const recentLabels = {
   "es": {
     heading: "Archivos recientes",
     empty: "Aún no hay archivos recientes",
+    actions: "Acciones de {name}",
     remove: "Quitar de recientes",
     browserCopy: "Copia del navegador {id}",
     macLocation: "En este Mac",
@@ -85,6 +89,7 @@ export const recentLabels = {
   "fr": {
     heading: "Fichiers récents",
     empty: "Aucun fichier récent",
+    actions: "Actions pour {name}",
     remove: "Retirer des récents",
     browserCopy: "Copie du navigateur {id}",
     macLocation: "Sur ce Mac",
@@ -94,6 +99,7 @@ export const recentLabels = {
   "it": {
     heading: "File recenti",
     empty: "Nessun file recente",
+    actions: "Azioni per {name}",
     remove: "Rimuovi dai recenti",
     browserCopy: "Copia del browser {id}",
     macLocation: "Su questo Mac",
@@ -103,6 +109,7 @@ export const recentLabels = {
   "ja": {
     heading: "最近使用したファイル",
     empty: "最近使用したファイルはありません",
+    actions: "{name} の操作",
     remove: "最近使用した項目から削除",
     browserCopy: "ブラウザのコピー {id}",
     macLocation: "このMac内",
@@ -112,6 +119,7 @@ export const recentLabels = {
   "ko": {
     heading: "최근 파일",
     empty: "최근 파일이 아직 없습니다",
+    actions: "{name} 작업",
     remove: "최근 목록에서 제거",
     browserCopy: "브라우저 사본 {id}",
     macLocation: "이 Mac에 있음",
@@ -121,6 +129,7 @@ export const recentLabels = {
   "pl": {
     heading: "Ostatnie pliki",
     empty: "Brak ostatnich plików",
+    actions: "Działania dla {name}",
     remove: "Usuń z ostatnich",
     browserCopy: "Kopia w przeglądarce {id}",
     macLocation: "Na tym Macu",
@@ -130,6 +139,7 @@ export const recentLabels = {
   "pt-BR": {
     heading: "Arquivos recentes",
     empty: "Ainda não há arquivos recentes",
+    actions: "Ações para {name}",
     remove: "Remover dos recentes",
     browserCopy: "Cópia do navegador {id}",
     macLocation: "Neste Mac",
@@ -139,6 +149,7 @@ export const recentLabels = {
   "ru": {
     heading: "Недавние файлы",
     empty: "Недавних файлов пока нет",
+    actions: "Действия с {name}",
     remove: "Убрать из недавних",
     browserCopy: "Копия в браузере {id}",
     macLocation: "На этом Mac",
@@ -148,6 +159,7 @@ export const recentLabels = {
   "zh-CN": {
     heading: "最近使用的文件",
     empty: "暂无最近使用的文件",
+    actions: "{name} 的操作",
     remove: "从最近使用中移除",
     browserCopy: "浏览器副本 {id}",
     macLocation: "在此 Mac 上",

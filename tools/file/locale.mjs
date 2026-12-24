@@ -123,6 +123,7 @@ for (const code of AVAILABLE_LOCALES) {
   const recent = recentLabels[code];
   assert.equal(recent.browserCopy.split("{id}").length, 2);
   assert(recent.macLocation.trim() && !recent.macLocation.includes("{id}"));
+  assert.equal(recent.actions, code === "en" ? messages.documentActions.input : messages.documentActions);
   assert.equal(recent.remove, messages.removeFromRecent);
   assert.equal(recent.heading, messages.recentFiles);
   assert.equal(recent.empty, messages.noRecentFiles);

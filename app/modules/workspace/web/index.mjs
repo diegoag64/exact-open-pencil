@@ -602,6 +602,7 @@ class Workspace {
     this.events.emit("recentHeading", heading);
     this.events.emit("recentEmpty", empty);
     this.events.emit("recentHint", browser);
+    this.events.emit("recentActions", recentLabels[code].actions);
     this.events.emit("recentRemove", remove);
     this.events.emit("recentLocation", recentLabels[code].browserCopy);
   }

@@ -571,7 +571,7 @@ async function paletteSave(tab, engine) {
 async function recentRemoval(tab, engine) {
   const { recentLabels, copyLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   const byId = id => tab.getByTestId(id);
-  const remove = byId("forget-1");
+  const remove = tab.locator("#actions-1");
   const copies = tab.getByRole("combobox", { name: copyLabels["zh-CN"].selector });
   await tab.setViewportSize({ width: 320, height: 740 });
   async function chooseLanguage(code) {
@@ -579,7 +579,7 @@ async function recentRemoval(tab, engine) {
     await byId("settings-language").selectOption(code);
     await byId("app-settings-done").click();
   }
-  for (const [code, { remove: action, browserCopy }] of Object.entries(recentLabels)) {
+  for (const [code, { actions, remove: action, browserCopy }] of Object.entries(recentLabels)) {
     await chooseLanguage(code);
     const labels = copyLabels[code];
     const selector = tab.getByRole("combobox", { name: labels.selector, exact: true });
@@ -600,8 +600,12 @@ async function recentRemoval(tab, engine) {
       await byId("recent-1").scrollIntoViewIfNeeded();
       await tab.screenshot({ path: capture + "/" + engine + "-remove-de.png" });
     }
-    assert.equal(await remove.innerText(), action);
-    assert.equal(await remove.getAttribute("aria-label"), `${action} — Untitled copy.fig (${browserCopy.replace("{id}", "1")})`);
+    await remove.press("Enter");
+    await byId("recent-menu-remove").waitFor();
+    assert.equal(await byId("recent-menu-remove").innerText(), action);
+    await tab.keyboard.press("Escape");
+    assert(await remove.evaluate(el => el.matches(":focus")));
+    assert.equal(await remove.getAttribute("aria-label"), `${actions.replace("{name}", "Untitled copy.fig")} (${browserCopy.replace("{id}", "1")})`);
     assert(await remove.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
       el.getBoundingClientRect().right <= innerWidth), code);
   }
@@ -618,7 +622,8 @@ async function recentRemoval(tab, engine) {
   assert.equal(await byId("recent-2").count(), 0);
   await byId("recent-1").scrollIntoViewIfNeeded();
   await tab.screenshot({ path: capture + "/" + engine + "-remove.png" });
-  await tab.getByRole("button", { name: "从最近使用中移除 — Untitled copy.fig (浏览器副本 1)", exact: true }).click();
+  await remove.click();
+  await byId("recent-menu-remove").click();
   await remove.waitFor({ state: "detached" });
   await tab.reload();
   await byId("recent-2").waitFor();
@@ -2967,7 +2972,7 @@ async function mirrorHome(browser, engine) {
   const x = async id => (await byId(id).boundingBox()).x;
   async function check(on) {
     for (const [a, b] of [["home-title", "home-open"], ["recent-heading", "home-tour"],
-                          ["file-search", "clear-search"], ["recent-1", "forget-1"]])
+                          ["file-search", "clear-search"], ["recent-1", "file-actions-0"]])
       assert.equal(await x(a) > await x(b), on, a);
     for (const id of ["home-title", "home-hint", "recent-heading"]) {
       assert.equal(await byId(id).evaluate(el => getComputedStyle(el).direction), "rtl", id);
@@ -3625,6 +3630,19 @@ async function recentMenu(browser, engine) {
     await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
     await byId("home").click();
     const recent = byId("recent-1");
+    await recent.waitFor();
+    const older = byId("file-actions-1");
+    const newer = byId("file-actions-0");
+    const box = await newer.boundingBox();
+    assert.deepEqual([box.width, box.height], [44, 44]);
+    await older.click();
+    await menu.waitFor();
+    const oldTop = (await menu.boundingBox()).y;
+    await newer.click();
+    await menu.waitFor();
+    assert((await menu.boundingBox()).y < oldTop - 30, engine);
+    await newer.click();
+    await menu.waitFor({ state: "hidden" });
     await recent.click({ button: "right" });
     await menu.waitFor();
     const firstTop = (await menu.boundingBox()).y;
@@ -3647,7 +3665,12 @@ async function recentMenu(browser, engine) {
     await menu.waitFor({ state: "hidden" });
     await recent.waitFor({ state: "hidden" });
     await tab.locator('[data-testid="file-search"]:focus').waitFor();
-    await byId("recent-2").click({ button: "right" });
+    const button = byId("file-actions-0");
+    await button.press("Enter");
+    await item.waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-testid="file-actions-0"]:focus').waitFor();
+    await button.click();
     await item.click();
     await byId("recent-empty").waitFor();
     await tab.reload();
@@ -4429,7 +4452,8 @@ async function localizedCopyFailures(browser, engine) {
       };
     }, method);
     await failRead("getAllKeys");
-    await byId("forget-1").click();
+    await byId("file-actions-0").click();
+    await byId("recent-menu-remove").click();
     await tab.getByText(/IndexedDBBlockedForThisOrigin/).waitFor();
     assert.equal(await output.textContent(), documentErrors.de.recent + " IndexedDBBlockedForThisOrigin");
     const footer = tab.locator("aside").last();
@@ -5605,7 +5629,7 @@ async function homeTheme(tab, engine, place, populated) {
       await check(row, "color", "surface");
       await check(row.getByText("FIG", { exact: true }), "backgroundColor", "panel-field");
       await check(row.getByText("Browser copy 1"), "color", "muted");
-      await check(byId("forget-1").getByText("Remove from recent"), "color", "muted");
+      await check(byId("file-actions-0").getByText("⋯"), "color", "muted");
       await check(footer.getByLabel("Saved copies"), "backgroundColor", "panel");
       await check(footer.getByRole("link", { name: "Download FIG" }), "color", "primary");
     } else {
@@ -6887,9 +6911,11 @@ try {
   await older.getByTestId("recent-1").click();
   await older.locator('[data-revision="0"][aria-busy="false"]').waitFor();
   await older.getByTestId("home").click();
-  await page.getByTestId("forget-2").click();
+  await page.locator("#actions-2").click();
+  await page.getByTestId("recent-menu-remove").click();
   await page.getByTestId("recent-2").waitFor({ state: "detached" });
-  await older.getByTestId("forget-3").click();
+  await older.locator("#actions-3").click();
+  await older.getByTestId("recent-menu-remove").click();
   await page.getByTestId("recent-3").waitFor({ state: "detached" });
   await older.close();
   await page.reload();
@@ -6916,7 +6942,8 @@ try {
   assert.equal((await idle(1)).dirty, "true");
   assert.equal(await page.getByTestId(/^tab-/).count(), 1);
   await click("home");
-  await click("forget-4");
+  await page.locator("#actions-4").click();
+  await click("recent-menu-remove");
   await page.getByTestId("recent-4").waitFor({ state: "detached" });
   await page.close();
   await start();
@@ -7032,7 +7059,8 @@ try {
   await click("app-settings-done");
   await page.getByTestId("recent-15").waitFor({ state: "detached" });
   assert.equal(await rows.count(), 1);
-  await click("forget-16");
+  await page.locator("#actions-16").click();
+  await click("recent-menu-remove");
   await page.getByTestId("recent-16").waitFor({ state: "detached" });
   await click("settings-open");
   await click("reset-limit");
