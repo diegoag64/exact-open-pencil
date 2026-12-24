@@ -1,3 +1,4 @@
+import { frameLabelPlacement } from "selection-placement";
 import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getNodeLocalMatrix, getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
@@ -222,6 +223,9 @@ function hitRows(rows, sectionDepth = 0) {
       // axes and the enclosing page box for overlays and input.
       const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
       row.axes = [a, b, c, d, tx, ty];
+      // Store an offset so a live move can carry the label without a worker round trip.
+      const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
+      row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
       row.bounds = getNodeWorldBounds({ ...n, x: row.x, y: row.y });
     }
     // Hidden members still contribute their transformed selection bounds.

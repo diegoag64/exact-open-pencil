@@ -509,4 +509,6 @@
 
 [Draw a single size label in AppKit](../evidence/0203.md#draw-a-single-size-label-in-appkit) keeps the dimensions below an unrotated visible layer in screen points.
 
-Next in step 3, place web size labels along the readable edge of a rotated layer.
+[Orient web size labels with rotated layers](../evidence/0203.md#orient-web-size-labels-with-rotated-layers) uses Core placement for the readable edge at a quarter turn and at a 45 degree tie.
+
+Next in step 3, use the same rotated label placement in AppKit.

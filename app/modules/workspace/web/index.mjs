@@ -144,7 +144,6 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
 function drawSelectionSize(ctx, outlines, zoom, ratio) {
   if (!outlines.length) return;
   const single = outlines.length === 1 ? outlines[0].row : null;
-  if (single?.axes) return;
   // Multi-selection uses the enclosing world box, including the live
   // movement of each row and the transformed extents of rotated layers.
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -160,11 +159,16 @@ function drawSelectionSize(ctx, outlines, zoom, ratio) {
   if (!hasTransformHandles(w * zoom, h * zoom)) return;
   const text = panelNumber(w) + " × " + panelNumber(h);
   ctx.save();
-  ctx.translate((left + right) / 2, bottom);
+  const anchor = single?.sizeAnchor;
+  if (anchor) ctx.translate(outlines[0].x + anchor[0], outlines[0].y + anchor[1]);
+  else ctx.translate((left + right) / 2, bottom);
+  const angle = (anchor?.[2] ?? 0) * Math.PI / 180;
   // labelScreenMatrix snaps upright anchors in CSS pixels, before DPR.
   const { e, f } = ctx.getTransform();
-  if (single) ctx.setTransform(ratio, 0, 0, ratio, Math.round(e / ratio) * ratio, Math.round(f / ratio) * ratio);
+  if (single && Math.abs(Math.sin(angle)) < 1e-9)
+    ctx.setTransform(ratio, 0, 0, ratio, Math.round(e / ratio) * ratio, Math.round(f / ratio) * ratio);
   else ctx.scale(1 / zoom, 1 / zoom);
+  if (angle) ctx.rotate(angle);
   ctx.direction = "ltr";
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";

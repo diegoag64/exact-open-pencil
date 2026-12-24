@@ -119,6 +119,7 @@ def bundle(work, engine, fixed, entry, output):
     subprocess.run([
         work / "node_modules/.bin/esbuild", "engine/" + entry, "--bundle",
         "--loader:.fig=binary", "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
+        "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--external:undici", "--alias:unifont=" + str(ROOT / "tools/session/offline.mjs"),
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"

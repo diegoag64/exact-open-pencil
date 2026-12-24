@@ -6454,8 +6454,30 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
     }
+    if (scene === "diagonal-caption" || scene === "turned-title") {
+      await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), draw = ctx.fillText;
+        ctx.fillText = function (text, ...args) {
+          if (text.includes(" × ")) {
+            const { a, b, e, f } = this.getTransform();
+            c.label = { text, a, b, e, f };
+          }
+          return draw.call(this, text, ...args);
+        };
+      });
+    }
+    async function checkLabel(text, dx, dy, angle) {
+      const label = await canvas.evaluate(c => c.label);
+      const box = await canvas.boundingBox();
+      assert.equal(label?.text, text);
+      assert(Math.hypot(label.a - Math.cos(angle), label.b - Math.sin(angle)) < 0.00001);
+      assert(Math.hypot(label.e + box.x - x - dx, label.f + box.y - y - dy) < 0.01);
+    }
     if (scene === "diagonal-caption") {
       await press(140, 60, "Caption", "right");
+      // At the 45 degree tie, Core chooses the right edge and turns text back.
+      const shift = 100 * Math.SQRT1_2;
+      await checkLabel("200 × 40", 200 + shift, 120 + shift, -Math.PI / 4);
       await press(140, 180, "Paper", "right");
       await press(550, 350, "");
       for (const [dx, dy, expected] of [[140, 60, ids.get("Caption")], [110, 130, ""]]) {
@@ -6473,6 +6495,7 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       await tab.keyboard.down("Meta");
       try {
         await press(150, 110, "Title");
+        await checkLabel("200 × 30", 150, 165, 0);
         await tab.screenshot({ path: capture + "/" + engine + "-turned-title.png" });
         await press(168, 110, "Title");
         await press(169, 110, "Board");
