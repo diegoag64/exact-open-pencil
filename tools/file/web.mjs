@@ -6034,20 +6034,26 @@ async function frameCards(browser, engine) {
             const row = view.state.rows.at(-1);
             if (!view.images.has(row.id)) throw Error("Missing card raster");
             const previous = view.drag;
-            const batch = drag => {
+            const samples = {};
+            const batch = (mode, drag) => {
               view.drag = drag;
+              const times = samples[mode] = new Array(100);
               const start = performance.now();
-              for (let i = 0; i < 50; i++) view.paint();
-              return (performance.now() - start) / 50;
+              for (let i = 0; i < times.length; i++) {
+                const before = performance.now();
+                view.paint();
+                times[i] = performance.now() - before;
+              }
+              return (performance.now() - start) / times.length;
             };
             try {
-              const baseMs = batch(null);
-              const selectionMs = batch({ canvas, boxIds: [row.id] });
-              const panMs = batch({ canvas, pan: { left: left + 8, top: top - 8, zoom: scale } });
+              const baseMs = batch("base", null);
+              const selectionMs = batch("selection", { canvas, boxIds: [row.id] });
+              const panMs = batch("pan", { canvas, pan: { left: left + 8, top: top - 8, zoom: scale } });
               const matrix = canvas.getContext("2d").getTransform();
               if (Math.abs(matrix.e / devicePixelRatio - left - 8) > 0.01 ||
                   Math.abs(matrix.f / devicePixelRatio - top + 8) > 0.01) throw Error("Missing pan preview");
-              return { baseMs, selectionMs, panMs };
+              return { baseMs, selectionMs, panMs, samples };
             } finally {
               view.drag = previous;
               view.paint();
@@ -6087,9 +6093,19 @@ async function frameCards(browser, engine) {
           await tab.mouse.move(box.x + 10, box.y + 10);
           await tab.mouse.move(box.x + box.width - 10, box.y + box.height - 10, { steps: 40 });
           const result = await probe.evaluate(p => p.read());
-          const paints = await probe.evaluate(p => p.paints());
+          const { samples, ...paints } = await probe.evaluate(p => p.paints());
           assert(Object.values(paints).every(ms => Number.isFinite(ms) && ms >= 0));
-          if (i) runs.push({ ...result, ...paints });
+          const submission = {};
+          for (const mode of ["base", "selection", "pan"]) {
+            const times = samples[mode];
+            assert.equal(times.length, 100);
+            assert(times.every(ms => Number.isFinite(ms) && ms >= 0));
+            // Nearest ranks in 100 individual submissions. Preserve zeros
+            // from coarse browser clocks and keep the original sample order.
+            const sorted = [...times].sort((a, b) => a - b);
+            submission[mode] = { times, p50: sorted[49], p95: sorted[94], p99: sorted[98], worst: sorted[99] };
+          }
+          if (i) runs.push({ ...result, ...paints, submission });
         }
       } finally {
         await probe.evaluate(p => p.dispose());

@@ -357,4 +357,6 @@
 
 [Profile web canvas paints](../evidence/0203.md#profile-web-canvas-paints) checks baseline, selection and panning batches.
 
-Next in step 3, check macOS line wheel input.
+[Record web paint percentiles](../evidence/0203.md#record-web-paint-percentiles) keeps ordered per-paint samples for each mode and size.
+
+Next in step 3, check web sibling navigation.
