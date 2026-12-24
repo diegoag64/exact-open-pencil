@@ -409,6 +409,12 @@ class Workspace {
       return { section, activate, zoom, map: section.querySelector(".minimap"), canvas: section.querySelector("canvas") };
     });
     this.bindFileMenu();
+    // Chromium does not always light-dismiss a popover on secondary press.
+    this.dismissMapMenu = e => {
+      const menu = this.find(".map-menu:popover-open");
+      if (menu && !e.composedPath().includes(menu)) menu.hidePopover();
+    };
+    document.addEventListener("pointerdown", this.dismissMapMenu, true);
     this.mobileHistory = [...root.querySelectorAll(".mobile-history > button[data-action]")];
     for (const button of this.mobileHistory) {
       button.onkeydown = event => {
@@ -2212,6 +2218,7 @@ class Workspace {
     };
     map.oncontextmenu = e => {
       e.preventDefault();
+      if (this.drag?.mapPane === pane) this.cancelMove();
       if (!this.state || this.closed || this.drag || this.resizing || map.hidden) return;
       this.cancelWheel();
       if (!menu.matches(":popover-open")) menu.showPopover();
@@ -2221,7 +2228,7 @@ class Workspace {
     };
     // WebKit can light-dismiss on the opening right-button release.
     map.addEventListener("pointerup", e => {
-      if (e.button === 2 && hide.matches(":focus") && !menu.matches(":popover-open"))
+      if ((e.button === 2 || e.ctrlKey) && hide.matches(":focus") && !menu.matches(":popover-open"))
         menu.showPopover();
     });
     menu.onkeydown = e => {
@@ -2275,7 +2282,7 @@ class Workspace {
     const owns = e => this.drag?.mapPane === pane && e.pointerId === this.drag.pointer;
     map.onpointerdown = e => {
       // Keep the opening release even if the mouse slips off the map.
-      if (e.button === 2 && !this.drag && !this.resizing) {
+      if ((e.button === 2 || (e.ctrlKey && e.button === 0 && /Mac/.test(navigator.platform))) && !this.drag && !this.resizing) {
         map.setPointerCapture(e.pointerId);
         return;
       }
@@ -2870,6 +2877,7 @@ class Workspace {
     this.panes.forEach(resetMinimap);
     this.stopObservingTabs?.();
     this.previews.destroy();
+    document.removeEventListener("pointerdown", this.dismissMapMenu, true);
     document.removeEventListener("mousedown", this.middleClose);
     document.removeEventListener("contextmenu", this.retargetRecent, true);
     document.removeEventListener("pointerup", this.recentRelease, true);

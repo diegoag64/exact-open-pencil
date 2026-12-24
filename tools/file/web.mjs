@@ -6566,6 +6566,13 @@ async function minimapOptions(browser, engine) {
     await tab.keyboard.press("Escape");
     await hide.waitFor({ state: "hidden" });
     await tab.locator("canvas:focus").waitFor();
+    if (await tab.evaluate(() => /Mac/.test(navigator.platform))) {
+      await map.click({ modifiers: ["Control"] });
+      await hide.waitFor();
+      assert(await hide.evaluate(el => el.matches(":focus")), engine + " control click");
+      await tab.locator("canvas[tabindex]:visible").click({ button: "right", position: { x: 180, y: 210 } });
+      await hide.waitFor({ state: "hidden" });
+    }
     await map.click({ button: "right" });
     await hide.click();
     assert.equal(await map.count(), 0);
