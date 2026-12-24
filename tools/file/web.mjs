@@ -7920,6 +7920,12 @@ async function nestedFrame(browser, engine) {
     await tab.keyboard.up("Shift");
     await tab.keyboard.up("Meta");
     assert.equal(await click(190, 130, "Top"), topLayer);
+    await tab.mouse.dblclick(left + 110, top + 90);
+    await board.waitFor();
+    assert.equal(await selection(), leaf, engine + " double-click inside Inset");
+    await tab.mouse.dblclick(left + 55, top + 45);
+    await board.waitFor();
+    assert.equal(await selection(), "", engine + " double-click empty Inset");
   } finally {
     await tab.close();
   }

@@ -2027,7 +2027,7 @@ class Workspace {
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
-  canvasHit(index, e, includeLocked = false, background = false, guide = false) {
+  canvasHit(index, e, includeLocked = false, background = false, guide = false, drill = false) {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
@@ -2059,7 +2059,7 @@ class Workspace {
           // bounds above also clip padded hits on its children.
           if (!guide && child.contents && !child.locked) {
             const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-            if (e.metaKey || e.ctrlKey || child.contents.some(leaf => selected.includes(leaf.id)) ||
+            if (drill || e.metaKey || e.ctrlKey || child.contents.some(leaf => selected.includes(leaf.id)) ||
                 (!background && selected.includes(child.id))) {
               const leaf = child.contents.findLast(hits);
               if (leaf) return leaf;
@@ -2502,11 +2502,19 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index) this.clearHover();
     };
+    let openingFrame;
     c.onmousedown = e => {
       // MouseDown carries the system click count after PointerDown has
       // armed capture. A repeated press on a leaf selects it without moving it.
       const drag = this.drag;
       if (e.button !== 0 || e.shiftKey || e.detail < 2) return;
+      // The first press can still be selecting this frame in the worker.
+      if (!drag && openingFrame && this.canvasHit(index, e, false, true)?.id === openingFrame.id) {
+        const hit = this.canvasHit(index, e, false, true, false, true);
+        this.pendingEdits.push({ selection: hit === openingFrame ? [] : [hit.id] });
+        e.preventDefault();
+        return;
+      }
       if (!drag && this.busy && this.activatingGroup?.canvas === c && !this.queuedMove) {
         const hit = this.canvasHit(index, e);
         if (hit && this.activatingGroup.group.has(hit.id))
@@ -2697,6 +2705,9 @@ class Workspace {
         if (e.pointerType === "touch") {
           c.setPointerCapture(e.pointerId);
           this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
+        } else if (hit?.contents && e.pointerType === "mouse") {
+          openingFrame = hit;
+          this.apply({ kind: "select", ids }).finally(() => { openingFrame = null; });
         } else this.apply({ kind: "select", ids });
         return;
       }

@@ -387,4 +387,6 @@
 
 [Select a leaf with Command on macOS](../evidence/0203.md#select-a-leaf-with-command-on-macos) checks Command, Shift and ordinary clicks on the selected leaf.
 
-Next in step 3, check web repeated clicks within a child frame.
+[Enter a child frame with a web double click](../evidence/0203.md#enter-a-child-frame-with-a-web-double-click) checks the second press while selection is pending.
+
+Next in step 3, check macOS repeated clicks within a child frame.
