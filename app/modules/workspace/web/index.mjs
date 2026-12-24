@@ -145,13 +145,23 @@ const selectionColor = "#3b82f5";
 // Collect overlay placements alongside the bitmaps so a later sibling
 // cannot cover the outline of an earlier selection.
 function drawScene(ctx, rows, images, moving, selection) {
+  // The pane camera is a positive uniform scale and translation.
+  // Cull the exported ink, including overflow, independently of overlays.
+  const { a, e, f } = ctx.getTransform();
+  const left = -e / a, top = -f / a;
+  const right = (ctx.canvas.width - e) / a, bottom = (ctx.canvas.height - f) / a;
   const outlines = [];
   for (const row of rows) {
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
     const raster = images.get(row.id);
-    if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
+    if (raster) {
+      const { bitmap, dx, dy } = raster;
+      const u = x + dx, v = y + dy;
+      if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top)
+        ctx.drawImage(bitmap, u, v);
+    }
     if (selection.includes(row.id)) outlines.push({ x, y, row });
     const children = row.parts ?? row.contents;
     if (children && selection.length) {

@@ -7824,6 +7824,31 @@ async function gridWheel(browser, engine) {
       }), [255, right, below]);
     }
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), draw = ctx.drawImage;
+      c.gridDraws = new Map();
+      ctx.drawImage = function (image, x, y) {
+        const { a, e, f } = ctx.getTransform();
+        const key = [a, e, f].join();
+        if (!c.gridDraws.has(key)) c.gridDraws.set(key, new Set());
+        c.gridDraws.get(key).add([x, y].join());
+        return draw.apply(this, arguments);
+      };
+    });
+    async function checkDraws() {
+      const [actual, expected] = await canvas.evaluate(c => {
+        const { a, e, f } = c.getContext("2d").getTransform();
+        const positions = [];
+        for (let i = 0; i < 200; i++) {
+          const x = (i % 15) * 60, y = Math.floor(i / 15) * 60;
+          if (x * a + e < c.width && y * a + f < c.height &&
+              (x + 50) * a + e > 0 && (y + 50) * a + f > 0) positions.push([x, y].join());
+        }
+        return [[...c.gridDraws.get([a, e, f].join()) ?? []], positions];
+      });
+      assert.deepEqual(actual, expected);
+      console.log(engine, "grid visible", actual.length);
+    }
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 400, y + 300);
     function anchored(from, to, factor) {
@@ -7839,6 +7864,17 @@ async function gridWheel(browser, engine) {
     const zoom = await camera();
     // The macOS branch of wheel.ts treats Ctrl as pinch, without wheel notches.
     anchored(before, zoom, 4);
+    await checkDraws();
+    // At 4× the pane begins at world x=268. The box ends at 264,
+    // but its outside stroke reaches 271. Sample in the grid gap.
+    await updateRaster({ x: 214, y: 210, strokes: [{ ...outline, weight: 7 }] });
+    assert.deepEqual(await camera(), zoom);
+    assert.deepEqual(await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 269 * a, f + 237 * a, 1, 1).data];
+    }), [0, 0, 255, 255]);
+    await updateRaster({ x: 0, y: 0, strokes: [] });
+    await tab.mouse.move(x + 400, y + 300);
     await tab.mouse.wheel(100, 50);
     await tab.waitForFunction(([c, x, y]) => {
       const m = c.getContext("2d").getTransform();
@@ -7846,6 +7882,7 @@ async function gridWheel(browser, engine) {
     }, [node, zoom[1], zoom[2]]);
     await board.waitFor();
     const pan = await camera();
+    await checkDraws();
     assert.equal(pan[0], zoom[0]);
     const unit = 120 / Math.hypot(100, 50);
     assert(Math.abs(pan[1] - zoom[1] + unit * 100) < 0.01, engine + " pan X");
@@ -7862,6 +7899,7 @@ async function gridWheel(browser, engine) {
     const burst = await camera();
     assert(burst[0] > pan[0] && burst[0] < 256);
     anchored(pan, burst, 32);
+    await checkDraws();
     assert.equal(await board.getAttribute("data-selection"), "");
     assert.equal(await board.getAttribute("data-undo"), "");
     console.log(engine, "viewport grid", { before, zoom, pan, burst });
