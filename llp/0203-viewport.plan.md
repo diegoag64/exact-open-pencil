@@ -129,4 +129,6 @@
 
 [Rotated children at the clip boundary](../evidence/0203.md#rotated-children-at-the-clip-boundary) checks web input and inspector offsets.
 
+[Fresh hits in inactive panes](../evidence/0203.md#fresh-hits-in-inactive-panes) distinguishes new presses from restored selections.
+
 Next in step 2, check native frame child selection.

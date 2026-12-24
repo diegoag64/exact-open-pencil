@@ -7006,6 +7006,7 @@ async function frameChild(browser, engine) {
       assert(border[2] > border[1], engine + " child outline");
       assert.equal(await click(across), kind.endsWith("clip") ? "" : child, engine + " " + kind);
       assert.equal(await click(inside), child);
+      assert.equal(await click(10), "", engine + " clear before split");
       await byId("view-menu").click();
       await byId("split-right").click();
       await canvas.nth(1).waitFor();
@@ -9052,7 +9053,8 @@ async function splitViews(revision) {
     } });
   }
   await point(left, 50, 50);
-  assert.equal((await idle(revision + 2)).selection, original.selection);
+  assert.equal((await idle(revision + 2)).selection, "", "open frame background clears selection");
+  assert.equal(await button("Activate left view").getAttribute("aria-pressed"), "true");
   await point(right, 225, 150);
   assert.equal((await idle(revision + 2)).selection, other.selection);
   assert.equal(await x.inputValue(), "200");
@@ -9116,7 +9118,7 @@ async function splitDown(revision) {
   const box = await bottom.boundingBox();
   await bottom.click({ position: { x: box.width / 2 - 60, y: box.height / 2 } });
   const changed = await idle(revision + 1);
-  assert.equal(changed.selection, changed.children.split(",")[0]);
+  assert.equal(changed.selection, "", "lower pane frame background clears selection");
   assert.equal(await button("Activate bottom view").getAttribute("aria-pressed"), "true");
   await page.screenshot({ path: capture + "/down.png" });
   await click("undo");
