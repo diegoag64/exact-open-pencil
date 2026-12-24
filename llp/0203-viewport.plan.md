@@ -421,4 +421,6 @@
 
 [Check fifty wheel steps in one browser frame](../evidence/0203.md#check-fifty-wheel-steps-in-one-browser-frame) checks the pinned burst before the host replays.
 
+[Check a wide text box against the export budget](../evidence/0203.md#check-a-wide-text-box-against-the-export-budget) checks a large text box whose ink still fits.
+
 Next in step 3, replay the same covers in the background macOS host.

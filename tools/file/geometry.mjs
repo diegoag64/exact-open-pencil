@@ -32,9 +32,9 @@ const unsupported = graph.addPage("Unsupported");
 graph.createNode("ELLIPSE", unsupported.id, { width: 40, height: 40 });
 await Bun.write(process.env.GEOMETRY + ".pages.fig", (await figFormat.writeDocument(graph)).data);
 
-function leftInk(graph, parent) {
+function leftInk(graph, parent, width = 240) {
   graph.createNode("TEXT", parent.id, {
-    x: -240, y: 120, width: 240, height: 60, text: "H", textAutoResize: "NONE",
+    x: -width, y: 120, width, height: 60, text: "H", textAutoResize: "NONE",
     fontFamily: "Inter", fontSize: 24, textAlignHorizontal: "CENTER", textAlignVertical: "CENTER",
     fills: [solid(1, 0, 0)],
   });
@@ -54,7 +54,8 @@ const tall = new SceneGraph();
 const tallCover = tall.createNode("FRAME", tall.getPages()[0].id, {
   name: "Tall", clipsContent: false, width: 320, height: 5230, fills: [solid(0.1, 0.4, 0.7)],
 });
-leftInk(tall, tallCover);
+// The full box would cost 3320 × 5230 pixels. Centered ink fits.
+leftInk(tall, tallCover, 3000);
 const overflowPage = tall.addPage("Oversized raster");
 const overflowFrame = tall.createNode("FRAME", overflowPage.id, {
   width: 320, height: 5230, clipsContent: false, fills: [solid(0.1, 0.4, 0.7)],
