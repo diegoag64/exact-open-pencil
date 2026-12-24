@@ -171,4 +171,8 @@
 
 [Navigate by dragging the web minimap](../evidence/0203.md#navigate-by-dragging-the-web-minimap) checks centre, drag, capture and cancellation.
 
-Next in step 2, zoom around a minimap point with the wheel.
+[Zoom from a minimap point](../evidence/0203.md#zoom-from-a-minimap-point) checks wheel scale and anchoring.
+
+[Fit the page from the web minimap](../evidence/0203.md#fit-the-page-from-the-web-minimap) checks fit after zoom and a delayed press.
+
+Next in step 2, expose minimap visibility in the zoom control.

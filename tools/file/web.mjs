@@ -6529,6 +6529,113 @@ async function pageGuide(browser, engine) {
   }
 }
 
+async function minimapZoom(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    await tab.getByTestId("insert").click();
+    const map = tab.locator(".minimap:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const area = await canvas.boundingBox();
+    const camera = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    });
+    for (const delta of [-120, 4, 120]) {
+      const [zoom, x, y] = await camera();
+      const marker = await map.locator("div").boundingBox();
+      const u = Math.round(marker.x + marker.width * 0.31);
+      const v = Math.round(marker.y + marker.height * 0.67);
+      const px = (u - marker.x) / marker.width * area.width;
+      const py = (v - marker.y) / marker.height * area.height;
+      await tab.mouse.move(u, v);
+      await tab.mouse.wheel(0, delta);
+      await tab.waitForFunction(z => {
+        const root = document.querySelector("[data-revision]").shadowRoot;
+        return root.querySelector("canvas").getContext("2d").getTransform().a !== z;
+      }, zoom);
+      const [next, left, top] = await camera();
+      assert(Math.abs(next / zoom - Math.min(1.25, Math.max(0.75, Math.exp(-delta / 50)))) < 1e-5, engine);
+      assert(Math.abs((px - x) / zoom * next + left - px) < 0.15);
+      assert(Math.abs((py - y) / zoom * next + top - py) < 0.15);
+    }
+    const idle = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await idle.waitFor();
+    const rect = await map.boundingBox();
+    await tab.mouse.dblclick(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await idle.waitFor();
+    assert.deepEqual(await camera(), [1, 32, 40], engine + " fit from map");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "zoomPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeCentre = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.mouse.dblclick(rect.x + rect.width - 6, rect.y + rect.height / 2);
+    await tab.evaluate(() => window.resumeCentre());
+    await idle.waitFor();
+    assert.deepEqual(await camera(), [1, 32, 40], engine + " fit after pending centre");
+    assert(await canvas.evaluate(c => c.matches(":focus")), engine + " retained keyboard focus");
+    const marker = await map.locator("div").boundingBox();
+    const anchors = [0.3, 0.7].map(f => Math.round(marker.x + marker.width * f));
+    await map.evaluate((el, points) => {
+      for (const clientX of points) el.dispatchEvent(new WheelEvent("wheel", {
+        clientX, clientY: el.getBoundingClientRect().top + 50, deltaY: -120, cancelable: true,
+      }));
+    }, anchors);
+    await tab.waitForFunction(() => document.querySelector("[data-revision]").shadowRoot
+      .querySelector("canvas").getContext("2d").getTransform().a > 1.5);
+    const [scale, left] = await camera();
+    assert.equal(scale, 1.5625);
+    let expected = 32;
+    let zoom = 1;
+    for (const u of anchors) {
+      const world = (u - marker.x) / marker.width * area.width - 32;
+      expected -= world * zoom * 0.25;
+      zoom *= 1.25;
+    }
+    assert(Math.abs(left - expected) < 0.15, engine + " both wheel anchors");
+    await idle.waitFor();
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    await map.nth(1).waitFor();
+    const first = canvas.first();
+    const scaleOf = c => c.getContext("2d").getTransform().a;
+    assert.equal(await first.evaluate(scaleOf), 1.5625);
+    const target = await map.first().locator("div").boundingBox();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "focusPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeFocus = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.mouse.dblclick(target.x + target.width / 2, target.y + target.height / 2);
+    await tab.evaluate(() => window.resumeFocus());
+    await idle.waitFor();
+    assert.equal(await first.evaluate(scaleOf), 1, engine + " fit after activation");
+    await map.first().evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const clientX = rect.left + 45, clientY = rect.top + 50;
+      el.dispatchEvent(new WheelEvent("wheel", { clientX, clientY, deltaY: -120, cancelable: true }));
+      el.parentNode.querySelector("canvas").dispatchEvent(new WheelEvent("wheel",
+        { clientX: rect.left - 5, clientY, deltaY: 10, cancelable: true }));
+    });
+    await tab.waitForFunction(() => document.querySelector("[data-revision]").shadowRoot
+      .querySelector("canvas").getContext("2d").getTransform().a === 1.25);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function minimapDrag(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(6000);
@@ -8650,6 +8757,7 @@ async function localeSearch(browser, engine) {
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
   await pageGuide(browser, engine);
+  await minimapZoom(browser, engine);
   await minimapDrag(browser, engine);
   await minimapFit(browser, engine);
   await rulerTicks(browser, engine);

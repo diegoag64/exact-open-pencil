@@ -50,6 +50,7 @@ def bundle_web_helpers(folder):
                     "--outfile=" + str(folder / "zoom.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { startZoomDrag } from "./packages/vue/src/shared/input/zoom.ts";'
                           b'export { isPastPointerDragThreshold } from "./packages/vue/src/shared/input/drag-threshold.ts";'
+                          b'export { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX } from "./packages/core/src/constants.ts";'
                           b'export { fitViewport } from "@open-pencil/core";'))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "src/app/editor/canvas/minimap/geometry.ts",

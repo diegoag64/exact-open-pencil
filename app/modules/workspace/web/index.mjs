@@ -1,7 +1,7 @@
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
-import { startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
+import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
@@ -780,6 +780,7 @@ class Workspace {
         this.pendingMove = null;
         if (!this.closed) this.paint();
       }
+      this.mapActivation = undefined;
       this.afterEdit = undefined;
       this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
@@ -1992,6 +1993,10 @@ class Workspace {
     this.wheelFrames.delete(index);
     this.wheelFrames.set(index, pending);
     this.scheduleWheel();
+    if (step.kind === "minimap") {
+      this.wheelFrames.set(index, { dx: 0, dy: 0, factor: 1, mapCamera: step.camera });
+      return;
+    }
     if (step.kind === "zoom" || step.kind === "gesture") {
       const box = pane.canvas.getBoundingClientRect();
       pending.point = { x: event.clientX - box.left, y: event.clientY - box.top };
@@ -2014,20 +2019,29 @@ class Workspace {
     this.scheduleWheel();
     const pane = this.panes[index];
     if (pane.scale < minZoom) return;
-    const { dx, dy, point, factor } = pending;
-    if (!point && !dx && !dy) return;
-    const zoom = Math.max(minZoom, Math.min(256, (pending.absolute ?? pane.scale) * factor));
+    const camera = this.wheelCamera(pane, pending);
+    if (camera) this.navigate(index, camera);
+  }
+  wheelCamera(pane, pending) {
+    const { dx, dy, point, factor, mapCamera } = pending;
+    if (!point && (mapCamera || (!dx && !dy))) return mapCamera;
+    const scale = mapCamera?.zoom ?? pane.scale;
+    const zoom = Math.max(minZoom, Math.min(256, (pending.absolute ?? scale) * factor));
     // As in OpenPencil, zoom wins a mixed frame. Keep the world point under
     // the final pointer position fixed, including when the scale clamps.
     const center = (size, offset, delta, anchor) => point
       ? (anchor - offset) / pane.scale + (size / 2 - anchor) / zoom
       : (size / 2 - offset + delta) / pane.scale;
-    const camera = {
+    if (mapCamera) return {
+      x: mapCamera.x + (point.x - pane.canvas.clientWidth / 2) * (1 / scale - 1 / zoom),
+      y: mapCamera.y + (point.y - pane.canvas.clientHeight / 2) * (1 / scale - 1 / zoom),
+      zoom,
+    };
+    return {
       x: center(pane.canvas.clientWidth, pane.left, dx, point?.x),
       y: center(pane.canvas.clientHeight, pane.top, dy, point?.y),
       zoom,
     };
-    this.navigate(index, camera);
   }
   setZoomCursor(cursor) {
     for (const { canvas } of this.panes) {
@@ -2158,11 +2172,46 @@ class Workspace {
       const rect = map.getBoundingClientRect();
       return minimapToWorld(pane.overview.fit, e.clientX - rect.left, e.clientY - rect.top);
     };
+    map.ondblclick = e => {
+      if (e.button !== 0 || this.closed || !this.state || this.drag || this.resizing || map.hidden) return;
+      e.preventDefault();
+      this.cancelWheel();
+      // The first outside press can still be centring this pane.
+      if (this.busy && this.mapActivation === index)
+        this.afterEdit ??= ["zoomPane", { index, level: null }];
+      else if (pane.requestedCamera) pane.requestedCamera = null;
+      else this.command("zoomPane", { index, level: null });
+    };
+    // Core applyZoom uses raw deltaY here, including on a plain wheel.
+    map.onwheel = e => {
+      if (e.defaultPrevented || this.closed || !this.state || this.drag || this.resizing ||
+          !pane.overview || pane.scale < minZoom || this.fields.includes(this.host.shadowRoot.activeElement)) return;
+      e.preventDefault();
+      if (!e.deltaY) return;
+      if (this.fling) this.cancelWheel();
+      const { x, y } = point(e);
+      const scale = Math.min(ZOOM_SCALE_MAX, Math.max(ZOOM_SCALE_MIN, Math.exp(-e.deltaY / ZOOM_DIVISOR)));
+      // Each event has a world anchor. Compose against the latest
+      // requested camera even while an earlier one is still in flight.
+      const pending = this.wheelFrames.get(index);
+      const previous = (pending?.point ? this.wheelCamera(pane, pending) : pending?.mapCamera) ?? pane.requestedCamera ?? {
+        x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
+        y: (canvas.clientHeight / 2 - pane.top) / pane.scale,
+        zoom: pane.scale,
+      };
+      const zoom = Math.max(minZoom, Math.min(256, previous.zoom * scale));
+      this.queueWheel(index, { kind: "minimap", camera: {
+        x: x + (previous.x - x) * previous.zoom / zoom,
+        y: y + (previous.y - y) * previous.zoom / zoom,
+        zoom,
+      } });
+    };
     const owns = e => this.drag?.mapPane === pane && e.pointerId === this.drag.pointer;
     map.onpointerdown = e => {
-      if (e.button !== 0 || !e.isPrimary || !this.state || this.closed || this.busy ||
-          this.drag || this.resizing || pane.scale < minZoom || !pane.overview) return;
+      if (e.button !== 0 || !e.isPrimary || !this.state || this.closed) return;
+      // A second press while centring must not blur the focused canvas.
       e.preventDefault();
+      if (this.busy || this.drag || this.resizing || pane.scale < minZoom || !pane.overview) return;
       this.activeCanvas().focus({ preventScroll: true });
       if (this.busy || !pane.overview) return;
       this.cancelWheel();
@@ -2194,7 +2243,10 @@ class Workspace {
       delete pane.overview.grab;
       if (Math.abs(left - pane.left) < 1e-6 && Math.abs(top - pane.top) < 1e-6) {
         this.paintPane(pane, index);
-        if (index !== (this.state.activePane ?? 0)) this.focusPane(index);
+        if (index !== (this.state.activePane ?? 0) && !this.busy) {
+          this.mapActivation = index;
+          this.focusPane(index);
+        }
         return;
       }
       this.navigate(index, { x: (canvas.clientWidth / 2 - left) / pane.scale,
