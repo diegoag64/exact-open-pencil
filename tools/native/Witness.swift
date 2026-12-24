@@ -639,6 +639,14 @@ extension Board {
           guard abs(origin.x - pane.origin.x + step * 8) < 0.001, origin.y == pane.origin.y,
                 state?.revision == 0, state?.selection == [row.id], state?.dirty == false
             else { throw Failure("Minimap pan") }
+          guard let snapshot = state, let before = overview(singlePane, 0, snapshot) else { throw Failure("Missing map") }
+          wheelInput(at: CGPoint(x: middle.x - 200, y: middle.y - 150), dx: 600, dy: 0, flags: [])
+          try await settle()
+          guard let shifted = state, let during = overview(singlePane, 0, shifted),
+                during.map.scale < before.map.scale else { throw Failure("Immediate minimap refit") }
+          try await Task.sleep(for: .milliseconds(500))
+          guard let after = overview(singlePane, 0, shifted), after.map.scale > during.map.scale
+            else { throw Failure("Missing minimap refit") }
           print("minimap passed")
           return
         }

@@ -505,6 +505,17 @@ final class Board: NSView, NSTextFieldDelegate {
              width: box.width * scale, height: box.height * scale)
     }
   }
+  private struct OverviewFit {
+    let tab: String
+    let page: String
+    var viewport: CGRect
+    var world: CGRect
+    var settle: Task<Void, Never>?
+  }
+  private var overviewFits = [Int: OverviewFit]()
+  private func resetOverview(_ index: Int) {
+    overviewFits.removeValue(forKey: index)?.settle?.cancel()
+  }
   private struct Overview {
     let map: Pane
     let viewport: CGRect
@@ -514,21 +525,39 @@ final class Board: NSView, NSTextFieldDelegate {
   // Match minimap/geometry.ts. Work in board points so split panes
   // share the same hit and draw transform.
   private func overview(_ pane: Pane, _ index: Int, _ state: Snapshot) -> Overview? {
-    guard showMinimap, !panelsHidden, !state.tour else { return nil }
+    guard showMinimap, !panelsHidden, !state.tour else { resetOverview(index); return nil }
     let content = state.visibleLayers(in: index).reduce(CGRect.null) { $0.union($1.worldBox) }
-    guard !content.isNull else { return nil }
+    guard !content.isNull else { resetOverview(index); return nil }
     let w = max(1, content.width), h = max(1, content.height)
     let fit = min(144 / w, 104 / h)
     let width = max(56, (w * fit + 16).rounded()), height = max(56, (h * fit + 16).rounded())
     let area = pane.bounds
-    guard width + 32 <= area.width, height + 32 <= area.height else { return nil }
+    guard width + 32 <= area.width, height + 32 <= area.height else { resetOverview(index); return nil }
     let bounds = CGRect(x: arabic && mirrorInterface ? area.minX + 20 : area.maxX - width - 12,
                         y: area.maxY - height - 12, width: width, height: height)
     let delta = displayedPan(in: index)
     let viewport = CGRect(x: (area.minX - pane.origin.x - delta.x) / pane.scale,
                           y: (area.minY - pane.origin.y - delta.y) / pane.scale,
                           width: area.width / pane.scale, height: area.height / pane.scale)
-    let world = content.union(viewport)
+    let page = state.panePages?[index].page ?? state.page
+    if overviewFits[index]?.page != page || overviewFits[index]?.tab != active { resetOverview(index) }
+    let fitted = content.union(viewport)
+    var cache = overviewFits[index] ?? OverviewFit(tab: active, page: page, viewport: viewport, world: fitted)
+    if cache.viewport != viewport {
+      cache.viewport = viewport
+      cache.settle?.cancel()
+      cache.settle = Task { @MainActor [weak self] in
+        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+        guard !Task.isCancelled else { return }
+        self?.overviewFits[index]?.settle = nil
+        self?.needsDisplay = true
+      }
+    }
+    if panDrag?.index != index || mapGrab == nil {
+      cache.world = cache.settle == nil ? fitted : cache.world.union(fitted)
+    }
+    overviewFits[index] = cache
+    let world = cache.world
     let scale = min((width - 16) / max(1, world.width), (height - 16) / max(1, world.height))
     let origin = CGPoint(x: bounds.midX - world.midX * scale, y: bounds.midY - world.midY * scale)
     let map = panDrag?.index == index ? mapGrab?.view.map : nil
@@ -804,7 +833,8 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }),
           hitTest(convert(p, to: superview)) === self else { clearHover(); return }
     let pane = surfaces[index]
-    if overview(pane, index, state)?.map.bounds.contains(p) == true { clearHover(); return }
+    if p.y >= pane.bounds.maxY - 132, (p.x >= pane.bounds.maxX - 172 || p.x <= pane.bounds.minX + 180),
+       overview(pane, index, state)?.map.bounds.contains(p) == true { clearHover(); return }
     let editable = index == (state.activePane ?? 0) && !hiddenGuides.contains(active)
       && (!state.framed || state.rows.first?.parts != nil)
     let left = p.x < pane.bounds.minX + 20, top = p.y < pane.bounds.minY + 20
@@ -1184,6 +1214,7 @@ final class Board: NSView, NSTextFieldDelegate {
       let active = panes[state.activePane ?? 0].bounds
       CGRect(x: active.minX, y: active.minY - 2, width: active.width, height: 2).fill()
     }
+    for i in overviewFits.keys where i >= max(1, panes.count) { resetOverview(i) }
     let moving = Set(movable)
     func displayedBox(_ row: Layer) -> CGRect {
       guard let preview, let target = moveTarget, moving.contains(row.id) else { return row.box }

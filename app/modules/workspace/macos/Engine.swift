@@ -243,6 +243,7 @@ struct PagePaint: Decodable {
 }
 
 struct PanePage: Decodable {
+  let page: String
   let guides: [CanvasGuide]?
   let pageColor: PagePaint
   let name: String

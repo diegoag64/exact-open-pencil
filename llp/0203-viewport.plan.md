@@ -331,4 +331,6 @@
 
 [Toggle the macOS minimap](../evidence/0203.md#toggle-the-macos-minimap) checks View, Zoom and preference persistence.
 
-Next in step 3, delay macOS minimap refits.
+[Delay macOS minimap refits](../evidence/0203.md#delay-macos-minimap-refits) checks the moving and settled map after a pan.
+
+Next in step 3, zoom from the macOS minimap.
