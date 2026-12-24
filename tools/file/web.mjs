@@ -6296,6 +6296,52 @@ async function lockedHit(browser, engine) {
   }
 }
 
+async function mixedPress(browser, engine) {
+  for (const kind of ["empty", "parent"]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    const canvas = tab.locator("canvas:visible");
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles(capture + "/geometry.fig." + kind + ".fig");
+      await canvas.waitFor();
+      const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await board.waitFor();
+      const [frame, locked] = (await board.getAttribute("data-children")).split(",");
+      assert(frame && locked);
+      const { x, y, width, height } = await canvas.boundingBox();
+      const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 160) / 2);
+      await byId("insert").click();
+      const idle = tab.locator('[data-page][aria-busy="false"]');
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      const rect = await idle.getAttribute("data-selection");
+      await tab.locator(".layers button").first().click();
+      await idle.waitFor();
+      await tab.keyboard.down("Shift");
+      await tab.mouse.click(left + 56, top + 50);
+      await tab.keyboard.up("Shift");
+      await idle.waitFor();
+      assert.equal(await idle.getAttribute("data-selection"), [frame, rect].join(","));
+      await tab.mouse.move(left + 56, top + 50);
+      await tab.mouse.down();
+      await tab.mouse.move(left + 86, top + 50);
+      await tab.mouse.up();
+      await idle.waitFor();
+      assert.equal(await idle.getAttribute("data-selection"), rect, engine + " mixed " + kind);
+      assert.equal(await idle.getAttribute("data-revision"), "2");
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "46");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function frameBox(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
@@ -6497,6 +6543,13 @@ async function groupDrag(browser, engine) {
     await canvas.click({ position: { x: 80, y: 80 }, modifiers: ["Shift"] });
     await idle();
     const selected = [second, id].join(",");
+    assert.equal(await board.getAttribute("data-selection"), selected);
+    await canvas.dblclick({ position: { x: 240, y: 80 } });
+    await idle();
+    assert.equal(await board.getAttribute("data-selection"), second, engine + " isolate on double click");
+    assert.equal(await field.inputValue(), "180");
+    await canvas.click({ position: { x: 80, y: 80 }, modifiers: ["Shift"] });
+    await idle();
     assert.equal(await board.getAttribute("data-selection"), selected);
     const before = await pixels();
     const drag = async cancel => {
@@ -7436,6 +7489,7 @@ async function localeSearch(browser, engine) {
   await draftBox(browser, engine);
   await shiftPick(browser, engine);
   await groupDrag(browser, engine);
+  await mixedPress(browser, engine);
   await frameBox(browser, engine);
   await lockedHit(browser, engine);
   await splitBox(browser, engine);

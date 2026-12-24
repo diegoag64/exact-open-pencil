@@ -1077,9 +1077,9 @@ class Workspace {
       await this.applyOnce(intent, request);
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, removeOnClick } = this.pendingEdits.shift();
-        if (removeOnClick) {
-          await this.applyOnce({ kind: "select", ids: removeOnClick });
+        const { id, axis, value, history, fromPalette, move, selection } = this.pendingEdits.shift();
+        if (selection) {
+          await this.applyOnce({ kind: "select", ids: selection });
           continue;
         }
         if (history) {
@@ -1874,6 +1874,11 @@ class Workspace {
           drag?.canvas !== c || !drag.id || drag.touch) return;
       e.preventDefault();
       this.cancelMove();
+      if (drag.group) {
+        const ids = [drag.id];
+        if (this.busy) this.pendingEdits.push({ selection: ids });
+        else this.apply({ kind: "select", ids });
+      }
     };
     c.oncontextmenu = e => {
       if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
@@ -1892,14 +1897,21 @@ class Workspace {
       const member = selected.includes(hit.id);
       const shift = e.shiftKey && e.pointerType === "mouse" && !hit.locked && !this.busy;
       if (shift && member) drag.removeOnClick = selected.filter(id => id !== hit.id);
-      const ids = member ? selected : shift ? [...selected, hit.id] : [hit.id];
+      let ids = member ? selected : shift ? [...selected, hit.id] : [hit.id];
       if (ids.length > 1) {
         const page = this.state.panePages?.[index] ?? this.state;
         drag.group = new Set(ids);
         drag.toggleOnly = page.rows.some((row, i) =>
           drag.group.has(row.id) && (row.locked || (page.framed && i === 0)));
+        // The worker can only translate unlocked rectangles together.
+        // A plain press can still pick up one editable member of a mixed set.
+        if (drag.toggleOnly && !shift) {
+          drag.group = null;
+          drag.toggleOnly = false;
+          ids = [hit.id];
+        }
       }
-      if (activate || !member) {
+      if (activate || ids !== selected) {
         const selection = activate
           ? this.apply(null, { op: "focusPane", index, ids, revision: this.state.revision })
           : this.apply({ kind: "select", ids });
@@ -2064,7 +2076,7 @@ class Workspace {
       const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy } = this.drag;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
-        if (this.busy) this.pendingEdits.push({ removeOnClick });
+        if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
         else this.apply({ kind: "select", ids: removeOnClick });
         return;
       }

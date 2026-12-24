@@ -89,4 +89,6 @@
 
 [Locked rectangle hits](../evidence/0203.md#locked-rectangle-hits) checks hover, primary drag, secondary click and row access.
 
-Next in step 1, check reverse paint order with overlapping rectangles.
+[Double click within a selection](../evidence/0203.md#double-click-within-a-selection) checks isolating a rectangle before moving the group again.
+
+Next in step 1, check overlapping rectangles in reverse paint order.
