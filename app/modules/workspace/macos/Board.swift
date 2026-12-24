@@ -775,7 +775,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let row = state?.selected
     title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
-      field.isEnabled = !busy && row?.nested != true && (state?.framed != true || row?.id != state?.rows.first?.id) && row != nil
+      field.isEnabled = !busy && row?.nested != true && row?.frame != true && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
@@ -1234,7 +1234,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    if let hit, hit.nested != true, hit.id == state.selected?.id, (!state.framed || hit.id != state.rows.first?.id) {
+    if let hit, hit.nested != true, hit.id == state.selected?.id, hit.frame != true {
       start = p
     } else {
       apply(["kind": "select", "ids": hit.map { [$0.id] } ?? []])

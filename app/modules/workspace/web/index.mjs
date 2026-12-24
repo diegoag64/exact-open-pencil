@@ -1560,12 +1560,12 @@ class Workspace {
     this.layoutPanes();
     const layers = this.find(".layers");
     const focused = layers.querySelector("button:focus")?.dataset.layer;
-    layers.classList.toggle("framed", state.framed);
     let restore;
     layers.replaceChildren(
       ...rows.map((row) => {
         const button = document.createElement("button");
         button.dataset.layer = row.id;
+        if (row.frame) button.classList.add("frame");
         if (row.id === focused) restore = button;
         button.textContent = row.name;
         button.setAttribute("aria-pressed", selection.includes(row.id));
@@ -1602,7 +1602,7 @@ class Workspace {
     const row = this.selected();
     this.updateSelectionName(row);
     this.fields.forEach((field, index) => {
-      field.disabled = (this.busy && !this.editing) || !row || row.nested || (this.state.framed && row === this.state.rows[0]);
+      field.disabled = (this.busy && !this.editing) || !row || row.nested || row.frame;
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
       const axis = index ? "y" : "x";
       const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
@@ -2491,7 +2491,7 @@ class Workspace {
         drag.selected = new Set(ids);
         drag.group = new Set(ids);
         for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
-        drag.toggleOnly = hasChild || (page.framed && drag.group.has(page.rows[0].id));
+        drag.toggleOnly = hasChild || page.rows.some(row => row.frame && drag.group.has(row.id));
         // The worker can only translate unlocked rectangles together.
         // A plain press can still pick up one editable member of a mixed set.
         if (drag.toggleOnly && !shift) {
@@ -2576,7 +2576,7 @@ class Workspace {
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
         // A nested selection has no move intent yet. Toggle it without
         // arming a top-level drag. Adding a child replaces its ancestor.
-        if (hit.nested || frame?.parts?.some(row => selected.includes(row.id))) {
+        if (hit.frame || hit.nested || frame?.parts?.some(row => selected.includes(row.id))) {
           const ids = selected.includes(hit.id) ? selected.filter(id => id !== hit.id)
             : [...selected.filter(id => !hit.nested || id !== frame.id), hit.id];
           e.preventDefault();
@@ -2606,8 +2606,7 @@ class Workspace {
         // Retain the hit from the frame the user clicked, even if the move changes it.
         this.fields.find(field => field.matches(":focus"))?.blur();
         const ids = hit ? [hit.id] : [];
-        const page = this.state.panePages?.[index] ?? this.state;
-        if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !(page.framed && hit === page.rows[0]))
+        if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !hit.frame)
           return beginMove(e, hit, true);
         e.preventDefault();
         if (e.pointerType === "touch" && !this.busy) {
@@ -2626,7 +2625,7 @@ class Workspace {
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
       if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
-      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || (this.state.framed && hit === this.state.rows[0])) {
+      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || hit.frame) {
         const ids = hit ? [hit.id] : [];
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -2654,9 +2653,8 @@ class Workspace {
         }
         delete c.dataset.guideAxis;
         const row = this.canvasHit(index, e);
-        const page = this.state.panePages?.[index] ?? this.state;
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-        if (!row || (page.framed && row === page.rows[0]) || selected.includes(row.id))
+        if (!row || row.frame || selected.includes(row.id))
           return this.clearHover();
         if (this.hover?.index === index && this.hover.row === row) return;
         this.clearHover();
@@ -2666,9 +2664,17 @@ class Workspace {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.guideAxis) {
         const { guideAxis: axis, startX, startY } = this.drag;
-        if (!this.drag.guidePreview && !isPastPointerDragThreshold(startX, startY, e.clientX, e.clientY)) return;
+        if (!this.drag.dragStarted && !isPastPointerDragThreshold(startX, startY, e.clientX, e.clientY)) return;
+        this.drag.dragStarted = true;
         const position = axis === "x" ? (e.offsetX - pane.left) / pane.scale : (e.offsetY - pane.top) / pane.scale;
         const hit = this.state.framed && this.canvasHit(index, e, false, true, true);
+        // A read-only frame cannot accept a drop. Keep the ruler strip
+        // available for deleting an existing guide, even over a frame.
+        const ruler = !this.tabs.get(this.active)?.hideRulers && (e.offsetX < 20 || e.offsetY < 20);
+        if (!ruler && hit?.frame && !hit.parts) {
+          this.drag.guidePreview = null;
+          return this.paintPane(pane, index);
+        }
         const owner = hit?.nested || hit?.parts ? this.state.rows[0] : null;
         this.drag.guidePreview = owner ? { axis, id: owner.id, position: position - owner[axis] } : { axis, position };
         this.drag.guidePreview.source = this.drag.source;
@@ -2682,12 +2688,12 @@ class Workspace {
         this.drag.marquee = { x, y, width, height };
         const page = this.state.panePages?.[index] ?? this.state;
         const edit = this.drag.edit;
-        this.drag.boxIds = (this.drag.scope ?? page.rows).filter((item, i) => {
+        this.drag.boxIds = (this.drag.scope ?? page.rows).filter(item => {
           if (item.hidden || item.locked) return false;
           const box = item.bounds ?? item;
           const row = edit?.id === item.id
             ? { ...box, [edit.axis]: box[edit.axis] + (edit.value - item[edit.axis]) } : box;
-          if (!this.drag.scope && page.framed && i === 0 && !row.emptyFrame)
+          if (!this.drag.scope && item.frame && !item.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
         }).map(row => row.id);

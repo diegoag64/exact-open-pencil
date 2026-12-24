@@ -111,7 +111,7 @@ function supported(page) {
     !layers ||
     layers.some(
       (n, i) =>
-        (n.type !== "RECTANGLE" && (i !== 0 || n.type !== "FRAME")) ||
+        (n.type !== "RECTANGLE" && (n.type !== "FRAME" || (i !== 0 && layers[0].type !== "FRAME"))) ||
         (n.rotation && n.type !== "RECTANGLE") ||
         (!n.visible && n.type !== "RECTANGLE") ||
         !(n.width > 0 && n.height > 0) ||
@@ -127,7 +127,7 @@ async function open({ name, data }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports a first-page frame with top-level rectangles");
+    throw Error("This version supports top-level rectangles and pages starting with a frame");
   }
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
@@ -145,7 +145,10 @@ function hitRows(rows) {
     const n = graph.getNode(row.id);
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
-    if (n.type === "FRAME" && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
+    // Only the leading frame has child and guide navigation. Additional
+    // frames are selectable as a unit, with the same read-only placement.
+    if (n.type === "FRAME") row.frame = true;
+    if (row.frame && row === rows[0] && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
       const children = graph.getChildren(n.id);
       if (children.length && children.every(c => c.type === "RECTANGLE" && !c.isMask && !c.internalOnly)) {
         row.clip = n.clipsContent;
@@ -208,7 +211,7 @@ async function projection(index = chapter, prepared) {
     state.paneCameras = [state.camera];
   }
   if (chapters) {
-    state.rows = [chapters[index]];
+    state.rows = [{ ...chapters[index], frame: true }];
     state.dirty = false;
     state.pageName = chapters[index].name;
   }

@@ -5977,6 +5977,42 @@ async function heldZoom(browser, engine) {
   }
 }
 
+async function frameCards(browser, engine) {
+  for (const count of [500, 2000]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
+    tab.setDefaultTimeout(30000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await pending).setFiles(capture + "/geometry.fig." + count + ".fig");
+      const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+      await board.waitFor();
+      const ids = (await board.getAttribute("data-children")).split(",");
+      assert.equal(ids.length, count / 10);
+      const canvas = tab.locator("canvas[tabindex]:visible");
+      const point = await canvas.evaluate(el => {
+        const m = el.getContext("2d").getTransform();
+        return { x: m.e + m.a * (272 + 120), y: m.f + m.d * 118 };
+      });
+      await canvas.click({ position: point });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), ids[1], engine + " second frame " + count);
+      assert(await tab.getByRole("spinbutton").first().isDisabled());
+      await tab.locator(".layers button").last().click();
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), ids.at(-1));
+      assert(await tab.getByRole("spinbutton").last().isDisabled());
+      await tab.screenshot({ path: capture + "/" + engine + "-cards-" + count + ".png" });
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function navigationReversals(browser, engine) {
   for (const name of ["momentum-pan", "pinch", "repeated-pinch"]) {
     const file = resolve(source, "tests/fixtures/navigation/gestures/synthetic-" + name + "-reversal.json");
@@ -6315,6 +6351,75 @@ async function layerHover(browser, engine) {
     }
   } finally {
     await tab.close();
+  }
+}
+
+async function atomicGuide(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1200, height: 800 } });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const idle = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  tab.setDefaultTimeout(6500);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const opening = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await opening).setFiles(capture + "/geometry.fig.cards.fig");
+    await idle(0);
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const { x, y } = await canvas.boundingBox();
+    const lines = tab.locator(".guides line");
+    const positions = () => lines.evaluateAll(rows => rows.map(line => [
+      line.getAttribute("data-axis"), Number(line.getAttribute("data-position"))
+    ]));
+    const [left, top] = await canvas.evaluate(el => {
+      const m = el.getContext("2d").getTransform();
+      return [m.e, m.f];
+    });
+    const move = dx => tab.mouse.move(x + left + dx, y + top + 80);
+    await move(400);
+    await tab.mouse.click(x + left + 175, y + top + 165);
+    await idle(0);
+    const board = tab.locator("[data-children]");
+    const [, rect, card] = (await board.getAttribute("data-children")).split(",");
+    for (const expected of [[rect, card], [rect]]) {
+      await tab.keyboard.down("Shift");
+      await tab.mouse.click(x + left + 400, y + top + 80);
+      await tab.keyboard.up("Shift");
+      await idle(0);
+      assert.equal(await board.getAttribute("data-selection"), expected.join(","));
+    }
+    await tab.mouse.move(x + 10, y + top + 80);
+    await tab.mouse.down();
+    await move(100);
+    assert.deepEqual(await positions(), [["x", 50]]);
+    await move(400);
+    assert.deepEqual(await positions(), [], engine + " no page fallback");
+    await tab.mouse.up();
+    await idle(0);
+    await tab.mouse.move(x + 10, y + top + 80);
+    await tab.mouse.down();
+    await move(100);
+    await tab.mouse.up();
+    await idle(1);
+    await move(100);
+    await tab.mouse.down();
+    await move(400);
+    await tab.mouse.up();
+    await idle(1);
+    assert.deepEqual(await positions(), [["x", 50]], engine + " preserve existing guide");
+    await move(100);
+    await tab.mouse.down();
+    await move(400);
+    await tab.mouse.move(x + 10, y + top + 80);
+    await tab.mouse.up();
+    await idle(2);
+    assert.deepEqual(await positions(), []);
+  } finally {
+    await profile.close();
   }
 }
 
@@ -9115,6 +9220,7 @@ async function pageWorker(browser, engine) {
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
+  await frameCards(browser, engine);
   await navigationReversals(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
@@ -9140,6 +9246,7 @@ async function localeSearch(browser, engine) {
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
+  await atomicGuide(browser, engine);
   await frameGuide(browser, engine);
   await pixelSnapOptions(browser, engine);
   await pixelSnap(browser, engine);

@@ -127,7 +127,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .layers button:hover {background:var(--hover)}
 .layers button[aria-pressed=true]{background:var(--selected);color:var(--surface)}
 .layers button::before {content:"□";margin-right:8px}
-.layers.framed button:first-child::before {content:"#"}
+.layers button.frame::before {content:"#"}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
 input:enabled {color:var(--surface)}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}

@@ -191,4 +191,6 @@
 
 [Replay web navigation reversals](../evidence/0203.md#replay-web-navigation-reversals) checks all three synthetic recordings at each change of direction.
 
-Next in step 3, probe the pinned large-document profiles on web.
+[Open multi-frame navigation scenes](../evidence/0203.md#open-multi-frame-navigation-scenes) checks both source scene sizes and frame selection.
+
+Next in step 3, measure web pointer navigation on the two card scenes.

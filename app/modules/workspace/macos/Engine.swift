@@ -9,7 +9,7 @@ struct Layer: Decodable {
   let panel: Panel?
   let axes: [CGFloat]?
   let parts: [Layer]?
-  let nested, clip: Bool?
+  let nested, clip, frame: Bool?
 
   func hit(at point: CGPoint) -> Layer? {
     guard hidden != true, locked != true, unpainted != true else { return nil }

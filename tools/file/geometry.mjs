@@ -138,3 +138,25 @@ scope.updateNode(holder.id, { fills: [] });
 await Bun.write(process.env.GEOMETRY + ".clearscope.fig", (await figFormat.writeDocument(scope)).data);
 scope.updateNode(holder.id, { locked: true });
 await Bun.write(process.env.GEOMETRY + ".lockedclear.fig", (await figFormat.writeDocument(scope)).data);
+
+scope.updateNode(holder.id, { locked: false });
+const card = scope.createNode("FRAME", canvasPage.id, {
+  x: 380, y: 30, width: 150, height: 200, fills: [solid(1, 0, 0)],
+});
+scope.createNode("RECTANGLE", card.id, { width: 100, height: 100, fills: [solid(0, 1, 0)] });
+await Bun.write(process.env.GEOMETRY + ".cards.fig", (await figFormat.writeDocument(scope)).data);
+
+// Run the pinned scene builder against a disposable graph before FIG export.
+const { seedLargeDocument } = await import("./tests/helpers/large-document.ts");
+for (const count of [500, 2000]) {
+  const cards = new SceneGraph();
+  const store = { graph: cards, state: { currentPageId: cards.getPages()[0].id }, requestRender() {} };
+  const profile = await seedLargeDocument({
+    evaluate(fn, size) {
+      globalThis.window = { openPencil: { getStore: () => store } };
+      try { return fn(size); } finally { delete globalThis.window; }
+    },
+  }, count);
+  if (profile.nodeCount !== count) throw Error("Unexpected navigation scene size");
+  await Bun.write(process.env.GEOMETRY + "." + count + ".fig", (await figFormat.writeDocument(cards)).data);
+}
