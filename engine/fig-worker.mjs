@@ -5,7 +5,7 @@ self.onmessage = ({ data }) => {
   queue = queue.then(
     async (module) => {
       try {
-        self.postMessage({ result: await module.dispatch(data, pageRasterizer()) });
+        self.postMessage({ result: await module.dispatch(data, pageRasterizer(data.effectInput)) });
       } catch (error) {
         self.postMessage({ error: error.message, unsupportedPage: error instanceof module.UnsupportedPage });
       }
@@ -22,15 +22,16 @@ const procedural = new Set([
   "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
 ]);
 
-// Request only built-in, input-free defaults. Imported properties,
+// Request only built-in defaults and Core-rendered layer pixels. Imported properties,
 // textures and URLs never reach the browser renderer. Keep saved frames on
 // unsupported hosts and bound the time spent preparing a page.
-function pageRasterizer() {
+function pageRasterizer(effectInput) {
   let deadline;
   return {
+    effectInput,
     render(preset, { width, height }, input) {
       const type = preset.components[0]?.type;
-      if (input || !procedural.has(type) ||
+      if ((input ? !effectInput || type !== "WaveDistortion" : !procedural.has(type)) ||
           JSON.stringify(preset) !== JSON.stringify({ components: [{ type }] }) ||
           ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 2048)) return null;
       deadline ??= performance.now() + 5000;
@@ -46,7 +47,7 @@ function pageRasterizer() {
         };
         const timer = setTimeout(() => finish(null), remaining);
         port1.onmessage = event => finish(event.data);
-        self.postMessage({ procedural: { type, width, height } }, [port2]);
+        self.postMessage({ procedural: { type, width, height, input } }, [port2]);
       });
     },
   };

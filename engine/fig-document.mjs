@@ -5,7 +5,7 @@ import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
-import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { readShaderPaints, shaderEffectChain, shaderOfPaint } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -539,6 +539,34 @@ async function projection(index = chapter, prepared) {
     pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
 }
 
+// Core draws effect inputs before calling the rasterizer. Bound that work
+// up front and avoid attaching a first canvas where it could reflow text
+// or auto-layout. Other pages still get input-free procedural fills.
+function canDrawEffects(page) {
+  let count = 0;
+  for (const node of graph.getAllNodes()) {
+    if (node.type === "TEXT" || node.layoutMode !== "NONE") return false;
+    if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
+    const chain = shaderEffectChain(node);
+    if (!chain) continue;
+    const [fill] = node.fills;
+    if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
+        node.effects.length !== 1 || node.strokes.length || node.fills.length !== 1 ||
+        !(fill.type === "SOLID" || (fill.type === "IMAGE" && !shaderOfPaint(node, fill) && graph.images.has(fill.imageHash))) ||
+        JSON.stringify(chain.preset) !== '{"components":[{"type":"WaveDistortion"}]}') return false;
+  }
+  return count > 0;
+}
+
+async function drawPageFrames(page, rasterizer) {
+  if (!rasterizer?.effectInput || !canDrawEffects(page)) return session.drawPageFrames(page, rasterizer);
+  await withHeadlessExport(async (renderer, ck) => {
+    for (const image of dirtyFrames) renderer.forgetImage(image);
+    dirtyFrames.clear();
+    await session.drawPageFrames(page, rasterizer, renderer, ck);
+  });
+}
+
 async function render(rows) {
   const images = [], clearedImages = [];
   for (const row of rows) {
@@ -603,7 +631,7 @@ export async function dispatch(message, rasterizer) {
   if (message.op === "open" || message.op === "new") {
     if (message.op === "open" && !message.data) throw Error("Missing FIG data");
     await open(message.op === "new" ? { name: "Untitled.fig" } : message);
-    if (message.op === "open") await session.drawPageFrames(view.snapshot().page, rasterizer);
+    if (message.op === "open") await drawPageFrames(view.snapshot().page, rasterizer);
     return projection();
   }
   if (message.op === "ack") {
@@ -625,7 +653,7 @@ export async function dispatch(message, rasterizer) {
     // Prepare the destination before giving up the current selection and camera.
     archive?.load(target.id);
     if (!supported(target)) throw new UnsupportedPage();
-    await session.drawPageFrames(target.id, rasterizer);
+    await drawPageFrames(target.id, rasterizer);
     const prepared = await render(graph.getChildren(target.id));
     visit(view, target.id);
     return projection(chapter, prepared);

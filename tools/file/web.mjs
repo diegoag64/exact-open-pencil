@@ -12649,7 +12649,7 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check, { persistent = false, deviceScaleFactor = 1, height = 1200 } = {}) {
+async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200 } = {}) {
   const options = { locale: "en", colorScheme: "light",
     viewport: { width: 2000, height }, deviceScaleFactor };
   const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
@@ -12658,6 +12658,7 @@ async function withPaintFixture(browser, engine, fixture, check, { persistent = 
     tab.setDefaultTimeout(8000);
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
+    if (disableGPU) await tab.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
     await tab.goto(origin);
     await tab.getByTestId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
@@ -13055,6 +13056,48 @@ function shaderSamples(canvas) {
   });
 }
 
+async function paintWave(browser, engine) {
+  await withPaintFixture(browser, engine, "wave", async (canvas, tab) => {
+    const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    const edges = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return Array.from({ length: 180 }, (_, i) => {
+        const row = ctx.getImageData(e + a * 50, f + a * (10 + i), Math.floor(300 * a), 1).data;
+        if (row[1] < 200 || row.at(-2) < 200) throw Error("Missing image fill");
+        for (let x = 0; x < row.length; x += 4)
+          if (row[x + 2] > row[x + 1]) return 50 + x / (4 * a);
+        throw Error("Missing color boundary");
+      });
+    });
+    const spread = Math.max(...edges) - Math.min(...edges);
+    console.log(engine, "wave boundary", gpu, Math.min(...edges), Math.max(...edges));
+    if (gpu) {
+      assert.ok(Math.abs(Math.min(...edges) - 220) <= 2 && Math.abs(Math.max(...edges) - 280) <= 2);
+    } else assert.ok(spread === 0 && Math.abs(edges[0] - 250) <= 1);
+  });
+  await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
+    const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    const sizes = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [frame] = graph.getChildren(graph.getPages()[0].id);
+      return graph.getChildren(frame.id).map(card =>
+        graph.images.get(self.testShaderOfEffect(card, card.effects[0]).image)?.length ?? 0);
+    });
+    const pixels = await shaderSamples(canvas);
+    console.log(engine, "wave", gpu, sizes, JSON.stringify(pixels));
+    if (gpu) {
+      assert.ok(sizes.length === 2 && sizes.every(n => n > 0));
+      for (const pixel of pixels) {
+        assert.ok(pixel[0] >= 250);
+        assert.deepEqual(pixel.slice(1), [0, 0, 255]);
+      }
+    } else {
+      assert.ok(sizes[0] && !sizes[1]);
+      assert.deepEqual(pixels.slice(0, 2), [[0, 255, 0, 255], [0, 0, 255, 255]]);
+    }
+  });
+}
+
 async function paintShader(browser, engine) {
   const saved = pass => engine + "-shader-saved-" + pass;
   let original;
@@ -13094,7 +13137,7 @@ async function paintShader(browser, engine) {
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     await (await pending).saveAs(capture + "/overlap-" + saved(pass + 1) + ".fig");
-  }, { persistent: true });
+  }, { persistent: true, disableGPU: true });
   for (let pass = 0; pass <= 2; pass++) await check(pass);
 }
 
@@ -13155,7 +13198,7 @@ async function paintShaderUpdates(browser, engine) {
     console.log(engine, "shader mid-pan", start, start + 40, JSON.stringify(settled));
     assert.deepEqual(settled, [...changed.slice(0, 2), ...changed.slice(0, 2)]);
     await tab.screenshot({ path: capture + "/" + engine + "-shader-pan.png" });
-  });
+  }, { disableGPU: true });
 }
 
 async function paintCustom(browser, engine) {
@@ -14144,6 +14187,7 @@ async function paintOverlap(browser, engine) {
   await paintShaderPages(browser, engine);
   await paintStaleFrame(browser, engine);
   await paintAurora(browser, engine);
+  await paintWave(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);

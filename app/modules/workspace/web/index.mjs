@@ -1540,14 +1540,14 @@ class Workspace {
       this.apply({ kind: name });
     } else this.notice("Nothing to " + name);
   }
-  async drawProcedural(port, { type, width, height }) {
+  async drawProcedural(port, { type, width, height, input }) {
     let raster, bytes;
     try {
       if (!this.closed && navigator.gpu) {
         const module = await import("./shaders.mjs");
         if (!this.closed) {
           raster = module.createShaderRasterizer();
-          bytes = await raster?.render({ components: [{ type }] }, { width, height });
+          bytes = await raster?.render({ components: [{ type }] }, { width, height }, input);
         }
       }
     } catch {
@@ -1570,7 +1570,9 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      worker.postMessage(message);
+      if (["open", "previousPage", "nextPage"].includes(message.op) && navigator.gpu)
+        worker.postMessage({ ...message, effectInput: true });
+      else worker.postMessage(message);
     });
   }
   async open(file, sourceKey, tour = false) {

@@ -792,6 +792,15 @@ for (const x of [0, 60]) {
 }
 await Bun.write(path + "-shader.fig", (await figFormat.writeDocument(shaders)).data);
 
+const wave = new SceneGraph();
+wave.images.set(posterHash, posterBytes);
+const distortion = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+const waveCard = wave.createNode("RECTANGLE", wave.getPages()[0].id, {
+  name: "Wave", width: 400, height: 200, fills: [imageFill(posterHash)], effects: [distortion.effect],
+});
+wave.updateNode(waveCard.id, { pluginData: withShaderPaints(waveCard, waveCard.fills, [distortion.shader], waveCard.effects) });
+await Bun.write(path + "-wave.fig", (await figFormat.writeDocument(wave)).data);
+
 const replacement = posterPixels.slice();
 for (let i = 0; i < replacement.length; i += 4) replacement[i] = 255;
 await Bun.write(path + "-next.png", encodeImage(ck, { width: 40, height: 20, pixels: replacement }));

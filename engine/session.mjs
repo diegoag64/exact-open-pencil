@@ -436,13 +436,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
-    async drawPageFrames(page, rasterizer) {
+    async drawPageFrames(page, rasterizer, renderer, ck) {
       if (closed || !rasterizer) return;
       editor.setShaderRasterizer(rasterizer);
       try {
+        if (renderer) editor.setCanvasKit(ck, renderer);
         await editor.drawPageShaderFrames(page);
       } finally {
         editor.setShaderRasterizer(null);
+        if (renderer) editor.removeCanvasRenderer(renderer);
       }
     },
     ready: () => (closed ? refuse("closed") : { ...header(), pageIds: graph.getPages().map(p => p.id) }),
