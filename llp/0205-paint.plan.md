@@ -103,4 +103,6 @@
 
 [Move a preview across web chunks](../evidence/0205.md#move-a-preview-across-web-chunks) checks transient placement without decoding.
 
-Next in step 1, hold a web image during page navigation.
+[Hold a destination image during navigation](../evidence/0205.md#hold-a-destination-image-during-navigation) checks both panes before and after decode.
+
+Next in step 1, reuse web chunk searches for adjacent camera positions.

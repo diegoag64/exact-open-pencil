@@ -12156,11 +12156,33 @@ async function pageCanvas(browser, engine) {
     await canvas.nth(1).waitFor();
     await active.press("Shift+PageDown");
     assert.equal(await idle.getAttribute("data-page"), first);
+    // Hold the destination bitmap until both panes have had a chance
+    // to paint. The old page and its background must stay together.
+    const panePixels = () => canvas.evaluateAll(nodes => nodes.map(c =>
+      [getComputedStyle(c).backgroundColor, c.toDataURL()]));
+    const originalPanes = await panePixels();
+    assert.equal(originalPanes.length, 2);
+    await tab.evaluate(() => {
+      const create = window.createImageBitmap;
+      window.createImageBitmap = async png => {
+        window.createImageBitmap = create;
+        const image = await create(png);
+        await new Promise(resolve => { window.releasePageImage = resolve; });
+        return image;
+      };
+    });
     // A no-op at the first page must not drop the next key.
     await active.evaluate(el => {
       for (const key of ["PageUp", "PageDown"])
         el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
     });
+    await tab.waitForFunction(() => !!window.releasePageImage);
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.deepEqual(await panePixels(), originalPanes);
+    assert.equal(await tab.locator("[data-page]").first().getAttribute("data-page"), first);
+    await tab.screenshot({ path: capture + "/" + engine + "-pages-held.png" });
+    await tab.evaluate(() => { window.releasePageImage(); delete window.releasePageImage; });
+    console.log(engine, "destination held");
     await details.waitFor();
     assert(await active.evaluate(c => c.matches(":focus")));
     const backgrounds = () => canvas.evaluateAll(nodes => nodes.map(c => getComputedStyle(c).backgroundColor));
