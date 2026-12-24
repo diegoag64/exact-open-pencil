@@ -1516,6 +1516,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   private func show(_ next: Snapshot, replacing: Bool = false, consumePicker: Bool = false) throws {
     var cache = replacing ? [:] : pictures
+    for id in next.clearedImages { cache.removeValue(forKey: id) }
     for raster in next.images {
       guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
       cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))

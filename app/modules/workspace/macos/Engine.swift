@@ -501,6 +501,7 @@ struct Snapshot: Decodable {
   let selection: [String]
   let rows: [Layer]
   let images: [Raster]
+  let clearedImages: [String]
   let undo, redo: String?
   var selected: Layer? {
     guard let id = selection.first else { return nil }

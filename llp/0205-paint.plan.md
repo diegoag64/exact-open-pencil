@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/macos/Board.swift`, `tools/native.py`, `tools/native/Witness.swift`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/paint.mjs`, `tools/file/web.mjs`
-**Source:** `packages/core/src/canvas/overlays/outline.ts`, `packages/core/src/constants.ts`, `packages/core/src/canvas/overlays/feedback.ts`, `packages/core/src/canvas/labels/selection.ts`, `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
+**Governs:** `engine/fig-document.mjs`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/Board.swift`, `tools/native.py`, `tools/native/Witness.swift`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/paint.mjs`, `tools/file/web.mjs`
+**Source:** `packages/core/src/io/formats/raster/render.ts`, `packages/core/src/editor/graph-events.ts`, `tests/e2e/viewport/zoom-pan.spec.ts`, `packages/core/src/canvas/overlays/outline.ts`, `packages/core/src/constants.ts`, `packages/core/src/canvas/overlays/feedback.ts`, `packages/core/src/canvas/labels/selection.ts`, `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
 **Related:** LLP 0203
 
 ## Properties
@@ -39,4 +39,6 @@
 
 [Hover over section padding on AppKit](../evidence/0205.md#hover-over-section-padding-on-appkit) checks the 2× stroke width.
 
-Next in step 1, clear the cached raster when a layer loses its last fill.
+[Remove the last fill](../evidence/0205.md#remove-the-last-fill) checks eviction and restoration of a rectangle image.
+
+Next in step 1, refresh the containing raster for a nested fill change.

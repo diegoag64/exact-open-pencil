@@ -410,7 +410,7 @@ async function projection(index = chapter, prepared) {
   }
   // prepareForExport resolves auto layout. Even the first hit map must
   // reflect the positions used by the raster.
-  const images = prepared ?? await render(state.rows);
+  const { images, clearedImages } = prepared ?? await render(state.rows);
   if (!chapters) {
     hitRows(state.rows);
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
@@ -418,13 +418,13 @@ async function projection(index = chapter, prepared) {
   for (const image of images) rendered.add(image.id);
   const framed = container(graph.getChildren(state.page)[0]);
   chapter = index;
-  return { ...state, tour: !!chapters, framed: !!chapters || framed, images,
+  return { ...state, tour: !!chapters, framed: !!chapters || framed, images, clearedImages,
     pageColor: getPageColor(graph.getNode(state.page)), colorSpace: graph.documentColorSpace,
     pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
 }
 
 async function render(rows) {
-  const images = [];
+  const images = [], clearedImages = [];
   for (const row of rows) {
     if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
     // Bounds, budget and raster must see the same glyph ink. A fixed text
@@ -436,7 +436,11 @@ async function render(rows) {
       withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
         const bounds = exportBounds(graph, ids);
         // Keep unpainted rectangles selectable without an empty PNG.
-        if (!bounds && node.type === "RECTANGLE") return;
+        if (!bounds && node.type === "RECTANGLE") {
+          // The host may still hold the layer's previous painted image.
+          clearedImages.push(row.id);
+          return;
+        }
         if (!bounds) throw Error("Layer has no render bounds");
         if (!chapters && (node.type === "SECTION" || row.width > 4096 || row.height > 4096) &&
             !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) throw new UnsupportedPage();
@@ -448,7 +452,7 @@ async function render(rows) {
       });
     });
   }
-  return images;
+  return { images, clearedImages };
 }
 
 function visit(pane, id) {
@@ -497,9 +501,9 @@ export async function dispatch(message) {
     // Prepare the destination before giving up the current selection and camera.
     archive?.load(target.id);
     if (!supported(target)) throw new UnsupportedPage();
-    const images = await render(graph.getChildren(target.id));
+    const prepared = await render(graph.getChildren(target.id));
     visit(view, target.id);
-    return projection(chapter, images);
+    return projection(chapter, prepared);
   }
   if (message.op === "splitRight" || message.op === "splitDown") {
     if (tree && leaves(tree).length >= 4) throw Error("Four views already open");

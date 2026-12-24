@@ -112,8 +112,8 @@ def build(work, dist, fixed):
 def bundle(work, engine, fixed, entry, output):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
-    if fixed and entry == "fig-worker.mjs":
-        # Playwright mirrors the upstream graph mutation in the test worker.
+    if fixed:
+        # Both test hosts mirror the upstream graph mutation.
         # Keep the production module and the message protocol unchanged.
         with (work / "engine/fig-document.mjs").open("a") as module:
             module.write("\nself.viewportTestGraph = () => graph;\n")

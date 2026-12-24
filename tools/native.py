@@ -26,6 +26,20 @@ def package(work, out, test):
                     "--outfile=" + str(assets / "locale.js")], check=True)
     web.palette_notices(assets)
     if test:
+        # Mutate the fixture through the test engine only. A subsequent
+        # ordinary selection projects the changed graph to the real cache.
+        with (assets / "engine.js").open("a") as script:
+            script.write("""
+const gridExchange = window.exchange;
+window.exchange = async message => {
+  if (message.op !== "testGridFill") return gridExchange(message);
+  const graph = self.viewportTestGraph();
+  const color = { r: 0.5, g: 0.5, b: 0.8, a: 1 };
+  const fills = message.empty ? [] : [{ type: "SOLID", color, visible: true, opacity: 1 }];
+  graph.updateNode(message.id, { fills });
+  return "true";
+};
+""")
         manifest = app / "app.json"
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
         board = module / "Board.swift"

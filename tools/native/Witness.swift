@@ -524,6 +524,17 @@ extension Board {
           let point = CGPoint(x: 400, y: 300)
           guard state?.rows.count == 200, bounds.contains(point), mapPoint(at: point) == nil,
                 scale > 0, scale <= 1 else { throw Failure("Missing grid or anchor") }
+          guard let engine, let first = state?.rows.first, let original = pictures[first.id]?.0
+            else { throw Failure("Missing grid raster") }
+          let count = pictures.count
+          for empty in [true, false] {
+            let changed: Bool = try await engine.request(["op": "testGridFill", "id": first.id, "empty": empty])
+            try await submit(["kind": "select", "ids": empty ? [first.id] : [String]()])
+            guard changed, pictures.count == count - (empty ? 1 : 0),
+                  (pictures[first.id] == nil) == empty, pictures[first.id]?.0 !== original
+              else { throw Failure("Stale grid raster") }
+            print("grid empty", empty, pictures.count)
+          }
           var expected = origin
           var level = scale
           @MainActor func checkpoint(_ factor: CGFloat) async throws {

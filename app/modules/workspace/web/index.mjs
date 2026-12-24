@@ -1564,6 +1564,10 @@ class Workspace {
       for (const { bitmap } of images.values()) bitmap.close();
       return;
     }
+    for (const id of state.clearedImages) {
+      this.images.get(id)?.bitmap.close();
+      this.images.delete(id);
+    }
     for (const [id, image] of images) {
       this.images.get(id)?.bitmap.close();
       this.images.set(id, image);

@@ -7490,33 +7490,35 @@ async function gridWheel(browser, engine) {
     assert.equal(await board.getAttribute("data-selection"), "");
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     const live = await tab.evaluate(() => window.gridLive());
-    for (const fill of ["red", "restore"]) {
-      await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
+    for (const fill of ["red", "empty", "restore"]) {
+      // The empty rectangle has no canvas hit. Its layer row still works.
+      if (fill === "restore") await tab.locator('.layers button[data-layer="' + selection + '"]').click();
+      else await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), selection);
       // As in zoom-pan.spec.ts, update the graph directly. Clearing the
       // selection requests the next projection without a document edit.
       const [worker] = tab.workers();
-      await worker.evaluate(({ id, red }) => {
+      await worker.evaluate(({ id, red, empty }) => {
         const graph = self.viewportTestGraph();
         const color = red ? { r: 1, g: 0, b: 0, a: 1 } : { r: 0.5, g: 0.5, b: 0.8, a: 1 };
-        graph.updateNode(id, { fills: [{ type: "SOLID", color, visible: true, opacity: 1 }] });
-      }, { id: selection, red: fill === "red" });
+        graph.updateNode(id, { fills: empty ? [] : [{ type: "SOLID", color, visible: true, opacity: 1 }] });
+      }, { id: selection, red: fill === "red", empty: fill === "empty" });
       await tab.evaluate(() => { window.gridRasters = []; });
       await canvas.press("Escape");
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
-      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), [selection]);
+      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), fill === "empty" ? [] : [selection]);
       assert.deepEqual(await camera(), before);
-      if (fill === "red") {
+      if (fill !== "restore") {
         const pixel = await canvas.evaluate(c => {
           const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
           return [...ctx.getImageData(e + 25 * a, f + 25 * a, 1, 1).data];
         });
-        assert.deepEqual(pixel, [255, 0, 0, 255]);
-        await tab.screenshot({ path: capture + "/" + engine + "-viewport-red.png" });
+        assert.deepEqual(pixel, fill === "red" ? [255, 0, 0, 255] : [0, 0, 0, 0]);
+        await tab.screenshot({ path: capture + "/" + engine + "-viewport-" + fill + ".png" });
       } else assert(await canvas.evaluate(c => c.toDataURL()) === clean);
-      assert.equal(await tab.evaluate(() => window.gridLive()), live, engine + " retained replaced grid bitmap");
+      assert.equal(await tab.evaluate(() => window.gridLive()), live - Number(fill === "empty"), engine + " retained replaced grid bitmap");
     }
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 400, y + 300);
