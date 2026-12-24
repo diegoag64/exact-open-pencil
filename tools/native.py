@@ -799,6 +799,12 @@ def verify_page_visits(product, folder):
     geometry = work / "geometry.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    stacked = work / "stacked"
+    stacked.mkdir()
+    (stacked / "welcome.done").touch()
+    (work / "geometry.fig.stacked.fig").rename(stacked / "gold-preview.fig")
+    result = launch(product, stacked, "stacked-cards", "wait:5000", "light")
+    assert "stacked cards passed" in result, result
     hug = work / "hug"
     hug.mkdir()
     (hug / "welcome.done").touch()

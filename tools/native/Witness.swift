@@ -2095,6 +2095,10 @@ extension Board {
           print("card inspector passed")
           return
         }
+        if trial == "stacked-cards" {
+          try await checkStackedCards()
+          return
+        }
         if trial == "hug-card" {
           guard let window, let frame = state?.rows.first, frame.width == 224, frame.height == 124,
                 let child = frame.contents?.first, child.name == "Wide" else { throw Failure("Hug box") }
@@ -3049,6 +3053,39 @@ extension Board {
         print("second-disposed", other.closed && other.state == nil)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func checkStackedCards() async throws {
+    guard let window, let rows = state?.rows, rows.count == 2,
+          let open = rows[0].contents, let clipped = rows[1].contents,
+          open.map(\.name) == ["Open First", "Open Second"],
+          clipped.map(\.name) == ["Clipped First", "Clipped Second"],
+          window.makeFirstResponder(self) else { throw Failure("Stacked cards") }
+    let cases: [(CGFloat, CGFloat, [String])] = [
+      (100, 60, [open[0].id]), (195, 60, [open[1].id]), (100, 120, [rows[0].id]),
+      (400, 60, [clipped[0].id]), (495, 60, []), (400, 120, [rows[1].id])
+    ]
+    for (x, y, ids) in cases {
+      let point = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        if type == .leftMouseDown { mouseDown(with: event) } else { mouseUp(with: event) }
+      }
+      try await settle()
+      guard state?.selection == ids else { throw Failure("Stacked hit at \(x),\(y)") }
+    }
+    for parent in [false, true] {
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: parent ? [.shift] : [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+      try await settle()
+      guard state?.selection == (parent ? [rows[1].id] : clipped.map(\.id)),
+            state?.revision == 0, state?.dirty == false, state?.undo == nil
+        else { throw Failure("Stacked navigation parent=\(parent)") }
+    }
+    print("stacked cards passed")
   }
 
   private func selectCardLabel(_ rows: [Layer], window: NSWindow) async throws -> String {

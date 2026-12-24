@@ -559,4 +559,6 @@
 
 [Verify cancelled move history](../evidence/0203.md#verify-cancelled-move-history) connects web cancellation and grid navigation results to the parity ledger.
 
-Next in step 3, check card stacking and clipped overflow on macOS.
+[Check card stacking on AppKit](../evidence/0203.md#check-card-stacking-on-appkit) exercises first-on-top, overflow and Enter navigation in a signed background run.
+
+Next in step 3, project nested rotations and reflections for selection.
