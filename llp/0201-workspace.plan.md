@@ -362,3 +362,5 @@ On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings c
 Review the Russian download wording with a fluent speaker. Revisit the tight bottom spacing after a German tour failure on Mac and the German and Polish tour terminology. Include the range validation period in Arabic punctuation checks. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
+
+[Wait for the welcome dialog before keyboard input](../evidence/0201.md#wait-for-the-welcome-dialog-before-keyboard-input) records a WebKit file chooser race and six isolated repeats. Check the full replay for the separate canvas focus timeout.

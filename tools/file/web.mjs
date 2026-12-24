@@ -12328,7 +12328,12 @@ async function workspaceScenario(browser, engine) {
       tab.on("pageerror", e => errors.push(e.message));
       await tab.goto(origin + "/?tab=missing#stale");
       await byId("home-open").waitFor({ state: "attached" });
+      // The static button exists before WebKit opens the modal. An early
+      // Enter can reach the body and leave the next key to dismiss Welcome.
+      await tab.locator('[data-testid="welcome"]:modal').waitFor();
+      if (!touch) await tab.locator('[data-testid="welcome-skip"]:focus').waitFor();
       await press("welcome-skip");
+      await byId("welcome").waitFor({ state: "hidden" });
       for (const name of [first, second]) {
         const picker = tab.waitForEvent("filechooser");
         await press(name === first ? "home-open" : "open");
