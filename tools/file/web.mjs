@@ -6931,6 +6931,21 @@ async function pageGuide(browser, engine) {
     await tab.mouse.move(x + 178, y + 210);
     assert.notEqual(await cursor(), "ew-resize");
     assert.deepEqual(await labels.allTextContents(), ["85"]);
+    // The zoom tool clears a selected guide even when pressed on a guide.
+    const level = () => canvas.evaluate(c => c.getContext("2d").getTransform().a);
+    const beforeZoom = await level();
+    await tab.keyboard.down("z");
+    await tab.mouse.click(x + 172, y + 210);
+    await idle(2);
+    assert.equal(await level(), beforeZoom * 2);
+    assert.equal(await tab.locator(".guides [data-selected]").count(), 0, engine + " zoom clears guide");
+    await tab.keyboard.down("Alt");
+    await tab.mouse.click(x + 172, y + 210);
+    await tab.keyboard.up("Alt");
+    await tab.keyboard.up("z");
+    await idle(2);
+    assert.equal(await level(), beforeZoom);
+    assert.deepEqual(await positions(), both);
     await tab.mouse.move(x + 172, y + 210);
     await tab.mouse.down();
     await tab.mouse.move(x + 180, y + 210);

@@ -347,4 +347,6 @@
 
 [Profile macOS frame hits](../evidence/0203.md#profile-macos-frame-hits) checks two fixture sizes after warm-up.
 
-Next in step 3, clear web guide selection on zoom.
+[Clear web guide selection on zoom](../evidence/0203.md#clear-web-guide-selection-on-zoom) checks a Z press on a guide with another selected.
+
+Next in step 3, scan macOS layers without a visibility copy.

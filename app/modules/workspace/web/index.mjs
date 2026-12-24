@@ -2539,6 +2539,11 @@ class Workspace {
         e.preventDefault();
         if ((this.busy && (!pane.requestedCamera || this.afterEdit)) || pane.scale < minZoom) return;
         this.cancelWheel();
+        const tab = this.tabs.get(this.active);
+        if (tab?.selectedGuide) {
+          delete tab.selectedGuide;
+          this.paint();
+        }
         return this.beginZoom(index, e);
       }
       if (e.button === 1 || this.hand) {
