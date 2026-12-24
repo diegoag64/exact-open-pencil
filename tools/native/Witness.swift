@@ -332,6 +332,33 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "selection-keys" {
+          guard let window, let frame = state?.rows.first, let parts = frame.parts,
+                parts.count == 4, window.makeFirstResponder(self) else { throw Failure("Expected frame children") }
+          @MainActor func press(_ code: UInt16, shift: Bool = false) async throws {
+            let text = code == 53 ? "\u{1b}" : "\r"
+            window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text,
+              isARepeat: false, keyCode: code)!)
+            try await settle()
+          }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
+          try await press(36)
+          guard state?.selection == parts.map(\.id), !xField.isEnabled, !yField.isEnabled
+            else { throw Failure("Return did not select children") }
+          guard title.stringValue == "First, Second, Locked, Hidden",
+                xField.stringValue.isEmpty, yField.stringValue.isEmpty else { throw Failure("Single-layer inspector") }
+          try await press(36, shift: true)
+          guard title.stringValue == frame.name, !xField.stringValue.isEmpty,
+                state?.selection == [frame.id] else { throw Failure("Expected one parent") }
+          try await press(53)
+          guard state?.selection == [], state?.revision == 0, state?.dirty == false
+            else { throw Failure("Expected cleared selection") }
+          print("selection keys passed")
+          return
+        }
         if trial == "move-threshold" {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
           @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false) {

@@ -782,8 +782,16 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func inspect() {
-    let row = state?.selected
-    title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
+    let row: Layer?
+    if let state, state.selection.count > 1 {
+      row = nil
+      let ids = Set(state.selection)
+      let layers = state.rows.flatMap { [$0] + ($0.parts ?? []) }
+      title.stringValue = layers.filter { ids.contains($0.id) }.map(\.name).joined(separator: ", ")
+    } else {
+      row = state?.selected
+      title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
+    }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
       field.isEnabled = !busy && row?.nested != true && row?.frame != true && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
@@ -1206,11 +1214,37 @@ final class Board: NSView, NSTextFieldDelegate {
     return true
   }
 
+  private func selectionKey(_ event: NSEvent) -> Bool {
+    guard window?.firstResponder === self, let state, !state.tour,
+          !state.selection.isEmpty, !busy, start == nil, resizing == nil else { return false }
+    let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if event.keyCode == 53 && flags.isEmpty {
+      if !event.isARepeat { apply(["kind": "select", "ids": [String]()]) }
+      return true
+    }
+    guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
+          let frame = state.rows.first, let parts = frame.parts else { return false }
+    let children = parts.map(\.id)
+    var ids = [String]()
+    for id in state.selection {
+      if flags.contains(.shift) && children.contains(id) {
+        if !ids.contains(frame.id) { ids.append(frame.id) }
+      } else if flags.isEmpty && id == frame.id {
+        ids.append(contentsOf: children)
+      } else if !ids.contains(id) {
+        ids.append(id)
+      }
+    }
+    guard ids != state.selection else { return false }
+    if !event.isARepeat { apply(["kind": "select", "ids": ids]) }
+    return true
+  }
+
   override func keyDown(with event: NSEvent) {
     if traverseDividers(event, from: self) { return }
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
-    } else if !viewShortcut(event) {
+    } else if !selectionKey(event) && !viewShortcut(event) {
       super.keyDown(with: event)
     }
   }

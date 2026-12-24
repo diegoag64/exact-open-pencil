@@ -201,4 +201,6 @@
 
 [Cancel a macOS move on focus loss](../evidence/0203.md#cancel-a-macos-move-on-focus-loss) checks cancellation and the next drag.
 
-Next in step 3, check macOS keyboard selection inside a frame.
+[Navigate macOS frame selections by keyboard](../evidence/0203.md#navigate-macos-frame-selections-by-keyboard) checks child and parent selection and Escape.
+
+Next in step 3, replay precise wheel pans on macOS.

@@ -754,6 +754,12 @@ def verify_page_visits(product, folder):
         assert trial + " passed" in result, result
     result = launch(product, work / "hidden", "move-threshold", "wait:5000", "light")
     assert "move threshold passed" in result, result
+    keys = work / "keys"
+    keys.mkdir()
+    (keys / "welcome.done").touch()
+    (work / "geometry.fig.scope.fig").rename(keys / "gold-preview.fig")
+    result = launch(product, keys, "selection-keys", "wait:5000", "light")
+    assert "selection keys passed" in result, result
     locked = work / "locked"
     locked.mkdir()
     (locked / "welcome.done").touch()
