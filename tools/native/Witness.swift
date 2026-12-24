@@ -491,6 +491,23 @@ extension Board {
             guard panelsHidden == hidden, state?.revision == 0, state?.dirty == false
               else { throw Failure("Panel shortcut lost during wheel") }
           }
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, state?.activePane == 1 else { throw Failure("Missing key split") }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
+          let left = CGPoint(x: panes[0].bounds.midX, y: panes[0].bounds.midY)
+          let before = panes[0].origin
+          for (key, ids) in [(36, parts.map(\.id)), (53, [])] {
+            wheelInput(at: left, dx: 5, dy: 0, flags: [])
+            guard busy, state?.activePane == 1 else { throw Failure("Missing left pan") }
+            try await press(UInt16(key))
+            guard state?.activePane == 1, state?.paneSelections == [[], ids],
+                  state?.revision == 0, state?.dirty == false
+              else { throw Failure("Wheel stole keyboard selection") }
+          }
+          guard panes[0].origin == CGPoint(x: before.x + 20, y: before.y)
+            else { throw Failure("Lost left pan") }
           print("selection keys passed")
           return
         }

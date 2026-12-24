@@ -213,4 +213,6 @@
 
 [Magnify the macOS canvas around the pointer](../evidence/0203.md#magnify-the-macos-canvas-around-the-pointer) checks incremental pinch scales and the manual floor.
 
-Next in step 3, check keyboard selection during wheel activation across macOS panes.
+[Keep keyboard selection in its original macOS pane](../evidence/0203.md#keep-keyboard-selection-in-its-original-macos-pane) checks Return and Escape as another pane activates.
+
+Next in step 3, check macOS secondary clicks on locked layers.
