@@ -12773,16 +12773,38 @@ async function paintRoots(browser, engine) {
     assert.deepEqual(pixels, [blue, blue, [255, 0, 0, 255], blue, blue]);
     await tab.screenshot({ path: capture + "/" + engine + "-cover-stroke.png" });
   });
-  await withPaintFixture(browser, engine, "p3-layers", async canvas => {
+  await withPaintFixture(browser, engine, "p3-layers", async (canvas, tab) => {
     const samples = JSON.parse(await readFile(capture + "/overlap-p3-strips.json", "utf8"));
     assert.equal(samples.length, 17);
-    const pixels = await canvas.evaluate((c, points) => {
+    const check = (name, pixels) => {
+      const errors = pixels.map((v, i) => Math.max(...v.map((n, j) => Math.abs(n - samples[i].rgba[j]))));
+      console.log(engine, "P3 strips", name, errors, pixels);
+      assert(Math.max(...errors) <= 3);
+    };
+    const read = (c, points) => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
       return points.map(({ x, y }) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
-    }, samples);
-    const errors = pixels.map((v, i) => Math.max(...v.map((n, j) => Math.abs(n - samples[i].rgba[j]))));
-    console.log(engine, "P3 strips", errors, pixels);
-    assert(Math.max(...errors) <= 3);
+    };
+    check("board", await canvas.evaluate(read, samples));
+    await tab.getByTestId(/^tab-/).first().hover();
+    const cover = tab.getByTestId("tabbar-preview").locator("img");
+    check("cover", await cover.evaluate(async (image, points) => {
+      await image.decode();
+      const c = document.createElement("canvas");
+      c.width = image.naturalWidth;
+      c.height = image.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      const scale = c.width / 850;
+      return points.map(({ x, y }) =>
+        [...ctx.getImageData(x * scale, c.height / 2 + (y - 90) * scale, 1, 1).data]);
+    }, samples));
+    await tab.mouse.move(1, 1);
+    await tab.setViewportSize({ width: 1500, height: 530 });
+    const map = tab.locator(".minimap:visible canvas");
+    // At least four device pixels across each 42-unit strip.
+    await tab.waitForFunction(c => c.getContext("2d").getTransform().a * 42 >= 4, await map.elementHandle());
+    check("map", await map.evaluate(read, samples));
   });
   await withPaintFixture(browser, engine, "separate", async (canvas, tab) => {
     await tab.getByTestId(/^tab-/).first().hover();

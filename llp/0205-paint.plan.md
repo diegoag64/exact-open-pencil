@@ -203,4 +203,6 @@
 
 [Composite separate AppKit layers in the document profile](../evidence/0205.md#composite-separate-appkit-layers-in-the-document-profile) checks 17 translucent strips at 2×.
 
-Next in step 1, check all seventeen P3 blends in the web minimap and cover.
+[Compare translucent P3 strips in web previews](../evidence/0205.md#compare-translucent-p3-strips-in-web-previews) compares both web previews with the Core group.
+
+Next in step 1, distinguish P3 Hue and Color with different saturation.
