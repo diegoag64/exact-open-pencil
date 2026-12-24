@@ -6320,15 +6320,15 @@ async function splitBox(browser, engine) {
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     const id = await board.getAttribute("data-selection");
     const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    await canvas.click({ position: { x: 210, y: 210 } });
+    await tab.locator('[aria-busy="false"][data-selection=""]').waitFor();
     await byId("view-menu").click();
     await byId("split-right").click();
     const right = canvas.nth(1);
     await right.waitFor();
-    const active = tab.locator("section.current canvas");
     const inactive = tab.locator("section:not(.current) canvas:visible");
     const index = await canvas.first().evaluate(c => c.matches("section.current canvas")) ? 1 : 0;
     const dest = canvas.nth(index);
-    await active.click({ position: { x: 210, y: 210 } });
     await tab.locator('[aria-busy="false"][data-selection=""]').waitFor();
     const read = () => canvas.evaluateAll(nodes => nodes.map(c => c.toDataURL()));
     const initial = await read();
@@ -6352,7 +6352,8 @@ async function splitBox(browser, engine) {
     await dest.and(tab.locator("section.current canvas:focus")).waitFor();
     assert.equal(await board.getAttribute("data-selection"), id);
     assert.equal(await board.getAttribute("data-revision"), "1");
-    assert((await read()).every((value, i) => value === initial[i]));
+    const after = await read();
+    assert(after[index] !== initial[index] && after[1-index] === initial[1-index], engine + " selected only in destination");
   } finally {
     await tab.close();
   }
