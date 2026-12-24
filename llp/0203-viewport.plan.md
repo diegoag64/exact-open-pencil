@@ -87,4 +87,6 @@
 
 [Move selected rectangles together](../evidence/0203.md#move-selected-rectangles-together) checks a single undo step and a delayed Shift add.
 
-Next in step 1, check direct mouse hits on locked rectangles.
+[Locked rectangle hits](../evidence/0203.md#locked-rectangle-hits) checks hover, primary drag, secondary click and row access.
+
+Next in step 1, check reverse paint order with overlapping rectangles.

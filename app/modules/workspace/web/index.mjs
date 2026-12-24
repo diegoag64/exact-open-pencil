@@ -1594,12 +1594,12 @@ class Workspace {
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
-  canvasHit(index, e) {
+  canvasHit(index, e, includeLocked = false) {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
     return (this.state.panePages?.[index] ?? this.state).rows.findLast(r =>
-      x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+      (includeLocked || !r.locked) && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
   }
   beginZoom(index, event) {
     const pane = this.panes[index];
@@ -1878,7 +1878,7 @@ class Workspace {
     c.oncontextmenu = e => {
       if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
       this.cancelWheel();
-      const hit = this.canvasHit(index, e);
+      const hit = this.canvasHit(index, e, true);
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const ids = !hit ? [] : selected.includes(hit.id) ? selected : [hit.id];
       this.fields.find(field => field.matches(":focus"))?.blur();

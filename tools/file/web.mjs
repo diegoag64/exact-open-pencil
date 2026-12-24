@@ -6249,6 +6249,53 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function lockedHit(browser, engine) {
+  for (const kind of ["empty", "parent"]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    const canvas = tab.locator("canvas:visible");
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles(capture + "/geometry.fig." + kind + ".fig");
+      await canvas.waitFor();
+      const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await board.waitFor();
+      const [frame, locked] = (await board.getAttribute("data-children")).split(",");
+      assert(frame && locked);
+      const { x, y, width, height } = await canvas.boundingBox();
+      const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 160) / 2);
+      const point = { x: left + 260, y: top + 30 };
+      const pixels = () => canvas.evaluate(c => c.toDataURL());
+      const before = await pixels();
+      await tab.mouse.move(point.x, point.y);
+      assert(await pixels() === before, engine + " no locked hover");
+      await tab.mouse.click(point.x, point.y, { button: "right" });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), locked);
+      await tab.mouse.down();
+      await tab.mouse.move(point.x + 12, point.y + 10);
+      await tab.mouse.up();
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      assert(await pixels() === before, engine + " locked position");
+      await tab.locator(".layers button").last().click();
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), locked);
+      await tab.mouse.click(point.x, point.y);
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function frameBox(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
@@ -7390,6 +7437,7 @@ async function localeSearch(browser, engine) {
   await shiftPick(browser, engine);
   await groupDrag(browser, engine);
   await frameBox(browser, engine);
+  await lockedHit(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
