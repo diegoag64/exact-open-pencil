@@ -1155,7 +1155,7 @@ final class Board: NSView, NSTextFieldDelegate {
     return number(size.width) + " × " + number(size.height)
   }
 
-  private func drawSizeLabel(_ box: CGRect, layer: Layer, in pane: Pane, delta: CGPoint) {
+  private func drawSizeLabel(_ box: CGRect, layer: Layer?, in pane: Pane, delta: CGPoint) {
     let projected = pane.project(box)
     guard max(projected.width, projected.height) >= 10 else { return }
     let text = sizeText(box.size) as NSString
@@ -1164,12 +1164,12 @@ final class Board: NSView, NSTextFieldDelegate {
     let width = text.size(withAttributes: attributes).width + 12
     var at = CGPoint(x: projected.midX, y: projected.maxY)
     var angle: CGFloat = 0
-    if let anchor = layer.sizeAnchor, anchor.count == 3 {
+    if let anchor = layer?.sizeAnchor, anchor.count == 3 {
       at = CGPoint(x: projected.minX + anchor[0] * pane.scale, y: projected.minY + anchor[1] * pane.scale)
       angle = anchor[2] * .pi / 180
     }
     // Match labelScreenMatrix. Only an upright label snaps to whole points.
-    if abs(sin(angle)) < 1e-9 {
+    if layer != nil && abs(sin(angle)) < 1e-9 {
       at.x = floor(at.x + delta.x + 0.5) - delta.x
       at.y = floor(at.y + delta.y + 0.5) - delta.y
     }
@@ -1377,8 +1377,22 @@ final class Board: NSView, NSTextFieldDelegate {
           border.stroke()
         }
       }
-      if let sizeLayer, !state.tour, boxDrag == nil {
-        drawSizeLabel(displayedBox(sizeLayer), layer: sizeLayer, in: pane, delta: delta)
+      if !state.tour && boxDrag == nil {
+        if let sizeLayer {
+          drawSizeLabel(displayedBox(sizeLayer), layer: sizeLayer, in: pane, delta: delta)
+        } else if selection.count > 1 {
+          // The label includes hidden members, but outlines and rulers do not.
+          var group = CGRect.null
+          var remaining = selection
+          for root in state.panePages?[index].rows ?? state.rows {
+            for member in root.selectionRows where remaining.remove(member.id) != nil {
+              let origin = displayedBox(member).origin
+              group = group.union(member.localBox.applying(member.transform(at: origin)))
+            }
+            if remaining.isEmpty { break }
+          }
+          if remaining.isEmpty { drawSizeLabel(group, layer: nil, in: pane, delta: delta) }
+        }
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
       if let rect = zoomRect ?? boxDrag?.rect {

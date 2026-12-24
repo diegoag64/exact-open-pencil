@@ -502,6 +502,10 @@ extension Board {
           print("zoom speed passed")
           return
         }
+        if trial == "group-size" {
+          try await testGroupSize()
+          return
+        }
         if trial == "grid-size" {
           try await testGridSize()
           return
@@ -3012,6 +3016,29 @@ extension Board {
       }
     }
     print("wheel reversals passed", total, pauses)
+  }
+
+  private func testGroupSize() async throws {
+    guard let rows = state?.rows, rows.count == 200, scale == 1 else { throw Failure("Missing grid members") }
+    let group = rows[0].box.union(rows[1].box)
+    guard sizeText(group.size) == "110 × 50" else { throw Failure("Grid group bounds") }
+    let box = project(group)
+    let patch = CGRect(x: box.midX - 5, y: box.maxY + 10, width: 10, height: 10)
+    @MainActor func sample() throws -> Data {
+      guard let rep = bitmapImageRepForCachingDisplay(in: patch) else { throw Failure("Missing group patch") }
+      cacheDisplay(in: patch, to: rep)
+      guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing group PNG") }
+      return data
+    }
+    let blank = try sample()
+    let ids = [rows[0].id, rows[1].id]
+    apply(["kind": "select", "ids": ids])
+    try await settle()
+    guard state?.selection == ids, try sample() != blank else { throw Failure("Missing group dimensions") }
+    apply(["kind": "select", "ids": [String]()])
+    try await settle()
+    guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
+    print("group size passed")
   }
 
   private func testGridSize() async throws {

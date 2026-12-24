@@ -513,4 +513,6 @@
 
 [Draw rotated layer sizes in AppKit](../evidence/0203.md#draw-rotated-layer-sizes-in-appkit) projects the relative Core anchor with the current camera and rotates the size label in screen space.
 
-Next in step 3, show the combined selection size on macOS.
+[Show group dimensions in AppKit](../evidence/0203.md#show-group-dimensions-in-appkit) draws one upright label below the combined world bounds of selected layers.
+
+Next in step 3, check the caption label throughout browser navigation reversals.

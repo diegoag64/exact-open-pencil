@@ -941,6 +941,8 @@ def verify_page_visits(product, folder):
     grid.mkdir()
     (grid / "welcome.done").touch()
     (work / "geometry.fig.viewport.fig").rename(grid / "gold-preview.fig")
+    result = launch(product, grid, "group-size", "wait:7500", "light")
+    assert "group size passed" in result, result
     result = launch(product, grid, "grid-size", "wait:7500", "light")
     assert "grid size passed" in result, result
     result = launch(product, grid, "grid-wheel", "wait:7500", "light")
