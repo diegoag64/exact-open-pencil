@@ -40,6 +40,7 @@ final class Board: NSView, NSTextFieldDelegate {
     themedContent?.appearance = scheme
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
+    clearHover()
     wheelSteps.removeAll()
     if start != nil { cancelOperation(nil) }
   }
@@ -276,7 +277,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var engine: Engine?
   private var pending: Engine?
   private var filename = ""
-  private(set) var state: Snapshot?
+  private(set) var state: Snapshot? { didSet { clearHover() } }
   private(set) var busy = false
   private(set) var closed = false
   private var pictures = [String: (NSImage, CGPoint)]()
@@ -608,6 +609,45 @@ final class Board: NSView, NSTextFieldDelegate {
     origin = current.origin
   }
 
+  private var hoverArea: NSTrackingArea?
+  private var hover: (index: Int, id: String)?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let hoverArea { removeTrackingArea(hoverArea) }
+    let area = NSTrackingArea(rect: .zero,
+      options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+      owner: self, userInfo: nil)
+    addTrackingArea(area)
+    hoverArea = area
+  }
+
+  private func clearHover() {
+    guard hover != nil else { return }
+    hover = nil
+    needsDisplay = true
+  }
+
+  override func mouseExited(with event: NSEvent) { clearHover() }
+
+  override func mouseMoved(with event: NSEvent) {
+    guard let state, !closed, !state.tour, !busy, start == nil, resizing == nil
+      else { clearHover(); return }
+    layoutSubtreeIfNeeded()
+    let p = convert(event.locationInWindow, from: nil)
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }),
+          hitTest(convert(p, to: superview)) === self else { clearHover(); return }
+    let pane = surfaces[index]
+    let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
+    guard let row = state.visibleLayers(in: index).reversed().lazy.compactMap({ $0.hit(at: world) }).first,
+          row.frame != true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
+      else { clearHover(); return }
+    if hover?.index == index && hover?.id == row.id { return }
+    hover = (index, row.id)
+    needsDisplay = true
+  }
+
   override func resetCursorRects() {
     super.resetCursorRects()
     for d in dividers { addCursorRect(d.bar, cursor: d.down ? .resizeUpDown : .resizeLeftRight) }
@@ -615,6 +655,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
+    clearHover()
     defer {
       for handle in handles.dropFirst(dividers.count) where !handle.isHidden {
         if window?.firstResponder === handle { window?.makeFirstResponder(self) }
@@ -757,7 +798,9 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       for row in state.visibleLayers(in: index) {
         let targets = [row] + (row.parts ?? [])
-        for row in targets where row.hidden != true && selection.contains(row.id) {
+        for row in targets where row.hidden != true {
+          let highlighted = hover?.index == index && hover?.id == row.id
+          guard highlighted || selection.contains(row.id) else { continue }
           let box = row.id == moving ? preview ?? row.box : row.box
           NSColor.controlAccentColor.setStroke()
           let border = NSBezierPath()
@@ -769,7 +812,7 @@ final class Board: NSView, NSTextFieldDelegate {
             if border.isEmpty { border.move(to: point) } else { border.line(to: point) }
           }
           border.close()
-          border.lineWidth = 2
+          border.lineWidth = highlighted ? 1 : 2
           border.stroke()
         }
       }
@@ -1364,6 +1407,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let camera = ["x": center(pane.bounds.midX, pane.origin.x, step.delta.x, step.anchor?.x),
                   "y": center(pane.bounds.midY, pane.origin.y, step.delta.y, step.anchor?.y),
                   "zoom": zoom]
+    clearHover()
     sendingWheel = true
     run { [self] in
       defer { sendingWheel = false }
@@ -1395,6 +1439,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    clearHover()
     guard !secondary || (start == nil && resizing == nil) else { return }
     guard let state, !state.tour, !busy || editingPosition || sendingWheel else { return }
     layoutSubtreeIfNeeded()

@@ -789,9 +789,30 @@ extension Board {
           let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          @MainActor func pixels() throws -> Data {
+            let area = box.insetBy(dx: -3, dy: -3)
+            guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing hover capture") }
+            cacheDisplay(in: area, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing hover pixels") }
+            return png
+          }
+          let move = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!
+          let before = try pixels()
+          mouseMoved(with: move)
+          let highlighted = try pixels()
+          guard hover?.id == back.id, highlighted != before, state?.selection == []
+            else { throw Failure("Missing hover outline") }
+          try highlighted.write(to: folder.appendingPathComponent("hover.png"))
+          mouseExited(with: move)
+          guard try pixels() == before else { throw Failure("Stale hover outline") }
+          mouseMoved(with: move)
           mouseDown(with: click)
           try await settle()
           guard state?.selected?.id == back.id, state?.revision == 0 else { throw Failure("Hidden layer hit") }
+          mouseMoved(with: move)
+          guard hover == nil else { throw Failure("Selected hover") }
           print(trial, "passed")
           return
         }

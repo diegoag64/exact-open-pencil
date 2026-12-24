@@ -223,4 +223,6 @@
 
 [Toggle frame cards in another macOS pane](../evidence/0203.md#toggle-frame-cards-in-another-macos-pane) checks selection and activation together.
 
-Next in step 3, check macOS hover outlines.
+[Outline hovered macOS layers](../evidence/0203.md#outline-hovered-macos-layers) checks changed and restored pixels over hidden and clear layers.
+
+Next in step 3, check macOS hover in split panes.
