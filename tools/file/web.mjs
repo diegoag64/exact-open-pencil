@@ -13091,7 +13091,26 @@ async function paintShared(browser, engine) {
     assert.deepEqual(await sample(1), photo);
     await canvas.press("PageUp");
     assert.deepEqual(await sample(0), before);
-  });
+    const digests = await worker.evaluate(async () => {
+      const graph = self.viewportTestGraph();
+      return Promise.all(graph.getPages().map(async page => {
+        const [card] = graph.getChildren(page.id);
+        const bytes = graph.images.get(card.fills[0].imageHash);
+        return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))];
+      }));
+    });
+    assert.deepEqual(digests[0], digests[2]);
+    assert.equal(digests[0].join() !== digests[1].join(), gpu);
+    const path = capture + "/" + engine + "-shared";
+    await writeFile(path + ".json", JSON.stringify(digests));
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(path + ".fig");
+  }, { persistent: true });
 }
 
 async function paintWavePages(browser, engine) {

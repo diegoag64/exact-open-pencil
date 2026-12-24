@@ -1,0 +1,28 @@
+// Run with the pinned reader in a fresh Bun process, outside the web worker.
+import assert from "node:assert/strict";
+import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+import { shaderOfPaint } from "@open-pencil/scene-graph/shaders";
+
+for (const engine of ["chromium", "webkit"]) {
+  const path = process.env.CAPTURE + "/" + engine + "-shared";
+  const expected = await Bun.file(path + ".json").json();
+  const data = await Bun.file(path + ".fig").arrayBuffer();
+  const graph = await parseFigFile(data);
+  const pages = graph.getPages();
+  assert.equal(pages.length, 3);
+  const sizes = [];
+  for (const [index, page] of pages.entries()) {
+    const rows = graph.getChildren(page.id);
+    assert.equal(rows.length, index === 0 ? 2 : 1);
+    const card = rows.find(node => node.fills[0]?.type === "IMAGE");
+    const fill = card.fills[0];
+    const shader = shaderOfPaint(card, fill);
+    if (index === 1) assert.equal(shader, null);
+    else assert.deepEqual(shader.preset, { components: [{ type: "Aurora" }] });
+    const bytes = graph.images.get(fill.imageHash);
+    assert.ok(bytes?.length);
+    sizes.push(bytes.length);
+    assert.deepEqual([...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))], expected[index]);
+  }
+  console.log(engine, "shared FIG read", sizes);
+}

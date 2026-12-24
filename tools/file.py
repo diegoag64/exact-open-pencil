@@ -223,6 +223,9 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False):
                     *(["--paint"] if paint else ["--viewport"] if viewport else [native] if native else [])],
                    check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    if not viewport and native is None:
+        subprocess.run([bun, "-e", (ROOT / "tools/file/read-shared.mjs").read_text()], cwd=SOURCE,
+                       check=True, env={**os.environ, "CAPTURE": str(capture)})
     if viewport or paint:
         return capture
     subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
