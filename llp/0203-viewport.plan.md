@@ -65,4 +65,6 @@
 
 [Rectangle drag threshold](../evidence/0203.md#rectangle-drag-threshold) checks small movement and crossing the start distance.
 
-Next in step 1, check axis locking during a rectangle drag.
+[Shift during a rectangle move](../evidence/0203.md#shift-during-a-rectangle-move) checks axis changes and stationary modifier changes before release.
+
+Next in step 1, check dragging an unselected rectangle from the first press.

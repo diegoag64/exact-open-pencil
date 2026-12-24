@@ -6249,6 +6249,65 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function axisMove(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    // Blank design at 100%, 32 × 40 margin, rectangle at (16, 20).
+    const start = [x + 32 + 16 + 40, y + 40 + 20 + 30];
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const move = (dx, dy) => tab.mouse.move(start[0] + dx, start[1] + dy);
+    await move(0, 0);
+    await tab.mouse.down();
+    await move(30, 0);
+    const horizontal = await pixels();
+    await move(0, 40);
+    const vertical = await pixels();
+    assert(horizontal !== vertical);
+    await tab.keyboard.down("Shift");
+    await move(30, -30);
+    assert(await pixels() === horizontal, engine + " horizontal tie");
+    await move(-10, 40);
+    assert(await pixels() === vertical, engine + " vertical");
+    await tab.keyboard.up("Shift");
+    await move(-11, 40);
+    assert(await pixels() !== vertical, engine + " unlock");
+    await tab.keyboard.down("Shift");
+    await move(30, 15);
+    await tab.keyboard.up("Shift");
+    await tab.mouse.up();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    const fields = tab.getByRole("spinbutton");
+    assert.equal(await fields.first().inputValue(), "46");
+    assert.equal(await fields.nth(1).inputValue(), "20");
+    assert.equal(await board.getAttribute("data-undo"), "Move");
+    // Pressing Shift at rest must likewise leave the last preview intact.
+    await move(30, 0);
+    await tab.mouse.down();
+    await move(50, 10);
+    await tab.keyboard.down("Shift");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.equal(await fields.first().inputValue(), "66");
+    assert.equal(await fields.nth(1).inputValue(), "30");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function moveThreshold(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6757,6 +6816,7 @@ async function localeSearch(browser, engine) {
   await secondarySelection(browser, engine);
   await repeatedPress(browser, engine);
   await moveThreshold(browser, engine);
+  await axisMove(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);

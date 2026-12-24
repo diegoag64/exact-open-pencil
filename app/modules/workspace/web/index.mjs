@@ -1951,13 +1951,19 @@ class Workspace {
         this.drag.dragStarted = true;
       }
       const row = this.selected();
-      this.drag.x = row.x + Math.round((e.clientX - this.drag.startX) / pane.scale);
-      this.drag.y = row.y + Math.round((e.clientY - this.drag.startY) / pane.scale);
+      let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
+      if (e.shiftKey) {
+        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+        else dx = 0;
+      }
+      this.drag.x = row.x + Math.round(dx / pane.scale);
+      this.drag.y = row.y + Math.round(dy / pane.scale);
       this.paint();
     };
     c.onpointerup = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
-      c.onpointermove(e);
+      // Layer moves commit the last preview, including its axis lock.
+      if (!this.drag.id) c.onpointermove(e);
       const { x, y, id, pan, tap, zoomTool, dragStarted } = this.drag;
       this.drag = null;
       if (zoomTool) return zoomTool.commit();
