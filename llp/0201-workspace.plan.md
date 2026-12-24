@@ -345,7 +345,9 @@
 
 [Arabic punctuation](../evidence/0201.md#arabic-punctuation) checks visual order in the two Open labels, Home hint and limit validation.
 
-Next in step 2, restore typing in search after canceling a middle-click close of a dirty document. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
+[Search selection after Cancel](../evidence/0201.md#search-selection-after-cancel) covers text entry and selection after a canceled middle-click close.
+
+Next in step 2, keep focus on a surviving canvas or search field after a background tab closes. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

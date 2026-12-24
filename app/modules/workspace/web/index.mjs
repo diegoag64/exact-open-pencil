@@ -948,6 +948,12 @@ class Workspace {
     if (!tab) return;
     if (tab.state?.dirty) {
       this.pendingClose = { id, owner: this.active, revision: tab.state.revision };
+      // Chromium can restore focus but leave the selection in the closed dialog.
+      const input = document.activeElement;
+      if (input?.id === "file-search") {
+        this.pendingClose.search = { input, start: input.selectionStart, end: input.selectionEnd,
+          direction: input.selectionDirection };
+      }
       return this.events.emit(fromMenu ? "menuUnsaved" : "unsaved", tab.filename);
     }
     this.removeTab(id);
@@ -957,6 +963,10 @@ class Workspace {
     this.pendingClose = null;
     const tab = this.tabs.get(pending?.id);
     if (!tab?.state?.dirty || pending.owner !== this.active || pending.revision !== tab.state.revision) return;
+    if (choice === "cancel" && pending.search) {
+      const { input, start, end, direction } = pending.search;
+      if (document.activeElement === input) input.setSelectionRange(start, end, direction);
+    }
     if (choice === "discard") return this.removeTab(pending.id);
     if (choice === "save") return void this.run(async () => {
       await this.save(pending.id);

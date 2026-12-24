@@ -2202,6 +2202,13 @@ async function middleClose(browser, engine) {
     await tabs.first().click(middle);
     await byId("close-cancel").click();
     assert(await byId("file-search").evaluate(el => el.matches(":focus")));
+    await tab.keyboard.type("s");
+    assert.equal(await byId("file-search").inputValue(), "drafts", engine + " search after Cancel");
+    await byId("file-search").evaluate(input => input.setSelectionRange(1, 4, "backward"));
+    await tabs.first().click(middle);
+    await tab.keyboard.press("Escape");
+    await tab.keyboard.type("x");
+    assert.equal(await byId("file-search").inputValue(), "dxts", engine + " selection after Escape");
     await tabs.first().click(middle);
     await byId("close-discard").click();
     assert.equal(await tabs.count(), 1);
