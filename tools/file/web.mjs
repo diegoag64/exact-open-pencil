@@ -7606,13 +7606,15 @@ async function gridWheel(browser, engine) {
     // without changing the fill to catch stale pixels and stale offsets.
     const blue = { r: 0, g: 0, b: 1, a: 1 };
     const outline = { type: "SOLID", color: blue, visible: true, opacity: 1, align: "OUTSIDE", weight: 4 };
-    async function updateRaster(changes, expected = [selection]) {
+    async function updateRaster(changes, expected = [selection], preview = false) {
       await tab.locator('.layers button[data-layer="' + selection + '"]').click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), selection);
-      await tab.workers()[0].evaluate(({ id, changes }) => {
-        self.viewportTestGraph().updateNode(id, changes);
-      }, { id: selection, changes });
+      await tab.workers()[0].evaluate(({ id, changes, preview }) => {
+        const graph = self.viewportTestGraph();
+        if (preview) graph.updateNodePreview(id, changes);
+        else graph.updateNode(id, changes);
+      }, { id: selection, changes, preview });
       await tab.evaluate(() => { window.gridRasters = []; });
       await canvas.press("Escape");
       await board.waitFor();
@@ -7657,9 +7659,19 @@ async function gridWheel(browser, engine) {
       return [[1, 1], [48, 1], [48, 48], [1, 48]].map(([x, y]) =>
         ctx.getImageData(e + x * a, f + y * a, 1, 1).data[3]);
     });
+    // Preview changes use a separate graph event. Repeating the same
+    // preview is a no-op. Restore without committing an edit.
+    await updateRaster({ cornerRadius: 12 }, [selection], true);
+    assert.deepEqual(await corners(), [0, 0, 0, 0]);
+    const preview = await canvas.evaluate(c => c.toDataURL());
+    await updateRaster({ cornerRadius: 12 }, [], true);
+    assert(await canvas.evaluate(c => c.toDataURL()) === preview);
+    await updateRaster({ cornerRadius: 0 }, [selection], true);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     await updateRaster({ cornerRadius: 12 });
     assert.deepEqual(await corners(), [0, 0, 0, 0]);
     const rounded = await canvas.evaluate(c => c.toDataURL());
+    assert(rounded === preview);
     await updateRaster({ cornerSmoothing: 0.6 });
     assert(await canvas.evaluate(c => c.toDataURL()) !== rounded);
     await updateRaster({ cornerSmoothing: 0 });

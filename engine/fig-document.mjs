@@ -165,13 +165,15 @@ async function open({ name, data }) {
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
-  graph.emitter.on("node:updated", (id, changes) => {
+  function invalidate(id, changes) {
     const repaint = Object.keys(changes).some(key => rasterFields.has(key));
     if (!repaint && !("x" in changes || "y" in changes || "visible" in changes)) return;
     const owner = graph.closest(id, node => rendered.has(node.id));
     // Only a child's placement and visibility are baked into the image.
     if (owner && (repaint || owner.id !== id)) rendered.delete(owner.id);
-  });
+  }
+  graph.emitter.on("node:updated", invalidate);
+  graph.emitter.on("node:previewUpdated", invalidate);
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
   view = session.attach("canvas");
