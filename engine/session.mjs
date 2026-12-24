@@ -10,8 +10,8 @@ const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 const edits = new Set(["create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
-function row({ id, parentId, name, x, y, width, height, opacity }) {
-  return { id, parentId, name, x, y, width, height, opacity };
+function row({ id, parentId, name, x, y, width, height, opacity, locked }) {
+  return { id, parentId, name, x, y, width, height, opacity, ...(locked && { locked }) };
 }
 
 // New documents can use an isolated GUID generator in a test.

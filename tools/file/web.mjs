@@ -6249,6 +6249,60 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function selectBox(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const id = await board.getAttribute("data-selection");
+    const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    const both = await board.getAttribute("data-children");
+    const second = await board.getAttribute("data-selection");
+    const field = tab.getByRole("spinbutton").first();
+    await field.fill("180");
+    await field.press("Enter");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const initial = await pixels();
+    const box = async (left, top, right, bottom, expected, cancel = false) => {
+      await tab.mouse.move(x + left, y + top);
+      await tab.mouse.down();
+      await tab.mouse.move(x + right, y + bottom, { steps: 4 });
+      if (cancel) {
+        assert(await pixels() !== initial, engine + " selection box preview");
+        await tab.keyboard.press("Escape");
+      }
+      await tab.mouse.up();
+      await idle();
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " box");
+      assert.equal(await board.getAttribute("data-revision"), "3");
+      assert.equal(await board.getAttribute("data-undo"), "Move");
+    };
+    await box(330, 170, 60, 90, second, true);
+    assert(await pixels() === initial, engine + " cancelled box");
+    await box(330, 170, 60, 90, both);
+    assert(await field.isDisabled());
+    await box(10, 20, 48, 100, "");
+    await box(10, 20, 49, 100, id);
+    assert.equal(await field.inputValue(), "16");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function splitMove(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6988,6 +7042,7 @@ async function localeSearch(browser, engine) {
   await axisMove(browser, engine);
   await firstMove(browser, engine);
   await splitMove(browser, engine);
+  await selectBox(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);

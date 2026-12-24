@@ -1257,7 +1257,7 @@ class Workspace {
     this.paint();
   }
   selected() {
-    return this.state?.rows.find((row) => row.id === this.state.selection[0]);
+    if (this.state?.selection.length === 1) return this.state.rows.find(row => row.id === this.state.selection[0]);
   }
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
@@ -1268,7 +1268,9 @@ class Workspace {
     this.events.emit("webHistory", value);
   }
   updateSelectionName(row = this.selected()) {
-    this.find("#name").textContent = row?.name ?? this.panelText.noSelection;
+    this.find("#name").textContent = this.state?.selection.length > 1
+      ? this.state.rows.filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
+      : row?.name ?? this.panelText.noSelection;
   }
   inspect() {
     this.publishHistory();
@@ -1545,11 +1547,13 @@ class Workspace {
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
     const moving = this.drag ?? this.pendingMove;
+    const selection = this.drag?.canvas === canvas && this.drag.boxIds
+      || this.state.paneSelections?.[index] || this.state.selection;
     for (const row of rows) {
       const { x, y } = moving?.id === row.id ? moving : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
       ctx.drawImage(bitmap, x + dx, y + dy);
-      if ((this.state.paneSelections?.[index] ?? this.state.selection).includes(row.id)) {
+      if (selection.includes(row.id)) {
         ctx.lineWidth = 2 / displayScale;
         ctx.strokeStyle = "#285df6";
         ctx.strokeRect(x, y, row.width, row.height);
@@ -1943,6 +1947,13 @@ class Workspace {
       c.focus();
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
+      if (!hit && e.pointerType === "mouse" && !this.busy) {
+        c.setPointerCapture(e.pointerId);
+        const { left, top, scale } = pane;
+        this.drag = { canvas: c, pointer: e.pointerId, boxIds: [], pressView: { left, top, scale },
+          startX: (e.offsetX - left) / scale, startY: (e.offsetY - top) / scale };
+        return this.paintPane(pane, index);
+      }
       if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
       if (!hit || (e.pointerType === "touch" && hit !== this.selected()) || (this.state.framed && hit === this.state.rows[0])) {
         const ids = hit ? [hit.id] : [];
@@ -1971,6 +1982,20 @@ class Workspace {
         return this.paintPane(pane, index);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.boxIds) {
+        const { startX, startY, pressView: { left, top, scale } } = this.drag;
+        const cx = (e.offsetX - left) / scale, cy = (e.offsetY - top) / scale;
+        const x = Math.min(startX, cx), y = Math.min(startY, cy);
+        const width = Math.abs(cx - startX), height = Math.abs(cy - startY);
+        this.drag.marquee = { x, y, width, height };
+        this.drag.boxIds = this.state.rows.filter((row, i) => {
+          if (row.locked) return false;
+          if (this.state.framed && i === 0)
+            return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
+          return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
+        }).map(row => row.id);
+        return this.paintPane(pane, index);
+      }
       if (this.drag.zoomTool) return this.drag.zoomTool.update(this.drag.point(e), e.altKey);
       if (this.drag.tap) return;
       if (this.drag.pan) {
@@ -1994,6 +2019,12 @@ class Workspace {
     };
     c.onpointerup = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.boxIds) {
+        const ids = this.drag.boxIds;
+        this.drag = null;
+        this.paintPane(pane, index);
+        return this.apply({ kind: "select", ids });
+      }
       // Layer moves commit the last preview, including its axis lock.
       if (!this.drag.id) c.onpointermove(e);
       const { x, y, id, pan, tap, zoomTool, dragStarted } = this.drag;
