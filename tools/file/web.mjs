@@ -13059,15 +13059,33 @@ async function paintShader(browser, engine) {
         return [node.name, node.effects.map(e => e.type), graph.images.has(shader.image), shader.preset];
       });
     });
-    const pixels = await canvas.evaluate(c => {
+    const sample = () => canvas.evaluate(c => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
       return [10, 32, 70, 92].map(x => [...ctx.getImageData(e + x * a, f + 10 * a, 1, 1).data]);
     });
+    const pixels = await sample();
     console.log(engine, "shader frames", JSON.stringify({ cards, pixels }));
     const preset = { components: [{ type: "WaveDistortion" }] };
     assert.deepEqual(cards, [["Card", ["SHADER"], true, preset], ["Card", ["SHADER"], false, preset]]);
     const red = [255, 0, 0, 255];
     assert.deepEqual(pixels, [[0, 255, 0, 255], [0, 0, 255, 255], red, red]);
+
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await tab.locator(".layers button").first().click();
+    await idle.waitFor();
+    await tab.workers()[0].evaluate(bytes => {
+      const graph = self.viewportTestGraph();
+      const frame = graph.getChildren(graph.getPages()[0].id)[0];
+      const [card] = graph.getChildren(frame.id);
+      const shader = self.testShaderOfEffect(card, card.effects[0]);
+      graph.images.set(shader.image, new Uint8Array(bytes));
+      graph.updateNode(card.id, { pluginData: structuredClone(card.pluginData) });
+    }, Array.from(await readFile(capture + "/overlap-next.png")));
+    await canvas.press("Escape");
+    await idle.waitFor();
+    const changed = await sample();
+    console.log(engine, "shader replacement", JSON.stringify(changed));
+    assert.deepEqual(changed, [[255, 255, 0, 255], [255, 0, 255, 255], red, red]);
   });
 }
 

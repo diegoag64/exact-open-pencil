@@ -791,3 +791,7 @@ for (const x of [0, 60]) {
   shaders.updateNode(node.id, { pluginData: withShaderPaints(node, [], [shader], [effect]) });
 }
 await Bun.write(path + "-shader.fig", (await figFormat.writeDocument(shaders)).data);
+
+const replacement = posterPixels.slice();
+for (let i = 0; i < replacement.length; i += 4) replacement[i] = 255;
+await Bun.write(path + "-next.png", encodeImage(ck, { width: 40, height: 20, pixels: replacement }));

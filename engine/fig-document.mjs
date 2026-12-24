@@ -5,6 +5,7 @@ import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
+import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -71,6 +72,9 @@ function layout(node) {
   return { id: node.id, down: node.down, children: node.children.map(layout) };
 }
 const rendered = new Set();
+// A shader can replace its PNG without changing its image key. The
+// headless renderer retains decoded images between layer exports.
+const dirtyFrames = new Set();
 // Patterns borrow pixels from outside the raster, including other pages.
 // Track only cached owners, even for unresolved or chained references.
 const patternOwners = new Set();
@@ -212,6 +216,10 @@ async function open({ name, data }) {
   }
   function invalidate(id, changes) {
     invalidatePatterns();
+    if ("pluginData" in changes) {
+      const node = graph.getNode(id);
+      if (node) for (const shader of readShaderPaints(node)) dirtyFrames.add(shader.image);
+    }
     const repaint = Object.keys(changes).some(key => rasterFields.has(key));
     if (!repaint && !("x" in changes || "y" in changes || "visible" in changes)) return;
     // Only a child's placement and visibility are baked into the image.
@@ -540,6 +548,8 @@ async function render(rows) {
     const node = graph.getNode(row.id);
     const ids = [row.id];
     await withHeadlessExport(async (renderer, ck) => {
+      for (const image of dirtyFrames) renderer.forgetImage(image);
+      dirtyFrames.clear();
       await renderer.prepareForExport(graph, node.parentId, ids);
       withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
         const bounds = exportBounds(graph, ids);
