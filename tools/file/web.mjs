@@ -12329,7 +12329,37 @@ async function paintDashes(browser, engine) {
   });
 }
 
+async function paintHistory(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 960 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(observeBitmaps);
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    for (const [index, action] of ["insert", "undo", "redo", "undo", "redo"].entries()) {
+      await tab.getByTestId(action).click();
+      await tab.locator(`[data-revision="${index + 1}"][aria-busy="false"]`).waitFor();
+      const painted = action !== "undo";
+      const pixel = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d");
+        const point = ctx.getTransform().transformPoint({ x: 56, y: 48 });
+        return [...ctx.getImageData(point.x, point.y, 1, 1).data];
+      });
+      assert.deepEqual(pixel, painted ? [64, 128, 191, 255] : [0, 0, 0, 0]);
+      assert.equal(await tab.evaluate(() => window.liveBitmaps()), Number(painted));
+      if (index < 3) await tab.screenshot({ path: capture + "/" + engine + "-paint-" + action + ".png" });
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function paintOverlap(browser, engine) {
+  await paintHistory(browser, engine);
   await paintImages(browser, engine);
   await paintDashes(browser, engine);
   const expected = JSON.parse(await readFile(capture + "/overlap.json", "utf8"));

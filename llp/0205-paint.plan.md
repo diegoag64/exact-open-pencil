@@ -77,4 +77,6 @@
 
 [Redo on another visible page](../evidence/0205.md#redo-on-another-visible-page) checks shared history in split panes.
 
-Next in step 1, verify bitmap release through undo.
+[Release the rectangle on undo](../evidence/0205.md#release-the-rectangle-on-undo) exercises the web controls.
+
+Next in step 1, verify AppKit undo and redo.
