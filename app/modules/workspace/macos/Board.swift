@@ -1363,7 +1363,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func resignFirstResponder() -> Bool {
     hand = false
-    if panDrag != nil { cancelOperation(nil) }
+    if start != nil { cancelOperation(nil) }
     return super.resignFirstResponder()
   }
 

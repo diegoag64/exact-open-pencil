@@ -953,7 +953,7 @@ extension Board {
           print("turned rectangle passed")
           return
         }
-        if ["shift-move", "split-move", "box-select"].contains(trial) {
+        if ["shift-move", "split-move", "box-select", "split-box"].contains(trial) {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
           let first = rows[0], second = rows[1]
           let ids = [first.id, second.id]
@@ -968,6 +968,39 @@ extension Board {
             case .leftMouseDragged: mouseDragged(with: event)
             default: mouseUp(with: event)
             }
+          }
+          if trial == "split-box" {
+            apply(["kind": "select", "ids": [first.id]])
+            try await settle()
+            split(down: false)
+            try await settle()
+            guard panes.count == 2, let divider = handles.first, !divider.isHidden else {
+              throw Failure("Expected marquee divider")
+            }
+            box = panes[0].project(first.box)
+            for cancel in [true, false] {
+              fire(.leftMouseDown, 260, 80)
+              fire(.leftMouseDragged, 20, 30)
+              guard start != nil, state?.activePane == 1, state?.paneSelections == [[first.id], []]
+                else { throw Failure("Early marquee activation") }
+              if cancel {
+                guard window.makeFirstResponder(divider) else { throw Failure("Divider focus") }
+              }
+              fire(.leftMouseUp, 20, 30)
+              try await settle()
+              let expected = cancel ? [first.id] : ids
+              guard start == nil, state?.activePane == (cancel ? 1 : 0), state?.paneSelections == [expected, []]
+                else { throw Failure("Split marquee focus") }
+            }
+            fire(.leftMouseDown, 20)
+            fire(.leftMouseDragged, 32)
+            guard preview != nil, window.makeFirstResponder(divider) else { throw Failure("Move before focus") }
+            fire(.leftMouseUp, 32)
+            try await settle()
+            guard state?.revision == 0, state?.dirty == false, start == nil, preview == nil,
+                  state?.rows.map({ $0.x }) == [0, 40, 80] else { throw Failure("Committed after divider focus") }
+            print("split box passed")
+            return
           }
           if trial == "box-select" {
             apply(["kind": "select", "ids": [first.id]])

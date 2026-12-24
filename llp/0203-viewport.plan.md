@@ -265,4 +265,6 @@
 
 [Shift-select macOS frame children](../evidence/0203.md#shift-select-macos-frame-children) checks sibling and parent changes.
 
-Next in step 3, cancel macOS selections on divider focus.
+[Cancel macOS selections on divider focus](../evidence/0203.md#cancel-macos-selections-on-divider-focus) checks marquee and move cancellation.
+
+Next in step 3, start a marquee at the frame edge.
