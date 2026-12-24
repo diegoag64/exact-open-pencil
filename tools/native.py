@@ -758,6 +758,10 @@ def verify_page_visits(product, folder):
                 work / "hidden/momentum.json")
     result = launch(product, work / "hidden", "wheel-pan", "wait:7500", "light")
     assert "wheel pan passed" in result, result
+    shutil.copy(SOURCE / "tests/fixtures/navigation/gestures/synthetic-pinch-reversal.json",
+                work / "hidden/pinch.json")
+    result = launch(product, work / "hidden", "wheel-zoom", "wait:7500", "light")
+    assert "wheel zoom passed" in result, result
     keys = work / "keys"
     keys.mkdir()
     (keys / "welcome.done").touch()

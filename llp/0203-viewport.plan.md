@@ -205,4 +205,6 @@
 
 [Pan macOS panes with precise wheel input](../evidence/0203.md#pan-macos-panes-with-precise-wheel-input) checks accumulated deltas and direction reversal.
 
-Next in step 3, check macOS pointer-anchored wheel zoom.
+[Zoom macOS panes around the pointer](../evidence/0203.md#zoom-macos-panes-around-the-pointer) checks pinch deltas, Command zoom and scale limits.
+
+Next in step 3, check precise input across split macOS panes.

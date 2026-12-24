@@ -332,6 +332,38 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "wheel-zoom" {
+          struct Trace: Decodable {
+            struct Step: Decodable { let deltaY: CGFloat }
+            let wheel: [Step]
+          }
+          let trace = try JSONDecoder().decode(Trace.self, from: Data(contentsOf: folder.appendingPathComponent("pinch.json")))
+          let point = CGPoint(x: 143, y: 118)
+          let world = CGPoint(x: (point.x - origin.x) / scale, y: (point.y - origin.y) / scale)
+          @MainActor func check(_ expected: CGFloat) async throws {
+            try await settle()
+            let actual = project(CGRect(origin: world, size: .zero)).origin
+            guard abs(scale - expected) < 0.00001, hypot(actual.x - point.x, actual.y - point.y) < 0.01,
+                  state?.revision == 0, state?.dirty == false else { throw Failure("Unexpected wheel anchor or scale") }
+          }
+          for step in trace.wheel {
+            wheelInput(at: point, dx: 0, dy: -step.deltaY, flags: [.control])
+          }
+          let pinch: CGFloat = pow(2, 5.2 / 50)
+          try await check(pinch)
+          wheelInput(at: point, dx: 0, dy: 100, flags: [.command])
+          try await check(pinch * exp(0.5))
+          wheelInput(at: point, dx: 0, dy: 10, flags: [.command])
+          wheelInput(at: CGPoint(x: 220, y: 170), dx: 0, dy: 50, flags: [.control])
+          wheelInput(at: point, dx: 5, dy: 0, flags: [.control])
+          try await check(pinch * exp(0.55) * 2)
+          for _ in 0..<4 { wheelInput(at: point, dx: 0, dy: 1000, flags: [.command]) }
+          try await check(256)
+          for _ in 0..<5 { wheelInput(at: point, dx: 0, dy: -1000, flags: [.command]) }
+          try await check(0.02)
+          print("wheel zoom passed")
+          return
+        }
         if trial == "wheel-pan" {
           struct Trace: Decodable {
             struct Step: Decodable { let deltaX, deltaY: CGFloat }
@@ -344,24 +376,24 @@ extension Board {
           let initial = origin
           let cursor = CGPoint(x: 100, y: 130)
           for step in trace.wheel {
-            panWheel(at: cursor, dx: -step.deltaX, dy: -step.deltaY, shift: false)
+            wheelInput(at: cursor, dx: -step.deltaX, dy: -step.deltaY, flags: [])
           }
           try await settle()
           guard origin == CGPoint(x: initial.x - 123, y: initial.y - 197),
                 state?.selection == [row.id] else { throw Failure("Pan reversal") }
-          panWheel(at: cursor, dx: 1, dy: 15, shift: true)
-          panWheel(at: cursor, dx: 0, dy: 500, shift: false)
+          wheelInput(at: cursor, dx: 1, dy: 15, flags: [.shift])
+          wheelInput(at: cursor, dx: 0, dy: 500, flags: [])
           try await settle()
           guard origin == CGPoint(x: initial.x - 93, y: initial.y - 77),
                 state?.revision == 0, state?.dirty == false else { throw Failure("Pan cap or Shift") }
           insert()
           try await settle()
           guard state?.revision == 1, window?.makeFirstResponder(self) == true else { throw Failure("Pan edit") }
-          panWheel(at: cursor, dx: 2, dy: 1, shift: false)
+          wheelInput(at: cursor, dx: 2, dy: 1, flags: [])
           guard busy, shortcut() else { throw Failure("Expected Command-Z during pan") }
           try await settle()
           guard state?.revision == 2, state?.redo != nil else { throw Failure("Dropped Undo during pan") }
-          panWheel(at: cursor, dx: 2, dy: 1, shift: false)
+          wheelInput(at: cursor, dx: 2, dy: 1, flags: [])
           afterInspector { [weak self] in self?.history("redo") }
           try await settle()
           guard state?.revision == 3, state?.redo == nil else { throw Failure("Dropped Redo during pan") }
@@ -369,7 +401,7 @@ extension Board {
           try await settle()
           guard let window, state?.selection == [row.id] else { throw Failure("Expected click target") }
           let status = notice.stringValue
-          panWheel(at: cursor, dx: 2, dy: 1, shift: false)
+          wheelInput(at: cursor, dx: 2, dy: 1, flags: [])
           guard notice.stringValue == status else { throw Failure("Pan replaced status") }
           let point = convert(CGPoint(x: 350, y: 300), to: nil)
           mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
