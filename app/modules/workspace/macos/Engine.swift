@@ -433,14 +433,17 @@ struct Snapshot: Decodable {
         if (row.section == true || row.contents != nil) && row.marqueeScope(at: point, scale: scale) != nil { return nil }
         continue
       }
-      if row.section != true, row.contents == nil, hit.locked != true, let contents = hit.contents {
-        if deep || drill || contents.contains(where: { ids.contains($0.id) }) {
-          for child in contents.reversed() {
-            if let leaf = child.hit(at: point, scale: scale, secondary: secondary) { return leaf }
-          }
-        }
+      if row.section == true || row.contents != nil { return hit }
+      var current = hit, enter = drill
+      while current.locked != true, let contents = current.contents {
+        let open = contents.contains { part in part.selectionRows.contains { ids.contains($0.id) } }
+        guard enter || deep || open, let next = contents.last(where: {
+          $0.hit(at: point, scale: scale, secondary: secondary) != nil
+        }) else { break }
+        current = next
+        enter = enter && open
       }
-      return hit
+      return current
     }
     return nil
   }

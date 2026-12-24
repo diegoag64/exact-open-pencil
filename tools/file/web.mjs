@@ -10168,6 +10168,50 @@ async function reflectedSection(browser, engine) {
   }
 }
 
+async function nestedBoard(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.nested-board.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const position = await canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + 200 * m.a, y: m.f + 200 * m.d };
+    });
+    const check = async name => {
+      await board.waitFor();
+      if (name) assert.equal(await tab.locator("#name").textContent(), name, engine + " depth " + name);
+      else assert.equal(await board.getAttribute("data-selection"), "");
+    };
+    for (const layer of ["Grid", "Grid", "Cell", "Label"]) {
+      if (layer === "Grid") await canvas.click({ position });
+      else await canvas.dblclick({ position });
+      await check(layer);
+      await tab.screenshot({ path: capture + "/" + engine + "-depth-" + layer + ".png" });
+    }
+    for (const layer of ["Cell", "Grid"]) {
+      await canvas.press("Shift+Enter");
+      await check(layer);
+    }
+    await canvas.dblclick({ position });
+    await check("Cell");
+    await canvas.press("Escape");
+    await check("");
+    await canvas.click({ position, modifiers: ["Meta"] });
+    await check("Label");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function clickCards(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(8000);
@@ -11570,6 +11614,7 @@ async function viewportTests(browser, engine) {
   await frameChild(browser, engine);
   await cardTap(browser, engine);
   await reflectedSection(browser, engine);
+  await nestedBoard(browser, engine);
   await clickCards(browser, engine);
   await stackedCards(browser, engine);
   await hugCard(browser, engine);

@@ -173,7 +173,18 @@ function simpleFrame(c) {
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
-function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false) {
+// An unclipped grid can use the same bounded search as a clipped frame
+// when its painted descendants stay inside. Keep overflow trees atomic.
+function containedFrame(frame, levels) {
+  return levels > 0 && simpleFrame(frame) && frame.layoutMode === "NONE" &&
+    frame.fills.some(paintShows) && graph.getChildren(frame.id).every(c =>
+      c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
+      !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
+      c.x + c.width <= frame.width && c.y + c.height <= frame.height &&
+      (c.type === "RECTANGLE" || containedFrame(c, levels - 1)));
+}
+
+function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
     const { x, y } = panelPosition(n, graph);
@@ -249,7 +260,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false) 
       const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
         (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
-          c.visible && !row.nested && c.clipsContent && c.layoutMode === "NONE")));
+          c.visible && c.layoutMode === "NONE" &&
+          ((!row.nested && c.clipsContent) || containedFrame(c, 2 - frameDepth)))));
       const supported = children.every(supportedChild);
       const part = c => ({
         id: c.id, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
@@ -274,7 +286,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false) 
           row.clip = clipsChildren(n);
           row.parts = parts;
         }
-        hitRows(parts, sectionDepth ? sectionDepth + 1 : 0, false, world);
+        hitRows(parts, sectionDepth ? sectionDepth + 1 : 0, false, world, frameDepth + 1);
       }
     }
     const circle = coverage && n.type === "ELLIPSE";

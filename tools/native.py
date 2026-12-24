@@ -807,6 +807,12 @@ def verify_page_visits(product, folder):
         (work / f"geometry.fig.reflect-{flags}.json").rename(target / "targets.json")
         result = launch(product, target, "reflected-section", "wait:5000", "light")
         assert "reflected section passed" in result, result
+    depth = work / "nested-board"
+    depth.mkdir()
+    (depth / "welcome.done").touch()
+    (work / "geometry.fig.nested-board.fig").rename(depth / "gold-preview.fig")
+    result = launch(product, depth, "nested-board", "wait:5000", "light")
+    assert "nested board passed" in result, result
     clicks = work / "click-cards"
     clicks.mkdir()
     (clicks / "welcome.done").touch()

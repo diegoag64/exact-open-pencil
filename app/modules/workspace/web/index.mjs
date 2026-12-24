@@ -2224,16 +2224,20 @@ class Workspace {
         }) ?? empty;
         if (child) {
           if (row.locked) return row;
-          // A selected descendant keeps its frame open. The frame
-          // bounds above also clip padded hits on its children.
-          if (!guide && child.contents && !child.locked) {
-            const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-            if (drill || (!includeLocked && (e.metaKey || e.ctrlKey)) || child.contents.some(leaf => selected.includes(leaf.id))) {
-              const leaf = child.contents.findLast(hits);
-              if (leaf) return leaf;
-            }
+          // Keep ancestors of the selection open. A double-click enters
+          // the first closed frame, while Command follows the full path.
+          const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+          const deep = !includeLocked && (e.metaKey || e.ctrlKey);
+          let current = child, enter = drill;
+          while (!guide && current.contents && !current.locked) {
+            const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
+            if (!enter && !deep && !open) break;
+            const next = current.contents.findLast(hits);
+            if (!next) break;
+            current = next;
+            enter = enter && open;
           }
-          return child;
+          return current;
         }
       }
       if (hits(row)) {

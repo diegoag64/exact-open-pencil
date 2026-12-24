@@ -567,4 +567,6 @@
 
 [Select a plain card button](../evidence/0203.md#select-a-plain-card-button) keeps plain padding available for a marquee while exposing rectangle children.
 
-Next in step 3, enter a nested board one frame at a time.
+[Enter a nested board](../evidence/0203.md#enter-a-nested-board) keeps a selected frame closed and follows one level per double-click.
+
+Next in step 3, keep rapid clicks in order across delayed selection replies.

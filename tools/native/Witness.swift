@@ -2099,6 +2099,10 @@ extension Board {
           try await checkReflectedSection()
           return
         }
+        if trial == "nested-board" {
+          try await checkNestedBoard()
+          return
+        }
         if trial == "click-cards" {
           try await checkCardHover()
           return
@@ -3090,6 +3094,47 @@ extension Board {
       }
     }
     print("reflected section passed")
+  }
+
+  private func checkNestedBoard() async throws {
+    guard let window, window.makeFirstResponder(self),
+          let grid = state?.rows.first?.parts?.first, grid.name == "Grid",
+          let cell = grid.contents?.first, cell.name == "Cell",
+          let label = cell.contents?.first, label.name == "Label"
+      else { throw Failure("Missing nested board") }
+    let point = project(CGRect(x: 200, y: 200, width: 0, height: 0)).origin
+    func press(_ count: Int, _ flags: NSEvent.ModifierFlags = []) {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: flags,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+        if type == .leftMouseDown { mouseDown(with: event) } else { mouseUp(with: event) }
+      }
+    }
+    func check(_ row: Layer?) async throws {
+      try await settle()
+      guard state?.selection == (row.map { [$0.id] } ?? []), state?.dirty == false,
+            state?.revision == 0, state?.undo == nil else { throw Failure("Board depth \(row?.name ?? "clear")") }
+    }
+    for (count, row) in [(1, grid), (1, grid), (1, grid), (2, cell), (1, cell), (2, label)] {
+      press(count)
+      try await check(row)
+    }
+    for row in [cell, grid] {
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+      try await check(row)
+    }
+    press(2)
+    try await check(cell)
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+    try await check(nil)
+    press(1, .command)
+    try await check(label)
+    print("nested board passed")
   }
 
   private func checkCardHover() async throws {
