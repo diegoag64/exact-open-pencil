@@ -272,9 +272,19 @@ struct Snapshot: Decodable {
   let colorSpace: String?
   // Layer.hit rejects hidden rows. Scan front to back without first
   // copying every visible layer, including for a hit on the front card.
-  func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false) -> Layer? {
+  func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false,
+                deep: Bool = false, hovering: Bool = false) -> Layer? {
     for row in (panePages?[index].rows ?? rows).reversed() {
-      if let hit = row.hit(at: point, scale: scale, secondary: secondary) { return hit }
+      guard let hit = row.hit(at: point, scale: scale, secondary: secondary) else { continue }
+      if hit.locked != true, let contents = hit.contents {
+        let ids = paneSelections?[index] ?? selection
+        if deep || (hovering && ids.contains(hit.id)) || contents.contains(where: { ids.contains($0.id) }) {
+          for child in contents.reversed() {
+            if let leaf = child.hit(at: point, scale: scale, secondary: secondary) { return leaf }
+          }
+        }
+      }
+      return hit
     }
     return nil
   }

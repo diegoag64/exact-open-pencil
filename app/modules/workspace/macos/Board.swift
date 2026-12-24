@@ -912,7 +912,8 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if guideCursorAxis != nil { clearHover() }
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
-    guard let row = state.layerHit(in: index, at: world, scale: pane.scale),
+    guard let row = state.layerHit(in: index, at: world, scale: pane.scale,
+                                   deep: event.modifierFlags.contains(.command), hovering: true),
           row.frame != true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
     if hover?.index == index && hover?.id == row.id { return }
@@ -2368,7 +2369,8 @@ final class Board: NSView, NSTextFieldDelegate {
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
-    let hit = state.layerHit(in: index, at: world, scale: pane.scale, secondary: secondary)
+    let hit = state.layerHit(in: index, at: world, scale: pane.scale, secondary: secondary,
+                             deep: !secondary && event.modifierFlags.contains(.command))
     if !secondary && !sendingWheel && (xField.currentEditor() != nil || yField.currentEditor() != nil) {
       guard window?.makeFirstResponder(self) == true else { return }
     }
@@ -2379,9 +2381,9 @@ final class Board: NSView, NSTextFieldDelegate {
       let selected = state.paneSelections?[index] ?? state.selection
       let ids: [String]
       if let hit, finishingEdit, !secondary, event.modifierFlags.contains(.shift) {
-        let parent = (state.panePages?[index].rows ?? state.rows).first?.id
+        let parent = (state.panePages?[index].rows ?? state.rows).first
         ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
-          : selected.filter { hit.nested != true || $0 != parent } + [hit.id]
+          : selected.filter { hit.nested != true || ($0 != parent?.id && $0 != parent?.parentOf(hit.id)?.id) } + [hit.id]
       } else {
         ids = hit.map { secondary && selected.contains($0.id) ? selected : [$0.id] } ?? []
       }
@@ -2415,7 +2417,7 @@ final class Board: NSView, NSTextFieldDelegate {
        let frame = rows.first, frame.parts != nil,
        hit.nested == true || selected.contains(where: { frame.parentOf($0) != nil }) {
       let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
-        : selected.filter { hit.nested != true || $0 != frame.id } + [hit.id]
+        : selected.filter { hit.nested != true || ($0 != frame.id && $0 != frame.parentOf(hit.id)?.id) } + [hit.id]
       if state.activePane != nil {
         paneCommand("focusPane", index: index, ids: ids)
       } else {

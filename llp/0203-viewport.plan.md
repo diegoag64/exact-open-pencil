@@ -385,4 +385,6 @@
 
 [Select a leaf with a web modifier click](../evidence/0203.md#select-a-leaf-with-a-web-modifier-click) checks Command, Control and Shift on a closed child frame.
 
-Next in step 3, check macOS Command clicks inside a closed frame.
+[Select a leaf with Command on macOS](../evidence/0203.md#select-a-leaf-with-command-on-macos) checks Command, Shift and ordinary clicks on the selected leaf.
+
+Next in step 3, check web repeated clicks within a child frame.
