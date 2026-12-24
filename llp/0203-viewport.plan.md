@@ -583,4 +583,6 @@
 
 [Replay reflected navigation on AppKit](../evidence/0203.md#replay-reflected-navigation-on-appkit) checks the selected Ink ID and camera at ten pauses.
 
-Next in step 3, check marquee bounds in a reflected section.
+[Check marquee bounds in a reflected section](../evidence/0203.md#check-marquee-bounds-in-a-reflected-section) checks enclosure of the section and intersection of a nested child.
+
+Next in step 3, refresh deep hover after a click or zoom.

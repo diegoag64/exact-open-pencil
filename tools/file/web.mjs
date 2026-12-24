@@ -10180,6 +10180,33 @@ async function reflectedSection(browser, engine) {
         await board.waitFor();
         assert.equal(await board.getAttribute("data-selection"), "");
       }
+      if (flags === "11") {
+        // The rotated section spans (89.46,50.74)–(690.54,579.26).
+        // Ink starts at x=440.01 inside the frame. Leave room for
+        // client coordinate rounding on each side of both boundaries.
+        const box = await canvas.boundingBox();
+        const [zoom, left, top] = await canvas.evaluate(c => {
+          const m = c.getContext("2d").getTransform();
+          return [m.a, m.e, m.f];
+        });
+        const move = (x, y) => tab.mouse.move(box.x + left + zoom * x, box.y + top + zoom * y);
+        const section = await board.getAttribute("data-children");
+        assert(section && !section.includes(","));
+        for (const [x, y, right, bottom, expected] of [
+          [80, 42, 684, 587, ""], [80, 42, 698, 587, section],
+          [429, 225, 436, 240, ""], [429, 225, 444, 240, points[0][2]],
+        ]) {
+          await move(x, y);
+          await tab.mouse.down();
+          await move(right, bottom);
+          if (expected === points[0][2])
+            await tab.screenshot({ path: capture + "/" + engine + "-reflect-box.png" });
+          await tab.mouse.up();
+          await board.waitFor();
+          assert.equal(await board.getAttribute("data-selection"), expected, engine + " reflected box " + right);
+          assert.equal(await board.getAttribute("data-undo"), "");
+        }
+      }
     } finally {
       await tab.close();
     }

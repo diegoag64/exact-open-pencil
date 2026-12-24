@@ -2095,6 +2095,10 @@ extension Board {
           print("card inspector passed")
           return
         }
+        if trial == "reflected-box" {
+          try await checkReflectedBox()
+          return
+        }
         if trial == "reflected-section" || trial == "reflected-reversals" {
           try await checkReflectedSection(replay: trial == "reflected-reversals")
           return
@@ -3065,6 +3069,32 @@ extension Board {
         print("second-disposed", other.closed && other.state == nil)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func checkReflectedBox() async throws {
+    guard let window, let section = state?.rows.first, section.axes != nil,
+          let ink = section.parts?.first?.contents?.first, ink.name == "Ink"
+      else { throw Failure("Missing reflected box") }
+    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+      let point = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+      return NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    // Section right edge 690.54, Ink left edge 440.01 in page coordinates.
+    let cases: [(CGFloat, CGFloat, CGFloat, CGFloat, [String])] = [
+      (80, 42, 684, 587, []), (80, 42, 698, 587, [section.id]),
+      (429, 225, 436, 240, []), (429, 225, 444, 240, [ink.id])
+    ]
+    for (x, y, right, bottom, ids) in cases {
+      mouseDown(with: event(.leftMouseDown, x, y))
+      mouseDragged(with: event(.leftMouseDragged, right, bottom))
+      mouseUp(with: event(.leftMouseUp, right, bottom))
+      try await settle()
+      guard state?.selection == ids, state?.revision == 0, state?.dirty == false, state?.undo == nil
+        else { throw Failure("Reflected marquee at \(right)") }
+    }
+    print("reflected box passed")
   }
 
   private func checkReflectedSection(replay: Bool) async throws {

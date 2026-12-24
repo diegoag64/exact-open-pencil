@@ -807,6 +807,8 @@ def verify_page_visits(product, folder):
         (work / f"geometry.fig.reflect-{flags}.json").rename(target / "targets.json")
         result = launch(product, target, "reflected-section", "wait:5000", "light")
         assert "reflected section passed" in result, result
+    result = launch(product, work / "reflect-11", "reflected-box", "wait:5000", "light")
+    assert "reflected box passed" in result, result
     verify_card_reversals(product, work / "reflect-11", trial="reflected-reversals")
     depth = work / "nested-board"
     depth.mkdir()
