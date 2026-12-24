@@ -343,7 +343,9 @@
 
 [Toolbar keyboard access](../evidence/0201.md#toolbar-keyboard-access) covers the tab strip, command buttons, history and tour controls.
 
-Next in step 2, check Arabic punctuation in Open, the Home hint and the recent file limit error. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
+[Arabic punctuation](../evidence/0201.md#arabic-punctuation) checks visual order in the two Open labels, Home hint and limit validation.
+
+Next in step 2, restore typing in search after canceling a middle-click close of a dirty document. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

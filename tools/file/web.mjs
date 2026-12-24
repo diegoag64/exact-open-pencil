@@ -2962,6 +2962,49 @@ async function mirrorDialogs(browser, engine) {
   }
 }
 
+async function arabicPunctuation(browser, engine) {
+  const tab = await browser.newPage({ locale: "ar", viewport: { width: 1280, height: 820 } });
+  tab.setDefaultTimeout(6000);
+  const byId = id => tab.getByTestId(id);
+  async function check(label, left, contains = "") {
+    const visual = await label.evaluate(el => {
+      const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+      const range = document.createRange();
+      // The tested strings use BMP characters and fit on one line at this width.
+      return Array.from(node.data, (char, i) => {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const box = range.getBoundingClientRect();
+        return { char, x: box.left, width: box.width };
+      }).filter(c => c.width > 0).sort((a, b) => a.x - b.x).map(c => c.char).join("");
+    });
+    assert(visual.startsWith(left) && visual.includes(contains), engine + " " + JSON.stringify(visual));
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    for (const mirrored of [true, false]) {
+      assert.equal(await byId("file-search").evaluate(el => getComputedStyle(el).direction), mirrored ? "rtl" : "ltr");
+      await check(byId("home-open"), "…");
+      await check(byId("open"), "…");
+      await check(byId("home-hint"), ".", "FIG");
+      await byId("settings-open").click();
+      await byId("custom-limit").fill("1001");
+      await byId("app-settings-done").click();
+      await check(byId("limit-error"), ".1000");
+      if (mirrored) {
+        await byId("custom-limit").fill("10");
+        await byId("settings-mirror-interface").click();
+        await byId("app-settings-done").click();
+      }
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function mirrorHome(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "ar", viewport: { width: 1280, height: 820 },
@@ -5453,6 +5496,7 @@ async function localeSearch(browser, engine) {
   await mirrorView(browser, engine);
   await mirrorCommands(browser, engine);
   await mirrorDialogs(browser, engine);
+  await arabicPunctuation(browser, engine);
   await mirrorHome(browser, engine);
   await toolbarTraversal(browser, engine);
   await dialogTraversal(browser, engine);
