@@ -627,43 +627,57 @@ glowGraph.createNode("ELLIPSE", glowFrame.id, {
 });
 await Bun.write(path + "-grain.fig", (await figFormat.writeDocument(glowGraph)).data);
 
-import { createWideGamutScene } from "./tests/helpers/canvas/color-space/scene.ts";
-const wide = new SceneGraph();
-wide.documentColorSpace = "display-p3";
-createWideGamutScene(wide, wide.getPages()[0].id);
-const wideBytes = (await figFormat.writeDocument(wide)).data;
-await Bun.write(path + "-wide.fig", wideBytes);
-const { graph: wideSaved } = await figFormat.readDocument({ name: "wide.fig", data: wideBytes });
-// Blend in the document profile before reading back to the sRGB preview.
-const wideBuffer = ck.Malloc(Uint8Array, 560 * 360 * 4);
-const wideView = new SkiaRenderer(ck, ck.MakeRasterDirectSurface({
-  width: 560, height: 360, colorType: ck.ColorType.RGBA_8888,
-  alphaType: ck.AlphaType.Premul, colorSpace: ck.ColorSpace.DISPLAY_P3,
-}, wideBuffer, 560 * 4));
-try {
-  wideView.renderSceneToCanvas(wideView.surface.getCanvas(), wideSaved, wideSaved.getPages()[0].id);
-  wideView.surface.flush();
-  const image = wideView.surface.makeImageSnapshot();
+import { createWideGamutScene, createP3RenderingScene } from "./tests/helpers/canvas/color-space/scene.ts";
+
+async function p3Frame(name, build, points) {
+  const graph = new SceneGraph();
+  graph.documentColorSpace = "display-p3";
+  const { frameId } = build(graph, graph.getPages()[0].id);
+  // The paint comparison is font-independent. Text coverage belongs to LLP 0206.
+  for (const child of graph.getChildren(frameId))
+    if (child.type === "TEXT") graph.deleteNode(child.id);
+  const { width, height } = graph.getNode(frameId);
+  const data = (await figFormat.writeDocument(graph)).data;
+  await Bun.write(path + "-" + name + ".fig", data);
+  const { graph: saved } = await figFormat.readDocument({ name: name + ".fig", data });
+  if (saved.documentColorSpace !== "display-p3") throw Error("Lost P3 profile");
+  // Blend in the document profile before reading back to the sRGB preview.
+  const buffer = ck.Malloc(Uint8Array, width * height * 4);
   try {
-    const samples = [];
-    for (const column of [100, 200, 300, 435, 505]) {
-      for (const line of [100, 250]) {
-        // Multiply leaves pure red unchanged. Sample its sliver over green.
-        const [x, y] = column === 100 && line === 100 ? [146, 66] : [column, line];
-        samples.push({ x, y, rgba: Array.from(image.readPixels(x, y, {
+    const view = new SkiaRenderer(ck, ck.MakeRasterDirectSurface({
+      width, height, colorType: ck.ColorType.RGBA_8888,
+      alphaType: ck.AlphaType.Premul, colorSpace: ck.ColorSpace.DISPLAY_P3,
+    }, buffer, width * 4));
+    try {
+      view.renderSceneToCanvas(view.surface.getCanvas(), saved, saved.getPages()[0].id);
+      view.surface.flush();
+      const image = view.surface.makeImageSnapshot();
+      try {
+        const samples = points.map(([x, y]) => ({ x, y, rgba: Array.from(image.readPixels(x, y, {
           width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
           alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
-        })) });
+        })) }));
+        await Bun.write(path + "-" + name + ".json", JSON.stringify(samples));
+      } finally {
+        image.delete();
       }
+    } finally {
+      view.destroy();
     }
-    await Bun.write(path + "-wide.json", JSON.stringify(samples));
   } finally {
-    image.delete();
+    ck.Free(buffer);
   }
-} finally {
-  wideView.destroy();
-  ck.Free(wideBuffer);
 }
+
+// Multiply leaves pure red unchanged. Sample its sliver over green.
+await p3Frame("wide", createWideGamutScene, [
+  [146, 66], [100, 250], [200, 100], [200, 250], [300, 100],
+  [300, 250], [435, 100], [435, 250], [505, 100], [505, 250],
+]);
+await p3Frame("muted", createP3RenderingScene, [
+  ...Array.from({ length: 6 }, (_, i) => [60 + 80 * i, 250]),
+  ...[50, 120, 190].flatMap(x => [[x, 140], [x, 103], [x, 185]]),
+]);
 
 const outlined = new SceneGraph();
 outlined.createNode("RECTANGLE", outlined.getPages()[0].id, {

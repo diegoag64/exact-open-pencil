@@ -13411,6 +13411,16 @@ async function paintHistory(browser, engine) {
 async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   for (const dpr of [1, 2]) await widePaint(browser, engine, dpr);
+  await withPaintFixture(browser, engine, "muted", async canvas => {
+    const samples = JSON.parse(await readFile(capture + "/overlap-muted.json", "utf8"));
+    const values = await canvas.evaluate((c, samples) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return samples.map(({ x, y }) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    }, samples);
+    const delta = values.map((v, i) => Math.max(...v.map((n, j) => Math.abs(n - samples[i].rgba[j]))));
+    console.log(engine, "muted P3", delta, values);
+    assert(Math.max(...delta) <= 3);
+  });
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
   await paintGrain(browser, engine);
