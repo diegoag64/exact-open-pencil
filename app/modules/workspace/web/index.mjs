@@ -1,4 +1,4 @@
-import { hitsShape, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
+import { hitsShape, nodeCornerRadii, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
@@ -1568,10 +1568,19 @@ class Workspace {
       }
     }
     if (this.hover?.index === index) {
-      const { x, y, width, height } = this.hover.row;
+      const { x, y, width, height, outline } = this.hover.row;
       ctx.lineWidth = 1 / scale;
       ctx.strokeStyle = "#285df6";
-      ctx.strokeRect(x, y, width, height);
+      const radii = outline && nodeCornerRadii(outline);
+      if (radii?.some(Boolean)) {
+        ctx.save();
+        ctx.translate(x + (outline.flipX ? width : 0), y + (outline.flipY ? height : 0));
+        ctx.scale(outline.flipX ? -1 : 1, outline.flipY ? -1 : 1);
+        ctx.beginPath();
+        ctx.roundRect(0, 0, width, height, radii);
+        ctx.stroke();
+        ctx.restore();
+      } else ctx.strokeRect(x, y, width, height);
     }
     const marquee = this.drag?.canvas === canvas && this.drag.marquee;
     if (marquee) {

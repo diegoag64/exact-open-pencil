@@ -97,4 +97,6 @@
 
 [Movable members of a selection](../evidence/0203.md#movable-members-of-a-selection) checks locked members and a second press during pane activation.
 
-Next in step 1, check the hover outline against the rectangle contour.
+[Rounded hover outline](../evidence/0203.md#rounded-hover-outline) checks the empty corner and arc pixels.
+
+Next in step 2, check pixel grid visibility at the device scale threshold.

@@ -30,6 +30,7 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { hitsShape, strokeReach } from "./packages/scene-graph/src/outline/hit.ts";'
+                          b'export { nodeCornerRadii } from "./packages/scene-graph/src/corners.ts";'
                           b'export { LAYER_HIT_PAD } from "./packages/core/src/constants.ts";'))
     # Only the four viewport cursors. Avoid the image decoders imported by
     # the full tool-cursor registry.

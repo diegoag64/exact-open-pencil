@@ -6249,6 +6249,40 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function roundedHover(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.shapes.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const sample = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const patch = (x, y) => Array.from(ctx.getImageData(x, y, 6, 6).data);
+      return { corner: patch(30, 38), arc: patch(41, 49) };
+    });
+    const before = await sample();
+    await canvas.hover({ position: { x: 82, y: 90 } });
+    const hover = await sample();
+    assert.deepEqual(hover.corner, before.corner, engine + " empty corner");
+    assert.notDeepEqual(hover.arc, before.arc, engine + " rounded outline");
+    await canvas.hover({ position: { x: 10, y: 10 } });
+    assert.deepEqual(await sample(), before, engine + " hover cleared");
+    assert.equal(await board.getAttribute("data-selection"), "");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function paintHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7632,6 +7666,7 @@ async function localeSearch(browser, engine) {
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
+  await roundedHover(browser, engine);
   await paintHit(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);
