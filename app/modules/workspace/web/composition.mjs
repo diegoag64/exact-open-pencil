@@ -12,7 +12,7 @@ export function paintBackdrop(ctx, rows, color) {
 export function drawRaster(ctx, row, image, x, y) {
   if (!row.blendMode) return ctx.drawImage(image, x, y);
   ctx.save();
-  ctx.globalCompositeOperation = row.blendMode.toLowerCase();
+  ctx.globalCompositeOperation = row.blendMode.toLowerCase().replaceAll("_", "-");
   ctx.drawImage(image, x, y);
   ctx.restore();
 }

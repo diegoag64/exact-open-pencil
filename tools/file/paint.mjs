@@ -187,3 +187,44 @@ await Bun.write(path + "-roots.json", JSON.stringify(reference));
 
 roots.documentColorSpace = "display-p3";
 await Bun.write(path + "-p3-roots.fig", (await figFormat.writeDocument(roots)).data);
+
+// Cross a colored sibling and the page with one translucent strip per mode.
+const modes = ["DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN",
+  "COLOR_DODGE", "OVERLAY", "HARD_LIGHT", "DIFFERENCE",
+  "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY"];
+const strips = new SceneGraph();
+const stripPage = strips.getPages()[0];
+const ink = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
+const ground = ink(0.24, 0.48, 0.72);
+setPageBackgrounds(strips, stripPage, [ground]);
+strips.createNode("RECTANGLE", stripPage.id, {
+  x: 0, y: 0, width: 650, height: 100, fills: [ink(0.87, 0.43, 0.19)],
+});
+for (const [index, blendMode] of modes.entries()) {
+  strips.createNode("RECTANGLE", stripPage.id, {
+    name: blendMode, x: index * 50 + 4, y: 20, width: 42, height: 160,
+    opacity: 0.7, blendMode, fills: [ink(0.33, 0.21, 0.92)],
+  });
+}
+await Bun.write(path + "-modes.fig", (await figFormat.writeDocument(strips)).data);
+const modeView = new SkiaRenderer(ck, ck.MakeSurface(650, 200));
+try {
+  Object.assign(modeView, { viewportWidth: 650, viewportHeight: 200, dpr: 1,
+    pageId: stripPage.id, pageColor: ground.color, showRulers: false });
+  modeView.render(strips, new Set(), {}, 1, "scene");
+  const image = modeView.surface.makeImageSnapshot();
+  try {
+    const rows = modes.map((mode, i) => ({
+      mode, x: i * 50 + 25, pixels: [60, 140].map(y =>
+        Array.from(image.readPixels(i * 50 + 25, y, {
+          width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+          alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+        }))),
+    }));
+    await Bun.write(path + "-modes.json", JSON.stringify(rows));
+  } finally {
+    image.delete();
+  }
+} finally {
+  modeView.destroy();
+}

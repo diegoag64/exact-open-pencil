@@ -72,6 +72,12 @@ function layout(node) {
 }
 const rendered = new Set();
 const retired = new Set();
+// Modes shared by Canvas2D and the standard Skia blend operations.
+const compositeModes = new Set([
+  "DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN", "COLOR_DODGE",
+  "OVERLAY", "HARD_LIGHT", "DIFFERENCE", "EXCLUSION",
+  "HUE", "SATURATION", "COLOR", "LUMINOSITY",
+]);
 const rasterFields = new Set([
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
@@ -272,7 +278,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const n = graph.getNode(row.id);
     // The web blend pass currently uses an sRGB surface. Leave P3 page
     // paint on the host background until the scene can preserve its gamut.
-    if (graph.documentColorSpace === "srgb" && (n.blendMode === "MULTIPLY" || n.blendMode === "SCREEN"))
+    if (graph.documentColorSpace === "srgb" && compositeModes.has(n.blendMode))
       row.blendMode = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };

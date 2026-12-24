@@ -650,7 +650,7 @@ final class Board: NSView, NSTextFieldDelegate {
   // Quartz otherwise blends in the display profile. Composite in sRGB
   // before the final color conversion, one device-aligned patch at a time.
   private func composite(_ layers: [Layer], page: PagePaint, target: (Layer) -> CGRect?) -> Bool {
-    guard layers.contains(where: { $0.blendMode != nil }),
+    guard layers.contains(where: { $0.blendMode == "MULTIPLY" || $0.blendMode == "SCREEN" }),
           let display = NSGraphicsContext.current?.cgContext,
           let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
     let clip = display.convertToDeviceSpace(display.boundingBoxOfClipPath).integral

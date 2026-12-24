@@ -12568,6 +12568,24 @@ async function withPaintFixture(browser, engine, fixture, check) {
   }
 }
 
+async function paintModes(browser, engine) {
+  const rows = JSON.parse(await readFile(capture + "/overlap-modes.json", "utf8"));
+  await withPaintFixture(browser, engine, "modes", async canvas => {
+    const pixels = await canvas.evaluate((c, rows) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return rows.map(({ x }) => [60, 140].map(y =>
+        [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]));
+    }, rows);
+    const errors = rows.map((row, i) => {
+      const expected = row.pixels.flat();
+      const delta = Math.max(...pixels[i].flat().map((v, j) => Math.abs(v - expected[j])));
+      console.log(engine, row.mode, delta, pixels[i], row.pixels);
+      return delta;
+    });
+    assert(Math.max(...errors) <= 2);
+  });
+}
+
 async function paintRoots(browser, engine) {
   // Until P3 scene composition is available, leave unpainted pixels
   // transparent over the wide-gamut CSS page in both views.
@@ -12786,6 +12804,7 @@ async function paintHistory(browser, engine) {
 
 async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
+  await paintModes(browser, engine);
   await paintRoots(browser, engine);
   await paintBlend(browser, engine);
   await paintImages(browser, engine);
