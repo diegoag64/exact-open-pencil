@@ -1641,9 +1641,10 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       return
     }
-    // Read-only cards can participate in a selection but never move.
-    if let hit, hit.frame == true, hit.parts == nil, event.modifierFlags.contains(.shift),
-       selected.allSatisfy({ id in rows.contains { $0.id == id && $0.frame == true } }) {
+    // Shift can toggle a rectangle alongside a frame, but the worker
+    // cannot move a selection containing a frame.
+    if let hit, event.modifierFlags.contains(.shift),
+       hit.frame == true || rows.contains(where: { $0.frame == true && selected.contains($0.id) }) {
       // Inactive presses go through paneCommand so an open position
       // field commits before activation. For removal, wait for release.
       if state.activePane == nil || state.activePane == index {

@@ -803,6 +803,34 @@ extension Board {
           print("move threshold passed")
           return
         }
+        if trial == "mixed-card" {
+          guard let window, let rows = state?.rows, rows.count == 3, rows[2].frame == true
+            else { throw Failure("Expected mixed frame scene") }
+          let rect = rows[1], card = rows[2]
+          @MainActor func check(_ row: Layer, _ ids: [String], drag: Bool = false, shift: Bool = true) async throws {
+            let box = project(row.box)
+            func event(_ type: NSEvent.EventType, _ dx: CGFloat) -> NSEvent {
+              let point = convert(CGPoint(x: box.midX + dx, y: box.midY), to: nil)
+              return NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? [.shift] : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            mouseDown(with: event(.leftMouseDown, 0))
+            if drag { mouseDragged(with: event(.leftMouseDragged, 12)) }
+            mouseUp(with: event(.leftMouseUp, drag ? 12 : 0))
+            try await settle()
+            guard state?.selection == ids, state?.revision == 0, start == nil, preview == nil
+              else { throw Failure("Mixed card selection") }
+          }
+          try await check(rect, [rect.id], shift: false)
+          try await check(card, [rect.id, card.id])
+          try await check(rect, [rect.id, card.id], drag: true)
+          try await check(rect, [card.id])
+          try await check(rect, [card.id, rect.id], drag: true)
+          try await check(card, [rect.id])
+          print("mixed card passed")
+          return
+        }
         if trial == "card-inspector" {
           guard let window, let rows = state?.rows, rows.count == 3, rows[2].frame == true
             else { throw Failure("Expected mixed frame scene") }

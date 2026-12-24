@@ -269,4 +269,6 @@
 
 [Start a marquee at the frame edge](../evidence/0203.md#start-a-marquee-at-the-frame-edge) checks right and bottom frame edges on both hosts.
 
-Next in step 3, shift-select a child during a macOS position edit.
+[Shift-select macOS rectangles with frame cards](../evidence/0203.md#shift-select-macos-rectangles-with-frame-cards) checks mixed selections and drag suppression.
+
+Next in step 3, include frame edges in card and secondary clicks.
