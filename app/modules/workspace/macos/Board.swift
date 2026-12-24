@@ -805,6 +805,17 @@ final class Board: NSView, NSTextFieldDelegate {
           NSColor.controlAccentColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
+          if highlighted, let path = row.roundedPath, let context = NSGraphicsContext.current?.cgContext {
+            context.saveGState()
+            context.translateBy(x: pane.origin.x, y: pane.origin.y)
+            context.scaleBy(x: pane.scale, y: pane.scale)
+            context.concatenate(placement)
+            context.addPath(path)
+            context.setLineWidth(1 / pane.scale)
+            context.strokePath()
+            context.restoreGState()
+            continue
+          }
           for corner in [CGPoint.zero, CGPoint(x: row.width, y: 0), CGPoint(x: row.width, y: row.height),
                          CGPoint(x: 0, y: row.height)] {
             let world = corner.applying(placement)

@@ -781,6 +781,30 @@ extension Board {
           print("locked rectangles passed")
           return
         }
+        if trial == "rounded-hover" {
+          guard let window, let row = state?.rows.first else { throw Failure("Missing rounded rectangle") }
+          let box = project(row.box)
+          @MainActor func move(_ x: CGFloat, _ y: CGFloat) {
+            let point = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
+            mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!)
+          }
+          @MainActor func crop(_ x: CGFloat) throws -> Data {
+            let area = CGRect(x: box.minX + x, y: box.minY - 2, width: 8, height: 8)
+            guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing round crop") }
+            cacheDisplay(in: area, to: rep)
+            return rep.representation(using: .png, properties: [:])!
+          }
+          let corner = try crop(0), edge = try crop(46)
+          move(2, 2)
+          guard hover == nil else { throw Failure("Rounded corner hit") }
+          move(50, 50)
+          guard hover?.id == row.id, try crop(0) == corner, try crop(46) != edge,
+                state?.revision == 0 else { throw Failure("Square hover on rounded layer") }
+          print("rounded hover passed")
+          return
+        }
         if trial == "hidden-rectangles" || trial == "clear-rectangles" {
           guard let window, let back = state?.rows.first, state?.rows.count == (trial == "hidden-rectangles" ? 3 : 2),
                 state?.images.count == 1, scale == 1 else { throw Failure("Unexpected layer bounds or paint") }

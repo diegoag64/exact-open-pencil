@@ -11,6 +11,44 @@ struct Layer: Decodable {
   let parts: [Layer]?
   let nested, clip, frame, hasPaint: Bool?
 
+  struct Outline: Decodable {
+    let cornerRadius, cornerSmoothing: CGFloat
+    let topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius: CGFloat
+    let independentCorners, flipX, flipY: Bool
+    struct Paint: Decodable {}
+    let fills, strokes: [Paint]
+  }
+  let outline: Outline?
+
+  // Fit each corner to its two adjacent edges, as in scene-graph/corners.ts.
+  var roundedPath: CGPath? {
+    guard let o = outline, o.cornerSmoothing == 0 else { return nil }
+    var r = o.independentCorners
+      ? [o.topLeftRadius, o.topRightRadius, o.bottomRightRadius, o.bottomLeftRadius]
+      : Array(repeating: o.cornerRadius, count: 4)
+    r = r.map { max(0, $0) }
+    guard r.contains(where: { $0 > 0 }) else { return nil }
+    let edges = [width, height, width, height]
+    let fit = (0..<4).map { i -> CGFloat in
+      let sum = r[i] + r[(i + 1) % 4]
+      return sum > edges[i] ? edges[i] / sum : 1
+    }
+    for i in 0..<4 { r[i] *= min(fit[i], fit[(i + 3) % 4]) }
+    if axes == nil {
+      if o.flipX { r.swapAt(0, 1); r.swapAt(3, 2) }
+      if o.flipY { r.swapAt(0, 3); r.swapAt(1, 2) }
+    }
+    let path = CGMutablePath()
+    let corners = [CGPoint.zero, CGPoint(x: width, y: 0), CGPoint(x: width, y: height), CGPoint(x: 0, y: height)]
+    path.move(to: CGPoint(x: r[0], y: 0))
+    for i in [1, 2, 3, 0] {
+      if r[i] == 0 { path.addLine(to: corners[i]) }
+      else { path.addArc(tangent1End: corners[i], tangent2End: corners[(i + 1) % 4], radius: r[i]) }
+    }
+    path.closeSubpath()
+    return path
+  }
+
   func hit(at point: CGPoint, secondary: Bool = false) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
     if let parts {
@@ -21,7 +59,11 @@ struct Layer: Decodable {
       }
       guard secondary, hasPaint == true else { return nil }
     }
-    return localBox.contains(point.applying(transform(at: box.origin).inverted())) ? self : nil
+    let local = point.applying(transform(at: box.origin).inverted())
+    guard localBox.contains(local) else { return nil }
+    if let outline, !outline.fills.isEmpty, outline.strokes.isEmpty,
+       let path = roundedPath, !path.contains(local) { return nil }
+    return self
   }
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
   func transform(at origin: CGPoint) -> CGAffineTransform {

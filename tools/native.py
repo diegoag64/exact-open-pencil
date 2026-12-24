@@ -770,6 +770,12 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.cards.fig").rename(cards / "gold-preview.fig")
     result = launch(product, cards, "card-inspector", "wait:5000", "light")
     assert "card inspector passed" in result, result
+    rounded = work / "rounded-hover"
+    rounded.mkdir()
+    (rounded / "welcome.done").touch()
+    (work / "geometry.fig.shapes.fig").rename(rounded / "gold-preview.fig")
+    result = launch(product, rounded, "rounded-hover", "wait:5000", "light")
+    assert "rounded hover passed" in result, result
     keys = work / "keys"
     keys.mkdir()
     (keys / "welcome.done").touch()

@@ -227,4 +227,6 @@
 
 [Check hover across macOS panes](../evidence/0203.md#check-hover-across-macos-panes) checks per-pane selection and focus changes.
 
-Next in step 3, check rounded macOS outlines and corner hits.
+[Round macOS hover outlines](../evidence/0203.md#round-macos-hover-outlines) checks empty corners and the straight edge.
+
+Next in step 3, check smoothed macOS hover outlines.
