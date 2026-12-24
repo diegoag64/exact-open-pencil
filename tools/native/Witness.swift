@@ -349,6 +349,9 @@ extension Board {
             else { throw Failure("Expected read-only rotated child") }
           try await press(170)
           guard state?.selection == [] else { throw Failure("Frame intercepted empty space") }
+          try await press(200)
+          guard state?.selection == [child.id] else { throw Failure("Child on frame edge") }
+          try await press(170)
           try await press(215)
           guard state?.selection == (trial == "turnclip" ? [] : [child.id]), state?.revision == 0
             else { throw Failure("Child clip boundary") }

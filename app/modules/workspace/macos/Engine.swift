@@ -14,7 +14,8 @@ struct Layer: Decodable {
   func hit(at point: CGPoint) -> Layer? {
     guard hidden != true, locked != true, unpainted != true else { return nil }
     if let parts {
-      guard clip != true || box.contains(point) else { return nil }
+      guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
+                             point.y >= box.minY && point.y <= box.maxY) else { return nil }
       for child in parts.reversed() {
         if let hit = child.hit(at: point) { return hit }
       }

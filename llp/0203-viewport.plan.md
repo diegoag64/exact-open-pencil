@@ -133,4 +133,6 @@
 
 [Select frame children on macOS](../evidence/0203.md#select-frame-children-on-macos) checks rotated child positions and the clip boundary.
 
+[Hits on the native frame edge](../evidence/0203.md#hits-on-the-native-frame-edge) includes the maximum clip coordinates.
+
 Next in step 2, check web ruler ticks against the camera.
