@@ -6249,6 +6249,56 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function pixelGrid(browser, engine) {
+  for (const deviceScaleFactor of [1, 2]) {
+    const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      await tab.getByTestId("home-new-design").click();
+      const canvas = tab.locator("canvas:visible");
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await idle.waitFor();
+      const pixels = () => canvas.evaluate(c => {
+        const data = c.getContext("2d").getImageData(0, 0, 24, 24).data;
+        return Array.from(data.filter((_, i) => i % 4 === 3));
+      });
+      await canvas.focus();
+      await tab.keyboard.down("z");
+      for (let step = deviceScaleFactor; step < 8; step *= 2) {
+        assert((await pixels()).every(a => a === 0));
+        await canvas.click({ position: { x: 32, y: 40 } });
+        await idle.waitFor();
+      }
+      await tab.keyboard.up("z");
+      const grid = await pixels();
+      assert(grid[0] > 0, engine + " grid at " + deviceScaleFactor);
+      assert(grid.every((a, i) => a === (i % 8 === 0 || Math.floor(i / 24) % 8 === 0 ? grid[0] : 0)),
+        engine + " single device pixel, including intersections");
+      await tab.keyboard.press("Shift+Quote");
+      assert((await pixels()).every(a => a === 0));
+      await tab.keyboard.press("Shift+Quote");
+      assert.deepEqual(await pixels(), grid);
+      const { x, y } = await canvas.boundingBox();
+      await tab.mouse.move(x + 80, y + 80);
+      await tab.mouse.down({ button: "middle" });
+      await tab.mouse.move(x + 83, y + 81);
+      const shifted = await pixels();
+      assert(shifted.every((a, i) => a === (i % 8 === 3 * deviceScaleFactor ||
+        Math.floor(i / 24) % 8 === deviceScaleFactor ? grid[0] : 0)), engine + " pan preview");
+      await tab.mouse.up({ button: "middle" });
+      await idle.waitFor();
+      assert.deepEqual(await pixels(), shifted);
+      assert.equal(await idle.getAttribute("data-selection"), "");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function roundedHover(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7666,6 +7716,7 @@ async function localeSearch(browser, engine) {
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
+  await pixelGrid(browser, engine);
   await roundedHover(browser, engine);
   await paintHit(browser, engine);
   await splitBox(browser, engine);

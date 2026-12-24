@@ -16,6 +16,22 @@ const grabbing = cursorFor(closedHand, "grabbing");
 const magnifyIn = cursorFor(zoomIn, "zoom-in");
 const magnifyOut = cursorFor(zoomOut, "zoom-out");
 
+// Canvas2D counterpart of core/canvas/overlays/pixel-grid.sksl.
+// Fill the union once so intersections have the same alpha as each line.
+function drawPixelGrid(ctx, step, left, top, page) {
+  const { width, height } = ctx.canvas;
+  const { r, g, b } = page;
+  ctx.save();
+  ctx.resetTransform();
+  ctx.fillStyle = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5
+    ? "rgba(255,255,255,0.142)" : "rgba(0,0,0,0.053)";
+  const lines = new Path2D();
+  for (let x = left % step; x < width; x += step) lines.rect(Math.round(x), 0, 1, height);
+  for (let y = top % step; y < height; y += step) lines.rect(0, Math.round(y), width, 1);
+  ctx.fill(lines);
+  ctx.restore();
+}
+
 const layoutKey = "open-pencil:editor-layout";
 const widthsKey = "open-pencil:editor-sidebar-widths";
 function readLayout() {
@@ -1555,18 +1571,22 @@ class Workspace {
     const moving = this.drag ?? this.pendingMove;
     const selection = this.drag?.canvas === canvas && this.drag.boxIds
       || this.state.paneSelections?.[index] || this.state.selection;
+    const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
+      !this.tabs.get(this.active)?.hidePixelGrid;
+    const outlines = [];
     for (const row of rows) {
       const { x, y } = moving?.group?.has(row.id)
         ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
         : moving?.id === row.id ? moving : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
       ctx.drawImage(bitmap, x + dx, y + dy);
-      if (selection.includes(row.id)) {
-        ctx.lineWidth = 2 / displayScale;
-        ctx.strokeStyle = "#285df6";
-        ctx.strokeRect(x, y, row.width, row.height);
-      }
+      if (selection.includes(row.id)) outlines.push([x, y, row.width, row.height]);
     }
+    if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
+      (preview?.top ?? top) * ratio, pageColor);
+    ctx.lineWidth = 2 / displayScale;
+    ctx.strokeStyle = "#285df6";
+    for (const box of outlines) ctx.strokeRect(...box);
     if (this.hover?.index === index) {
       const { x, y, width, height, outline } = this.hover.row;
       ctx.lineWidth = 1 / scale;
@@ -2181,6 +2201,15 @@ class Workspace {
       if (e.key === "Escape" && !e.isComposing && this.drag) cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      if (!mod && e.shiftKey && e.code === "Quote") {
+        e.preventDefault();
+        const tab = this.tabs.get(this.active);
+        if (tab && !e.repeat) {
+          tab.hidePixelGrid = !tab.hidePixelGrid;
+          this.paint();
+        }
+        return;
+      }
       if (!mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (!this.hand && !this.drag && !e.repeat) {

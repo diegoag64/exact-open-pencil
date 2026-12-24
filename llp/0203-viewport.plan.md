@@ -99,4 +99,6 @@
 
 [Rounded hover outline](../evidence/0203.md#rounded-hover-outline) checks the empty corner and arc pixels.
 
-Next in step 2, check pixel grid visibility at the device scale threshold.
+[Web pixel grid](../evidence/0203.md#web-pixel-grid) checks device density, pan and the keyboard toggle.
+
+Next in step 2, check smoothed corners on the web hover outline.
