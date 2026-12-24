@@ -586,6 +586,12 @@ component App:
     EditorCommand(id="undo", group="Edit", label=undoLabel, keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
     EditorCommand(id="redo", group="Edit", label=redoLabel, keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
+  state minimapLabel = ""
+  state minimapShown = true
+  action setMinimapLabel(value: string):
+    minimapLabel = value
+  action setMinimapShown(value: bool):
+    minimapShown = value
   state toggleLabel = ""
   state toggleAvailable = false
   action setToggleLabel(value: string):
@@ -594,7 +600,7 @@ component App:
     if paletteOpen && toggleAvailable != value && highlighted != "":
       paletteChoice = highlighted
     toggleAvailable = value
-    if !value && focusedMenuItem == "toggle-ui":
+    if !value && (focusedMenuItem == "toggle-ui" || focusedMenuItem == "view-minimap"):
       focus("command-zoom-100")
   state viewLabels = "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down|Previous page|Next page"
   action setViewLabels(value: string):
@@ -610,6 +616,7 @@ component App:
   ]
   derive panelCommands = [
     EditorCommand(id="toggle-ui", group="View", label=toggleLabel, keys="Cmd + Backslash", enabled=editorAvailable && toggleAvailable),
+    EditorCommand(id="view-minimap", group="View", label=minimapLabel, keys="", enabled=editorAvailable && toggleAvailable),
     EditorCommand(id="split-right", group="View", label=part(viewLabels, 5), keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
     EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
   ].filter(item => item.label != "")
@@ -701,6 +708,8 @@ component App:
         drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":
         drawing-view.redo(target="board", fromPalette=fromPalette)
+      elif id == "view-minimap":
+        drawing-view.toggleMinimap(target="board")
       elif id == "toggle-ui":
         drawing-view.toggleUI(target="board")
       elif id == "theme-light" || id == "theme-dark" || id == "theme-auto":
@@ -1073,6 +1082,9 @@ component App:
                       if item.id == "theme-light" || item.id == "theme-dark" || item.id == "theme-auto":
                         button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-shrink=0, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitemradio", aria-checked=(item.id == `theme-${appearance}`), color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
                           text(item.id == `theme-${appearance}` ? `✓  ${item.label}` : item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                      elif item.id == "view-minimap":
+                        button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-shrink=0, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitemcheckbox", aria-checked=(minimapShown), color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
+                          text(minimapShown ? `✓  ${item.label}` : item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                       else:
                         button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-shrink=0, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
                           text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
@@ -1143,4 +1155,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(tabindex=0, style=[Card], id=`actions-${part(entry, 0)}`, width=44, height=44, padding-left=0, padding-right=0, justify-content="center", aria-haspopup="menu", popovertarget="recent-actions", press=aimActions(part(entry, 0)), keydown=guardActivationRepeat, aria-label=`${recentActions.split("{name}").join(part(entry, 1))} (${recentDetail(entry, recentLocation)})`, testId=`file-actions-${index}`):
                     text("⋯", font-size=20, color="muted")
-      drawing-view(modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

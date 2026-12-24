@@ -6545,6 +6545,16 @@ async function minimapOptions(browser, engine) {
     await start();
     const map = tab.getByRole("img", { name: "Minimap", exact: true });
     await map.waitFor();
+    const toggle = tab.getByTestId("view-minimap");
+    for (const checked of [true, false]) {
+      await tab.getByTestId("view-menu").click();
+      await toggle.waitFor();
+      assert.equal(await toggle.getAttribute("role"), "menuitemcheckbox");
+      assert.equal(await toggle.getAttribute("aria-checked"), String(checked));
+      await toggle.click();
+      await tab.locator("canvas:focus").waitFor();
+      assert.equal(await map.count(), checked ? 0 : 1);
+    }
     const hide = tab.getByRole("menuitem", { name: "Hide minimap", exact: true });
     const bounds = await map.boundingBox();
     await tab.mouse.move(bounds.x + 5, bounds.y + 50);
@@ -9572,7 +9582,7 @@ async function commandPalette() {
 }
 
 async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
-  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "theme-light", "theme-dark", "theme-auto", "toggle-ui", "split-right", "split-down"];
+  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "theme-light", "theme-dark", "theme-auto", "toggle-ui", "view-minimap", "split-right", "split-down"];
   const enabled = canSplit ? ids : ids.slice(0, -2);
   await tab.getByTestId("view-menu").press("Enter");
   await tab.locator('[data-testid="zoom-100"]:focus').waitFor();

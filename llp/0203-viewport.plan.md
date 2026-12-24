@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/locale.mjs`, `tools/file/locale.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/style.mjs`, `tools/file/web.mjs`
+**Governs:** `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/locale.mjs`, `tools/file/locale.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/style.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -179,4 +179,6 @@
 
 [Hide the web minimap by right click](../evidence/0203.md#hide-the-web-minimap-by-right-click) checks context actions and keyboard dismissal.
 
-Next in step 2, toggle the minimap from the View menu.
+[Toggle the minimap in View](../evidence/0203.md#toggle-the-minimap-in-view) checks the shared command and its web checkbox.
+
+Next in step 2, check guide snaps when moving a layer.

@@ -882,6 +882,8 @@ class Workspace {
     this.events.emit("toggleAvailable", !this.compact.matches);
     this.events.emit("toggleLabel", toggleLabels[code]);
     this.events.emit("viewLabels", viewLabels[code]);
+    this.events.emit("minimapLabel", minimapLabels[code][0]);
+    this.events.emit("minimapShown", !this.hideMinimap);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
@@ -1075,7 +1077,7 @@ class Workspace {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
     }
-    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "toggleMinimap", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -1126,6 +1128,12 @@ class Workspace {
     if (this.state.tour) {
       if (name === "nextChapter" || name === "previousChapter")
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
+      return;
+    }
+    if (name === "toggleMinimap") {
+      if (this.compact.matches) return;
+      this.setMinimapHidden(!this.hideMinimap);
+      this.activeCanvas().focus();
       return;
     }
     if (name === "toggleUI") {
@@ -2189,6 +2197,7 @@ class Workspace {
   }
   setMinimapHidden(hidden) {
     this.hideMinimap = hidden;
+    this.events.emit("minimapShown", !hidden);
     try { localStorage.setItem(minimapKey, hidden ? "off" : "on"); } catch {}
     this.labelPanes();
     this.paint();

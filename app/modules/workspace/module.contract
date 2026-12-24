@@ -9,6 +9,9 @@ module:
     event toggleLabel(value: string)
     event modalIsolation(value: bool)
     event toggleAvailable(value: bool)
+    event minimapLabel(value: string)
+    event minimapShown(value: bool)
+    command toggleMinimap() once
     command toggleUI() once
     command zoom100() once
     command zoomFit() once

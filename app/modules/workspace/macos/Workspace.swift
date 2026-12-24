@@ -171,6 +171,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
+      // No minimap label is published until the native overlay is available.
+      case .toggleMinimap: break
       case .toggleUI: board.toggleUI()
       case .scrollTabs, .setInterfaceScale, .setRecentView, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
