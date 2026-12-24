@@ -6472,7 +6472,23 @@ async function wheelZoom(browser, engine) {
       }, expected);
       assert(error < 0.01, engine + " pointer drift " + error);
     }
-    const pinch = 2 ** (5.2 / 50);
+    // zoom-pan.spec.ts sends fifty pinch steps before the next animation frame.
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      let count = 0;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op === "zoomPane") count++;
+        return post.call(this, message, ...args);
+      };
+      window.finishBurst = () => {
+        Worker.prototype.postMessage = post;
+        return count;
+      };
+    });
+    await zoom(Array(50).fill({ ctrlKey: true, deltaY: -5, bubbles: true }), 32);
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.evaluate(() => window.finishBurst()), 1, engine + " zoom submissions");
+    const pinch = 32 * 2 ** (5.2 / 50);
     await zoom(wheel, pinch);
     await zoom([{ deltaX: 20 }, { metaKey: true, deltaY: -100 }], pinch * Math.exp(0.5));
     await zoom(Array(4).fill({ metaKey: true, deltaY: -1000 }), 256);

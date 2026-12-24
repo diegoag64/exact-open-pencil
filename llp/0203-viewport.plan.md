@@ -419,4 +419,6 @@
 
 [Replay navigation across real FIG covers in browsers](../evidence/0203.md#replay-navigation-across-real-fig-covers-in-browsers) checks camera, layer identity and clean state on both files.
 
+[Check fifty wheel steps in one browser frame](../evidence/0203.md#check-fifty-wheel-steps-in-one-browser-frame) checks the pinned burst before the host replays.
+
 Next in step 3, replay the same covers in the background macOS host.
