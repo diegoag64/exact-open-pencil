@@ -2005,7 +2005,7 @@ class Workspace {
       if (ids.length > 1) {
         drag.group = new Set(ids);
         for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
-        drag.toggleOnly = page.framed && drag.group.has(page.rows[0].id);
+        drag.toggleOnly = hasChild || (page.framed && drag.group.has(page.rows[0].id));
         // The worker can only translate unlocked rectangles together.
         // A plain press can still pick up one editable member of a mixed set.
         if (drag.toggleOnly && !shift) {
@@ -2062,6 +2062,19 @@ class Workspace {
       const target = this.canvasHit(index, e, false, true);
       const scope = target?.parts;
       const hit = scope ? null : target;
+      if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {
+        const frame = (this.state.panePages?.[index] ?? this.state).rows[0];
+        const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+        // A nested selection has no move intent yet. Toggle it without
+        // arming a top-level drag. Adding a child replaces its ancestor.
+        if (hit.nested || frame?.parts?.some(row => selected.includes(row.id))) {
+          const ids = selected.includes(hit.id) ? selected.filter(id => id !== hit.id)
+            : [...selected.filter(id => !hit.nested || id !== frame.id), hit.id];
+          e.preventDefault();
+          this.fields.find(field => field.matches(":focus"))?.blur();
+          return this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+        }
+      }
       if (!hit && e.pointerType === "mouse" && !this.busy) {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();

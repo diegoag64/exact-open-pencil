@@ -6544,6 +6544,48 @@ async function clearScope(browser, engine) {
   }
 }
 
+async function childShift(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.scope.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const { x, y, width, height } = await canvas.boundingBox();
+    const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
+    const selection = () => board.getAttribute("data-selection");
+    const [frame, sibling] = (await board.getAttribute("data-children")).split(",");
+    const press = async (dx, dy, shift = false) => {
+      if (shift) await tab.keyboard.down("Shift");
+      await tab.mouse.click(left + dx, top + dy);
+      if (shift) await tab.keyboard.up("Shift");
+      return selection();
+    };
+    const first = await press(55, 55);
+    const second = await press(125, 55);
+    assert(first && second && first !== second);
+    assert.equal(await press(55, 55, true), [second, first].join(","), engine + " add child");
+    assert.equal(await press(125, 55, true), first, engine + " remove child");
+    assert.equal(await press(125, 130, true), [first, sibling].join(","), engine + " add sibling");
+    assert.equal(await press(55, 55, true), sibling, engine + " remove across levels");
+    assert.equal(await press(55, 55, true), [sibling, first].join(","), engine + " add across levels");
+    await tab.locator(".layers button").first().click();
+    assert.equal(await selection(), frame);
+    assert.equal(await press(55, 55, true), first, engine + " replace ancestor");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function insideBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -8070,6 +8112,7 @@ async function localeSearch(browser, engine) {
   await groupDrag(browser, engine);
   await mixedPress(browser, engine);
   await clearScope(browser, engine);
+  await childShift(browser, engine);
   await insideBox(browser, engine);
   await frameChild(browser, engine);
   await frameBox(browser, engine);

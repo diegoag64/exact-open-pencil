@@ -121,4 +121,6 @@
 
 [Inspector positions in layer coordinates](../evidence/0203.md#inspector-positions-in-layer-coordinates) checks frame-relative values and editing a turned rectangle.
 
-Next in step 2, check Shift clicks with a child selected.
+[Shift clicks inside frames](../evidence/0203.md#shift-clicks-inside-frames) checks sibling toggles and ancestor replacement.
+
+Next in step 2, check Enter and Escape with frame children.
