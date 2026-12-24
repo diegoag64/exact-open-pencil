@@ -5506,6 +5506,60 @@ async function pinchContinuation(browser, engine) {
   }
 }
 
+async function splitTouch(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const panes = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    const canvas = panes.first();
+    await panes.nth(1).waitFor();
+    const read = () => panes.evaluateAll(els => els.map(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    }));
+    const before = await read();
+    const session = engine === "chromium" ? await tab.context().newCDPSession(tab) : null;
+    const box = await canvas.boundingBox();
+    const pinch = async (type, offset = 0) => {
+      const xs = type === "Start" ? [80, 160] : type === "Move" ? [60, 220] : [];
+      const touchPoints = xs.map((x, id) => ({ x: box.x + x + offset, y: box.y + 100, id }));
+      if (session) {
+        await session.send("Input.dispatchTouchEvent", { type: "touch" + type, touchPoints });
+      } else {
+        await canvas.evaluate((c, { type, touchPoints }) => {
+          const targetTouches = touchPoints.map(({ x, y }) => ({ clientX: x, clientY: y }));
+          c.dispatchEvent(Object.assign(new Event("touch" + type.toLowerCase(), { cancelable: true }), { targetTouches }));
+        }, { type, touchPoints });
+      }
+    };
+    const idle = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    const zoomed = [2, before[0][1] * 2 - 100, before[0][2] * 2 - 100];
+    for (const end of ["Cancel", "End"]) {
+      await pinch("Start");
+      await pinch("Move");
+      assert.deepEqual(await read(), [zoomed, before[1]], engine + " inactive pinch");
+      await pinch(end);
+      await idle.waitFor();
+      assert.deepEqual(await read(), end === "Cancel" ? before : [zoomed, before[1]], engine + " split " + end);
+      const current = panes.nth(end === "Cancel" ? 1 : 0);
+      assert(await current.evaluate(c => c.matches("section.current canvas:focus")), engine + " split focus");
+    }
+    await panes.nth(1).tap({ position: { x: 80, y: 85 } });
+    await idle.waitFor();
+    assert(await panes.nth(1).evaluate(c => c.matches("section.current canvas:focus")), engine + " tap activation");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function touchPinch(browser, engine) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6203,6 +6257,7 @@ async function localeSearch(browser, engine) {
   await wheelZoom(browser, engine);
   await gestureZoom(browser, engine);
   await touchPinch(browser, engine);
+  await splitTouch(browser, engine);
   await pinchContinuation(browser, engine);
   await pinchMomentum(browser, engine);
   await splitWheel(browser, engine);

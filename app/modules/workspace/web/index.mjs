@@ -1623,13 +1623,13 @@ class Workspace {
         return;
       }
       if (this.closed || !this.state || this.state.tour ||
-          index !== (this.state.activePane ?? 0) || this.resizing || pane.scale < minZoom ||
+          this.resizing || pane.scale < minZoom ||
           (!continuing && this.drag && (!this.drag.touch || this.drag.canvas !== c))) return;
       event.preventDefault();
       if (!continuing) this.cancelMove();
       const start = measure(event.targetTouches);
       if (!start.distance || this.busy) return this.cancelMove();
-      c.focus();
+      this.activeCanvas().focus();
       if (this.busy) return;
       const pan = continuing ? this.drag.pan : { zoom: pane.scale, left: pane.left, top: pane.top };
       this.drag = { canvas: c, pan, pinch: {
@@ -1755,7 +1755,12 @@ class Workspace {
         // Retain the hit from the frame the user clicked, even if the move changes it.
         e.preventDefault();
         this.fields.find(field => field.matches(":focus"))?.blur();
-        this.command("focusPane", { index, ids: hit ? [hit.id] : [] });
+        const ids = hit ? [hit.id] : [];
+        if (e.pointerType === "touch" && !this.busy) {
+          this.activeCanvas().focus();
+          c.setPointerCapture(e.pointerId);
+          this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
+        } else this.command("focusPane", { index, ids });
         return;
       }
       if (this.busy) return;
@@ -1792,7 +1797,10 @@ class Workspace {
       c.onpointermove(e);
       const { x, y, id, pan, tap } = this.drag;
       this.drag = null;
-      if (tap) return this.apply({ kind: "select", ids: tap });
+      if (tap) {
+        if (index !== (this.state.activePane ?? 0)) return this.command("focusPane", { index, ids: tap });
+        return this.apply({ kind: "select", ids: tap });
+      }
       if (pan) {
         c.style.cursor = this.hand === c ? "grab" : "";
         if (pan.left === pane.left && pan.top === pane.top) {

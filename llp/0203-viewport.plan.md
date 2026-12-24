@@ -45,4 +45,6 @@
 
 [Touch momentum after a pinch](../evidence/0203.md#touch-momentum-after-a-pinch) checks a short drift, deliberate swipe and interruption.
 
-Next in step 1, check real touch sequences across split views.
+[Touch navigation across split views](../evidence/0203.md#touch-navigation-across-split-views) checks pinch and tap when a different view has focus.
+
+Next in step 1, check temporary zoom with Z and a canvas click.
