@@ -191,4 +191,6 @@
 
 [Check muted P3 paints on AppKit](../evidence/0205.md#check-muted-p3-paints-on-appkit) checks both P3 frames in two drawing paths.
 
-Next in step 1, preserve the P3 profile while blending separate web layers.
+[Blend separate P3 layers in web tab covers](../evidence/0205.md#blend-separate-p3-layers-in-web-tab-covers) checks Multiply and Screen in tab previews.
+
+Next in step 1, blend separate P3 layers in the minimap.

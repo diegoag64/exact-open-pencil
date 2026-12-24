@@ -23,7 +23,8 @@ function cover(tab) {
   const canvas = document.createElement("canvas");
   canvas.width = 800;
   canvas.height = 450;
-  const ctx = canvas.getContext("2d");
+  const wide = rows.some(row => row.p3Blend);
+  const ctx = canvas.getContext("2d", { colorSpace: wide ? "display-p3" : "srgb" });
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const item of rows) {
     // Cover the same image extent we draw, including paint beyond the hit box.
@@ -49,11 +50,19 @@ function cover(tab) {
     (canvas.height - scale * (bottom + top)) / 2);
   for (const row of rows) {
     const image = tab.images.get(row.id);
-    if (image) drawRaster(ctx, row, image.bitmap, row.x + image.dx, row.y + image.dy);
+    const paint = row.p3Blend ? { blendMode: row.p3Blend } : row;
+    if (image) drawRaster(ctx, paint, image.bitmap, row.x + image.dx, row.y + image.dy);
   }
   const image = document.createElement("img");
   image.alt = "";
-  image.src = canvas.toDataURL();
+  if (wide) {
+    // Convert only after compositing all layers.
+    const output = document.createElement("canvas");
+    output.width = canvas.width;
+    output.height = canvas.height;
+    output.getContext("2d").drawImage(canvas, 0, 0);
+    image.src = output.toDataURL();
+  } else image.src = canvas.toDataURL();
   return image;
 }
 

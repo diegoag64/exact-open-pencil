@@ -12773,6 +12773,22 @@ async function paintRoots(browser, engine) {
     assert.deepEqual(pixels, [blue, blue, [255, 0, 0, 255], blue, blue]);
     await tab.screenshot({ path: capture + "/" + engine + "-cover-stroke.png" });
   });
+  await withPaintFixture(browser, engine, "separate", async (_, tab) => {
+    await tab.getByTestId(/^tab-/).first().hover();
+    const cover = tab.getByTestId("tabbar-preview").locator("img");
+    const reference = JSON.parse(await readFile(capture + "/overlap-muted.json", "utf8"));
+    const pixels = await cover.evaluate(async image => {
+      await image.decode();
+      const c = document.createElement("canvas");
+      c.width = image.naturalWidth;
+      c.height = image.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      return [200, 600].map(x => [...ctx.getImageData(x, 225, 1, 1).data]);
+    });
+    console.log(engine, "separate P3", pixels);
+    assert(pixels.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));
+  });
   // Until P3 scene composition is available, leave unpainted pixels
   // transparent over the wide-gamut CSS page in both views.
   await withPaintFixture(browser, engine, "p3-roots", async (canvas, tab) => {
@@ -12795,12 +12811,14 @@ async function paintRoots(browser, engine) {
       c.height = image.naturalHeight;
       const ctx = c.getContext("2d");
       ctx.drawImage(image, 0, 0);
-      return [c.width, c.height, ...[10, 160].map(x => [...ctx.getImageData(x, 6, 1, 1).data])];
+      return [c.width, c.height, ...[10, 160, 400, 640].map(x => [...ctx.getImageData(x, 6, 1, 1).data])];
     });
     console.log(engine, "P3 cover", samples);
     const expected = JSON.parse(await readFile(capture + "/overlap-p3-page.json", "utf8"));
     assert.deepEqual(samples.slice(0, 2), [800, 450]);
     assert.deepEqual(samples[3], [255, 0, 0, 255]);
+    assert.deepEqual(samples[4], [255, 0, 255, 255]);
+    assert(samples[5].every((v, i) => Math.abs(v - (i < 2 ? expected[i] : 255)) <= 2));
     assert.equal(samples[2][3], 255);
     assert(expected[0] > 185);
     assert(expected.every((value, i) => Math.abs(value - samples[2][i]) <= 2));

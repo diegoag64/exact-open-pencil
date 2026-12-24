@@ -686,3 +686,17 @@ outlined.createNode("RECTANGLE", outlined.getPages()[0].id, {
   strokes: [{ ...ink(0, 0, 1), weight: 10, align: "OUTSIDE" }],
 });
 await Bun.write(path + "-outlined.fig", (await figFormat.writeDocument(outlined)).data);
+
+// Recreate the first two muted swatches as separate page roots.
+const separate = new SceneGraph();
+separate.documentColorSpace = "display-p3";
+const sheet = separate.getPages()[0].id;
+separate.createNode("RECTANGLE", sheet, {
+  width: 160, height: 80, fills: [ink(0.3, 0.6, 0.7)],
+});
+for (const [i, blendMode] of ["MULTIPLY", "SCREEN"].entries()) {
+  separate.createNode("RECTANGLE", sheet, {
+    x: 20 + 80 * i, y: 20, width: 40, height: 40, blendMode, fills: [ink(0.8, 0.4, 0.3)],
+  });
+}
+await Bun.write(path + "-separate.fig", (await figFormat.writeDocument(separate)).data);

@@ -320,6 +320,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // paint on the host background until the scene can preserve its gamut.
     if (graph.documentColorSpace === "srgb" && compositeModes.has(n.blendMode))
       row.blendMode = n.blendMode;
+    // The tab cover can request a Display P3 surface. Keep this separate
+    // from the sRGB blend path used by the board and native views.
+    if (graph.documentColorSpace === "display-p3" && ["SCREEN", "MULTIPLY"].includes(n.blendMode))
+      row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
     // A leading frame owns guide navigation. On section pages expose
