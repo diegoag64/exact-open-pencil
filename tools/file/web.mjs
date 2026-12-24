@@ -3933,6 +3933,11 @@ async function mirrorSettings(browser, engine) {
   const language = byId("settings-language");
   async function check(on) {
     await mirror.waitFor();
+    const description = byId("mirror-hint");
+    assert.equal(await mirror.getAttribute("aria-describedby"), await description.getAttribute("id"));
+    assert((await description.innerText()).includes("الإحداثيات"));
+    assert.equal(await description.evaluate(el => getComputedStyle(el).direction), "rtl");
+    assert(await description.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     assert.equal(await tab.locator("html").getAttribute("lang"), "ar");
     assert.equal(await tab.locator("html").getAttribute("dir"), on ? "rtl" : "ltr");
     for (const label of ["مخصص…", "أدخل عددًا صحيحًا من 1 إلى 1000."]) {
@@ -3968,6 +3973,7 @@ async function mirrorSettings(browser, engine) {
     await check(false);
     await language.selectOption("en");
     assert.equal(await mirror.count(), 0);
+    assert.equal(await byId("mirror-hint").count(), 0);
     await language.selectOption("ar");
     await check(false);
     await byId("app-settings-done").click();

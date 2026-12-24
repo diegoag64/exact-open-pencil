@@ -901,7 +901,7 @@ component App:
             column(gap=4, padding-left=(mirrored ? 0 : 12), padding-right=(mirrored ? 12 : 0)):
               text(`↑ ↓  ${navigateLabel}     Enter  ${runLabel}     Esc  ${closeTabLabel}`, color="muted", font-size=13, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
               text(modifierHint, color="muted", font-size=13, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
-      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label=settingsTitle, width=440, max-width="92vw", height=(scaleLabels == "" ? (language == "ar" ? 550 : 464) : (language == "ar" ? 654 : 568)), max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
+      dialog(id="settings", cancel=cancelSettings, testId="settings", aria-label=settingsTitle, width=440, max-width="92vw", height=(scaleLabels == "" ? (language == "ar" ? 614 : 464) : (language == "ar" ? 718 : 568)), max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(height="100%", width="100%", box-sizing="border-box"):
           column(flex=1, min-height=0, overflow="auto"):
             column(id="settings-body", padding=18, gap=12, flex-shrink=0, width="100%", box-sizing="border-box"):
@@ -923,8 +923,9 @@ component App:
                   option "中文（简体）" value="zh-CN"
               if language == "ar":
                 column(gap=6):
-                  button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), keydown=guardActivationRepeat, id="mirror-toggle", tabindex=0, testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
+                  button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-describedby="mirror-hint", aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), keydown=guardActivationRepeat, id="mirror-toggle", tabindex=0, testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
                     text(mirrorInterface ? `✓  ${part(settingsLabels, 11)}` : part(settingsLabels, 11))
+                  text(part(settingsLabels, 13), testId="mirror-hint", id="mirror-hint", white-space="normal", overflow-wrap="anywhere", font-size=14, color="muted", text-align=(mirrored ? "right" : "left"), direction="rtl")
                   if !mirrorInterface:
                     button(style=[Tool], justify-content="center", press=resetMirror, tabindex=0, testId="settings-mirror-reset", background-color="panel.field", color="surface", height=36):
                       text(part(settingsLabels, 12))

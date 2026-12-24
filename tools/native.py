@@ -1135,6 +1135,7 @@ def verify_mirror(product, folder):
         report = json.loads((work / (trial + ".json")).read_text())
         assert report["dialogs_open"] == 1
         assert any("عكس اتجاه الواجهة" in text for text in report["texts"])
+        assert any("الإحداثيات" in text for text in report["texts"])
         if name == "reset-tab":
             assert report["focused_test_id"] == "settings-mirror-reset", report["focused_test_id"]
         if name in ("reset", "toggle-tab"):

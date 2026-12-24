@@ -331,7 +331,9 @@
 
 [Mirror reset keyboard access](../evidence/0201.md#mirror-reset-keyboard-access) covers Tab access and the native Space repeat probe.
 
-Next in step 2, show the Arabic interface mirroring description in General settings. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
+[Explain interface mirroring](../evidence/0201.md#explain-interface-mirroring) covers the description of interface and canvas direction in Arabic.
+
+Next in step 2, check keyboard access to the remaining General settings controls. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

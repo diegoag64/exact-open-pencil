@@ -46,7 +46,7 @@ for (const code of AVAILABLE_LOCALES) {
   assert.deepEqual(motionLabels[code].split("|"), [settings.animations, settings.animationsSystem, settings.animationsOff]);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;
-  if (code === "ar") assert.deepEqual(prefs.slice(11), [settings.mirrorInterface, settings.resetToDefault]);
+  if (code === "ar") assert.deepEqual(prefs.slice(11), [settings.mirrorInterface, settings.resetToDefault, settings.mirrorInterfaceDescription]);
   else assert.equal(prefs.length, 11);
   assert.deepEqual(prefs.slice(0, 6), [menu.language, settings.recentFilesLimit, settings.recentFilesLimitCustom,
     range.replace("{min}", "1").replace("{max}", "1000"), common.apply, common.done]);
