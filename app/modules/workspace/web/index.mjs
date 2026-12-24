@@ -1460,6 +1460,7 @@ class Workspace {
     try {
       for (const { id, data, dx, dy } of state.images) {
         const bitmap = await createImageBitmap(new Blob([data], { type: "image/png" }));
+        images.get(id)?.bitmap.close();
         images.set(id, { bitmap, dx, dy });
       }
       return images;
@@ -1524,7 +1525,10 @@ class Workspace {
       for (const { bitmap } of images.values()) bitmap.close();
       return;
     }
-    for (const [id, image] of images) this.images.set(id, image);
+    for (const [id, image] of images) {
+      this.images.get(id)?.bitmap.close();
+      this.images.set(id, image);
+    }
     const tab = this.tabs.get(this.active);
     if (tab?.anchors && request) {
       if (request.op === "zoomPane") delete tab.anchors[request.index];

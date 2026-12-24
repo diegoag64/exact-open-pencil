@@ -587,4 +587,6 @@
 
 [Refresh deep hover after a click or zoom](../evidence/0203.md#refresh-deep-hover-after-a-click-or-zoom) retains the stationary pointer when selection or zoom changes.
 
-Next in step 3, release replaced layer bitmaps.
+[Release replaced layer bitmaps](../evidence/0203.md#release-replaced-layer-bitmaps) keeps live images constant during a same-ID repaint.
+
+Next in step 3, check touch capture across Home on a reflected layer.

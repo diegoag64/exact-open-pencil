@@ -7359,6 +7359,43 @@ async function gridWheel(browser, engine) {
     // Replay the macOS wheel profile. Other hosts can interpret integer
     // deltas as accelerated notches, even for synthetic WheelEvents.
     await tab.addInitScript(() => {
+      // Simulate a same-ID raster replacement at the worker boundary.
+      // The editor does not yet have a fill command.
+      const create = window.createImageBitmap.bind(window);
+      const live = new Set();
+      window.createImageBitmap = async (...args) => {
+        const image = await create(...args);
+        live.add(image);
+        return image;
+      };
+      const close = ImageBitmap.prototype.close;
+      ImageBitmap.prototype.close = function () {
+        close.call(this);
+        live.delete(this);
+      };
+      window.gridLive = () => live.size;
+      window.Worker = class extends window.Worker {
+        constructor(...args) {
+          super(...args);
+          let first;
+          this.addEventListener("message", ({ data: { result } }) => {
+            if (!result?.images) return;
+            first ??= result.images.find(image => image.id === result.rows[0].id);
+            if (!window.gridFill || result.selection.length) return;
+            const image = { ...first };
+            if (window.gridFill === "red") {
+              const tile = document.createElement("canvas");
+              tile.width = tile.height = 50;
+              const ctx = tile.getContext("2d");
+              ctx.fillStyle = "red";
+              ctx.fillRect(0, 0, 50, 50);
+              image.data = Uint8Array.from(atob(tile.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+            }
+            result.images.push(image);
+            window.gridFill = null;
+          });
+        }
+      };
       if (!/Mac/.test(navigator.platform))
         Object.defineProperty(navigator, "platform", { value: "MacIntel" });
     });
@@ -7390,6 +7427,26 @@ async function gridWheel(browser, engine) {
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), "");
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    const live = await tab.evaluate(() => window.gridLive());
+    for (const fill of ["red", "restore"]) {
+      await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), selection);
+      await tab.evaluate(value => { window.gridFill = value; }, fill);
+      await canvas.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      assert.deepEqual(await camera(), before);
+      if (fill === "red") {
+        const pixel = await canvas.evaluate(c => {
+          const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+          return [...ctx.getImageData(e + 25 * a, f + 25 * a, 1, 1).data];
+        });
+        assert.deepEqual(pixel, [255, 0, 0, 255]);
+        await tab.screenshot({ path: capture + "/" + engine + "-viewport-red.png" });
+      } else assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+      assert.equal(await tab.evaluate(() => window.gridLive()), live, engine + " retained replaced grid bitmap");
+    }
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 400, y + 300);
     function anchored(from, to, factor) {
