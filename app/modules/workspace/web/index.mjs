@@ -2760,8 +2760,8 @@ class Workspace {
         if (index !== (this.state.activePane ?? 0)) return this.command("focusPane", { index, ids });
         return this.command("contextSelect", { ids });
       }
-      // Layer moves commit the last preview, including its axis lock.
-      if (!this.drag.id) c.onpointermove(e);
+      // Like OpenPencil onMouseUp, commit the last displayed move or pan.
+      if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
       const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy } = this.drag;
       this.drag = null;
       if (removeOnClick && !dragStarted) {

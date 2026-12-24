@@ -243,4 +243,6 @@
 
 [Check the missing right border at its tangent](../evidence/0203.md#check-the-missing-right-border-at-its-tangent) checks winding at the maximum edge.
 
-Next in step 3, keep the last displayed web pan on release.
+[Keep the displayed web pan on release](../evidence/0203.md#keep-the-displayed-web-pan-on-release) covers release without a matching final move.
+
+Next in step 3, pan the macOS canvas with the middle button.

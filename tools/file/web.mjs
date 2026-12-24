@@ -5244,8 +5244,17 @@ async function dragPan(browser, engine) {
     await tab.mouse.up();
     await board.waitFor();
     await check(62, 60);
+    await canvas.evaluate(el => el.addEventListener("pointerdown", e => {
+      el.dataset.middlePointer = String(e.pointerId);
+    }, { once: true }));
     await tab.mouse.down({ button: "middle" });
     await tab.mouse.move(box.x + 78, box.y + 70);
+    await check(42, 30);
+    // A release at a new location without a move must not jump the camera.
+    await canvas.evaluate(el => el.dispatchEvent(new PointerEvent("pointerup", {
+      pointerId: Number(el.dataset.middlePointer), pointerType: "mouse", button: 1,
+      clientX: 100, clientY: 120, bubbles: true,
+    })));
     await tab.mouse.up({ button: "middle" });
     await board.waitFor();
     await check(42, 30);
