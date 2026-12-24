@@ -321,4 +321,6 @@
 
 [Draw macOS snap feedback above guides](../evidence/0203.md#draw-macos-snap-feedback-above-guides) checks the rendered line colour and fractional bypass.
 
-Next in step 3, preserve web history order during guide selection.
+[Preserve web history order during guide selection](../evidence/0203.md#preserve-web-history-order-during-guide-selection) checks Redo followed by Backspace.
+
+Next in step 3, toggle macOS pixel snapping by keyboard.

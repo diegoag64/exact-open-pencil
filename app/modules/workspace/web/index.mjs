@@ -2893,7 +2893,9 @@ class Workspace {
           if (!this.busy) return this.apply(remove);
           // A click may still be clearing the previous layer selection.
           // A released drag already owns its queued move or copy.
-          if (this.clearingGuide && !this.clearingGuide.drop) this.clearingGuide.drop = remove;
+          // An earlier history or selection command invalidates the guide index.
+          if (this.clearingGuide && !this.clearingGuide.drop && !this.pendingEdits.length && !this.afterEdit)
+            this.clearingGuide.drop = remove;
           return;
         }
       }
