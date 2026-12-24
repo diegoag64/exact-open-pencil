@@ -221,4 +221,6 @@
 
 [Toggle macOS frame cards with Shift](../evidence/0203.md#toggle-macos-frame-cards-with-shift) checks addition, removal, cancellation and drag distance.
 
-Next in step 3, check Shift selection across macOS panes.
+[Toggle frame cards in another macOS pane](../evidence/0203.md#toggle-frame-cards-in-another-macos-pane) checks selection and activation together.
+
+Next in step 3, check macOS hover outlines.

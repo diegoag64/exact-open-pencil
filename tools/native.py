@@ -764,6 +764,12 @@ def verify_page_visits(product, folder):
     assert "wheel zoom passed" in result, result
     result = launch(product, work / "hidden", "wheel-split", "wait:7500", "light")
     assert "wheel split passed" in result, result
+    cards = work / "card-inspector"
+    cards.mkdir()
+    (cards / "welcome.done").touch()
+    (work / "geometry.fig.cards.fig").rename(cards / "gold-preview.fig")
+    result = launch(product, cards, "card-inspector", "wait:5000", "light")
+    assert "card inspector passed" in result, result
     keys = work / "keys"
     keys.mkdir()
     (keys / "welcome.done").touch()

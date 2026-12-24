@@ -285,7 +285,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var pendingPosition: CGPoint?
   private var afterEdit: (() -> Void)?
   private var start: CGPoint?
-  private var cardRemoval: (ids: [String], dragged: Bool)?
+  private var cardRemoval: (index: Int, ids: [String], dragged: Bool)?
   private var preview: CGRect?
   private let title = NSTextField(labelWithString: "Open a FIG to start")
   private let xLabel = NSTextField(labelWithString: "X")
@@ -1426,23 +1426,33 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       return
     }
+    let selected = state.paneSelections?[index] ?? state.selection
+    let rows = state.panePages?[index].rows ?? state.rows
+    // Read-only cards can participate in a selection but never move.
+    if let hit, hit.frame == true, hit.parts == nil, event.modifierFlags.contains(.shift),
+       selected.allSatisfy({ id in rows.contains { $0.id == id && $0.frame == true } }) {
+      // Inactive presses go through paneCommand so an open position
+      // field commits before activation. For removal, wait for release.
+      if state.activePane == nil || state.activePane == index {
+        window?.makeFirstResponder(self)
+        guard !busy else { return }
+      }
+      if selected.contains(hit.id) {
+        start = p
+        cardRemoval = (index, selected.filter { $0 != hit.id }, false)
+      } else if let active = state.activePane, active != index {
+        paneCommand("focusPane", index: index, ids: selected + [hit.id])
+      } else {
+        apply(["kind": "select", "ids": selected + [hit.id]])
+      }
+      return
+    }
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
       return
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    // Read-only cards can participate in a selection but never move.
-    if let hit, hit.frame == true, event.modifierFlags.contains(.shift),
-       hit.parts == nil, state.selection.allSatisfy({ id in state.rows.contains { $0.id == id && $0.frame == true } }) {
-      if state.selection.contains(hit.id) {
-        start = p
-        cardRemoval = (state.selection.filter { $0 != hit.id }, false)
-      } else {
-        apply(["kind": "select", "ids": state.selection + [hit.id]])
-      }
-      return
-    }
     if let hit, hit.nested != true, hit.id == state.selected?.id, hit.frame != true {
       start = p
     } else {
@@ -1458,13 +1468,14 @@ final class Board: NSView, NSTextFieldDelegate {
       needsLayout = true
       return
     }
-    guard let start, let row = state?.selected else { return }
+    guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
     var dx = p.x - start.x, dy = p.y - start.y
     if cardRemoval != nil {
       if dx * dx + dy * dy >= 9 { cardRemoval?.dragged = true }
       return
     }
+    guard let row = state?.selected else { return }
     // Match drag-threshold.ts in screen points. Once crossed, keep
     // tracking the pointer even if it returns inside the threshold.
     guard preview != nil || dx * dx + dy * dy >= 9 else { return }
@@ -1482,7 +1493,11 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if let removal = cardRemoval {
       cancelOperation(nil)
-      if !removal.dragged { apply(["kind": "select", "ids": removal.ids]) }
+      if let active = state?.activePane, active != removal.index {
+        paneCommand("focusPane", index: removal.index, ids: removal.dragged ? nil : removal.ids)
+      } else if !removal.dragged {
+        apply(["kind": "select", "ids": removal.ids])
+      }
       return
     }
     // Match onMouseUp: commit the last displayed move. Modifiers

@@ -603,6 +603,33 @@ extension Board {
           print("move threshold passed")
           return
         }
+        if trial == "card-inspector" {
+          guard let window, let rows = state?.rows, rows.count == 3, rows[2].frame == true
+            else { throw Failure("Expected mixed frame scene") }
+          split(down: false)
+          try await settle()
+          apply(["kind": "select", "ids": [rows[1].id]])
+          try await settle()
+          for (x, ids) in [(160, [rows[2].id]), (170, [])] {
+            try type(String(x), into: xField)
+            let box = panes[0].project(rows[2].box)
+            let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+              let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.shift],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              if type == .leftMouseDown { mouseDown(with: event) } else { mouseUp(with: event) }
+            }
+            try await settle()
+            guard state?.activePane == 0, state?.paneSelections == [ids, [rows[1].id]],
+                  state?.rows[1].x == CGFloat(x) else { throw Failure("Shift lost inspector or activation") }
+            paneCommand("focusPane", index: 1)
+            try await settle()
+          }
+          guard state?.revision == 2 else { throw Failure("Expected two edits") }
+          print("card inspector passed")
+          return
+        }
         if trial == "frame-cards-500" || trial == "frame-cards-2000" {
           guard let window, let rows = state?.rows, rows.count == (trial == "frame-cards-500" ? 50 : 200)
             else { throw Failure("Expected all frame cards") }
@@ -617,7 +644,7 @@ extension Board {
             guard state?.selection == [row.id], state?.revision == 0,
                   !xField.isEnabled, !yField.isEnabled else { throw Failure("Expected read-only card") }
           }
-          let second = project(rows[1].box)
+          var second = project(rows[1].box)
           @MainActor func shift(_ type: NSEvent.EventType, _ offset: CGFloat = 0) {
             let point = convert(CGPoint(x: second.midX + offset, y: second.midY), to: nil)
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.shift],
@@ -648,6 +675,33 @@ extension Board {
           try await settle()
           guard state?.selection == [pair[0]], state?.revision == 0, state?.dirty == false
             else { throw Failure("Expected Shift removal") }
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, state?.activePane == 1 else { throw Failure("Expected split cards") }
+          second = panes[0].project(rows[1].box)
+          shift(.leftMouseDown)
+          shift(.leftMouseUp)
+          try await settle()
+          guard state?.activePane == 0, state?.paneSelections == [pair, []]
+            else { throw Failure("Inactive card addition") }
+          paneCommand("focusPane", index: 1)
+          try await settle()
+          guard state?.activePane == 1 else { throw Failure("Expected right pane") }
+          shift(.leftMouseDown)
+          shift(.leftMouseDragged, 3)
+          shift(.leftMouseDragged)
+          shift(.leftMouseUp)
+          try await settle()
+          guard state?.activePane == 0, state?.paneSelections == [pair, []]
+            else { throw Failure("Inactive card drag removed a member") }
+          paneCommand("focusPane", index: 1)
+          try await settle()
+          guard state?.activePane == 1 else { throw Failure("Expected right pane before removal") }
+          shift(.leftMouseDown)
+          shift(.leftMouseUp)
+          try await settle()
+          guard state?.activePane == 0, state?.paneSelections == [[pair[0]], []],
+                state?.revision == 0, state?.dirty == false else { throw Failure("Inactive card removal") }
           print(trial + " passed")
           return
         }
