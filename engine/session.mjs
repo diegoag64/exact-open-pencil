@@ -8,7 +8,7 @@ const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
-const edits = new Set(["create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const edits = new Set(["addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds }) {
   return { id, parentId, name, x, y, width, height, opacity,
@@ -64,6 +64,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return {
       ...header(),
       page: view.page,
+      guides: structuredClone(graph.getNode(view.page).guides),
       visit: view.visit,
       view: view.id,
       attachment: view.token,
@@ -87,6 +88,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
     switch (kind) {
+      case "addPageGuide":
+        return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
         return key(name) && finite(x, y, width, height) && width > 0 && height > 0
           ? null
@@ -188,6 +191,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     switch (kind) {
       case "select":
         editor.select(intent.ids);
+        break;
+      case "addPageGuide":
+        editor.addGuide(page, intent.axis, intent.position);
         break;
       case "create":
         created = insertRectangle

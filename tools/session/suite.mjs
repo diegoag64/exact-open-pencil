@@ -548,6 +548,43 @@ test("in-memory replay remaps repeated move objects independently", () => {
   doc.close();
 });
 
-if (passed.length !== 13) throw Error("incomplete session suite");
+test("page guides respect history, access and pane scope", () => {
+  const graph = new SceneGraph(ids());
+  const first = graph.getPages()[0];
+  const second = graph.addPage("Other");
+  const doc = bindDocument("guides", graph);
+  const writer = doc.attach("writer");
+  const reader = doc.attach("reader", "read");
+  const mover = doc.attach("mover", "move");
+  const add = { kind: "addPageGuide", axis: "x", position: -12.75 };
+  reject(reader, add, "forbidden");
+  reject(mover, add, "forbidden");
+  reject(writer, { ...add, axis: "z" }, "invalid");
+  reject(writer, { ...add, position: Infinity }, "invalid");
+  const before = reader.snapshot();
+  equal(before.revision, 0);
+  send(writer, add);
+  const after = reader.snapshot();
+  equal(after.guides.map(({ axis, position }) => [axis, position]), [["x", -12.75]]);
+  equal([after.revision, after.dirty, writer.snapshot().undo], [1, true, "Add guide"]);
+  equal(receive(before, reader.sync(0)), after);
+  after.guides[0].position = 100;
+  equal(first.guides[0].position, -12.75);
+  send(writer, { kind: "page", id: second.id });
+  equal(writer.snapshot().guides, []);
+  send(writer, { ...add, axis: "y" });
+  equal(second.guides[0].axis, "y");
+  send(writer, undo);
+  equal(second.guides, []);
+  send(writer, undo);
+  equal(reader.snapshot().guides, []);
+  equal(writer.snapshot().dirty, false);
+  send(writer, redo);
+  equal(reader.snapshot().guides[0].axis, "x");
+  equal(writer.snapshot().guides, []);
+  doc.close();
+});
+
+if (passed.length !== 14) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

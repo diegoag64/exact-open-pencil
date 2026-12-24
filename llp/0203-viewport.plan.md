@@ -139,4 +139,6 @@
 
 [Selection edges on rulers](../evidence/0203.md#selection-edges-on-rulers) checks drag previews, rounded labels and keyboard focus.
 
+[Page guide history](../evidence/0203.md#page-guide-history) checks session access, undo and page isolation.
+
 Next in step 2, check input on web ruler bands.
