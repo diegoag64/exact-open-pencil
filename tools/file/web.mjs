@@ -12681,6 +12681,33 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintPosters(browser, engine) {
+  await withPaintFixture(browser, engine, "posters", async (canvas, tab) => {
+    const types = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id).map(frame => {
+        const layer = graph.getChildren(frame.id)[1];
+        return (layer.fills[0] ?? layer.strokes[0]).type;
+      });
+    });
+    assert.deepEqual(types, Array(4).fill("VIDEO"));
+    const samples = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      return [
+        [[2, 2], [13, 17], [17, 2], [18, 17]],
+        [[10, 1], [10, 18], [2, 10], [17, 10]],
+        [[2, 2], [7, 17]],
+        [[1, 10], [18, 10], [10, 10]],
+      ].map((points, i) => points.map(([x, y]) =>
+        [...ctx.getImageData(e + i * 40 + x, f + y, 1, 1).data]));
+    });
+    console.log(engine, "video posters", JSON.stringify(samples));
+    const r = [255, 0, 0, 255], g = [0, 255, 0, 255], b = [0, 0, 255, 255];
+    assert.deepEqual(samples, [[g, g, b, b], [r, r, g, b], [g, b], [g, b, r]]);
+  });
+}
+
 async function paintTexture(browser, engine) {
   let baseline;
   for (const profile of ["srgb", "display-p3"]) {
@@ -13121,6 +13148,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintPosters(browser, engine);
   await paintTexture(browser, engine);
   await paintGlass(browser, engine);
   await paintFilters(browser, engine);

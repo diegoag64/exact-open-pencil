@@ -550,3 +550,27 @@ for (const profile of ["srgb", "display-p3"]) {
   });
   await Bun.write(path + "-texture-" + profile + ".fig", (await figFormat.writeDocument(rough)).data);
 }
+
+// Core's poster-only video cases. No playable clip or network resource.
+const posters = new SceneGraph();
+const posterPixels = new Uint8Array(40 * 20 * 4);
+for (let i = 0; i < 40 * 20; i++)
+  posterPixels.set(i % 40 < 25 ? [0, 255, 0, 255] : [0, 0, 255, 255], 4 * i);
+const posterBytes = encodeImage(ck, { width: 40, height: 20, pixels: posterPixels });
+const posterHash = new Bun.CryptoHasher("sha1").update(posterBytes).digest("hex");
+posters.images.set(posterHash, posterBytes);
+const video = { ...imageFill(posterHash), type: "VIDEO", videoHash: "a".repeat(40) };
+const rightHalf = { m00: 0.5, m01: 0, m02: 0.5, m10: 0, m11: 1, m12: 0 };
+for (const [index, paint] of [
+  { fills: [video] },
+  { fills: [{ ...video, imageScaleMode: "FIT" }] },
+  { fills: [{ ...video, imageScaleMode: "CROP", imageTransform: rightHalf }] },
+  { strokes: [{ ...video, weight: 4, align: "INSIDE" }], strokeWeight: 4, strokeAlign: "INSIDE" },
+].entries()) {
+  const frame = posters.createNode("FRAME", posters.getPages()[0].id, {
+    x: index * 40, width: 20, height: 20, fills: [],
+  });
+  posters.createNode("RECTANGLE", frame.id, { width: 20, height: 20, fills: [ink(1, 0, 0)] });
+  posters.createNode("RECTANGLE", frame.id, { width: 20, height: 20, fills: [], ...paint });
+}
+await Bun.write(path + "-posters.fig", (await figFormat.writeDocument(posters)).data);
