@@ -701,12 +701,16 @@ def verify_workspace_scenario(product, folder):
     geometry = work / "Plan.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    # Move from File to Edit after discarding the dirty split document.
+    # The restored clean document has no enabled item to take focus.
     script = ("wait:4800;press:undo;wait:1000;press:close;wait:550;press:close-cancel;"
-              "wait:500;press:close;wait:550;press:close-discard;wait:900")
+              "wait:500;press:close;wait:550;press:close-discard;wait:900;"
+              "press:file-menu;wait:500;key:\uf703:124;wait:450")
     result = launch(product, work, "workspace-scenario", script, "light")
     assert "workspace scenario passed" in result, result
     report = json.loads((work / "workspace-scenario.json").read_text())
-    assert report["dialogs_presented"] == 2 and report["dialogs_open"] == 0, report
+    assert report["dialogs_presented"] == 4 and report["dialogs_open"] == 1, report
+    assert report["focused_test_id"] == "edit-actions", report["focused_test_id"]
 
 
 def verify_page_visits(product, folder):

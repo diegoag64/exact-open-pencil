@@ -5085,6 +5085,13 @@ async function workspaceScenario(browser, engine) {
       assert.equal(await byId("undo").isEnabled(), undo);
       assert.equal(await byId("redo").isEnabled(), redo);
       assert(await byId("view-menu").isEnabled());
+      // Read the same menu buttons without moving focus from the editor.
+      assert(await byId("edit-menu").isEnabled());
+      assert.equal(await byId("edit-undo").isEnabled(), undo);
+      assert.equal(await byId("edit-redo").isEnabled(), redo);
+      assert(await byId("file-menu").isEnabled());
+      for (const id of ["save-copy", "close-tab", "previous-tab", "next-tab"])
+        assert(await byId("file-" + id).isEnabled(), engine + " " + id);
     };
     try {
       await tab.route("**/*", localOnly);
@@ -5105,6 +5112,7 @@ async function workspaceScenario(browser, engine) {
       await press("view-menu");
       await press("split-right");
       await tab.locator("canvas").nth(1).waitFor();
+      await history(false, false);
       await press("insert");
       await idle(1).waitFor();
       if (!touch) assert(await byId("insert").evaluate(el => el.matches(":focus")));
@@ -5114,6 +5122,7 @@ async function workspaceScenario(browser, engine) {
       await field.press("Enter");
       await idle(2).waitFor();
       assert.equal(await field.inputValue(), "79");
+      await history(true, false);
       assert(await field.evaluate(el => el.matches(":focus")));
       await press("undo");
       await idle(3).waitFor();
