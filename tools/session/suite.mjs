@@ -1,3 +1,4 @@
+import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-change";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { bindDocument, openDocument, replay } from "../../engine/session.mjs";
@@ -611,6 +612,78 @@ test("frame guide deltas restore empty lists", () => {
   doc.close();
 });
 
-if (passed.length !== 15) throw Error("incomplete session suite");
+test("guide edits are scoped to an owner, page and revision", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, {});
+  const foreign = graph.createNode("FRAME", graph.addPage("Other").id, {});
+  const doc = bindDocument("transfers", graph);
+  const a = doc.attach("a"), b = doc.attach("b", "move");
+  send(a, { kind: "addPageGuide", axis: "x", position: 10 });
+  const transfer = { kind: "moveGuide", index: 0, to: frame.id, position: 25 };
+  reject(b, transfer, "forbidden");
+  reject(a, { ...transfer, to: foreign.id }, "unknown-layer");
+  reject(a, { ...transfer, from: foreign.id }, "unknown-layer");
+  reject(a, { ...transfer, index: -1 }, "invalid");
+  reject(a, { ...transfer, position: NaN }, "invalid");
+  const stale = a.request(transfer);
+  const id = page.guides[0].id;
+  send(a, transfer);
+  equal([page.guides.length, frame.guides[0].id, frame.guides[0].position], [0, id, 25]);
+  equal(a.apply(stale).reason, "stale");
+  send(a, { ...transfer, from: frame.id, position: 30 });
+  equal(frame.guides[0].position, 30);
+  send(a, { kind: "removeGuide", from: frame.id, index: 0 });
+  equal(frame.guides, []);
+  send(a, undo);
+  equal(frame.guides[0].position, 30);
+  send(a, undo);
+  send(a, undo);
+  equal([page.guides[0].id, page.guides[0].position, frame.guides.length], [id, 10, 0]);
+  doc.close();
+});
+
+test("replay resolves guides from their creation order", () => {
+  const doc = openDocument("replay-guides", ids());
+  const a = doc.attach("canvas");
+  send(a, { kind: "addPageGuide", axis: "x", position: 10 });
+  send(a, { kind: "addPageGuide", axis: "y", position: 20 });
+  send(a, { kind: "removeGuide", index: 0 });
+  send(a, { kind: "moveGuide", index: 0, position: -5 });
+  const copy = replay("replay-guides", doc.log(), ids(555));
+  equal(copy.views.get("canvas").snapshot().guides.map(g => [g.axis, g.position]), [["y", -5]]);
+  copy.session.close();
+  doc.close();
+});
+
+test("FIG guide identities stay distinct after transfer", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, {});
+  const roundTrip = (axis, position) => importCanvasGuides(exportCanvasGuides([{ id: "new", axis, position }]));
+  graph.updateNode(page.id, { guides: roundTrip("y", 160) });
+  graph.updateNode(frame.id, { guides: roundTrip("x", 55) });
+  equal(page.guides[0].id, frame.guides[0].id);
+  const doc = bindDocument("collision", graph);
+  const a = doc.attach("writer");
+  const values = () => page.guides.map(g => [g.axis, g.position]);
+  send(a, { kind: "moveGuide", index: 0, from: frame.id, position: 70 });
+  equal(values(), [["y", 160], ["x", 70]]);
+  send(a, { kind: "moveGuide", index: 1, position: 99 });
+  equal(values(), [["y", 160], ["x", 99]]);
+  send(a, { kind: "removeGuide", index: 1 });
+  equal(values(), [["y", 160]]);
+  send(a, undo);
+  send(a, undo);
+  send(a, undo);
+  equal(values(), [["y", 160]]);
+  equal(frame.guides[0].position, 55);
+  equal(a.snapshot().dirty, false);
+  send(a, redo);
+  equal(values(), [["y", 160], ["x", 70]]);
+  doc.close();
+});
+
+if (passed.length !== 18) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -8,7 +8,7 @@ const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
-const edits = new Set(["addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const edits = new Set(["moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
   return { id, parentId, name, x, y, width, height, opacity,
@@ -82,6 +82,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return { ...metadata(view), rows: rows(view.page) };
   }
 
+  function guideOwner(page, id) {
+    if (id === undefined) return graph.getNode(page);
+    const frame = graph.getNode(id);
+    return frame?.type === "FRAME" && !frame.internalOnly && frame.parentId === page ? frame : null;
+  }
+
   // Validate the whole batch before touching history. Batches group absolute
   // positions, so a malformed inner move cannot leave a partially applied edit.
   function validate(page, intent, depth = 0) {
@@ -89,8 +95,22 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
     switch (kind) {
+      case "removeGuide":
+      case "moveGuide": {
+        const owner = guideOwner(page, intent.from);
+        if (!owner || (kind === "moveGuide" && !guideOwner(page, intent.to))) return "unknown-layer";
+        if (!Number.isInteger(intent.index) || intent.index < 0 || intent.index >= owner.guides.length) return "invalid";
+        const guide = owner.guides[intent.index];
+        // Core edits by id. Refuse ambiguous source ids and never
+        // discard an imported FIG GUID to resolve a conflict.
+        if (owner.guides.some((g, i) => i !== intent.index && g.id === guide.id)) return "invalid";
+        if (kind === "removeGuide") return null;
+        const to = guideOwner(page, intent.to);
+        if (to !== owner && guide.figGuid && to.guides.some(g => g.id === guide.id)) return "invalid";
+        return finite(intent.position) ? null : "invalid";
+      }
       case "addFrameGuide":
-        if (!live(page, id) || graph.getNode(id).type !== "FRAME") return "unknown-layer";
+        if (!key(id) || !guideOwner(page, id)) return "unknown-layer";
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
@@ -196,6 +216,27 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "select":
         editor.select(intent.ids);
         break;
+      case "removeGuide":
+      case "moveGuide": {
+        // Resolve the index only after the revision and page checks.
+        // Replay generates fresh guide ids but keeps the recorded order.
+        const from = guideOwner(page, intent.from);
+        const guide = from.guides[intent.index];
+        if (kind === "removeGuide") {
+          editor.removeGuide(from.id, guide.id);
+          break;
+        }
+        const to = guideOwner(page, intent.to);
+        if (to !== from && to.guides.some(g => g.id === guide.id)) {
+          // FIG numbers guides without GUIDs independently within each
+          // owner. Recreate only a colliding synthetic id in one step.
+          history.runBatch("Move guide to frame", () => {
+            editor.removeGuide(from.id, guide.id);
+            editor.addGuide(to.id, guide.axis, intent.position);
+          });
+        } else editor.transferGuide(from.id, to.id, guide.id, intent.position);
+        break;
+      }
       case "addFrameGuide":
       case "addPageGuide":
         editor.addGuide(kind === "addFrameGuide" ? id : page, intent.axis, intent.position);

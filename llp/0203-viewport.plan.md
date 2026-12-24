@@ -151,4 +151,8 @@
 
 [Guide ownership at the frame boundary](../evidence/0203.md#guide-ownership-at-the-frame-boundary) checks the right and bottom edges.
 
+[Move and remove guides in the session](../evidence/0203.md#move-and-remove-guides-in-the-session) checks transfers, stale requests and journal replay.
+
+[Distinct guide IDs after FIG import](../evidence/0203.md#distinct-guide-ids-after-fig-import) checks transfers between owners with matching synthetic IDs.
+
 Next in step 2, check moving page guides.
