@@ -365,4 +365,6 @@
 
 [Retain web canvas focus during sibling selection](../evidence/0203.md#retain-web-canvas-focus-during-sibling-selection) checks a second Tab before the first selection returns.
 
-Next in step 3, check macOS sibling navigation.
+[Navigate the macOS canvas with a line wheel](../evidence/0203.md#navigate-the-macos-canvas-with-a-line-wheel) checks line units, pan limits and anchored zoom.
+
+Next in step 3, check macOS sibling traversal.

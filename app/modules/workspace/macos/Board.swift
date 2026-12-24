@@ -2036,14 +2036,11 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
-    if !event.hasPreciseScrollingDeltas {
-      guard mapPoint(at: point) != nil else { return super.scrollWheel(with: event) }
-      // AppKit reports lines on a conventional wheel. Use wheel.ts's
-      // 40 points per line before applying the minimap zoom limits.
-      wheelInput(at: point, dx: 0, dy: 40 * event.scrollingDeltaY, flags: event.modifierFlags)
-      return
-    }
-    wheelInput(at: point, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, flags: event.modifierFlags)
+    // wheel.ts normalizes lines to 40 points on Mac before applying
+    // the canvas or minimap limits. Precise deltas are already points.
+    let unit: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 40
+    wheelInput(at: point, dx: unit * event.scrollingDeltaX, dy: unit * event.scrollingDeltaY,
+               flags: event.modifierFlags)
   }
 
   private func mapPoint(at point: CGPoint) -> CGPoint? {

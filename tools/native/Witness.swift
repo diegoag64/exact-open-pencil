@@ -787,22 +787,57 @@ extension Board {
           print("minimap split passed")
           return
         }
-        if trial == "minimap-line" {
+        if trial == "minimap-line" || trial == "canvas-line" {
           guard let window else { throw Failure("Missing line window") }
+          var anchor = CGPoint.zero
+          @MainActor func line(_ point: CGPoint, _ x: Int64, _ y: Int64, _ flags: NSEvent.ModifierFlags) throws {
+            let seed = NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil), modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!
+            let wheel = seed.cgEvent!
+            wheel.type = .scrollWheel
+            wheel.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+            wheel.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: y)
+            wheel.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(y))
+            wheel.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: x)
+            wheel.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(x))
+            guard let event = NSEvent(cgEvent: wheel), !event.hasPreciseScrollingDeltas else {
+              throw Failure("Missing line event")
+            }
+            let location = convert(event.locationInWindow, from: nil)
+            print("line input", location, event.scrollingDeltaX, event.scrollingDeltaY, event.modifierFlags.rawValue)
+            guard event.scrollingDeltaY == CGFloat(y), event.scrollingDeltaX == CGFloat(x),
+                  event.modifierFlags.contains(flags) else { throw Failure("Line fields") }
+            if trial == "canvas-line" {
+              guard singlePane.bounds.contains(location), mapPoint(at: location) == nil else { throw Failure("Line target") }
+              anchor = location
+            } else if mapPoint(at: location) == nil { throw Failure("Line map") }
+            scrollWheel(with: event)
+          }
+          if trial == "canvas-line" {
+            let point = CGPoint(x: 143, y: 118)
+            let before = origin
+            try line(point, 0, 1, [])
+            try line(point, -2, 0, [])
+            wheelInput(at: point, dx: 0, dy: 40, flags: [.shift])
+            try await settle()
+            guard abs(origin.x - before.x + 40) < 0.01, abs(origin.y - before.y - 80) < 0.01
+              else { throw Failure("Canvas line pan") }
+            let world = CGPoint(x: (anchor.x - origin.x) / scale, y: (anchor.y - origin.y) / scale)
+            let expected = scale * exp(-0.2) * pow(2.0, 0.8)
+            try line(point, 0, -1, [.command])
+            try line(point, 0, 1, [.control])
+            try await settle()
+            let actual = project(CGRect(origin: world, size: .zero)).origin
+            guard abs(scale - expected) < 0.00001, hypot(actual.x - anchor.x, actual.y - anchor.y) < 0.01,
+                  state?.revision == 0, state?.dirty == false else { throw Failure("Canvas line zoom") }
+            print("canvas line passed")
+            return
+          }
           let point = CGPoint(x: singlePane.bounds.maxX - 72, y: singlePane.bounds.maxY - 72)
-          let seed = NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil), modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!
-          let wheel = seed.cgEvent!
-          wheel.type = .scrollWheel
-          wheel.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
-          wheel.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: 1)
-          wheel.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 1)
-          guard let event = NSEvent(cgEvent: wheel), !event.hasPreciseScrollingDeltas,
-                event.scrollingDeltaY == 1, mapPoint(at: convert(event.locationInWindow, from: nil)) != nil
-            else { throw Failure("Missing line event") }
+          guard mapPoint(at: point) != nil else { throw Failure("Missing line minimap") }
           let level = scale
-          scrollWheel(with: event)
+          try line(point, 0, 1, [])
           try await settle()
           guard abs(scale - level * 1.25) < 0.00001, state?.revision == 0, state?.dirty == false
             else { throw Failure("Minimap wheel line scale") }
