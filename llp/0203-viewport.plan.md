@@ -399,4 +399,6 @@
 
 [Check rotated leaves and opaque child hits](../evidence/0203.md#check-rotated-leaves-and-opaque-child-hits) checks clipping, Tab and a visible ellipse over Top.
 
-Next in step 3, check resource counts across twenty open and close cycles.
+[Count web resources across twenty document cycles](../evidence/0203.md#count-web-resources-across-twenty-document-cycles) checks worker and bitmap retirement with both navigation scenes.
+
+Next in step 3, check mixed nested single and double presses.

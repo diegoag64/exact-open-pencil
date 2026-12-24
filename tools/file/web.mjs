@@ -1955,10 +1955,10 @@ async function closedDocuments(browser, engine) {
   const byId = id => tab.getByTestId(id);
   const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
   const counts = () => tab.evaluate(() => window.resources());
-  async function open() {
+  async function open(path = fixture) {
     const pending = tab.waitForEvent("filechooser");
     await byId("open").click();
-    await (await pending).setFiles(fixture);
+    await (await pending).setFiles(path);
   }
   tab.setDefaultTimeout(10000);
   try {
@@ -2010,6 +2010,24 @@ async function closedDocuments(browser, engine) {
       await ready(1);
       assert.deepEqual(await counts(), [1, 1]);
     }
+    // Alternate the two navigation scenes while the dirty design stays
+    // live. Measure explicit resource ownership independently of GC.
+    const cycles = [];
+    for (let cycle = 1; cycle <= 20; cycle++) {
+      const leaves = cycle % 2 ? 500 : 2000;
+      await open(capture + "/geometry.fig." + leaves + ".fig");
+      await ready(0);
+      const opened = await counts();
+      const cards = await tab.locator('[data-revision="0"][aria-busy="false"]').getAttribute("data-children");
+      assert.equal(cards.split(",").length, leaves / 10, engine + " card count");
+      assert.deepEqual(opened, [2, 1 + leaves / 10], engine + " cycle " + cycle);
+      await byId("close").click();
+      await ready(1);
+      const closed = await counts();
+      assert.deepEqual(closed, [1, 1], engine + " retained resources after cycle " + cycle);
+      cycles.push({ cycle, leaves, opened, closed });
+    }
+    await writeFile(capture + "/" + engine + "-resources.json", JSON.stringify(cycles, null, 2));
     await tab.evaluate(() => { window.failDecode = true; });
     await open();
     await tab.getByText(/Could not open FIG/).first().waitFor();
