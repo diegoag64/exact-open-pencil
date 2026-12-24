@@ -803,7 +803,7 @@ extension Board {
               (50, 50, false), (50, -15, true), (50, -16, false),
               (100, 50, false), (50, 107, true), (50, 108, false),
               (-11, 50, true), (-12, 50, false), (50, 4, false),
-              (94, 6, true), (99, 14, false)
+              (94, 6, true), (99, 14, false), (100, 20, true), (100, 21, false)
             ]
             for (x, y, expected) in samples {
               move(x, y)

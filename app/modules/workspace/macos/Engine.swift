@@ -124,6 +124,9 @@ struct Layer: Decodable {
       guard inBounds(point, reach) else { return nil }
       let distance = edgeDistance(local)
       if !outline.fills.isEmpty && distance <= pad { return self }
+      // Core winding excludes the maximum edges. On an unpainted
+      // side this determines which adjacent stroke can reach the point.
+      let inside = distance <= 0 && local.x < width && local.y < height
       let radii = fittedRadii ?? [0, 0, 0, 0]
       let offsets = [local.y, width - local.x, height - local.y, local.x]
       for i in 0..<4 where weights[i] > 0 {
@@ -135,8 +138,8 @@ struct Layer: Decodable {
         for stroke in outline.strokes {
           let band: CGFloat
           switch stroke.align {
-          case "INSIDE": band = distance <= 0 ? weights[i] : 0
-          case "OUTSIDE": band = distance > 0 ? weights[i] : 0
+          case "INSIDE": band = inside ? weights[i] : 0
+          case "OUTSIDE": band = inside ? 0 : weights[i]
           default: band = weights[i] / 2
           }
           if gap <= band + pad { return self }

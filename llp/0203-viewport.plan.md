@@ -241,4 +241,6 @@
 
 [Hit independent macOS rectangle borders](../evidence/0203.md#hit-independent-macos-rectangle-borders) checks different side weights on an imported FIG.
 
-Next in step 3, pan the macOS canvas with the middle button.
+[Check the missing right border at its tangent](../evidence/0203.md#check-the-missing-right-border-at-its-tangent) checks winding at the maximum edge.
+
+Next in step 3, keep the last displayed web pan on release.
