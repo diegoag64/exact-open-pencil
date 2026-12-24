@@ -6250,6 +6250,98 @@ async function frameCards(browser, engine) {
   assert(large.pathMs <= Math.max(small.pathMs * ratio * 2, 10), engine + " replay scaling");
 }
 
+async function queuedSection(browser, engine, mode = "touch") {
+  if (mode === "touch") {
+    await queuedSection(browser, engine, "mouse");
+    if (engine === "chromium") await queuedSection(browser, engine, "cancel");
+  }
+  const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1600, height: 960 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.section-clicks.fig");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const padding = await canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + 700 * m.a, y: m.f + 400 * m.d };
+    });
+    await canvas.click({ position: padding });
+    await board.waitFor();
+    assert.equal(await tab.locator(".inspector #name").innerText(), "Section");
+    const sectionId = await board.getAttribute("data-selection");
+    assert(sectionId);
+    await tab.getByTestId("insert").click();
+    const idle = tab.locator('[aria-busy="false"][data-revision="1"]');
+    await idle.waitFor();
+    const rectId = await idle.getAttribute("data-selection");
+    await canvas.press("Escape");
+    await idle.waitFor();
+    assert.equal(await idle.getAttribute("data-selection"), "");
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    await canvas.nth(1).waitFor();
+    await idle.waitFor();
+    const active = tab.locator("section.current canvas[tabindex]:visible");
+    const position = await active.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + 80 * m.a, y: m.f + 80 * m.d };
+    });
+    await active.click({ position });
+    await idle.waitFor();
+    assert.equal(await idle.getAttribute("data-selection"), rectId);
+    const field = tab.getByRole("spinbutton").first();
+    await field.fill("580");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.finishEdit = () => post.call(this, message, ...args);
+      };
+    });
+    await field.press("Enter");
+    await tab.waitForFunction(() => !!window.finishEdit);
+    const dest = tab.locator("section:not(.current) canvas[tabindex]:visible");
+    const target = await dest.elementHandle();
+    const point = await dest.evaluate(c => {
+      const m = c.getContext("2d").getTransform(), b = c.getBoundingClientRect();
+      return [b.x + m.e + 700 * m.a, b.y + m.f + 400 * m.d];
+    });
+    assert(await target.evaluate((c, point) => c.getRootNode().elementFromPoint(...point) === c, point));
+    if (mode === "cancel") {
+      const session = await tab.context().newCDPSession(tab);
+      try {
+        const first = { x: point[0], y: point[1], id: 1 };
+        await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+        await session.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+      } finally {
+        await session.detach();
+      }
+    } else if (mode === "mouse") await tab.mouse.click(...point);
+    else await tab.touchscreen.tap(...point);
+    await tab.evaluate(() => window.finishEdit());
+
+    const moved = tab.locator('[aria-busy="false"][data-revision="2"]');
+    await moved.waitFor();
+    if (mode === "cancel") {
+      assert(await target.evaluate(c => !c.matches("section.current canvas")));
+      assert.equal(await moved.getAttribute("data-selection"), rectId);
+    } else {
+      await tab.waitForFunction(c => c.matches("section.current canvas:focus"), target);
+      assert.equal(await moved.getAttribute("data-selection"), sectionId, "queued section " + mode);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
     for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title", "diagonal-caption"])
@@ -10473,6 +10565,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
   await sectionClicks(browser, engine);
+  await queuedSection(browser, engine);
   await largeCover(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await largeCover(browser, engine, true);
   await navigationReversals(browser, engine);

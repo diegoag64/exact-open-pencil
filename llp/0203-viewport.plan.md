@@ -489,4 +489,6 @@
 
 [Select section children and inactive panes by touch](../evidence/0203.md#select-section-children-and-inactive-panes-by-touch) checks that preview and cancellation leave selection and pane focus unchanged until release.
 
-Next in step 3, check section padding taps in an inactive pane during a coordinate edit.
+[Keep section taps cancellable during an edit](../evidence/0203.md#keep-section-taps-cancellable-during-an-edit) delays activation on section padding and blank canvas until release during an edit. A touch on a selectable layer still queues activation on press.
+
+Next in step 3, check an inactive section drag when the coordinate reply arrives during the gesture.

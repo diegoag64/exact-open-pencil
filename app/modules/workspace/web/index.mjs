@@ -2754,7 +2754,11 @@ class Workspace {
           return this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
         }
       }
-      if (!hit && canMarquee && !this.busy) {
+      // A pending coordinate edit can queue focusPane on release. Keep
+      // the preview cancellable instead of activating the pane on press.
+      const queueBox = this.editing && !this.afterEdit && this.state.paneSelections &&
+        index !== this.state.activePane;
+      if (!hit && canMarquee && (!this.busy || queueBox)) {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();
         const draft = this.draft;
