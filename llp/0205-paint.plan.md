@@ -111,4 +111,6 @@
 
 [Release web tiles on Home](../evidence/0205.md#release-web-tiles-on-home) checks tile lifetime independently of layer images.
 
-Next in step 1, check tile eviction during web pan and cancellation.
+[Pan and cancel across web tile edges](../evidence/0205.md#pan-and-cancel-across-web-tile-edges) checks live pan and recovery on Escape.
+
+Next in step 1, handle web canvas context loss and restoration.

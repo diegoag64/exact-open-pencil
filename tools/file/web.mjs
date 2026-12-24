@@ -7704,6 +7704,28 @@ async function gridWheel(browser, engine) {
     assert(repainted >= draws + count);
     assert.equal(await canvas.evaluate(c => c.toDataURL()) === clean, true);
     console.log(engine, "tiles reused", count, repainted - draws);
+    const rect = await canvas.boundingBox();
+    await canvas.focus();
+    await tab.keyboard.down("Space");
+    await tab.mouse.move(rect.x + 207, rect.y + 215);
+    await tab.mouse.down();
+    await tab.mouse.move(rect.x + 143, rect.y + 151);
+    assert.deepEqual(await camera(), [1, before[1] - 64, before[2] - 64]);
+    const [during, remaining] = await tileStats();
+    // The top and left strips leave the viewport. Four original
+    // tiles remain, plus any new ones exposed along the far edges.
+    assert.equal(remaining - (during - made), 4);
+    await tileJoin();
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await tab.keyboard.up("Space");
+    await canvas.hover({ position: { x: before[1] + 55, y: before[2] + 55 } });
+    assert.deepEqual(await camera(), before);
+    const [cancelled, returned] = await tileStats();
+    assert.equal(cancelled - during, 5);
+    assert.equal(returned, count);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    console.log(engine, "tile pan", count, remaining, returned);
     const layers = await tab.evaluate(() => window.liveBitmaps());
     await tab.getByTestId("home").click();
     await tab.getByTestId("home-new-design").waitFor();
@@ -7715,7 +7737,7 @@ async function gridWheel(browser, engine) {
     assert.equal((await tileStats())[1], count);
     assert.equal(await canvas.evaluate(c => c.toDataURL()) === clean, true);
     const [restored] = await tileStats();
-    assert(restored >= made + count);
+    assert(restored >= cancelled + count);
     console.log(engine, "tiles after Home", count, layers);
     await tab.evaluate(() => { window.tileAttempts = 0; window.failTile = true; });
     await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
