@@ -813,6 +813,29 @@ extension Board {
           guard state?.selected?.id == back.id, state?.revision == 0 else { throw Failure("Hidden layer hit") }
           mouseMoved(with: move)
           guard hover == nil else { throw Failure("Selected hover") }
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, state?.activePane == 1 else { throw Failure("Missing split hover") }
+          @MainActor func over(_ index: Int) {
+            let box = panes[index].project(back.box)
+            let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!)
+          }
+          over(0)
+          guard hover == nil else { throw Failure("Hovered inactive selection") }
+          over(1)
+          guard hover?.index == 1, hover?.id == back.id else { throw Failure("Expected right hover") }
+          paneCommand("focusPane", index: 0)
+          try await settle()
+          guard hover == nil else { throw Failure("Hover survived activation") }
+          over(1)
+          guard hover?.index == 1, hover?.id == back.id, state?.activePane == 0,
+                state?.paneSelections == [[back.id], []], state?.revision == 0, state?.dirty == false
+            else { throw Failure("Inactive hover changed selection or focus") }
+          NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+          guard hover == nil else { throw Failure("Hover survived focus loss") }
           print(trial, "passed")
           return
         }

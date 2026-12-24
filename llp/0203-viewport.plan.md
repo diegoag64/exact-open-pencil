@@ -225,4 +225,6 @@
 
 [Outline hovered macOS layers](../evidence/0203.md#outline-hovered-macos-layers) checks changed and restored pixels over hidden and clear layers.
 
-Next in step 3, check macOS hover in split panes.
+[Check hover across macOS panes](../evidence/0203.md#check-hover-across-macos-panes) checks per-pane selection and focus changes.
+
+Next in step 3, check rounded macOS outlines and corner hits.
