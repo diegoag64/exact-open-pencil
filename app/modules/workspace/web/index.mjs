@@ -29,10 +29,36 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
-function drawGuides(svg, height, scale, left, top, guides, frame, preview) {
+function guideHit(pane, page, x, y) {
+  let best, distance = Infinity;
+  function check(guides, owner) {
+    if (!guides?.length) return;
+    const left = pane.left + (owner?.x ?? 0) * pane.scale;
+    const top = pane.top + (owner?.y ?? 0) * pane.scale;
+    guides.forEach(({ axis, position }, index) => {
+      const vertical = axis === "x";
+      const delta = (vertical ? x - left : y - top) - position * pane.scale;
+      const across = vertical ? y - top : x - left;
+      const extent = owner && (vertical ? owner.height : owner.width) * pane.scale;
+      const d = Math.hypot(delta, owner ? Math.max(0, -across, across - extent) : 0);
+      if (d <= 5 && d < distance) {
+        best = { axis, from: owner?.id, index };
+        distance = d;
+      }
+    });
+  }
+  check(page.guides);
+  const frame = page.rows[0];
+  if (frame?.parts) check(frame.guides, frame);
+  return best;
+}
+
+function drawGuides(svg, height, scale, left, top, guides, frame, preview, selected) {
   svg.setAttribute("height", height);
   let lines = "";
-  function line({ axis, position }, owner) {
+  function line({ axis, position }, owner, index) {
+    const source = preview?.source;
+    if (source && source.from === owner?.id && source.index === index) return;
     if (!Number.isFinite(position) || (axis !== "x" && axis !== "y")) return;
     const dx = left + (owner?.x ?? 0) * scale, dy = top + (owner?.y ?? 0) * scale;
     const at = (axis === "x" ? dx : dy) + position * scale;
@@ -40,10 +66,12 @@ function drawGuides(svg, height, scale, left, top, guides, frame, preview) {
     const segment = axis === "x"
       ? `x1="${at}" x2="${at}" y1="${owner ? dy : 0}" y2="${owner ? dy + owner.height * scale : "100%"}"`
       : `y1="${at}" y2="${at}" x1="${owner ? dx : 0}" x2="${owner ? dx + owner.width * scale : "100%"}"`;
-    lines += `<line data-axis="${axis}" data-position="${position}" stroke="#f04f63" ${segment}/>`;
+    const active = selected && selected.from === owner?.id && selected.index === index;
+    const style = active ? 'data-selected="true" stroke="#1a73f2"' : 'stroke="#d94a33" stroke-opacity=".78"';
+    lines += `<line data-axis="${axis}" data-position="${position}" ${style} ${segment}/>`;
   }
-  for (const guide of guides) line(guide);
-  for (const guide of frame?.guides ?? []) line(guide, frame);
+  guides.forEach((guide, i) => line(guide, null, i));
+  frame?.guides?.forEach((guide, i) => line(guide, frame, i));
   if (preview) line(preview, preview.id ? frame : null);
   if (svg.lines !== lines) {
     svg.innerHTML = lines;
@@ -1232,6 +1260,7 @@ class Workspace {
     }, !request);
   }
   async applyOnce(intent, request) {
+    const guideVisibility = this.tabs.get(this.active)?.guideVisibility;
     const state = await this.ask(this.worker, request ? { ...request, visit: this.state.visit } : {
       op: "apply",
       visit: this.state.visit,
@@ -1254,6 +1283,18 @@ class Workspace {
     }
     if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
     if (intent === this.pendingMove?.move) this.pendingMove = null;
+    // A new or transferred guide is appended. A move within its owner
+    // retains the same index, even if its coordinate did not change.
+    // Hiding then showing guides while the worker is busy also clears selection.
+    if (guideVisibility === tab.guideVisibility && !tab.hideGuides &&
+        ["addPageGuide", "addFrameGuide", "moveGuide"].includes(intent?.kind)) {
+      const from = intent.kind === "moveGuide" ? intent.to : intent.id;
+      const guides = from ? state.rows.find(row => row.id === from)?.guides : state.guides;
+      const index = intent.kind === "moveGuide" && intent.from === from ? intent.index : guides.length - 1;
+      tab.selectedGuide = { from, index, revision: state.revision };
+    } else if (intent || request?.op !== "zoomPane" || state.activePane !== this.state.activePane) {
+      delete tab.selectedGuide;
+    }
     this.update(state);
   }
   async save(id = this.active, middle = false) {
@@ -1709,8 +1750,12 @@ class Workspace {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
       }
     }
+    const guidesHidden = this.state.tour || this.tabs.get(this.active)?.hideGuides;
+    if (guidesHidden || index !== (this.state.activePane ?? 0)) delete canvas.dataset.guideAxis;
     drawGuides(canvas.previousElementSibling, height, displayScale, preview?.left ?? left, preview?.top ?? top,
-      this.state.tour ? [] : page.guides ?? [], page.rows[0]?.parts ? page.rows[0] : null, this.drag?.canvas === canvas && this.drag.guidePreview);
+      guidesHidden ? [] : page.guides ?? [], !guidesHidden && page.rows[0]?.parts ? page.rows[0] : null,
+      !guidesHidden && this.drag?.canvas === canvas && this.drag.guidePreview,
+      index === (this.state.activePane ?? 0) && this.tabs.get(this.active)?.selectedGuide);
     drawRulers(canvas.nextElementSibling, width, height, displayScale, preview?.left ?? left, preview?.top ?? top,
       !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
@@ -2064,7 +2109,18 @@ class Workspace {
       if (this.state?.paneSelections && index !== this.state.activePane)
         this.focusPane(index);
     };
+    const guideTarget = e => {
+      const tab = this.tabs.get(this.active);
+      // Leave ordinary selection and pane activation available wherever
+      // this canvas cannot determine the guide owner.
+      if (e.pointerType !== "mouse" || tab?.hideGuides || index !== (this.state.activePane ?? 0) ||
+          (this.state.framed && !this.state.rows[0]?.parts)) return;
+      if (!tab?.hideRulers && (e.offsetX < 20) !== (e.offsetY < 20))
+        return { axis: e.offsetX < 20 ? "x" : "y" };
+      return guideHit(pane, this.state.panePages?.[index] ?? this.state, e.offsetX, e.offsetY);
+    };
     c.onpointerleave = () => {
+      delete c.dataset.guideAxis;
       if (this.hover?.index === index) this.clearHover();
     };
     c.onmousedown = e => {
@@ -2142,6 +2198,7 @@ class Workspace {
       if (e.button === 2) e.preventDefault();
       if (e.pointerType === "touch" && !e.isPrimary) return;
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
+      delete c.dataset.guideAxis;
       if (e.button === 0 && this.zoomKey) {
         e.preventDefault();
         if ((this.busy && (!pane.requestedCamera || this.afterEdit)) || pane.scale < minZoom) return;
@@ -2164,18 +2221,27 @@ class Workspace {
         return;
       }
       this.cancelWheel();
-      if (e.pointerType === "mouse" && !this.tabs.get(this.active)?.hideRulers &&
-          (e.offsetX < 20) !== (e.offsetY < 20)) {
+      const targetGuide = guideTarget(e);
+      if (targetGuide) {
         e.preventDefault();
-        // Only plain frames expose enough geometry to determine ownership.
-        if (this.busy || index !== (this.state.activePane ?? 0) || (this.state.framed && !this.state.rows[0]?.parts)) return;
+        if (this.busy) return;
         c.focus();
         if (this.busy) return;
-        const guideAxis = e.offsetX < 20 ? "x" : "y";
+        const guideAxis = targetGuide.axis;
+        const source = targetGuide.index === undefined ? null : targetGuide;
+        if (source) {
+          this.tabs.get(this.active).selectedGuide = { ...source, revision: this.state.revision };
+          this.paintPane(pane, index);
+        }
         c.setPointerCapture(e.pointerId);
         c.style.cursor = guideAxis === "x" ? "ew-resize" : "ns-resize";
-        this.drag = { canvas: c, pointer: e.pointerId, guideAxis, startX: e.clientX, startY: e.clientY };
+        this.drag = { canvas: c, pointer: e.pointerId, guideAxis, source: e.altKey ? null : source,
+          revision: this.state.revision, page: this.state.page, startX: e.clientX, startY: e.clientY };
         return;
+      }
+      if (this.tabs.get(this.active)?.selectedGuide) {
+        delete this.tabs.get(this.active).selectedGuide;
+        this.paint();
       }
       const target = this.canvasHit(index, e, false, true);
       const scope = target?.parts;
@@ -2251,6 +2317,12 @@ class Workspace {
       if (!this.drag) {
         if (this.closed || !this.state || this.state.tour || this.hand || this.zoomKey ||
             this.resizing || this.navigating || e.buttons || e.pointerType === "touch") return;
+        const target = guideTarget(e);
+        if (target) {
+          c.dataset.guideAxis = target.axis;
+          return this.clearHover();
+        }
+        delete c.dataset.guideAxis;
         const row = this.canvasHit(index, e);
         const page = this.state.panePages?.[index] ?? this.state;
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
@@ -2269,6 +2341,7 @@ class Workspace {
         const hit = this.state.framed && this.canvasHit(index, e, false, true, true);
         const owner = hit?.nested || hit?.parts ? this.state.rows[0] : null;
         this.drag.guidePreview = owner ? { axis, id: owner.id, position: position - owner[axis] } : { axis, position };
+        this.drag.guidePreview.source = this.drag.source;
         return this.paintPane(pane, index);
       }
       if (this.drag.boxIds) {
@@ -2318,14 +2391,18 @@ class Workspace {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.guideAxis) {
         c.onpointermove(e);
-        const guide = this.drag.guidePreview;
+        const { guidePreview: guide, source, revision, page } = this.drag;
         this.drag = null;
         c.style.cursor = "";
         this.paintPane(pane, index);
-        if (guide && !this.busy && e.offsetX >= 20 && e.offsetY >= 20 &&
-            e.offsetX < c.clientWidth && e.offsetY < c.clientHeight)
-          return this.apply({ kind: guide.id ? "addFrameGuide" : "addPageGuide", ...guide });
-        return;
+        if (!guide || this.busy || revision !== this.state.revision || page !== this.state.page ||
+            index !== (this.state.activePane ?? 0)) return;
+        if (!this.tabs.get(this.active)?.hideRulers && (e.offsetX < 20 || e.offsetY < 20))
+          return source ? this.apply({ kind: "removeGuide", ...source }) : undefined;
+        if (e.offsetX < 0 || e.offsetY < 0 || e.offsetX >= c.clientWidth || e.offsetY >= c.clientHeight) return;
+        const { axis, position, id } = guide;
+        if (source) return this.apply({ kind: "moveGuide", ...source, to: id, position });
+        return this.apply({ kind: id ? "addFrameGuide" : "addPageGuide", id, axis, position });
       }
       if (this.drag.boxIds) {
         const ids = this.drag.boxIds;
@@ -2434,12 +2511,30 @@ class Workspace {
           }
         }
       }
-      if (!mod && e.shiftKey && (e.code === "Quote" || e.code === "KeyR")) {
+      if (!mod && !e.shiftKey && !this.drag && !this.busy && !e.repeat &&
+          index === (this.state.activePane ?? 0) && ["Backspace", "Delete"].includes(e.code)) {
+        const tab = this.tabs.get(this.active);
+        const selected = !tab?.hideGuides && tab?.selectedGuide;
+        if (selected && selected.revision === this.state.revision) {
+          e.preventDefault();
+          return this.apply({ kind: "removeGuide", from: selected.from, index: selected.index });
+        }
+      }
+      if (!mod && e.shiftKey && ["Quote", "KeyR", "KeyG"].includes(e.code)) {
         e.preventDefault();
         const tab = this.tabs.get(this.active);
         if (tab && !e.repeat) {
-          if (e.code === "KeyR" && this.drag?.guideAxis) this.cancelMove();
+          if (e.code !== "Quote") {
+            if (this.drag?.guideAxis) this.cancelMove();
+            delete c.dataset.guideAxis;
+            this.clearHover();
+          }
           if (e.code === "KeyR") tab.hideRulers = !tab.hideRulers;
+          else if (e.code === "KeyG") {
+            delete tab.selectedGuide;
+            tab.guideVisibility = (tab.guideVisibility ?? 0) + 1;
+            tab.hideGuides = !tab.hideGuides;
+          }
           else tab.hidePixelGrid = !tab.hidePixelGrid;
           this.paint();
         }

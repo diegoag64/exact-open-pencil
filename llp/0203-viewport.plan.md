@@ -155,4 +155,10 @@
 
 [Distinct guide IDs after FIG import](../evidence/0203.md#distinct-guide-ids-after-fig-import) checks transfers between owners with matching synthetic IDs.
 
-Next in step 2, check moving page guides.
+[Move guides between a page and its frame](../evidence/0203.md#move-guides-between-a-page-and-its-frame) checks guide edits on reopened files.
+
+[Guide hover and visibility](../evidence/0203.md#guide-hover-and-visibility) checks cursors, Shift+G and drag cancellation.
+
+[Select and delete web guides](../evidence/0203.md#select-and-delete-web-guides) checks keyboard removal and selection clearing.
+
+Next in step 2, check guide position labels on rulers.

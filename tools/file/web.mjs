@@ -6312,6 +6312,27 @@ async function frameGuide(browser, engine) {
     await (await choosing).setFiles(file);
     await idle(0);
     assert.deepEqual(await positions(), both, engine + " saved guides");
+    // FIGs without stored GUIDs number the first guide on each owner
+    // independently. Transfer the frame guide, then edit only it.
+    const transfer = async (from, to, revision) => {
+      await tab.mouse.move(x + from, y + top + 55);
+      await tab.mouse.down();
+      await tab.mouse.move(x + to, y + top + 55);
+      await tab.mouse.up();
+      await idle(revision);
+    };
+    await transfer(left + 55, left - 40, 1);
+    assert.deepEqual(await positions(), [["y", 160], ["x", 10]]);
+    await transfer(left - 40, left - 60, 2);
+    assert.deepEqual(await positions(), [["y", 160], ["x", -10]], engine + " moved only transferred guide");
+    await transfer(left - 60, 10, 3);
+    assert.deepEqual(await positions(), [["y", 160]]);
+    for (const revision of [4, 5, 6]) {
+      await byId("undo").click();
+      await idle(revision);
+    }
+    assert.deepEqual(await positions(), both);
+    assert.equal(Number(await lines.last().getAttribute("y1")), top);
   } finally {
     await profile.close();
   }
@@ -6348,8 +6369,21 @@ async function pageGuide(browser, engine) {
     await idle(0);
     assert.deepEqual(await positions(), []);
     await pull();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "addPageGuide") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeGuide = () => post.call(this, message, ...args);
+      };
+    });
     await tab.mouse.up();
+    await tab.waitForFunction(() => !!window.resumeGuide);
+    await tab.keyboard.press("Shift+g");
+    await tab.keyboard.press("Shift+g");
+    await tab.evaluate(() => window.resumeGuide());
     await idle(1);
+    assert.equal(await tab.locator(".guides [data-selected]").count(), 0, engine + " cleared during add");
     assert.deepEqual(await positions(), [["x", 140]]);
     await tab.mouse.move(x + 90, y + 10);
     await tab.mouse.down();
@@ -6358,14 +6392,59 @@ async function pageGuide(browser, engine) {
     await idle(2);
     const both = [["x", 140], ["y", 85]];
     assert.deepEqual(await positions(), both);
-    await byId("undo").click();
+    const cursor = () => canvas.evaluate(c => getComputedStyle(c).cursor);
+    await tab.mouse.move(x + 90, y + 10);
+    assert.equal(await cursor(), "ns-resize", engine + " ruler cursor");
+    await tab.mouse.move(x + 177, y + 210);
+    assert.equal(await cursor(), "ew-resize", engine + " five pixel guide tolerance");
+    await tab.mouse.move(x + 178, y + 210);
+    assert.notEqual(await cursor(), "ew-resize");
+    await tab.mouse.move(x + 172, y + 210);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 180, y + 210);
+    await tab.keyboard.press("Shift+g");
+    assert.deepEqual(await positions(), []);
+    await tab.keyboard.press("Shift+g");
+    await tab.mouse.up();
+    await idle(2);
+    assert.deepEqual(await positions(), both, engine + " hide cancels preview");
+    await tab.keyboard.press("Shift+g");
+    await tab.mouse.move(x + 172, y + 210);
+    assert.notEqual(await cursor(), "ew-resize");
+    await tab.keyboard.press("Shift+g");
+    assert.deepEqual(await positions(), both);
+    const move = async (from, to, cancel = false) => {
+      await tab.mouse.move(x + from, y + 210);
+      await tab.mouse.down();
+      await tab.mouse.move(x + to, y + 210);
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+    };
+    await move(172, 190, true);
+    await idle(2);
+    assert.deepEqual(await positions(), both);
+    await move(176, 190);
     await idle(3);
-    assert.deepEqual(await positions(), both.slice(0, 1));
-    await byId("redo").click();
+    assert.deepEqual(await positions(), [["x", 158], ["y", 85]], engine + " move guide");
+    await tab.keyboard.down("Alt");
+    await move(190, 240);
+    await tab.keyboard.up("Alt");
     await idle(4);
+    assert.deepEqual(await positions(), [["x", 158], ["y", 85], ["x", 208]], engine + " copy guide");
+    await move(240, -40);
+    await idle(5);
+    assert.deepEqual(await positions(), [["x", 158], ["y", 85]], engine + " return to ruler");
+    await move(190, 172);
+    await idle(6);
+    assert.deepEqual(await positions(), both);
+    await byId("undo").click();
+    await idle(7);
+    assert.deepEqual(await positions(), [["x", 158], ["y", 85]]);
+    await byId("redo").click();
+    await idle(8);
     assert.deepEqual(await positions(), both);
     await byId("save").click();
-    await tab.getByText("Copy saved · revision 4").waitFor();
+    await tab.getByText("Copy saved · revision 8").waitFor();
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const file = capture + "/" + engine + "-guides.fig";
@@ -6375,6 +6454,39 @@ async function pageGuide(browser, engine) {
     await (await choosing).setFiles(file);
     await idle(0);
     assert.deepEqual(await positions(), both, engine + " saved guides");
+    const selected = tab.locator(".guides [data-selected]");
+    await tab.mouse.click(x + 172, y + 210);
+    assert.equal(await selected.getAttribute("data-axis"), "x");
+    await tab.keyboard.press("Backspace");
+    await idle(1);
+    assert.deepEqual(await positions(), [["y", 85]]);
+    await tab.keyboard.press("Control+z");
+    await idle(2);
+    assert.deepEqual(await positions(), both);
+    await tab.keyboard.press("Delete");
+    assert.deepEqual(await positions(), both, engine + " no stale selection");
+    await tab.mouse.click(x + 240, y + 125);
+    assert.equal(await selected.getAttribute("data-axis"), "y");
+    await tab.keyboard.press("Shift+g");
+    await tab.keyboard.press("Shift+g");
+    assert.equal(await selected.count(), 0);
+    await tab.mouse.click(x + 240, y + 125);
+    await tab.keyboard.press("Delete");
+    await idle(3);
+    assert.deepEqual(await positions(), [["x", 140]]);
+    await tab.mouse.move(x + 10, y + 100);
+    await tab.mouse.down({ button: "middle" });
+    await tab.mouse.move(x + 40, y + 130);
+    await tab.mouse.up({ button: "middle" });
+    assert.notEqual(await cursor(), "ew-resize", engine + " released pan");
+    await idle(3);
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await canvas.nth(1).waitFor();
+    const left = await canvas.first().boundingBox();
+    const at = Number(await tab.locator(".guides line").first().getAttribute("x1"));
+    await tab.mouse.click(left.x + at, left.y + 180);
+    await tab.getByRole("button", { name: "Activate left view" }).and(tab.locator('[aria-pressed="true"]')).waitFor();
   } finally {
     await profile.close();
   }

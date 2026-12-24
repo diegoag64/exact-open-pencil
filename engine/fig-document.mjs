@@ -347,7 +347,7 @@ export async function dispatch(message) {
   }
   let { intent } = message;
   if (
-    !["create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide"].includes(intent.kind) ||
+    !["create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && graph.getNode(intent.id)?.type !== "RECTANGLE")
   ) {
     throw Error("Unsupported action");

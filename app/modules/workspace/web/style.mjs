@@ -71,6 +71,8 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section canvas {flex:1;min-height:0}
+canvas[data-guide-axis=x] {cursor:ew-resize}
+canvas[data-guide-axis=y] {cursor:ns-resize}
 canvas:focus-visible + .rulers {outline:2px solid var(--primary);outline-offset:-3px}
 .guides,.rulers {position:absolute;bottom:0;left:0;width:100%;pointer-events:none;fill:var(--muted);font:10px system-ui;direction:ltr}
 .divider {cursor:col-resize;touch-action:none;background:var(--border)}
