@@ -1297,25 +1297,48 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func wheelInput(at point: CGPoint, dx: CGFloat, dy: CGFloat, flags: NSEvent.ModifierFlags) {
-    guard dx.isFinite, dy.isFinite, !closed, state?.tour == false, start == nil, resizing == nil, !busy || (sendingWheel && afterEdit == nil),
+    guard dx.isFinite, dy.isFinite, dx != 0 || dy != 0 else { return }
+    // AppKit reports content motion, opposite DOM wheel deltas.
+    if !flags.intersection([.control, .command]).isEmpty {
+      let exponent = flags.contains(.control) ? log(2.0) / 50 : 0.005
+      let factor = exp(min(log(10.0), max(-log(10.0), Double(dy) * exponent)))
+      queueNavigation(at: point, zoom: factor)
+    } else {
+      queueNavigation(at: point, dx: dx, dy: dy, shift: flags.contains(.shift))
+    }
+  }
+
+  override func magnify(with event: NSEvent) {
+    magnifyInput(at: convert(event.locationInWindow, from: nil), delta: event.magnification)
+  }
+
+  private func magnifyInput(at point: CGPoint, delta: CGFloat) {
+    // AppKit gives incremental magnification. Apply the same exponent
+    // as the web gesture handler to each relative scale.
+    guard delta.isFinite, delta > -1, delta != 0 else { return }
+    let factor = pow(1 + delta, 2 * log(2.0))
+    guard factor.isFinite, factor > 0 else { return }
+    queueNavigation(at: point, zoom: factor)
+  }
+
+  private func queueNavigation(at point: CGPoint, dx: CGFloat = 0, dy: CGFloat = 0,
+                               shift: Bool = false, zoom: CGFloat? = nil) {
+    guard !closed, state?.tour == false, start == nil, resizing == nil,
+          !busy || (sendingWheel && afterEdit == nil),
           xField.currentEditor() == nil, yField.currentEditor() == nil else { return }
     layoutSubtreeIfNeeded()
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
           surfaces[index].scale >= minZoom else { return }
-    // AppKit reports content motion, opposite DOM wheel deltas.
-    let zoom = !flags.intersection([.control, .command]).isEmpty
-    guard dx != 0 || dy != 0 else { return }
     var step = WheelStep(index: index)
     if let slot = wheelSteps.firstIndex(where: { $0.index == index }) {
       step = wheelSteps.remove(at: slot)
     }
-    if zoom {
-      let exponent = flags.contains(.control) ? log(2.0) / 50 : 0.005
-      step.factor *= exp(min(log(10.0), max(-log(10.0), Double(dy) * exponent)))
+    if let zoom {
+      step.factor *= zoom
       step.anchor = point
     } else {
-      let horizontal = flags.contains(.shift) && abs(dy) > abs(dx)
+      let horizontal = shift && abs(dy) > abs(dx)
       let x = horizontal ? dy : dx, y = horizontal ? 0 : dy
       let factor = min(2, 120 / hypot(x, y))
       step.delta.x += x * factor

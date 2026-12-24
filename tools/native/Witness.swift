@@ -386,6 +386,16 @@ extension Board {
           try await check(256)
           for _ in 0..<5 { wheelInput(at: point, dx: 0, dy: -1000, flags: [.command]) }
           try await check(0.02)
+          magnifyInput(at: point, delta: .nan)
+          magnifyInput(at: point, delta: -1)
+          magnifyInput(at: point, delta: 0)
+          guard !busy else { throw Failure("Invalid magnification") }
+          magnifyInput(at: point, delta: 0.25)
+          magnifyInput(at: point, delta: 0.2)
+          magnifyInput(at: point, delta: -0.1)
+          try await check(0.02 * pow(1.35, 2 * log(2.0)))
+          magnifyInput(at: point, delta: -0.5)
+          try await check(0.02)
           print("wheel zoom passed")
           return
         }
