@@ -215,4 +215,6 @@
 
 [Keep keyboard selection in its original macOS pane](../evidence/0203.md#keep-keyboard-selection-in-its-original-macos-pane) checks Return and Escape as another pane activates.
 
-Next in step 3, check macOS secondary clicks on locked layers.
+[Select locked layers with secondary clicks on macOS](../evidence/0203.md#select-locked-layers-with-secondary-clicks-on-macos) checks locked overlap and empty space.
+
+Next in step 3, check secondary selection in painted and clear macOS frames.

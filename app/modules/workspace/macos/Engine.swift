@@ -9,17 +9,17 @@ struct Layer: Decodable {
   let panel: Panel?
   let axes: [CGFloat]?
   let parts: [Layer]?
-  let nested, clip, frame: Bool?
+  let nested, clip, frame, hasPaint: Bool?
 
-  func hit(at point: CGPoint) -> Layer? {
-    guard hidden != true, locked != true, unpainted != true else { return nil }
+  func hit(at point: CGPoint, secondary: Bool = false) -> Layer? {
+    guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
     if let parts {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
                              point.y >= box.minY && point.y <= box.maxY) else { return nil }
       for child in parts.reversed() {
-        if let hit = child.hit(at: point) { return hit }
+        if let hit = child.hit(at: point, secondary: secondary) { return locked == true ? self : hit }
       }
-      return nil
+      guard secondary, hasPaint == true else { return nil }
     }
     return localBox.contains(point.applying(transform(at: box.origin).inverted())) ? self : nil
   }

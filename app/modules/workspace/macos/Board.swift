@@ -798,7 +798,7 @@ final class Board: NSView, NSTextFieldDelegate {
       title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
-      field.isEnabled = !busy && row?.nested != true && row?.frame != true && row != nil
+      field.isEnabled = !busy && row?.nested != true && row?.frame != true && row?.locked != true && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
@@ -1385,12 +1385,21 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
+  override func rightMouseDown(with event: NSEvent) {
+    canvasPress(event, secondary: true)
+  }
+
   override func mouseDown(with event: NSEvent) {
+    canvasPress(event, secondary: event.modifierFlags.contains(.control))
+  }
+
+  private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    guard !secondary || (start == nil && resizing == nil) else { return }
     guard let state, !state.tour, !busy || editingPosition || sendingWheel else { return }
     layoutSubtreeIfNeeded()
     let p = convert(event.locationInWindow, from: nil)
     if let divider = dividers.first(where: { $0.bar.contains(p) }) {
-      guard !sendingWheel else { return }
+      guard !secondary, !sendingWheel else { return }
       resizing = divider
       window?.makeFirstResponder(self)
       return
@@ -1399,11 +1408,12 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
-    let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world) }.first
-    if sendingWheel {
+    let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world, secondary: secondary) }.first
+    if secondary || sendingWheel {
       // Select what was visible at press time, without starting a drag
       // after the button may already have been released.
-      let ids = hit.map { [$0.id] } ?? []
+      let selected = state.paneSelections?[index] ?? state.selection
+      let ids = hit.map { secondary && selected.contains($0.id) ? selected : [$0.id] } ?? []
       afterInspector { [weak self] in
         guard let self else { return }
         if self.state?.activePane != nil {

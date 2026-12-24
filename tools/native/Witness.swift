@@ -649,18 +649,26 @@ extension Board {
         if trial == "locked-rectangles" {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
           let top = project(rows[2].box)
-          @MainActor func press(_ x: CGFloat) async throws {
+          @MainActor func press(_ x: CGFloat, right: Bool = false, control: Bool = false) async throws {
             let point = convert(CGPoint(x: x, y: top.midY), to: nil)
-            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+            let click = NSEvent.mouseEvent(with: right ? .rightMouseDown : .leftMouseDown, location: point, modifierFlags: control ? [.control] : [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-            mouseDown(with: click)
+            if right { rightMouseDown(with: click) } else { mouseDown(with: click) }
             try await settle()
           }
           try await press(top.minX + top.width / 4)
           guard state?.selection == [rows[1].id] else { throw Failure("Locked front intercepted the press") }
           try await press(top.maxX - top.width / 8)
           guard state?.selection == [], state?.revision == 0 else { throw Failure("Locked-only region") }
+          try await press(top.midX, right: true)
+          guard state?.selection == [rows[2].id], !xField.isEnabled, !yField.isEnabled, start == nil
+            else { throw Failure("Secondary locked hit") }
+          try await press(top.maxX + 64, right: true)
+          guard state?.selection == [] else { throw Failure("Secondary miss") }
+          try await press(top.midX, control: true)
+          guard state?.selection == [rows[2].id], state?.revision == 0, state?.dirty == false
+            else { throw Failure("Control click") }
           print("locked rectangles passed")
           return
         }
