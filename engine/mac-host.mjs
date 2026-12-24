@@ -22,6 +22,7 @@ function encode(data) {
 function traceRows(rows) {
   for (const row of rows ?? []) {
     if (row.parts) traceRows(row.parts);
+    if (row.contents) traceRows(row.contents);
     const node = row.outline;
     if (!(node?.cornerSmoothing > 0)) continue;
     const path = [];

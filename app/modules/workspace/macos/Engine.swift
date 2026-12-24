@@ -14,7 +14,20 @@ struct Layer: Decodable {
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
   let axes: [CGFloat]?
-  let parts: [Layer]?
+  let parts, contents: [Layer]?
+  var selectionRows: [Layer] {
+    guard let parts else { return [self] }
+    return [self] + parts.flatMap { [$0] + ($0.contents ?? []) }
+  }
+
+  func parentOf(_ child: String) -> Layer? {
+    for part in parts ?? [] {
+      if part.id == child { return self }
+      if part.contents?.contains(where: { $0.id == child }) == true { return part }
+    }
+    return nil
+  }
+
   let nested, clip, frame, emptyFrame, hasPaint: Bool?
 
   struct Outline: Decodable {
@@ -282,7 +295,7 @@ struct Snapshot: Decodable {
   let undo, redo: String?
   var selected: Layer? {
     guard let id = selection.first else { return nil }
-    return rows.first { $0.id == id } ?? rows.first?.parts?.first { $0.id == id }
+    return rows.first { $0.id == id } ?? rows.first?.selectionRows.first { $0.id == id }
   }
 }
 

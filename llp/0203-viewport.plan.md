@@ -381,4 +381,6 @@
 
 [Enter nested frames on web](../evidence/0203.md#enter-nested-frames-on-web) checks Enter, Shift+Enter and mixed selections.
 
-Next in step 3, check nested frame keys on macOS.
+[Enter nested frames on macOS](../evidence/0203.md#enter-nested-frames-on-macos) checks the inspector and mixed selection on macOS.
+
+Next in step 3, check web modifier clicks inside a closed frame.

@@ -1122,6 +1122,24 @@ extension Board {
             else { throw Failure("Nested inspector") }
           try await press(190, 130, [children[1].id])
           try await press(55, 45, [children[0].id])
+          @MainActor func enter(_ shift: Bool) async throws {
+            window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+            try await settle()
+          }
+          try await enter(false)
+          guard title.stringValue == "Leaf", Double(xField.stringValue) == 30, !xField.isEnabled
+            else { throw Failure("Enter nested frame") }
+          try await enter(true)
+          guard state?.selection == [children[0].id] else { throw Failure("Nested parent") }
+          try await enter(true)
+          try await enter(false)
+          try await enter(false)
+          guard title.stringValue == "Leaf, Top" else { throw Failure("Mixed descendants") }
+          try await enter(true)
+          guard state?.selection == [rows[0].id], state?.revision == 0, state?.dirty == false
+            else { throw Failure("Outermost selection") }
           print("nested frame passed")
           return
         }

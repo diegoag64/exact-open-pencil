@@ -1300,7 +1300,7 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       var selectedBounds = CGRect.null
       for row in state.visibleLayers(in: index) {
-        let targets = [row] + (row.parts ?? [])
+        let targets = row.selectionRows
         for row in targets where row.hidden != true {
           let highlighted = hover?.index == index && hover?.id == row.id
           guard highlighted || selection.contains(row.id) else { continue }
@@ -1413,7 +1413,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if let state, state.selection.count > 1 {
       row = nil
       let ids = Set(state.selection)
-      let layers = state.rows.flatMap { [$0] + ($0.parts ?? []) }
+      let layers = state.rows.flatMap(\.selectionRows)
       title.stringValue = layers.filter { ids.contains($0.id) }.map(\.name).joined(separator: ", ")
     } else {
       row = state?.selected
@@ -1944,10 +1944,10 @@ final class Board: NSView, NSTextFieldDelegate {
       return true
     }
     if event.keyCode == 48, flags.isEmpty || flags == [.shift], !hand, zoomKey == nil {
-      let children = state.rows.first?.parts ?? []
       let step = flags.contains(.shift) ? 1 : -1
       let ids = state.selection.map { id in
-        let siblings = children.contains { $0.id == id } ? children : state.rows
+        let parent = state.rows.first?.parentOf(id)
+        let siblings = parent?.contents ?? parent?.parts ?? state.rows
         guard let i = siblings.firstIndex(where: { $0.id == id }) else { return id }
         return siblings[(i + step + siblings.count) % siblings.count].id
       }
@@ -1957,14 +1957,14 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
           let frame = state.rows.first, let parts = frame.parts else { return false }
-    let children = parts.map(\.id)
     var ids = [String]()
     for id in state.selection {
-      if flags.contains(.shift) && children.contains(id) {
-        if !ids.contains(frame.id) { ids.append(frame.id) }
-      } else if flags.isEmpty && id == frame.id {
-        ids.append(contentsOf: children)
-      } else if !ids.contains(id) {
+      if flags.contains(.shift) {
+        let parent = frame.parentOf(id)?.id ?? id
+        if !ids.contains(parent) { ids.append(parent) }
+      } else if let children = id == frame.id ? parts : parts.first(where: { $0.id == id })?.contents {
+        ids.append(contentsOf: children.map(\.id))
+      } else {
         ids.append(id)
       }
     }
@@ -2412,8 +2412,8 @@ final class Board: NSView, NSTextFieldDelegate {
     // A nested selection cannot start a rectangle move. As on web,
     // Shift adds the child in place of its parent, keeping other IDs.
     if let hit, event.modifierFlags.contains(.shift), !busy,
-       let frame = rows.first, let children = frame.parts,
-       hit.nested == true || children.contains(where: { selected.contains($0.id) }) {
+       let frame = rows.first, frame.parts != nil,
+       hit.nested == true || selected.contains(where: { frame.parentOf($0) != nil }) {
       let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
         : selected.filter { hit.nested != true || $0 != frame.id } + [hit.id]
       if state.activePane != nil {
