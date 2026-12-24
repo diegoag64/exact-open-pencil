@@ -72,7 +72,7 @@ section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex
 .pair > section {min-width:160px;min-height:86px}
 section canvas {flex:1;min-height:0}
 canvas:focus-visible + .rulers {outline:2px solid var(--primary);outline-offset:-3px}
-.rulers {position:absolute;bottom:0;left:0;width:100%;pointer-events:none;fill:var(--muted);font:10px system-ui;direction:ltr}
+.guides,.rulers {position:absolute;bottom:0;left:0;width:100%;pointer-events:none;fill:var(--muted);font:10px system-ui;direction:ltr}
 .divider {cursor:col-resize;touch-action:none;background:var(--border)}
 .divider:hover,.divider:focus-visible {background:var(--primary)}
 .pane-bar {display:flex;align-items:center;padding:4px 8px;gap:4px;background:var(--secondary);border-bottom:2px solid var(--border)}

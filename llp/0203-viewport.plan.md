@@ -143,4 +143,6 @@
 
 [Ruler labels near the corner](../evidence/0203.md#ruler-labels-near-the-corner) checks a selection extending under both scales.
 
-Next in step 2, check input on web ruler bands.
+[Drag page guides from web rulers](../evidence/0203.md#drag-page-guides-from-web-rulers) checks cancellation, undo and saving both axes.
+
+Next in step 2, check frame ownership of web guides.

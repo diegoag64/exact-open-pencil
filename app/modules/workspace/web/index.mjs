@@ -29,6 +29,22 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
+function drawGuides(svg, height, scale, left, top, guides, preview) {
+  svg.setAttribute("height", height);
+  let lines = "";
+  for (const { axis, position } of preview ? [...guides, preview] : guides) {
+    if (!Number.isFinite(position) || (axis !== "x" && axis !== "y")) continue;
+    const at = (axis === "x" ? left : top) + position * scale;
+    if (!Number.isFinite(at)) continue;
+    const segment = axis === "x" ? `x1="${at}" x2="${at}" y2="100%"` : `y1="${at}" y2="${at}" x2="100%"`;
+    lines += `<line data-axis="${axis}" data-position="${position}" stroke="#f04f63" ${segment}/>`;
+  }
+  if (svg.lines !== lines) {
+    svg.innerHTML = lines;
+    svg.lines = lines;
+  }
+}
+
 // The rulers follow the display camera, including transient pan and zoom.
 // Use bounded screen steps so large world coordinates cannot stall a loop.
 function drawRulers(svg, width, height, scale, left, top, visible, outlines, ctx) {
@@ -238,6 +254,7 @@ class Workspace {
                 <button class="activate"></button>
                 <button class="close-pane">×</button>
               </div>
+              <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
             </section>`).join("")}
@@ -446,7 +463,7 @@ class Workspace {
       this.releaseHand();
       if (!this.drag) return;
       const { canvas, pointer } = this.drag;
-      if (this.drag.pan) canvas.style.cursor = "";
+      if (this.drag.pan || this.drag.guideAxis) canvas.style.cursor = "";
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
@@ -1686,6 +1703,8 @@ class Workspace {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
       }
     }
+    drawGuides(canvas.previousElementSibling, height, displayScale, preview?.left ?? left, preview?.top ?? top,
+      this.state.tour ? [] : page.guides ?? [], this.drag?.canvas === canvas && this.drag.guidePreview);
     drawRulers(canvas.nextElementSibling, width, height, displayScale, preview?.left ?? left, preview?.top ?? top,
       !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
@@ -2134,6 +2153,19 @@ class Workspace {
         return;
       }
       this.cancelWheel();
+      if (e.pointerType === "mouse" && !this.tabs.get(this.active)?.hideRulers &&
+          (e.offsetX < 20) !== (e.offsetY < 20)) {
+        e.preventDefault();
+        // Initially only the active page can own a new guide.
+        if (this.busy || index !== (this.state.activePane ?? 0) || this.state.framed) return;
+        c.focus();
+        if (this.busy) return;
+        const guideAxis = e.offsetX < 20 ? "x" : "y";
+        c.setPointerCapture(e.pointerId);
+        c.style.cursor = guideAxis === "x" ? "ew-resize" : "ns-resize";
+        this.drag = { canvas: c, pointer: e.pointerId, guideAxis, startX: e.clientX, startY: e.clientY };
+        return;
+      }
       const target = this.canvasHit(index, e, false, true);
       const scope = target?.parts;
       const hit = scope ? null : target;
@@ -2219,6 +2251,13 @@ class Workspace {
         return this.paintPane(pane, index);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.guideAxis) {
+        const { guideAxis: axis, startX, startY } = this.drag;
+        if (!this.drag.guidePreview && !isPastPointerDragThreshold(startX, startY, e.clientX, e.clientY)) return;
+        const position = axis === "x" ? (e.offsetX - pane.left) / pane.scale : (e.offsetY - pane.top) / pane.scale;
+        this.drag.guidePreview = { axis, position };
+        return this.paintPane(pane, index);
+      }
       if (this.drag.boxIds) {
         const { startX, startY, pressView: { left, top, scale } } = this.drag;
         const cx = (e.offsetX - left) / scale, cy = (e.offsetY - top) / scale;
@@ -2264,6 +2303,17 @@ class Workspace {
     };
     c.onpointerup = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.guideAxis) {
+        c.onpointermove(e);
+        const guide = this.drag.guidePreview;
+        this.drag = null;
+        c.style.cursor = "";
+        this.paintPane(pane, index);
+        if (guide && !this.busy && e.offsetX >= 20 && e.offsetY >= 20 &&
+            e.offsetX < c.clientWidth && e.offsetY < c.clientHeight)
+          return this.apply({ kind: "addPageGuide", ...guide });
+        return;
+      }
       if (this.drag.boxIds) {
         const ids = this.drag.boxIds;
         this.drag = null;
@@ -2375,6 +2425,7 @@ class Workspace {
         e.preventDefault();
         const tab = this.tabs.get(this.active);
         if (tab && !e.repeat) {
+          if (e.code === "KeyR" && this.drag?.guideAxis) this.cancelMove();
           if (e.code === "KeyR") tab.hideRulers = !tab.hideRulers;
           else tab.hidePixelGrid = !tab.hidePixelGrid;
           this.paint();

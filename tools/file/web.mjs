@@ -6249,6 +6249,69 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function pageGuide(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1200, height: 800 } });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const idle = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  tab.setDefaultTimeout(6500);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await idle(0);
+    const canvas = tab.locator("canvas:visible");
+    const { x, y } = await canvas.boundingBox();
+    const lines = tab.locator(".guides line");
+    const positions = () => lines.evaluateAll(rows => rows.map(line => [
+      line.getAttribute("data-axis"), Number(line.getAttribute("data-position"))
+    ]));
+    const pull = async () => {
+      await tab.mouse.move(x + 10, y + 100);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 172, y + 140);
+      assert.deepEqual(await positions(), [["x", 140]], engine + " preview");
+    };
+    await pull();
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await idle(0);
+    assert.deepEqual(await positions(), []);
+    await pull();
+    await tab.mouse.up();
+    await idle(1);
+    assert.deepEqual(await positions(), [["x", 140]]);
+    await tab.mouse.move(x + 90, y + 10);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 80, y + 125);
+    await tab.mouse.up();
+    await idle(2);
+    const both = [["x", 140], ["y", 85]];
+    assert.deepEqual(await positions(), both);
+    await byId("undo").click();
+    await idle(3);
+    assert.deepEqual(await positions(), both.slice(0, 1));
+    await byId("redo").click();
+    await idle(4);
+    assert.deepEqual(await positions(), both);
+    await byId("save").click();
+    await tab.getByText("Copy saved · revision 4").waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const file = capture + "/" + engine + "-guides.fig";
+    await (await pending).saveAs(file);
+    const choosing = tab.waitForEvent("filechooser");
+    await byId("open").click();
+    await (await choosing).setFiles(file);
+    await idle(0);
+    assert.deepEqual(await positions(), both, engine + " saved guides");
+  } finally {
+    await profile.close();
+  }
+}
+
 async function rulerTicks(browser, engine) {
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
@@ -6538,7 +6601,7 @@ async function turnedHit(browser, engine) {
     const edge = await canvas.evaluate(c => [...c.getContext("2d").getImageData(91, 60, 1, 1).data]);
     assert(edge[2] > edge[0] && edge[3] === 255, engine + " rotated selection");
     const { x, y } = await canvas.boundingBox();
-    await tab.mouse.move(x + 12, y + 24);
+    await tab.mouse.move(x + 24, y + 24);
     await tab.mouse.down();
     await tab.mouse.move(x + 110, y + 50);
     await tab.mouse.up();
@@ -8244,6 +8307,7 @@ async function localeSearch(browser, engine) {
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
+  await pageGuide(browser, engine);
   await rulerTicks(browser, engine);
   await pixelGrid(browser, engine);
   await smoothHover(browser, engine);

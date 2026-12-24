@@ -198,8 +198,8 @@ async function projection(index = chapter, prepared) {
     state.activePane = panes.indexOf(view);
     const snapshots = panes.map(pane => pane === view ? state : pane.snapshot());
     if (snapshots.some(snapshot => snapshot.page !== state.page)) {
-      state.panePages = snapshots.map(({ page, rows }) => ({
-        page, rows, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: graph.getChildren(page)[0]?.type === "FRAME",
+      state.panePages = snapshots.map(({ page, rows, guides }) => ({
+        page, rows, guides, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: graph.getChildren(page)[0]?.type === "FRAME",
       }));
     }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
@@ -347,7 +347,7 @@ export async function dispatch(message) {
   }
   let { intent } = message;
   if (
-    !["create", "move", "select", "undo", "redo", "translateSelection"].includes(intent.kind) ||
+    !["create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide"].includes(intent.kind) ||
     (intent.kind === "move" && graph.getNode(intent.id)?.type !== "RECTANGLE")
   ) {
     throw Error("Unsupported action");
