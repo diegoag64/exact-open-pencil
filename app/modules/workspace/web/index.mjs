@@ -1873,6 +1873,22 @@ class Workspace {
       this.fields.find(field => field.matches(":focus"))?.blur();
       this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
     };
+    const beginMove = (e, hit, activate, origin = hit) => {
+      c.setPointerCapture(e.pointerId);
+      const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
+        canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      if (activate || hit !== this.selected()) {
+        const ids = [hit.id];
+        const selection = activate
+          ? this.apply(null, { op: "focusPane", index, ids, revision: this.state.revision })
+          : this.apply({ kind: "select", ids });
+        if (activate) c.focus();
+        selection.then(() => {
+          if (this.drag === drag && (this.activeCanvas() !== c || this.selected()?.id !== hit.id))
+            this.cancelMove();
+        });
+      }
+    };
     c.onpointerdown = (e) => {
       this.clearHover();
       if (this.fling) this.cancelWheel();
@@ -1906,9 +1922,12 @@ class Workspace {
       if (this.state.paneSelections && (index !== this.state.activePane || this.navigating)) {
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
-        e.preventDefault();
         this.fields.find(field => field.matches(":focus"))?.blur();
         const ids = hit ? [hit.id] : [];
+        const page = this.state.panePages?.[index] ?? this.state;
+        if (!this.busy && e.pointerType === "mouse" && hit && !(page.framed && hit === page.rows[0]))
+          return beginMove(e, hit, true);
+        e.preventDefault();
         if (e.pointerType === "touch" && !this.busy) {
           this.activeCanvas().focus();
           c.setPointerCapture(e.pointerId);
@@ -1935,14 +1954,7 @@ class Workspace {
         } else this.apply({ kind: "select", ids });
         return;
       }
-      c.setPointerCapture(e.pointerId);
-      const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
-        canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
-      if (hit !== this.selected()) {
-        this.apply({ kind: "select", ids: [hit.id] }).then(() => {
-          if (this.drag === drag && this.selected()?.id !== hit.id) this.cancelMove();
-        });
-      }
+      beginMove(e, hit, false, origin);
     };
     c.onpointermove = (e) => {
       if (!this.drag) {
@@ -2008,7 +2020,7 @@ class Workspace {
       if (dragStarted) {
         const move = { kind: "move", id, x, y };
         // The press may still be selecting this rectangle on the worker.
-        if (this.editing) {
+        if (this.busy) {
           // The selection reply paints before the move reply arrives.
           this.pendingMove = move;
           this.pendingEdits.push({ id, move });

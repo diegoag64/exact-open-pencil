@@ -6249,6 +6249,60 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function splitMove(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const id = await board.getAttribute("data-selection");
+    const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    const right = canvas.nth(1);
+    await right.waitFor();
+    for (const mode of ["early", "cancel", "repeat", "late"]) {
+      const target = tab.locator("section:not(.current) canvas:visible");
+      const { x, y } = await target.boundingBox();
+      const index = await canvas.first().evaluate(c => c.matches("section.current canvas")) ? 1 : 0;
+      await tab.mouse.move(x + (mode === "early" ? 80 : 110), y + 80);
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.op !== "focusPane") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.sendFocus = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.mouse.down({ clickCount: mode === "repeat" ? 2 : 1 });
+      await tab.mouse.move(x + (mode === "early" ? 110 : 140), y + 80);
+      if (mode === "cancel") await tab.keyboard.press("Escape");
+      if (mode === "late") {
+        await tab.evaluate(() => window.sendFocus());
+        await idle();
+      }
+      await tab.mouse.up({ clickCount: mode === "repeat" ? 2 : 1 });
+      if (mode !== "late") await tab.evaluate(() => window.sendFocus());
+      await idle();
+      await canvas.nth(index).and(tab.locator("section.current canvas:focus")).waitFor();
+      assert.equal(await board.getAttribute("data-selection"), id);
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), mode === "late" ? "76" : "46", engine + " " + mode);
+      assert.equal(await board.getAttribute("data-revision"), mode === "late" ? "3" : "2");
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function firstMove(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6933,6 +6987,7 @@ async function localeSearch(browser, engine) {
   await moveThreshold(browser, engine);
   await axisMove(browser, engine);
   await firstMove(browser, engine);
+  await splitMove(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);

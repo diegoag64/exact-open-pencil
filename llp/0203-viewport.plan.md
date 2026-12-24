@@ -69,4 +69,6 @@
 
 [Drag on first press](../evidence/0203.md#drag-on-first-press) checks selection and move ordering with delayed replies.
 
-Next in step 1, check first-press dragging across split panes.
+[First drag in another pane](../evidence/0203.md#first-drag-in-another-pane) checks focus and drag ordering, repeated presses and Escape.
+
+Next in step 1, check starting a marquee on empty canvas.
