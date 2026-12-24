@@ -6578,6 +6578,22 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
     }
+    if (painted) {
+      const edge = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+        return [...ctx.getImageData(e + 400, f + 498, 1, 4).data];
+      });
+      const before = await edge();
+      await tab.keyboard.down("Meta");
+      await tab.mouse.move(x + 400, y + 320);
+      const highlighted = await edge();
+      // Core centers a two-screen-pixel stroke on the section boundary.
+      const accent = [59, 130, 245, 255];
+      assert.deepEqual(highlighted, [...before.slice(0, 4), ...accent, ...accent, ...before.slice(12)]);
+      await tab.keyboard.up("Meta");
+      await tab.mouse.move(x + 400, y + 510);
+      assert.deepEqual(await edge(), before);
+    }
     if (scene === "diagonal-caption" || scene === "turned-title") await observeDimensions(canvas);
     async function checkLabel(text, dx, dy, angle) {
       const box = await canvas.boundingBox();

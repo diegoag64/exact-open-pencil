@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `app/modules/workspace/macos/Board.swift`, `tools/native.py`, `tools/native/Witness.swift`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/paint.mjs`, `tools/file/web.mjs`
-**Source:** `packages/core/src/canvas/overlays/feedback.ts`, `packages/core/src/canvas/labels/selection.ts`, `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
+**Source:** `packages/core/src/canvas/overlays/outline.ts`, `packages/core/src/constants.ts`, `packages/core/src/canvas/overlays/feedback.ts`, `packages/core/src/canvas/labels/selection.ts`, `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
 **Related:** LLP 0203
 
 ## Properties
@@ -32,5 +32,7 @@
 [Hover and drag over the blue layer](../evidence/0205.md#hover-and-drag-over-the-blue-layer) checks web hover, marquee and cancellation.
 
 [Drag along one axis](../evidence/0205.md#drag-along-one-axis) checks that an empty marquee leaves the web canvas unchanged.
+
+[Hover over section padding on web](../evidence/0205.md#hover-over-section-padding-on-web) checks the wider stroke on a section.
 
 Next in step 1, compare hover and drag on AppKit.
