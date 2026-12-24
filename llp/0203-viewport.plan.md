@@ -517,4 +517,6 @@
 
 [Track rotated dimensions through camera reversals](../evidence/0203.md#track-rotated-dimensions-through-camera-reversals) checks the caption anchor, angle and text at each of ten pauses per browser.
 
+[Cancel the remaining finger after a pinch](../evidence/0203.md#cancel-the-remaining-finger-after-a-pinch) checks that later motion and release cannot restart a cancelled pan.
+
 Next in step 3, distinguish an upright size label from a rotated one in the AppKit bitmap.

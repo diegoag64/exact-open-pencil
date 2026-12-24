@@ -5613,6 +5613,29 @@ async function pinchContinuation(browser, engine) {
       const targetTouches = xs.map(x => ({ clientX: box.left + x, clientY: box.top + 100 }));
       c.dispatchEvent(Object.assign(new Event("touch" + type, { cancelable: true }), { targetTouches }));
     }, { type, xs });
+    // A late move and release from the remaining finger must not restart a
+    // cancelled preview, including after the editor is mounted again.
+    for (const reason of ["cancel", "escape", "blur", "switch"]) {
+      await touch("start", [80, 160]);
+      await touch("move", [60, 220]);
+      await touch("end", [220]);
+      await touch("move", [244]);
+      assert.deepEqual(await transform(), [2, before[1] * 2 - 76, before[2] * 2 - 100]);
+      if (reason === "cancel") await touch("cancel", []);
+      if (reason === "escape") await tab.keyboard.press("Escape");
+      if (reason === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+      if (reason === "switch") {
+        await byId("home").evaluate(button => button.click());
+        await byId("file-search").waitFor();
+        await byId(/^tab-/).click();
+        await tab.locator("canvas:focus").waitFor();
+      }
+      assert.deepEqual(await transform(), before, engine + " interrupted pan " + reason);
+      await touch("move", [270]);
+      await touch("end", []);
+      await tab.locator('[data-revision="0"][data-dirty="false"][data-selection=""][data-undo=""][aria-busy="false"]').waitFor();
+      assert.deepEqual(await transform(), before, engine + " late release " + reason);
+    }
     for (const end of ["cancel", "end"]) {
       await touch("start", [80, 160]);
       await touch("move", [60, 220]);
