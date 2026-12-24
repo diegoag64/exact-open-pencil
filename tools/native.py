@@ -792,6 +792,34 @@ def verify_cover_reversals(product, work):
             assert "wheel reversals passed 49 10" in result, result
 
 
+def verify_paint(product, work):
+    work.mkdir(exist_ok=True)
+    (work / "welcome.done").touch()
+    subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "PAINT": str(work / "overlap")})
+    (work / "overlap.fig").rename(work / "gold-preview.fig")
+    reference = json.loads((work / "overlap.json").read_text())
+    result = launch(product, work, "paint-overlap", "wait:5000", "light")
+    assert "paint overlap passed" in result, result
+    for stage in ("scene", "selected", "restored"):
+        report = json.loads((work / f"{stage}.json").read_text())
+        selected = stage == "selected"
+        expected = reference[str(report["scale"])]["full" if selected else "scene"]
+        print(stage, report, "expected", expected)
+        assert report["selection"] == ([reference["id"]] if selected else [])
+        assert len(report["pixels"]) == len(expected)
+        for i, (actual, target) in enumerate(zip(report["pixels"], expected)):
+            # The default accent crosses the display profile on the way
+            # back to sRGB. Only the stroke sample can differ by rounding.
+            if selected and i == 2:
+                allowance = (1, 0, 1 if report["scale"] == 1 else 0, 0)
+                assert len(actual) == len(target) == 4
+                assert all(abs(a - b) <= limit for a, b, limit in zip(actual, target, allowance))
+            else:
+                assert actual == target
+    assert (work / "scene.png").read_bytes() == (work / "restored.png").read_bytes()
+
+
 def verify_page_visits(product, folder):
     work = folder / "page-visits"
     work.mkdir()
@@ -1786,6 +1814,7 @@ def verify(product, folder, bun):
     verify_home_actions(product, folder)
     verify_workspace_scenario(product, folder)
     verify_page_visits(product, folder)
+    verify_paint(product, folder / "paint-overlap")
     verify_pane_labels(product, folder)
     verify_mirror_editor(product, folder)
     verify_editor_status(product, folder)
@@ -1966,6 +1995,7 @@ def shadow(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
@@ -1982,13 +2012,15 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport:
-            target = Path(tmp) / "viewport-test"
+        if args.viewport or args.paint:
+            target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
-            if args.viewport:
+            if args.paint:
+                verify_paint(product, folder)
+            elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)
                 if os.environ.get("PENCIL_LARGE_FIG") != "1":

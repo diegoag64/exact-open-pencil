@@ -512,6 +512,10 @@ extension Board {
           try await testGroupSize(hidden: trial == "hidden-size")
           return
         }
+        if trial == "paint-overlap" {
+          try await testPaintOverlap()
+          return
+        }
         if trial == "grid-size" {
           try await testGridSize()
           return
@@ -3459,6 +3463,54 @@ extension Board {
     print(hidden ? "hidden size passed" : "group size passed")
   }
 
+  private func testPaintOverlap() async throws {
+    guard let back = state?.rows.first, state?.rows.count == 2,
+          scale == 1, state?.selection.isEmpty == true else { throw Failure("Paint fixture") }
+    let patch = project(CGRect(x: 40, y: 40, width: 120, height: 80))
+    @MainActor func capture(_ stage: String) throws {
+      guard let rep = bitmapImageRepForCachingDisplay(in: patch) else { throw Failure("Paint capture") }
+      cacheDisplay(in: patch, to: rep)
+      let dpr = rep.pixelsWide / 120
+      guard [1, 2].contains(dpr), rep.pixelsWide == 120 * dpr, rep.pixelsHigh == 80 * dpr,
+            let bytes = rep.representation(using: .png, properties: [:]) else { throw Failure("Paint scale") }
+      try bytes.write(to: folder.appendingPathComponent(stage + ".png"))
+      let points = [(60, 60), (100, 75), (120, 75), (140, 75), (121, 75), (118, 75)]
+      // Color-match the capture as an image. colorAt on the cached
+      // representation can interpret Display P3 components as device RGB.
+      guard let image = rep.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: nil, width: image.width, height: image.height,
+              bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let base = context.data else { throw Failure("Paint color conversion") }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+      let pixels = try withExtendedLifetime(context) {
+        let channels = base.assumingMemoryBound(to: UInt8.self)
+        func pixel(_ x: Int, _ y: Int) -> [Int] {
+          let offset = (y * image.width + x) * 4
+          return (0..<4).map { Int(channels[offset + $0]) }
+        }
+        if stage == "selected" && dpr == 2 {
+          // The edge at x=160 spans only columns 159 and 160.
+          let blue = pixel(120, 70)
+          guard pixel(158, 70) == blue, pixel(161, 70) == blue,
+                pixel(159, 70) == pixel(160, 70) else { throw Failure("Selection stroke width") }
+        }
+        return points.map { x, y in pixel((x - 40) * dpr, (y - 40) * dpr) }
+      }
+      let result: [String: Any] = ["scale": dpr, "pixels": pixels, "selection": state?.selection ?? []]
+      try JSONSerialization.data(withJSONObject: result).write(to: folder.appendingPathComponent(stage + ".json"))
+    }
+    try capture("scene")
+    apply(["kind": "select", "ids": [back.id]])
+    try await settle()
+    try capture("selected")
+    apply(["kind": "select", "ids": [String]()])
+    try await settle()
+    try capture("restored")
+    guard state?.revision == 0, state?.dirty == false, state?.undo == nil else { throw Failure("Paint changed document") }
+    print("paint overlap passed")
+  }
+
   private func testGridSize() async throws {
     guard let row = state?.rows.first, row.width == 50, row.height == 50,
           sizeText(row.box.size) == "50 × 50",
@@ -4555,8 +4607,11 @@ extension Board {
           }
           let xs = (-2..<82).filter { blue(box.minX + CGFloat($0) + 0.5, box.midY) }
           let ys = (-2..<62).filter { blue(box.midX, box.minY + CGFloat($0) + 0.5) }
-          let inset = state.selected == nil ? 0 : 1
-          print("composited", label, xs == Array(inset..<(80-inset)), ys == Array(inset..<(60-inset)))
+          // At 2× the half-point sample is the second pixel in a pair.
+          // It clears the leading stroke but lands on the trailing one.
+          let trailing = state.selected == nil ? 0 : 1
+          let leading = ratio == 2 ? 0 : trailing
+          print("composited", label, xs == Array(leading..<(80-trailing)), ys == Array(leading..<(60-trailing)))
         }
       }
     }

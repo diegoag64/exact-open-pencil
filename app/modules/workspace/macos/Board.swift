@@ -1378,7 +1378,11 @@ final class Board: NSView, NSTextFieldDelegate {
             if selection.count == 1 { sizeLayer = row }
             selectedBounds = selectedBounds.union(row.localBox.applying(row.transform(at: box.origin)))
           }
-          NSColor.controlAccentColor.setStroke()
+          if selection.contains(row.id) {
+            NSColor(srgbRed: 59/255, green: 130/255, blue: 245/255, alpha: 1).setStroke()
+          } else {
+            NSColor.controlAccentColor.setStroke()
+          }
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
           if highlighted, let path = row.hoverPath, let context = NSGraphicsContext.current?.cgContext {
@@ -1399,7 +1403,7 @@ final class Board: NSView, NSTextFieldDelegate {
             if border.isEmpty { border.move(to: point) } else { border.line(to: point) }
           }
           border.close()
-          border.lineWidth = highlighted ? 1 : 2
+          border.lineWidth = 1
           border.stroke()
         }
       }
