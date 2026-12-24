@@ -433,3 +433,14 @@ tiled.createNode("RECTANGLE", tiledPage, { width: 120, height: 80, fills: [patte
 const tiledGroup = tiled.createNode("FRAME", tiledPage, { y: 100, width: 120, height: 80 });
 tiled.createNode("RECTANGLE", tiledGroup.id, { width: 120, height: 80, fills: [patternOf(tile.id)] });
 await Bun.write(path + "-pattern.fig", (await figFormat.writeDocument(tiled)).data);
+
+import { noise } from "@open-pencil/design-jsx";
+for (const profile of ["srgb", "display-p3"]) {
+  const grains = new SceneGraph();
+  grains.documentColorSpace = profile;
+  grains.createNode("RECTANGLE", grains.getPages()[0].id, {
+    width: 128, height: 128, fills: [ink(1, 1, 1)],
+    effects: [noise({ color: "#000000", noiseSize: 1, density: 0.5 })],
+  });
+  await Bun.write(path + "-noise-" + profile + ".fig", (await figFormat.writeDocument(grains)).data);
+}

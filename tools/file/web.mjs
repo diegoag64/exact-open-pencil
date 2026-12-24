@@ -12681,6 +12681,49 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintNoise(browser, engine) {
+  const srgb = new Map();
+  for (const profile of ["srgb", "display-p3"]) {
+    await withPaintFixture(browser, engine, "noise-" + profile, async (canvas, tab) => {
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      assert.equal(await tab.workers()[0].evaluate(() => self.viewportTestGraph().documentColorSpace), profile);
+      for (const density of [0.5, 1, 0]) {
+        if (density !== 0.5) {
+          await tab.locator(".layers button").first().click();
+          await idle.waitFor();
+          await tab.workers()[0].evaluate(density => {
+            const graph = self.viewportTestGraph();
+            const row = graph.getChildren(graph.getPages()[0].id)[0];
+            graph.updateNode(row.id, { effects: [{ ...row.effects[0], noise: { ...row.effects[0].noise, density } }] });
+          }, density);
+          await canvas.press("Escape");
+          await idle.waitFor();
+        }
+        const red = await canvas.evaluate(c => {
+          const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+          if (a !== 1) throw Error("Expected unit scale");
+          const { data } = ctx.getImageData(e, f, 128, 128);
+          return Array.from({ length: 128 * 128 }, (_, i) => {
+            if (data[i * 4 + 3] !== 255) throw Error("Missing noise backing");
+            return data[i * 4];
+          });
+        });
+        const mean = red.reduce((sum, r) => sum + (1 - r / 255), 0) / red.length;
+        const bare = red.filter(r => 1 - r / 255 < 1 / 32).length / red.length;
+        console.log(engine, "noise", profile, density, mean, bare);
+        // Figma 126 measurements and tolerances from Core's noise suite.
+        if (density === 0) assert.equal(mean, 0);
+        else {
+          assert(Math.abs(mean - (density === 1 ? 0.4996 : 0.0897)) < 0.005);
+          assert(Math.abs(bare - (density === 1 ? 0.021 : 0.514)) < (density === 1 ? 0.005 : 0.05));
+        }
+        if (profile === "srgb") srgb.set(density, red);
+        else assert(red.every((r, i) => Math.abs(r - srgb.get(density)[i]) <= 1));
+      }
+    });
+  }
+}
+
 async function paintPattern(browser, engine) {
   await withPaintFixture(browser, engine, "pattern", async (canvas, tab) => {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
@@ -12990,6 +13033,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintNoise(browser, engine);
   await paintPattern(browser, engine);
   await paintMesh(browser, engine);
   await paintStack(browser, engine);
