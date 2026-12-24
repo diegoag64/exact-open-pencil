@@ -29,6 +29,15 @@ for (let i = 0; i < 200; i++) {
 }
 await Bun.write(process.env.GEOMETRY + ".viewport-first.txt", grid.getNode(gridPage.id).childIds[0]);
 await Bun.write(process.env.GEOMETRY + ".viewport.fig", (await figFormat.writeDocument(grid)).data);
+// Same tile keys as the first grid, different artwork on every tile.
+const alternateGrid = grid.addPage("Alternate");
+for (const row of grid.getChildren(gridPage.id)) {
+  grid.createNode("RECTANGLE", alternateGrid.id, {
+    x: row.x, y: row.y, width: row.width, height: row.height, fills: [solid(0, 1, 0)],
+  });
+}
+await Bun.write(process.env.GEOMETRY + ".grid-pages.fig", (await figFormat.writeDocument(grid)).data);
+
 
 const frame = graph.createNode("FRAME", page.id, {
   width: 400, height: 300, clipsContent: false, fills: [solid(1, 0, 0)],

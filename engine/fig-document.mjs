@@ -87,6 +87,24 @@ function invalidatePatterns() {
   patternOwners.clear();
 }
 const retired = new Set();
+// A dirty layer can still have an image on the host after losing its
+// rendered marker. Track host ownership independently until replacement.
+const published = new Set();
+let visiblePages = new Set();
+function releaseDepartedPages(visited, images, clearedImages) {
+  for (const id of clearedImages) published.delete(id);
+  if ([...visiblePages].some(page => !visited.has(page))) {
+    for (const id of published) {
+      if (visited.has(graph.getNode(id)?.parentId)) continue;
+      published.delete(id);
+      rendered.delete(id);
+      patternOwners.delete(id);
+      clearedImages.push(id);
+    }
+  }
+  visiblePages = visited;
+  for (const image of images) published.add(image.id);
+}
 // Root modes with a web compositing path over an opaque sRGB page.
 const compositeModes = new Set([
   "DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN", "COLOR_DODGE",
@@ -504,6 +522,7 @@ async function projection(index = chapter, prepared) {
   }
   for (const id of retired) clearedImages.push(id);
   retired.clear();
+  if (!chapters) releaseDepartedPages(visited, images, clearedImages);
   const framed = container(graph.getChildren(state.page)[0]);
   chapter = index;
   return { ...state, tour: !!chapters, framed: !!chapters || framed, images, clearedImages,

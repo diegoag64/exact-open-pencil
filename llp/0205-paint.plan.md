@@ -173,4 +173,6 @@
 
 [Hold a replacement bitmap during a wheel pan](../evidence/0205.md#hold-a-replacement-bitmap-during-a-wheel-pan) checks queued movement and replacement at a tile join.
 
-Next in step 1, check page navigation during delayed decode.
+[Release layer images when the last pane leaves a page](../evidence/0205.md#release-layer-images-when-the-last-pane-leaves-a-page) checks same-coordinate tiles and layer counts.
+
+Next in step 1, verify AppKit page image ownership.

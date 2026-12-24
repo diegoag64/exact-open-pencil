@@ -7650,6 +7650,9 @@ async function gridWheel(browser, engine) {
       const close = ImageBitmap.prototype.close;
       let made = 0, draws = 0;
       window.tileStats = () => [made, live.size, draws];
+      let previous;
+      window.markTiles = () => { previous = [...live]; };
+      window.oldTiles = () => previous.filter(image => live.has(image)).length;
       OffscreenCanvas.prototype.transferToImageBitmap = function () {
         if (window.failTile && ++window.tileAttempts >= 2) throw new Error("Surface unavailable");
         const bitmap = transfer.call(this);
@@ -7684,7 +7687,7 @@ async function gridWheel(browser, engine) {
     await tab.getByTestId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
     await tab.getByTestId("home-open").click();
-    await (await pending).setFiles(capture + "/geometry.fig.viewport.fig");
+    await (await pending).setFiles(capture + "/geometry.fig.grid-pages.fig");
     const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
     await board.waitFor();
     const canvas = tab.locator("canvas[tabindex]:visible");
@@ -8024,6 +8027,50 @@ async function gridWheel(browser, engine) {
     await settle(before[1]);
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     console.log(engine, "delayed grid pan passed", live);
+    // The next page uses identical tile coordinates. Hold its first
+    // decoded image and send a wheel event against the outgoing page.
+    const firstPage = await board.getAttribute("data-page");
+    await tab.evaluate(() => {
+      window.markTiles();
+      const create = window.createImageBitmap;
+      window.createImageBitmap = async (...args) => {
+        window.createImageBitmap = create;
+        const image = await create(...args);
+        await new Promise(resolve => { window.releaseAlternate = resolve; });
+        return image;
+      };
+    });
+    await canvas.press("PageDown");
+    await tab.waitForFunction(() => !!window.releaseAlternate);
+    await panGrid(16);
+    const twoFrames = () => tab.evaluate(() =>
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await twoFrames();
+    assert.equal(await tab.evaluate(() => window.oldTiles()), count);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    await tab.evaluate(() => window.releaseAlternate());
+    await board.waitFor();
+    await twoFrames();
+    assert.notEqual(await board.getAttribute("data-page"), firstPage);
+    assert.deepEqual(await camera(), before);
+    assert.equal(await tab.evaluate(() => window.oldTiles()), 0);
+    assert.equal(await tab.evaluate(() => window.liveBitmaps()), live);
+    assert.equal((await tileStats())[1], count);
+    await tileJoin();
+    assert.deepEqual(await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 512, f + 512, 1, 1).data];
+    }), [0, 255, 0, 255]);
+    await tab.evaluate(() => window.markTiles());
+    await canvas.press("PageUp");
+    await board.waitFor();
+    await twoFrames();
+    assert.equal(await board.getAttribute("data-page"), firstPage);
+    assert.equal(await tab.evaluate(() => window.oldTiles()), 0);
+    assert.equal(await tab.evaluate(() => window.liveBitmaps()), live);
+    assert.equal((await tileStats())[1], count);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    console.log(engine, "grid pages passed", count);
     await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), draw = ctx.drawImage;
       c.gridDraws = new Map();
