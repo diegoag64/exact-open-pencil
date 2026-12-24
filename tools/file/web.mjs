@@ -6249,6 +6249,121 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function firstMove(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    // Blank design at 100%, 32 × 40 margin, rectangle at (16, 20).
+    const start = [x + 32 + 16 + 40, y + 40 + 20 + 30];
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const id = await board.getAttribute("data-selection");
+    const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    for (const mode of ["switch", "cancel", "early", "late"]) {
+      await canvas.click({ position: { x: 260, y: 200 } });
+      await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+      await tab.mouse.move(...start);
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.intent?.kind !== "select") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.sendSelection = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.mouse.down();
+      const before = await pixels();
+      await tab.mouse.move(start[0] + 40, start[1] + 12);
+      assert(await pixels() !== before, engine + " preview before selection");
+      if (mode === "switch") {
+        await byId("home").evaluate(button => button.click());
+        await tab.mouse.up();
+        await tab.evaluate(() => window.sendSelection());
+        await byId("file-search").waitFor();
+        await byId(/^tab-/).click();
+        await tab.locator("canvas:focus").waitFor();
+        assert.equal(await board.getAttribute("data-revision"), "1");
+        continue;
+      }
+      if (mode === "cancel") await tab.keyboard.press("Escape");
+      if (mode === "late") {
+        await tab.evaluate(() => window.sendSelection());
+        await idle();
+      }
+      await tab.mouse.up();
+      if (mode === "early") {
+        await tab.evaluate(() => {
+          const post = Worker.prototype.postMessage;
+          Worker.prototype.postMessage = function (message, ...args) {
+            if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+            Worker.prototype.postMessage = post;
+            window.sendMove = () => post.call(this, message, ...args);
+          };
+        });
+      }
+      if (mode !== "late") await tab.evaluate(() => window.sendSelection());
+      if (mode === "early") {
+        await tab.waitForFunction(() => !!window.sendMove);
+        const alpha = await canvas.evaluate(c => {
+          const ratio = c.width / c.clientWidth;
+          return c.getContext("2d").getImageData(55 * ratio, 90 * ratio, 1, 1).data[3];
+        });
+        assert.equal(alpha, 0, engine + " no snap back during move");
+        await tab.evaluate(() => window.sendMove());
+      }
+      await idle();
+      assert.equal(await board.getAttribute("data-selection"), id);
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), mode === "cancel" ? "16" : "56");
+      if (mode === "cancel") assert.equal(await board.getAttribute("data-revision"), "1");
+      if (mode === "early") {
+        await tab.keyboard.press("Control+z");
+        await idle();
+        assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "16");
+      }
+    }
+    const fields = tab.getByRole("spinbutton");
+    await fields.first().fill("66");
+    await tab.mouse.move(start[0] + 40, start[1] + 12);
+    await tab.mouse.down();
+    await idle();
+    await tab.mouse.move(start[0] + 80, start[1] + 24);
+    await tab.mouse.up();
+    await idle();
+    assert.equal(await fields.first().inputValue(), "106");
+    assert.equal(await fields.nth(1).inputValue(), "44");
+    await fields.nth(1).fill("54");
+    await tab.mouse.move(start[0] + 90, start[1] + 24);
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.sendDraft = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.mouse.down();
+    await tab.mouse.move(start[0] + 95, start[1] + 30);
+    await tab.mouse.up();
+    await tab.evaluate(() => window.sendDraft());
+    await idle();
+    assert.equal(await fields.first().inputValue(), "111");
+    assert.equal(await fields.nth(1).inputValue(), "60");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function axisMove(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6817,6 +6932,7 @@ async function localeSearch(browser, engine) {
   await repeatedPress(browser, engine);
   await moveThreshold(browser, engine);
   await axisMove(browser, engine);
+  await firstMove(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);

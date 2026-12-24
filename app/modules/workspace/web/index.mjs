@@ -540,6 +540,10 @@ class Workspace {
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
       this.pendingEdits.length = 0;
+      if (this.pendingMove) {
+        this.pendingMove = null;
+        if (!this.closed) this.paint();
+      }
       this.afterEdit = undefined;
       this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
@@ -812,6 +816,9 @@ class Workspace {
       if (name === "zoomIn" || name === "zoomOut") return this.stepZoom(index, name === "zoomOut");
       return this.command("zoomPane", { index, level: name === "zoomFit" ? null : 1 });
     }
+    // A tab can be activated without first moving DOM focus away from the canvas.
+    if (this.drag && name === "activate" && args.key !== this.active &&
+        (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
     if (this.editing && (name === "undo" || name === "redo")) {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
@@ -820,9 +827,6 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
-    // A tab can be activated without first moving DOM focus away from the canvas.
-    if (this.drag && name === "activate" && args.key !== this.active &&
-        (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
@@ -1072,7 +1076,7 @@ class Workspace {
       await this.applyOnce(intent, request);
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move } = this.pendingEdits.shift();
         if (history) {
           if (this.state[history]) {
             if (fromPalette && !this.draft) this.activeCanvas().focus();
@@ -1081,7 +1085,9 @@ class Workspace {
           continue;
         }
         const row = this.selected();
-        if (row?.id === id && row[axis] !== value) {
+        if (move) {
+          if (row?.id === id) await this.applyOnce(move);
+        } else if (row?.id === id && row[axis] !== value) {
           await this.applyOnce({ kind: "move", id, x: row.x, y: row.y, [axis]: value });
         }
       }
@@ -1109,6 +1115,7 @@ class Workspace {
         delete tab.anchors[this.state.activePane ?? 0];
     }
     if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
+    if (intent === this.pendingMove) this.pendingMove = null;
     this.update(state);
   }
   async save(id = this.active, middle = false) {
@@ -1537,8 +1544,9 @@ class Workspace {
     const displayScale = preview?.zoom ?? scale;
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
+    const moving = this.drag ?? this.pendingMove;
     for (const row of rows) {
-      const { x, y } = this.drag?.id === row.id ? this.drag : row;
+      const { x, y } = moving?.id === row.id ? moving : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
       ctx.drawImage(bitmap, x + dx, y + dy);
       if ((this.state.paneSelections?.[index] ?? this.state.selection).includes(row.id)) {
@@ -1909,9 +1917,15 @@ class Workspace {
         return;
       }
       if (this.busy) return;
+      // Focusing the canvas can submit an inspector coordinate. Start
+      // the drag from that coordinate even if the worker has yet to reply.
+      const field = this.draft?.field;
+      const value = field?.valueAsNumber;
       c.focus();
+      if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
+      const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
       if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
-      if (!hit || hit !== this.selected() || (this.state.framed && hit === this.state.rows[0])) {
+      if (!hit || (e.pointerType === "touch" && hit !== this.selected()) || (this.state.framed && hit === this.state.rows[0])) {
         const ids = hit ? [hit.id] : [];
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -1922,7 +1936,13 @@ class Workspace {
         return;
       }
       c.setPointerCapture(e.pointerId);
-      this.drag = { ...hit, touch: e.pointerType === "touch", canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
+        canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      if (hit !== this.selected()) {
+        this.apply({ kind: "select", ids: [hit.id] }).then(() => {
+          if (this.drag === drag && this.selected()?.id !== hit.id) this.cancelMove();
+        });
+      }
     };
     c.onpointermove = (e) => {
       if (!this.drag) {
@@ -1950,7 +1970,7 @@ class Workspace {
         if (!isPastPointerDragThreshold(this.drag.startX, this.drag.startY, e.clientX, e.clientY)) return;
         this.drag.dragStarted = true;
       }
-      const row = this.selected();
+      const row = this.drag.origin;
       let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
       if (e.shiftKey) {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
@@ -1985,7 +2005,15 @@ class Workspace {
         };
         return this.navigate(index, camera);
       }
-      if (dragStarted) this.apply({ kind: "move", id, x, y });
+      if (dragStarted) {
+        const move = { kind: "move", id, x, y };
+        // The press may still be selecting this rectangle on the worker.
+        if (this.editing) {
+          // The selection reply paints before the move reply arrives.
+          this.pendingMove = move;
+          this.pendingEdits.push({ id, move });
+        } else if (this.selected()?.id === id) this.apply(move);
+      }
     };
     const zoomAlt = held => {
       this.drag?.zoomTool?.alt(held);

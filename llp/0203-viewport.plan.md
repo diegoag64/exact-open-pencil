@@ -67,4 +67,6 @@
 
 [Shift during a rectangle move](../evidence/0203.md#shift-during-a-rectangle-move) checks axis changes and stationary modifier changes before release.
 
-Next in step 1, check dragging an unselected rectangle from the first press.
+[Drag on first press](../evidence/0203.md#drag-on-first-press) checks selection and move ordering with delayed replies.
+
+Next in step 1, check first-press dragging across split panes.
