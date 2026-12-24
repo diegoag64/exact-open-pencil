@@ -571,6 +571,52 @@ extension Board {
           print("ruler ticks passed")
           return
         }
+        if trial == "minimap" {
+          guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Minimap scene") }
+          let pane = singlePane
+          let middle = CGPoint(x: pane.bounds.maxX - 72, y: pane.bounds.maxY - 72)
+          let step = pane.bounds.width / 104
+          @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat) {
+            let at = CGPoint(x: middle.x + dx, y: middle.y)
+            let event = NSEvent.mouseEvent(with: type, location: convert(at, to: nil), modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          fire(.leftMouseDown, 5)
+          fire(.leftMouseDragged, 15)
+          guard abs(displayedPan(in: 0).x + step * 10) < 0.001 else { throw Failure("Minimap grab offset") }
+          cancelOperation(nil)
+          fire(.leftMouseUp, 15)
+          try await settle()
+          guard singlePane == pane else { throw Failure("Minimap cancel") }
+          @MainActor func spaceMap(_ type: NSEvent.EventType) {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!
+            if type == .keyDown { keyDown(with: event) } else { keyUp(with: event) }
+          }
+          spaceMap(.keyDown)
+          guard hand else { throw Failure("Missing hand mode") }
+          fire(.leftMouseDown, 5)
+          fire(.leftMouseDragged, 15)
+          guard abs(displayedPan(in: 0).x + step * 10) < 0.001 else { throw Failure("Minimap hand drag") }
+          cancelOperation(nil)
+          spaceMap(.keyUp)
+          fire(.leftMouseUp, 15)
+          fire(.leftMouseDown, 5)
+          fire(.leftMouseUp, 13)
+          try await settle()
+          guard abs(origin.x - pane.origin.x + step * 8) < 0.001, origin.y == pane.origin.y,
+                state?.revision == 0, state?.selection == [row.id], state?.dirty == false
+            else { throw Failure("Minimap pan") }
+          print("minimap passed")
+          return
+        }
         if trial == "pixel-grid" {
           guard let window else { throw Failure("Missing grid window") }
           let ratio = window.backingScaleFactor

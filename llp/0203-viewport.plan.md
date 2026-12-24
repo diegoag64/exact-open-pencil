@@ -327,4 +327,6 @@
 
 [Toggle pixel snapping in macOS Zoom](../evidence/0203.md#toggle-pixel-snapping-in-macos-zoom) checks the shared menu state.
 
-Next in step 3, pan with the macOS minimap.
+[Pan with the macOS minimap](../evidence/0203.md#pan-with-the-macos-minimap) checks the viewport grab offset, cancellation and release.
+
+Next in step 3, toggle the macOS minimap.

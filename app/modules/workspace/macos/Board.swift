@@ -484,6 +484,61 @@ final class Board: NSView, NSTextFieldDelegate {
              width: box.width * scale, height: box.height * scale)
     }
   }
+  private struct Overview {
+    let map: Pane
+    let viewport: CGRect
+  }
+  private var mapGrab: (view: Overview, ratio: CGFloat, offset: CGPoint)?
+
+  // Match minimap/geometry.ts. Work in board points so split panes
+  // share the same hit and draw transform.
+  private func overview(_ pane: Pane, _ index: Int, _ state: Snapshot) -> Overview? {
+    guard !panelsHidden, !state.tour else { return nil }
+    let content = state.visibleLayers(in: index).reduce(CGRect.null) { $0.union($1.worldBox) }
+    guard !content.isNull else { return nil }
+    let w = max(1, content.width), h = max(1, content.height)
+    let fit = min(144 / w, 104 / h)
+    let width = max(56, (w * fit + 16).rounded()), height = max(56, (h * fit + 16).rounded())
+    let area = pane.bounds
+    guard width + 32 <= area.width, height + 32 <= area.height else { return nil }
+    let bounds = CGRect(x: arabic && mirrorInterface ? area.minX + 20 : area.maxX - width - 12,
+                        y: area.maxY - height - 12, width: width, height: height)
+    let delta = displayedPan(in: index)
+    let viewport = CGRect(x: (area.minX - pane.origin.x - delta.x) / pane.scale,
+                          y: (area.minY - pane.origin.y - delta.y) / pane.scale,
+                          width: area.width / pane.scale, height: area.height / pane.scale)
+    let world = content.union(viewport)
+    let scale = min((width - 16) / max(1, world.width), (height - 16) / max(1, world.height))
+    let origin = CGPoint(x: bounds.midX - world.midX * scale, y: bounds.midY - world.midY * scale)
+    let map = panDrag?.index == index ? mapGrab?.view.map : nil
+    return Overview(map: map ?? Pane(bounds: bounds, origin: origin, scale: scale), viewport: viewport)
+  }
+
+  private func drawOverview(_ view: Overview, _ index: Int, _ state: Snapshot) {
+    let map = view.map
+    let edge = NSBezierPath(roundedRect: map.bounds, xRadius: 8, yRadius: 8)
+    NSGraphicsContext.saveGraphicsState()
+    edge.addClip()
+    (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
+    edge.fill()
+    for row in state.visibleLayers(in: index) {
+      guard let (image, offset) = pictures[row.id] else { continue }
+      let raster = CGRect(origin: CGPoint(x: row.x + offset.x, y: row.y + offset.y), size: image.size)
+      image.draw(in: map.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
+                 respectFlipped: true, hints: nil)
+    }
+    let marker = NSBezierPath(roundedRect: map.project(view.viewport), xRadius: 3, yRadius: 3)
+    let color = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
+    color.withAlphaComponent(0.1).setFill()
+    marker.fill()
+    color.setStroke()
+    marker.lineWidth = 2
+    marker.stroke()
+    NSGraphicsContext.restoreGraphicsState()
+    NSColor.separatorColor.setStroke()
+    edge.stroke()
+  }
+
   private var panes = [Pane]()
   private var scale: CGFloat = 1
   private var origin = CGPoint.zero
@@ -724,6 +779,7 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }),
           hitTest(convert(p, to: superview)) === self else { clearHover(); return }
     let pane = surfaces[index]
+    if overview(pane, index, state)?.map.bounds.contains(p) == true { clearHover(); return }
     let editable = index == (state.activePane ?? 0) && !hiddenGuides.contains(active)
       && (!state.framed || state.rows.first?.parts != nil)
     let left = p.x < pane.bounds.minX + 20, top = p.y < pane.bounds.minY + 20
@@ -1223,6 +1279,7 @@ final class Board: NSView, NSTextFieldDelegate {
         }
       }
       NSGraphicsContext.restoreGraphicsState()
+      if let view = overview(pane, index, state) { drawOverview(view, index, state) }
     }
     if panelsHidden || state.tour {
       // Both the button bezel and label are translucent over the drawing.
@@ -1959,7 +2016,12 @@ final class Board: NSView, NSTextFieldDelegate {
   private func updatePan(_ event: NSEvent) {
     guard let start, panDrag != nil else { return }
     let point = convert(event.locationInWindow, from: nil)
-    panDrag?.delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
+    if let grab = mapGrab {
+      panDrag?.delta = CGPoint(x: (start.x - point.x + grab.offset.x) * grab.ratio,
+                               y: (start.y - point.y + grab.offset.y) * grab.ratio)
+    } else {
+      panDrag?.delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
+    }
     needsDisplay = true
   }
 
@@ -2005,10 +2067,22 @@ final class Board: NSView, NSTextFieldDelegate {
       window?.makeFirstResponder(self)
       return
     }
-    if hand && !secondary { beginPan(event, middle: false); return }
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
+    if let view = overview(pane, index, state), view.map.bounds.contains(p) {
+      guard !secondary, !busy, pane.scale >= minZoom, start == nil,
+            window?.makeFirstResponder(self) == true, !busy else { return }
+      let marker = view.map.project(view.viewport)
+      let inside = p.x >= marker.minX && p.x <= marker.maxX && p.y >= marker.minY && p.y <= marker.maxY
+      let offset = inside ? CGPoint.zero : CGPoint(x: marker.midX - p.x, y: marker.midY - p.y)
+      mapGrab = (view, pane.scale / view.map.scale, offset)
+      start = p
+      panDrag = (index, .zero, false)
+      updatePan(event)
+      return
+    }
+    if hand && !secondary { beginPan(event, middle: false); return }
     if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
       if let active = state.activePane, active != index {
         paneCommand("focusPane", index: index)
@@ -2274,7 +2348,11 @@ final class Board: NSView, NSTextFieldDelegate {
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
-    if let panDrag { if !panDrag.middle { finishPan() }; return }
+    if let panDrag {
+      if mapGrab != nil { updatePan(event) }
+      if !panDrag.middle { finishPan() }
+      return
+    }
     if resizing != nil {
       mouseDragged(with: event)
       resizing = nil
@@ -2370,6 +2448,7 @@ final class Board: NSView, NSTextFieldDelegate {
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    mapGrab = nil
     panDrag = nil
     resizing = nil
     cardRemoval = nil

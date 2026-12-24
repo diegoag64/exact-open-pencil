@@ -729,6 +729,25 @@ def verify_workspace_scenario(product, folder):
     assert report["focused_test_id"] == "edit-actions", report["focused_test_id"]
 
 
+def verify_minimap_marker(folder):
+    # 1540 × 960 host, 200-point inspector. Both vertical edges of
+    # the blue viewport should cross the middle of this square map.
+    image = folder / "minimap-host.png"
+    scale, extra = divmod(int.from_bytes(image.read_bytes()[16:20], "big"), 1540)
+    assert scale and not extra
+    crop = folder / "minimap-edge.bmp"
+    subprocess.run(["sips", "-c", "1", str(120 * scale), "--cropOffset",
+                    str(888 * scale), str(1208 * scale), "-s", "format", "bmp", image, "--out", crop],
+                   stdout=subprocess.DEVNULL, check=True)
+    data = crop.read_bytes()
+    offset = int.from_bytes(data[10:14], "little")
+    stride = int.from_bytes(data[28:30], "little") // 8
+    blue = [x for x in range(120 * scale)
+            if data[offset + x * stride] > 215 and data[offset + x * stride + 1] < 130
+            and data[offset + x * stride + 2] < 65]
+    assert blue and blue[-1] - blue[0] >= 80 * scale, ("Minimap marker edges", blue)
+
+
 def verify_page_visits(product, folder):
     work = folder / "page-visits"
     work.mkdir()
@@ -761,6 +780,9 @@ def verify_page_visits(product, folder):
     for trial in ("pixel-snap-disable", "pixel-snap-enable"):
         result = launch(product, work / "hidden", trial, "wait:5000", "light")
         assert "pixel snap passed" in result, result
+    result = launch(product, work / "hidden", "minimap", "wait:5000", "light")
+    assert "minimap passed" in result, result
+    verify_minimap_marker(work / "hidden")
     result = launch(product, work / "hidden", "guide-snap", "wait:5000", "light")
     assert "guide snap passed" in result, result
     result = launch(product, work / "hidden", "first-move", "wait:5000", "light")
