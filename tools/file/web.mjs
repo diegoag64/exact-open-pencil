@@ -12787,9 +12787,27 @@ async function paintRoots(browser, engine) {
       return [200, 600].map(x => [...ctx.getImageData(x, 225, 1, 1).data]);
     });
     console.log(engine, "separate P3", pixels);
+    const map = tab.locator(".minimap:visible canvas");
+    const colors = await map.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [40, 120].map(x => [...ctx.getImageData(e + x * a, f + 40 * a, 1, 1).data]);
+    });
+    console.log(engine, "P3 map", colors);
+    assert(colors.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));
     assert(pixels.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));
   });
-  // Until P3 scene composition is available, leave unpainted pixels
+  await withPaintFixture(browser, engine, "rounded-page", async (_, tab) => {
+    const reference = JSON.parse(await readFile(capture + "/overlap-rounded-page.json", "utf8"));
+    const [corner, center] = await tab.locator(".minimap:visible canvas").evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [30, 320].map(x => [...ctx.getImageData(e + x * a, f + x * a, 1, 1).data]);
+    });
+    console.log(engine, "P3 map coverage", corner, center, reference);
+    assert.equal(corner[3], 0);
+    assert.equal(center[3], 255);
+    assert(reference.every((v, i) => Math.abs(v - center[i]) <= 3));
+  });
+  // Leave unpainted pixels
   // transparent over the wide-gamut CSS page in both views.
   await withPaintFixture(browser, engine, "p3-roots", async (canvas, tab) => {
     for (const view of [canvas, tab.locator(".minimap:visible canvas")]) {

@@ -700,3 +700,17 @@ for (const [i, blendMode] of ["MULTIPLY", "SCREEN"].entries()) {
   });
 }
 await Bun.write(path + "-separate.fig", (await figFormat.writeDocument(separate)).data);
+
+const roundedPage = new SceneGraph();
+roundedPage.documentColorSpace = "display-p3";
+const roundedSheet = roundedPage.getPages()[0];
+setPageBackgrounds(roundedPage, roundedSheet, [ink(0.7, 0.3, 0.4)]);
+roundedPage.createNode("RECTANGLE", roundedSheet.id, {
+  width: 640, height: 640, cornerRadius: 320, blendMode: "SCREEN",
+  fills: [{ ...ink(0, 0, 1), opacity: 0.5 }],
+});
+await Bun.write(path + "-rounded-page.fig", (await figFormat.writeDocument(roundedPage)).data);
+// Blue at half coverage screens 0.4 to 0.7 in P3.
+const screened = toExtendedSRGB({ r: 0.7, g: 0.3, b: 0.7, a: 1 }, "display-p3");
+await Bun.write(path + "-rounded-page.json", JSON.stringify(
+  [screened.r, screened.g, screened.b].map(v => Math.round(255 * v))));

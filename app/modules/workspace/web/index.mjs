@@ -82,12 +82,48 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
   canvas.height = Math.round(size.height * ratio);
   const ctx = canvas.getContext("2d");
   ctx.setTransform(fit.scale * ratio, 0, 0, fit.scale * ratio, fit.offsetX * ratio, fit.offsetY * ratio);
-  paintBackdrop(ctx, rows, color);
   ctx.imageSmoothingQuality = "high";
+  if (color && rows.some(row => row.p3Blend)) {
+    drawWideMap(ctx, rows, images, color);
+    return;
+  }
+  paintBackdrop(ctx, rows, color);
   for (const row of rows) {
     const raster = images.get(row.id);
     if (raster) drawRaster(ctx, row, raster.bitmap, row.x + raster.dx, row.y + raster.dy);
   }
+}
+
+// Blend over the page in P3. Retain the CSS page in uncovered pixels,
+// including holes inside layer images. Only read back the small overview.
+function drawWideMap(ctx, rows, images, color) {
+  const surface = document.createElement("canvas");
+  const width = surface.width = ctx.canvas.width;
+  const height = surface.height = ctx.canvas.height;
+  if (!width || !height) return;
+  const wide = surface.getContext("2d", { colorSpace: "display-p3" });
+  wide.fillStyle = color;
+  wide.fillRect(0, 0, width, height);
+  wide.setTransform(ctx.getTransform());
+  wide.imageSmoothingQuality = ctx.imageSmoothingQuality;
+  for (const row of rows) {
+    const raster = images.get(row.id);
+    if (!raster) continue;
+    const x = row.x + raster.dx, y = row.y + raster.dy;
+    ctx.drawImage(raster.bitmap, x, y);
+    drawRaster(wide, { blendMode: row.p3Blend }, raster.bitmap, x, y);
+  }
+  // The result already includes partial coverage against the page.
+  const mask = ctx.getImageData(0, 0, width, height);
+  for (let i = 3; i < mask.data.length; i += 4) {
+    if (mask.data[i]) mask.data[i] = 255;
+  }
+  ctx.putImageData(mask, 0, 0);
+  ctx.save();
+  ctx.resetTransform();
+  ctx.globalCompositeOperation = "source-in";
+  ctx.drawImage(surface, 0, 0);
+  ctx.restore();
 }
 
 function parentOf(rows, id) {
