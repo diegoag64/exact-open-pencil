@@ -6249,6 +6249,49 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function moveThreshold(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    // Blank design at 100%, 32 × 40 margin, rectangle at (16, 20).
+    const start = [x + 32 + 16 + 40, y + 40 + 20 + 30];
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const initial = await pixels();
+    for (const [dx, dy] of [[2, 0], [2, 2], [0, -2]]) {
+      await tab.mouse.move(...start);
+      await tab.mouse.down();
+      await tab.mouse.move(start[0] + dx, start[1] + dy);
+      assert(await pixels() === initial, engine + " below threshold");
+      await tab.mouse.up();
+      assert.equal(await board.getAttribute("aria-busy"), "false");
+      assert.equal(await board.getAttribute("data-revision"), "1");
+    }
+    await tab.mouse.move(...start);
+    await tab.mouse.down();
+    await tab.mouse.move(start[0] + 3, start[1]);
+    assert(await pixels() !== initial, engine + " at threshold");
+    await tab.mouse.move(start[0] + 1, start[1]);
+    await tab.mouse.up();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "17");
+    assert.equal(await board.getAttribute("data-undo"), "Move");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function repeatedPress(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6713,6 +6756,7 @@ async function localeSearch(browser, engine) {
   await splitHover(browser, engine);
   await secondarySelection(browser, engine);
   await repeatedPress(browser, engine);
+  await moveThreshold(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);

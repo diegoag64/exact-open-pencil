@@ -63,4 +63,6 @@
 
 [Repeated rectangle presses](../evidence/0203.md#repeated-rectangle-presses) checks mouse capture and preview on second and third presses.
 
-Next in step 1, check the drag threshold for selected rectangles.
+[Rectangle drag threshold](../evidence/0203.md#rectangle-drag-threshold) checks small movement and crossing the start distance.
+
+Next in step 1, check axis locking during a rectangle drag.

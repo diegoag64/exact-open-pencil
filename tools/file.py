@@ -42,6 +42,7 @@ def bundle_web_helpers(folder):
                     "--alias:@open-pencil/core=./packages/core/src/editor/viewport/actions.ts",
                     "--outfile=" + str(folder / "zoom.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { startZoomDrag } from "./packages/vue/src/shared/input/zoom.ts";'
+                          b'export { isPastPointerDragThreshold } from "./packages/vue/src/shared/input/drag-threshold.ts";'
                           b'export { fitViewport } from "@open-pencil/core";'))
     # Keep the wheel calculator and touch inertia without Vue event bindings.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",

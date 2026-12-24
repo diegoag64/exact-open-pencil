@@ -1,5 +1,5 @@
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
-import { startZoomDrag, fitViewport } from "./zoom.mjs";
+import { startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
@@ -1946,6 +1946,10 @@ class Workspace {
         this.drag.pan.top = e.clientY - this.drag.startY;
         return this.paint();
       }
+      if (!this.drag.dragStarted) {
+        if (!isPastPointerDragThreshold(this.drag.startX, this.drag.startY, e.clientX, e.clientY)) return;
+        this.drag.dragStarted = true;
+      }
       const row = this.selected();
       this.drag.x = row.x + Math.round((e.clientX - this.drag.startX) / pane.scale);
       this.drag.y = row.y + Math.round((e.clientY - this.drag.startY) / pane.scale);
@@ -1954,7 +1958,7 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted } = this.drag;
       this.drag = null;
       if (zoomTool) return zoomTool.commit();
       if (tap) {
@@ -1975,7 +1979,7 @@ class Workspace {
         };
         return this.navigate(index, camera);
       }
-      this.apply({ kind: "move", id, x, y });
+      if (dragStarted) this.apply({ kind: "move", id, x, y });
     };
     const zoomAlt = held => {
       this.drag?.zoomTool?.alt(held);
