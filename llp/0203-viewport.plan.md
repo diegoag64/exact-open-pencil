@@ -401,4 +401,6 @@
 
 [Count web resources across twenty document cycles](../evidence/0203.md#count-web-resources-across-twenty-document-cycles) checks worker and bitmap retirement with both navigation scenes.
 
-Next in step 3, check mixed nested single and double presses.
+[Keep mixed selections until a double click](../evidence/0203.md#keep-mixed-selections-until-a-double-click) checks mixed nested groups and the empty frame fallback.
+
+Next in step 3, measure first worker reply and ready state for navigation scenes.

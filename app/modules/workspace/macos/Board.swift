@@ -578,7 +578,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let map: Pane
     let viewport: CGRect
   }
-  private var openingFrame: (index: Int, id: String)?
+  private var nestedPress: (index: Int, id: String)?
   private var activatingMap: Int?
   private var mapGrab: (view: Overview, ratio: CGFloat, offset: CGPoint)?
 
@@ -1519,7 +1519,7 @@ final class Board: NSView, NSTextFieldDelegate {
       busy = false
       steppingSibling = false
       activatingMap = nil
-      openingFrame = nil
+      nestedPress = nil
       pendingPosition = nil
       editingPosition = false
       applyingHistory = false
@@ -2291,7 +2291,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if busy && !editingPosition && !sendingWheel {
       // Queue only a selection. Replaying a full press after mouse-up
       // could arm a drag if the second click straddled a layer edge.
-      if let frame = openingFrame, !secondary, event.clickCount == 2, afterEdit == nil,
+      if let frame = nestedPress, !secondary, event.clickCount == 2, afterEdit == nil,
          event.modifierFlags.intersection([.shift, .command]).isEmpty {
         let surfaces = panes.isEmpty ? [singlePane] : panes
         guard surfaces.indices.contains(frame.index) else { return }
@@ -2305,8 +2305,8 @@ final class Board: NSView, NSTextFieldDelegate {
               let target = state.layerHit(in: frame.index, at: world, scale: pane.scale, deep: true) else { return }
         afterEdit = { [weak self] in
           guard let self, let current = self.state, (current.activePane ?? 0) == frame.index,
-                current.selection == [frame.id] else { return }
-          self.apply(["kind": "select", "ids": target.id == frame.id ? [] : [target.id]])
+                current.selection.contains(frame.id) else { return }
+          self.apply(["kind": "select", "ids": [target.id]])
         }
         return
       }
@@ -2408,7 +2408,7 @@ final class Board: NSView, NSTextFieldDelegate {
         ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
           : selected.filter { hit.nested != true || ($0 != parent?.id && $0 != parent?.parentOf(hit.id)?.id) } + [hit.id]
       } else {
-        ids = hit.map { secondary && selected.contains($0.id) ? selected : [$0.id] } ?? []
+        ids = hit.map { (secondary || $0.nested == true) && selected.contains($0.id) ? selected : [$0.id] } ?? []
       }
       afterInspector { [weak self] in
         guard let self else { return }
@@ -2424,9 +2424,9 @@ final class Board: NSView, NSTextFieldDelegate {
     let selected = state.paneSelections?[index] ?? state.selection
     let rows = state.panePages?[index].rows ?? state.rows
     if event.clickCount == 2, !event.modifierFlags.contains(.shift),
-       let hit, hit.contents != nil, selected == [hit.id], index == (state.activePane ?? 0),
+       let hit, hit.nested == true, selected.contains(hit.id), index == (state.activePane ?? 0),
        let target = state.layerHit(in: index, at: world, scale: pane.scale, deep: true) {
-      apply(["kind": "select", "ids": target.id == hit.id ? [] : [target.id]])
+      apply(["kind": "select", "ids": [target.id]])
       return
     }
     if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
@@ -2474,11 +2474,12 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       return
     }
+    let pressIDs = hit.map { $0.nested == true && selected.contains($0.id) ? selected : [$0.id] } ?? []
     let activating = index != (state.activePane ?? 0)
     if activating && (hit == nil || hit?.nested == true || hit?.frame == true ||
                       busy || xField.currentEditor() != nil || yField.currentEditor() != nil) {
-      paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
-      if busy, let hit, hit.contents != nil { openingFrame = (index, hit.id) }
+      paneCommand("focusPane", index: index, ids: pressIDs)
+      if busy, let hit, hit.nested == true { nestedPress = (index, hit.id) }
       return
     }
     window?.makeFirstResponder(self)
@@ -2513,8 +2514,8 @@ final class Board: NSView, NSTextFieldDelegate {
       moveTarget = hit
       start = p
     } else {
-      apply(["kind": "select", "ids": hit.map { [$0.id] } ?? []])
-      if busy, let hit, hit.contents != nil { openingFrame = (index, hit.id) }
+      apply(["kind": "select", "ids": pressIDs])
+      if busy, let hit, hit.nested == true { nestedPress = (index, hit.id) }
     }
   }
   override func mouseDragged(with event: NSEvent) {

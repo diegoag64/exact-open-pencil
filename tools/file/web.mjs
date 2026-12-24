@@ -7951,6 +7951,30 @@ async function nestedFrame(browser, engine, turned = false) {
     await board.waitFor();
     assert.equal(await selection(), [leaf, topLayer, clear].join(","));
     assert.equal(await tab.locator("#name").textContent(), "Leaf, Top, Clear");
+    const mixed = await selection();
+    assert.equal(await click(110, 90, "Leaf, Top, Clear"), mixed);
+    assert.equal(await click(190, 130, "Leaf, Top, Clear"), mixed);
+    await tab.keyboard.press("Shift+Enter");
+    await board.waitFor();
+    assert.equal(await selection(), await board.getAttribute("data-children"));
+    for (let i = 0; i < 2; i++) {
+      await tab.keyboard.press("Enter");
+      await board.waitFor();
+    }
+    assert.equal(await selection(), mixed);
+    await tab.mouse.dblclick(left + 110, top + 90);
+    await board.waitFor();
+    assert.equal(await selection(), leaf, engine + " narrow mixed leaves");
+    await tab.keyboard.press("Shift+Enter");
+    await board.waitFor();
+    await tab.keyboard.down("Shift");
+    await click(190, 130, "Inset, Top");
+    await tab.keyboard.up("Shift");
+    await tab.mouse.dblclick(left + 110, top + 90);
+    await board.waitFor();
+    assert.equal(await selection(), leaf, engine + " drill mixed frames");
+    await tab.keyboard.press("Shift+Enter");
+    await board.waitFor();
     await tab.keyboard.press("Shift+Enter");
     await board.waitFor();
     assert.equal(await selection(), await board.getAttribute("data-children"));
@@ -7976,7 +8000,10 @@ async function nestedFrame(browser, engine, turned = false) {
     assert.equal(await selection(), leaf, engine + " double-click inside Inset");
     await tab.mouse.dblclick(left + 55, top + 45);
     await board.waitFor();
-    assert.equal(await selection(), "", engine + " double-click empty Inset");
+    assert.equal(await selection(), inset, engine + " double-click empty Inset");
+    assert.equal(await click(110, 90, "Inset"), inset);
+    await tab.keyboard.press("Escape");
+    await board.waitFor();
     await tab.keyboard.down("Meta");
     await tab.mouse.click(left + 110, top + 90, { button: "right" });
     await tab.keyboard.up("Meta");

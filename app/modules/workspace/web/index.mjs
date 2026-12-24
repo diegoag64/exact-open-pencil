@@ -2508,16 +2508,16 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index) this.clearHover();
     };
-    let openingFrame;
+    let nestedPress;
     c.onmousedown = e => {
       // MouseDown carries the system click count after PointerDown has
       // armed capture. A repeated press on a leaf selects it without moving it.
       const drag = this.drag;
       if (e.button !== 0 || e.shiftKey || e.detail < 2) return;
       // The first press can still be selecting this frame in the worker.
-      if (!drag && openingFrame && this.canvasHit(index, e, false, true)?.id === openingFrame.id) {
+      if (!drag && nestedPress && this.canvasHit(index, e, false, true)?.id === nestedPress) {
         const hit = this.canvasHit(index, e, false, true, false, true);
-        this.pendingEdits.push({ selection: hit === openingFrame ? [] : [hit.id] });
+        this.pendingEdits.push({ selection: [hit.id] });
         e.preventDefault();
         return;
       }
@@ -2649,6 +2649,9 @@ class Workspace {
       const target = this.canvasHit(index, e, false, true);
       const scope = target?.parts;
       const hit = scope ? null : target;
+      // A plain press on a selected child keeps the rest of the selection.
+      const prior = this.state.paneSelections?.[index] ?? this.state.selection;
+      const pressIds = hit?.nested && prior.includes(hit.id) ? prior : hit ? [hit.id] : [];
       if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {
         const frame = (this.state.panePages?.[index] ?? this.state).rows[0];
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
@@ -2684,7 +2687,7 @@ class Workspace {
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
         this.fields.find(field => field.matches(":focus"))?.blur();
-        const ids = hit ? [hit.id] : [];
+        const ids = pressIds;
         if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !hit.frame)
           return beginMove(e, hit, true);
         e.preventDefault();
@@ -2705,15 +2708,15 @@ class Workspace {
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
       if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
       if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || hit.frame) {
-        const ids = hit ? [hit.id] : [];
+        const ids = pressIds;
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
         if (e.pointerType === "touch") {
           c.setPointerCapture(e.pointerId);
           this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
-        } else if (hit?.contents && e.pointerType === "mouse") {
-          openingFrame = hit;
-          this.apply({ kind: "select", ids }).finally(() => { openingFrame = null; });
+        } else if (hit?.nested && e.pointerType === "mouse") {
+          nestedPress = hit.id;
+          this.apply({ kind: "select", ids }).finally(() => { nestedPress = null; });
         } else this.apply({ kind: "select", ids });
         return;
       }

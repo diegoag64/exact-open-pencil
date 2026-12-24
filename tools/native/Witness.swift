@@ -1105,7 +1105,7 @@ extension Board {
         if trial == "nested-frame" || trial == "nested-turn" {
           guard let window, let rows = state?.rows, let children = rows.first?.parts,
                 children.count == 3, children[0].frame == true else { throw Failure("Missing inner frame") }
-          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = [], twice: Bool = false) async throws {
+          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = [], twice: Bool = false, pause: Bool = false) async throws {
             let box = project(rows[0].box)
             let p = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
             for count in 1...(twice ? 2 : 1) {
@@ -1114,6 +1114,7 @@ extension Board {
               context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
               mouseDown(with: event)
               release(event)
+              if count == 1 && pause { try await settle() }
             }
             try await settle()
             guard state?.selection == expected, state?.revision == 0, state?.dirty == false
@@ -1167,7 +1168,19 @@ extension Board {
           try await enter(true)
           try await enter(false)
           try await enter(false)
-          guard title.stringValue == "Leaf, Top, Clear" else { throw Failure("Mixed descendants") }
+          guard title.stringValue == "Leaf, Top, Clear", let mixed = state?.selection
+            else { throw Failure("Mixed descendants") }
+          try await press(110, 90, mixed)
+          try await press(190, 130, mixed)
+          try await enter(true)
+          guard state?.selection == [rows[0].id] else { throw Failure("Outermost mixed parent") }
+          try await enter(false)
+          try await enter(false)
+          try await press(110, 90, [mixed[0]], twice: true)
+          try await enter(true)
+          try await press(190, 130, [children[0].id, children[1].id], flags: [.shift])
+          try await press(110, 90, [mixed[0]], twice: true, pause: true)
+          try await enter(true)
           try await enter(true)
           guard state?.selection == [rows[0].id], state?.revision == 0, state?.dirty == false
             else { throw Failure("Outermost selection") }
@@ -1178,7 +1191,8 @@ extension Board {
           try await press(110, 90, [leaf.id], flags: [.shift, .command])
           try await press(190, 130, [children[1].id])
           try await press(110, 90, [leaf.id], twice: true)
-          try await press(55, 45, [], twice: true)
+          try await press(55, 45, [children[0].id], twice: true)
+          try await press(110, 90, [children[0].id])
           print("nested frame passed")
           return
         }
