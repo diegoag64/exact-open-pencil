@@ -257,6 +257,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var order = [String]()
   private var paths = [String: URL]()
   private var active = ""
+  private var hiddenGrids = Set<String>()
   private var hiddenPanels = Set<String>()
   private var panelsHidden: Bool { hiddenPanels.contains(active) }
   let restorePanels = NSButton(title: "Show UI (⌘ + Backslash)", target: nil, action: nil)
@@ -791,6 +792,33 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
 
+  // Use one nonzero-winding fill so crossings have the same alpha as
+  // the lines. Round in device pixels, including any live pan offset.
+  private func drawGrid(in pane: Pane, page: PagePaint, delta: CGPoint) {
+    guard let ratio = window?.backingScaleFactor, pane.scale * ratio >= 8 else { return }
+    let step = pane.scale * ratio
+    let area = pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y)
+    let lines = CGMutablePath()
+    func positions(_ offset: CGFloat, _ length: CGFloat, _ append: (CGFloat) -> Void) {
+      var pixel = (offset * ratio).truncatingRemainder(dividingBy: step) - step
+      while pixel < length * ratio {
+        append(floor(pixel + 0.5) / ratio)
+        pixel += step
+      }
+    }
+    positions(pane.origin.x - area.minX, area.width) { x in
+      lines.addRect(CGRect(x: area.minX + x, y: area.minY, width: 1 / ratio, height: area.height))
+    }
+    positions(pane.origin.y - area.minY, area.height) { y in
+      lines.addRect(CGRect(x: area.minX, y: area.minY + y, width: area.width, height: 1 / ratio))
+    }
+    let dark = 0.2126 * page.r + 0.7152 * page.g + 0.0722 * page.b < 0.5
+    NSColor(white: dark ? 1 : 0, alpha: dark ? 0.142 : 0.053).setFill()
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
+    context.addPath(lines)
+    context.fillPath()
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     guard let state else {
       // Match the Forma canvas behind the Home footer.
@@ -831,6 +859,9 @@ final class Board: NSView, NSTextFieldDelegate {
           image.draw(in: pane.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
                      respectFlipped: true, hints: nil)
         }
+      }
+      if !state.tour && !hiddenGrids.contains(active) {
+        drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
       for row in state.visibleLayers(in: index) {
         let targets = [row] + (row.parts ?? [])
@@ -1083,6 +1114,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    hiddenGrids.remove(id)
     hiddenPanels.remove(id)
     pickers.remove(id)
     paths.removeValue(forKey: id)
@@ -1290,7 +1322,12 @@ final class Board: NSView, NSTextFieldDelegate {
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    if flags.isEmpty, event.keyCode == 116 || event.keyCode == 121 {
+    if flags == [.shift], event.keyCode == 39 {
+      if !event.isARepeat {
+        if !hiddenGrids.insert(active).inserted { hiddenGrids.remove(active) }
+        needsDisplay = true
+      }
+    } else if flags.isEmpty, event.keyCode == 116 || event.keyCode == 121 {
       changePage(next: event.keyCode == 121)
     } else if flags == [.command], event.keyCode == 42 {
       if !event.isARepeat { toggleUI() }

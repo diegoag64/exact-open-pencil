@@ -279,4 +279,6 @@
 
 [Keep macOS canvas presses during position edits](../evidence/0203.md#keep-macos-canvas-presses-during-position-edits) checks plain and Shift presses during Y edits.
 
-Next in step 3, draw the macOS pixel grid.
+[Draw the macOS pixel grid](../evidence/0203.md#draw-the-macos-pixel-grid) checks line coverage, pan and Shift+Quote.
+
+Next in step 3, draw macOS ruler ticks and labels.

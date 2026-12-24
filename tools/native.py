@@ -764,6 +764,8 @@ def verify_page_visits(product, folder):
     assert "move threshold passed" in result, result
     shutil.copy(SOURCE / "tests/fixtures/navigation/gestures/synthetic-momentum-pan-reversal.json",
                 work / "hidden/momentum.json")
+    result = launch(product, work / "hidden", "pixel-grid", "wait:5000", "light")
+    assert "pixel grid passed" in result, result
     result = launch(product, work / "hidden", "wheel-pan", "wait:7500", "light")
     assert "wheel pan passed" in result, result
     shutil.copy(SOURCE / "tests/fixtures/navigation/gestures/synthetic-pinch-reversal.json",

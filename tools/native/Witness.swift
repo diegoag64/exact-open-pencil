@@ -516,6 +516,55 @@ extension Board {
           print(trial == "space-pan" ? "space pan passed" : "middle pan passed")
           return
         }
+        if trial == "pixel-grid" {
+          guard let window else { throw Failure("Missing grid window") }
+          let ratio = window.backingScaleFactor
+          @MainActor func sample() throws -> [Int] {
+            let area = CGRect(x: 64, y: 64, width: 32, height: 32)
+            guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Grid capture") }
+            cacheDisplay(in: area, to: rep)
+            var pixels = [Int]()
+            for y in 0..<16 {
+              for x in 0..<16 {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { throw Failure("Grid color") }
+                pixels.append(Int((color.redComponent * 255).rounded()))
+              }
+            }
+            return pixels
+          }
+          zoomActive(to: 7 / ratio)
+          try await settle()
+          let blank = try sample()
+          guard Set(blank).count == 1 else { throw Failure("Grid below threshold") }
+          zoomActive(to: 8 / ratio)
+          try await settle()
+          let grid = try sample()
+          let ink = grid.filter { $0 != blank[0] }
+          guard ink.count == 60, Set(ink).count == 1 else { throw Failure("Grid coverage") }
+          guard window.makeFirstResponder(self), shortcut("\"", code: 39, flags: [.shift]),
+                try sample() == blank, shortcut("\"", code: 39, flags: [.shift]),
+                try sample() == grid, state?.revision == 0 else { throw Failure("Grid toggle") }
+          if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
+            cacheDisplay(in: bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("grid.png"))
+          }
+          let cursor = CGPoint(x: 120, y: 130)
+          wheelInput(at: cursor, dx: 1, dy: 0, flags: [])
+          try await settle()
+          let shifted = try sample()
+          for y in 0..<16 {
+            for x in 0..<16 {
+              // A unit wheel delta pans two points.
+              let original = y * 16 + (x + 16 - 2 * Int(ratio)) % 16
+              guard shifted[y * 16 + x] == grid[original] else { throw Failure("Grid pan phase") }
+            }
+          }
+          wheelInput(at: cursor, dx: -1, dy: 0, flags: [])
+          try await settle()
+          guard try sample() == grid else { throw Failure("Grid reversal") }
+          print("pixel grid passed", ratio, blank[0], ink[0])
+          return
+        }
         if trial == "wheel-pan" {
           struct Trace: Decodable {
             struct Step: Decodable { let deltaX, deltaY: CGFloat }
