@@ -29,16 +29,22 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
-function drawGuides(svg, height, scale, left, top, guides, preview) {
+function drawGuides(svg, height, scale, left, top, guides, frame, preview) {
   svg.setAttribute("height", height);
   let lines = "";
-  for (const { axis, position } of preview ? [...guides, preview] : guides) {
-    if (!Number.isFinite(position) || (axis !== "x" && axis !== "y")) continue;
-    const at = (axis === "x" ? left : top) + position * scale;
-    if (!Number.isFinite(at)) continue;
-    const segment = axis === "x" ? `x1="${at}" x2="${at}" y2="100%"` : `y1="${at}" y2="${at}" x2="100%"`;
+  function line({ axis, position }, owner) {
+    if (!Number.isFinite(position) || (axis !== "x" && axis !== "y")) return;
+    const dx = left + (owner?.x ?? 0) * scale, dy = top + (owner?.y ?? 0) * scale;
+    const at = (axis === "x" ? dx : dy) + position * scale;
+    if (!Number.isFinite(at)) return;
+    const segment = axis === "x"
+      ? `x1="${at}" x2="${at}" y1="${owner ? dy : 0}" y2="${owner ? dy + owner.height * scale : "100%"}"`
+      : `y1="${at}" y2="${at}" x1="${owner ? dx : 0}" x2="${owner ? dx + owner.width * scale : "100%"}"`;
     lines += `<line data-axis="${axis}" data-position="${position}" stroke="#f04f63" ${segment}/>`;
   }
+  for (const guide of guides) line(guide);
+  for (const guide of frame?.guides ?? []) line(guide, frame);
+  if (preview) line(preview, preview.id ? frame : null);
   if (svg.lines !== lines) {
     svg.innerHTML = lines;
     svg.lines = lines;
@@ -1704,7 +1710,7 @@ class Workspace {
       }
     }
     drawGuides(canvas.previousElementSibling, height, displayScale, preview?.left ?? left, preview?.top ?? top,
-      this.state.tour ? [] : page.guides ?? [], this.drag?.canvas === canvas && this.drag.guidePreview);
+      this.state.tour ? [] : page.guides ?? [], page.rows[0]?.parts ? page.rows[0] : null, this.drag?.canvas === canvas && this.drag.guidePreview);
     drawRulers(canvas.nextElementSibling, width, height, displayScale, preview?.left ?? left, preview?.top ?? top,
       !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
@@ -1762,11 +1768,11 @@ class Workspace {
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
-  canvasHit(index, e, includeLocked = false, background = false) {
+  canvasHit(index, e, includeLocked = false, background = false, hitPad = LAYER_HIT_PAD) {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
-    const pad = LAYER_HIT_PAD / pane.scale;
+    const pad = hitPad / pane.scale;
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
@@ -2156,8 +2162,8 @@ class Workspace {
       if (e.pointerType === "mouse" && !this.tabs.get(this.active)?.hideRulers &&
           (e.offsetX < 20) !== (e.offsetY < 20)) {
         e.preventDefault();
-        // Initially only the active page can own a new guide.
-        if (this.busy || index !== (this.state.activePane ?? 0) || this.state.framed) return;
+        // Only plain frames expose enough geometry to determine ownership.
+        if (this.busy || index !== (this.state.activePane ?? 0) || (this.state.framed && !this.state.rows[0]?.parts)) return;
         c.focus();
         if (this.busy) return;
         const guideAxis = e.offsetX < 20 ? "x" : "y";
@@ -2255,7 +2261,9 @@ class Workspace {
         const { guideAxis: axis, startX, startY } = this.drag;
         if (!this.drag.guidePreview && !isPastPointerDragThreshold(startX, startY, e.clientX, e.clientY)) return;
         const position = axis === "x" ? (e.offsetX - pane.left) / pane.scale : (e.offsetY - pane.top) / pane.scale;
-        this.drag.guidePreview = { axis, position };
+        const hit = this.state.framed && this.canvasHit(index, e, false, true, 0);
+        const owner = hit?.nested || hit?.parts ? this.state.rows[0] : null;
+        this.drag.guidePreview = owner ? { axis, id: owner.id, position: position - owner[axis] } : { axis, position };
         return this.paintPane(pane, index);
       }
       if (this.drag.boxIds) {
@@ -2311,7 +2319,7 @@ class Workspace {
         this.paintPane(pane, index);
         if (guide && !this.busy && e.offsetX >= 20 && e.offsetY >= 20 &&
             e.offsetX < c.clientWidth && e.offsetY < c.clientHeight)
-          return this.apply({ kind: "addPageGuide", ...guide });
+          return this.apply({ kind: guide.id ? "addFrameGuide" : "addPageGuide", ...guide });
         return;
       }
       if (this.drag.boxIds) {

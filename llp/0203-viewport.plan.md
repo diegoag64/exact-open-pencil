@@ -147,4 +147,6 @@
 
 [Marquee outside the ruler strip](../evidence/0203.md#marquee-outside-the-ruler-strip) keeps the one pixel overlap test on the drawing surface.
 
-Next in step 2, check frame ownership of web guides.
+[Frame guide ownership](../evidence/0203.md#frame-guide-ownership) checks guide scope, frame edges and FIG persistence.
+
+Next in step 2, check moving page guides.

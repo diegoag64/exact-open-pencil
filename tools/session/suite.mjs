@@ -585,6 +585,32 @@ test("page guides respect history, access and pane scope", () => {
   doc.close();
 });
 
-if (passed.length !== 14) throw Error("incomplete session suite");
+test("frame guide deltas restore empty lists", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, {});
+  const child = graph.createNode("RECTANGLE", frame.id, {});
+  const other = graph.addPage("Other");
+  const foreign = graph.createNode("FRAME", other.id, {});
+  const doc = bindDocument("frame-guides", graph);
+  const writer = doc.attach("writer"), reader = doc.attach("reader", "read");
+  const add = { kind: "addFrameGuide", id: frame.id, axis: "y", position: 37 };
+  reject(reader, add, "forbidden");
+  reject(writer, { ...add, id: foreign.id }, "unknown-layer");
+  reject(writer, { ...add, id: child.id }, "unknown-layer");
+  const initial = reader.snapshot();
+  send(writer, add);
+  const changed = receive(initial, reader.sync(0));
+  equal(changed, reader.snapshot());
+  equal(changed.rows[0].guides[0].position, 37);
+  changed.rows[0].guides[0].position = 5;
+  equal(frame.guides[0].position, 37);
+  send(writer, undo);
+  equal(receive(changed, reader.sync(1)), reader.snapshot());
+  equal(reader.snapshot().rows[0].guides, undefined);
+  doc.close();
+});
+
+if (passed.length !== 15) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

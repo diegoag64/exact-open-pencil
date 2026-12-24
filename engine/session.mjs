@@ -8,11 +8,12 @@ const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
-const edits = new Set(["addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const edits = new Set(["addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
-function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds }) {
+function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
   return { id, parentId, name, x, y, width, height, opacity,
     ...(locked && { locked }),
+    ...(type === "FRAME" && guides.length && { guides: structuredClone(guides) }),
     ...(type === "FRAME" && !childIds.length && { emptyFrame: true }) };
 }
 
@@ -88,6 +89,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
     switch (kind) {
+      case "addFrameGuide":
+        if (!live(page, id) || graph.getNode(id).type !== "FRAME") return "unknown-layer";
+        return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
@@ -192,8 +196,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "select":
         editor.select(intent.ids);
         break;
+      case "addFrameGuide":
       case "addPageGuide":
-        editor.addGuide(page, intent.axis, intent.position);
+        editor.addGuide(kind === "addFrameGuide" ? id : page, intent.axis, intent.position);
         break;
       case "create":
         created = insertRectangle
@@ -250,7 +255,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       const changed = current.filter((r) => {
         const prior = old.get(r.id);
         old.delete(r.id);
-        return !prior || Object.keys(r).some((k) => r[k] !== prior[k]);
+        return !prior || Object.keys(r).length !== Object.keys(prior).length ||
+          Object.keys(r).some(k => k === "guides"
+            ? JSON.stringify(r.guides) !== JSON.stringify(prior.guides)
+            : r[k] !== prior[k]);
       });
       delta = { page, changed, removed: [...old.keys()], order: current.map((r) => r.id) };
       for (const other of views.values()) {
