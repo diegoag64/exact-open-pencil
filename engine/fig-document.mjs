@@ -71,6 +71,10 @@ function layout(node) {
   return { id: node.id, down: node.down, children: node.children.map(layout) };
 }
 const rendered = new Set();
+const rasterPaintFields = new Set([
+  "fills", "strokes", "independentStrokeWeights",
+  "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight",
+]);
 
 // Headless rendering can allocate its own graph. Give only user insertions
 // deterministic IDs in the test bundle, independent of renderer startup.
@@ -159,7 +163,7 @@ async function open({ name, data }) {
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
   graph.emitter.on("node:updated", (id, changes) => {
-    if (!changes.fills && !changes.strokes) return;
+    if (!Object.keys(changes).some(key => rasterPaintFields.has(key))) return;
     const owner = graph.closest(id, node => rendered.has(node.id));
     if (owner) rendered.delete(owner.id);
   });
