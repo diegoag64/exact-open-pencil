@@ -109,4 +109,6 @@
 
 [Locked hits on macOS](../evidence/0203.md#locked-hits-on-macos) checks selection behind a locked front layer.
 
-Next in step 2, check rotated rectangle bounds, outlines and input.
+[Rotated rectangle input](../evidence/0203.md#rotated-rectangle-input) checks transformed boxes, inverse hits and drag coordinates.
+
+Next in step 2, check frame child selection in the shared session.

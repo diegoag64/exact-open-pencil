@@ -565,7 +565,7 @@ final class Board: NSView, NSTextFieldDelegate {
         return
       }
       let i = panes.count
-      let content = state.visibleLayers(in: i).reduce(CGRect.null) { $0.union($1.box) }
+      let content = state.visibleLayers(in: i).reduce(CGRect.null) { $0.union($1.worldBox) }
       let side = path.joined(separator: " ")
       let rect = panelsHidden ? area : area.divided(atDistance: 38, from: .minYEdge).remainder
       if paneLabels[side] == nil { paneLabels[side] = paneNames?(side) }
@@ -687,7 +687,7 @@ final class Board: NSView, NSTextFieldDelegate {
       origin = CGPoint(x: 32, y: 32)
       return
     }
-    let frame = state.visibleLayers(in: 0).reduce(first.box) { $0.union($1.box) }
+    let frame = state.visibleLayers(in: 0).reduce(first.worldBox) { $0.union($1.worldBox) }
     scale = min(1, max(1, left - 48) / frame.width, max(1, bounds.height - 48) / frame.height)
     if !state.framed {
       // Preserve the normal origin until the content would leave the canvas.
@@ -740,7 +740,15 @@ final class Board: NSView, NSTextFieldDelegate {
         }
         if selection.contains(row.id) {
           NSColor.controlAccentColor.setStroke()
-          let border = NSBezierPath(rect: pane.project(box))
+          let border = NSBezierPath()
+          let placement = row.transform(at: box.origin)
+          for corner in [CGPoint.zero, CGPoint(x: row.width, y: 0), CGPoint(x: row.width, y: row.height),
+                         CGPoint(x: 0, y: row.height)] {
+            let world = corner.applying(placement)
+            let point = pane.project(CGRect(origin: world, size: .zero)).origin
+            if border.isEmpty { border.move(to: point) } else { border.line(to: point) }
+          }
+          border.close()
           border.lineWidth = 2
           border.stroke()
         }
@@ -789,7 +797,7 @@ final class Board: NSView, NSTextFieldDelegate {
         let old = previous.visibleLayers(in: index)
         let clipped = next.visibleLayers(in: index).enumerated().contains { offset, layer in
           let changed = !old.indices.contains(offset) || old[offset].id != layer.id || old[offset].box != layer.box
-          return changed && !anchor.after.bounds.contains(anchor.before.project(layer.box))
+          return changed && !anchor.after.bounds.contains(anchor.before.project(layer.worldBox))
         }
         if clipped { anchors.removeValue(forKey: index) }
       }
@@ -1209,8 +1217,11 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
-    let hit = state.visibleLayers(in: index).reversed().first {
-      $0.locked != true && $0.unpainted != true && surfaces[index].project($0.box).contains(p)
+    let pane = surfaces[index]
+    let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
+    let hit = state.visibleLayers(in: index).reversed().first { layer in
+      layer.locked != true && layer.unpainted != true &&
+        layer.localBox.contains(world.applying(layer.transform(at: layer.box.origin).inverted()))
     }
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])

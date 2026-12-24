@@ -1,3 +1,4 @@
+import { getNodeLocalMatrix, getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { paintShows } from "@open-pencil/scene-graph/paints";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
@@ -110,7 +111,7 @@ function supported(page) {
     layers.some(
       (n, i) =>
         (n.type !== "RECTANGLE" && (i !== 0 || n.type !== "FRAME")) ||
-        n.rotation ||
+        (n.rotation && n.type !== "RECTANGLE") ||
         (!n.visible && n.type !== "RECTANGLE") ||
         !(n.width > 0 && n.height > 0) ||
         n.width > 4096 ||
@@ -146,9 +147,17 @@ function hitRows(rows) {
       row.hidden = true;
       continue;
     }
+    if (n.rotation || n.skew) {
+      // Core has already transformed the raster. Project the same local
+      // axes and the enclosing page box for overlays and input.
+      const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
+      row.axes = [a, b, c, d, tx, ty];
+      row.bounds = getNodeWorldBounds(n);
+    }
     const visible = { visible: true, opacity: 1 };
     row.outline = {
       type: n.type, width: n.width, height: n.height, flipX: n.flipX, flipY: n.flipY,
+      rotation: n.rotation, skew: n.skew,
       cornerRadius: n.cornerRadius, cornerSmoothing: n.cornerSmoothing, independentCorners: n.independentCorners,
       topLeftRadius: n.topLeftRadius, topRightRadius: n.topRightRadius,
       bottomLeftRadius: n.bottomLeftRadius, bottomRightRadius: n.bottomRightRadius,

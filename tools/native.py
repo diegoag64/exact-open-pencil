@@ -750,6 +750,12 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.stack.fig").rename(locked / "gold-preview.fig")
     result = launch(product, locked, "locked-rectangles", "wait:4000", "light")
     assert "locked rectangles passed" in result, result
+    turned = work / "turned"
+    turned.mkdir()
+    (turned / "welcome.done").touch()
+    (work / "geometry.fig.turned.fig").rename(turned / "gold-preview.fig")
+    result = launch(product, turned, "turned-rectangle", "wait:4000", "light")
+    assert "turned rectangle passed" in result, result
     (work / "geometry.fig.pages.fig").rename(work / "gold-preview.fig")
     result = launch(product, work, "page-visits", "wait:8500", "light")
     assert "page-visits passed" in result, result

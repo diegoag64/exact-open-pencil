@@ -91,3 +91,15 @@ for (const [x, alpha] of [[0, 1], [50, 0]]) {
   });
 }
 await Bun.write(process.env.GEOMETRY + ".clear.fig", (await figFormat.writeDocument(clear)).data);
+
+const turned = new SceneGraph();
+turned.createNode("RECTANGLE", turned.getPages()[0].id, {
+  x: 0, y: 0, width: 160, height: 40, rotation: 90, fills: [solid(0, 1, 0)],
+});
+await Bun.write(process.env.GEOMETRY + ".turned.fig", (await figFormat.writeDocument(turned)).data);
+
+const diagonal = new SceneGraph();
+diagonal.createNode("RECTANGLE", diagonal.getPages()[0].id, {
+  x: 40, y: 60, width: 160, height: 40, rotation: 45, fills: [solid(1, 0, 0)],
+});
+await Bun.write(process.env.GEOMETRY + ".diagonal.fig", (await figFormat.writeDocument(diagonal)).data);

@@ -6418,6 +6418,88 @@ async function clearHit(browser, engine) {
   }
 }
 
+async function diagonalHit(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.diagonal.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const id = await board.getAttribute("data-children");
+    assert(id);
+    // Centre (152,120). Both probes lie in the world box, only one on the diagonal.
+    for (const [x, expected] of [[112, id], [192, ""]]) {
+      const red = await canvas.evaluate((c, x) => c.getContext("2d").getImageData(x, 80, 1, 1).data[0], x);
+      assert.equal(red, expected ? 255 : 0, engine + " diagonal raster");
+      await canvas.click({ position: { x, y: 80 } });
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " inverse hit");
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
+async function turnedHit(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.turned.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const id = await board.getAttribute("data-children");
+    assert(id);
+    // A quarter turn about (80,20) produces a 40 x 160 world box starting at (60,-60).
+    const read = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const { a, e, f } = ctx.getTransform();
+      return [a, e, f, ...ctx.getImageData(112, 60, 1, 1).data];
+    });
+    const [scale, left, top, red, green] = await read();
+    assert.deepEqual([scale, left, top], [1, 32, 100], engine + " world bounds");
+    assert(green > red);
+    await canvas.click({ position: { x: 60, y: 120 } });
+    assert.equal(await board.getAttribute("data-selection"), "", engine + " outside turn");
+    await canvas.click({ position: { x: 112, y: 60 } });
+    assert.equal(await board.getAttribute("data-selection"), id, engine + " inside turn");
+    const edge = await canvas.evaluate(c => [...c.getContext("2d").getImageData(91, 60, 1, 1).data]);
+    assert(edge[2] > edge[0] && edge[3] === 255, engine + " rotated selection");
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 12, y + 24);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 110, y + 50);
+    await tab.mouse.up();
+    assert.equal(await board.getAttribute("data-selection"), id, engine + " world marquee");
+    await tab.mouse.move(x + 112, y + 60);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 122, y + 80);
+    await tab.mouse.up();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const fields = tab.getByRole("spinbutton");
+    assert(Math.abs(Number(await fields.first().inputValue()) - 10) < 1e-6);
+    assert(Math.abs(Number(await fields.last().inputValue()) - 20) < 1e-6);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function hiddenHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7850,6 +7932,8 @@ async function localeSearch(browser, engine) {
   await smoothHover(browser, engine);
   await roundedHover(browser, engine);
   await clearHit(browser, engine);
+  await diagonalHit(browser, engine);
+  await turnedHit(browser, engine);
   await hiddenHit(browser, engine);
   await paintHit(browser, engine);
   await splitBox(browser, engine);

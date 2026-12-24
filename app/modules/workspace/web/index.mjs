@@ -1531,9 +1531,10 @@ class Workspace {
         : `rgb(${r * 255}, ${g * 255}, ${b * 255})`;
     } else canvas.style.backgroundColor = "";
     if (!width || !height) return;
-    let { x, y, width: w, height: h } = rows[0] ?? { x: 0, y: 0, width: 1, height: 1 };
+    let { x, y, width: w, height: h } = rows[0]?.bounds ?? rows[0] ?? { x: 0, y: 0, width: 1, height: 1 };
     // Top-level boxes include siblings outside the frame, not its raster overflow.
-    for (const row of rows) {
+    for (const item of rows) {
+      const row = item.bounds ?? item;
       const right = Math.max(x + w, row.x + row.width);
       const bottom = Math.max(y + h, row.y + row.height);
       x = Math.min(x, row.x);
@@ -1551,7 +1552,8 @@ class Workspace {
     if (anchor) {
       const { left, top, scale } = anchor;
       const resized = Math.abs(anchor.width - width) >= 1 || Math.abs(anchor.height - height) >= 1;
-      const visible = row => left + (row.x + row.width) * scale > 0 &&
+      const visible = item => intersects(item.bounds ?? item);
+      const intersects = row => left + (row.x + row.width) * scale > 0 &&
         top + (row.y + row.height) * scale > 0 &&
         left + row.x * scale < width && top + row.y * scale < height;
       // Keep explicit zoom. Automatic fit must still reveal a new or moved layer
@@ -1595,30 +1597,40 @@ class Workspace {
         : moving?.id === row.id ? moving : row;
       const raster = this.images.get(row.id);
       if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
-      if (selection.includes(row.id)) outlines.push([x, y, row.width, row.height]);
+      if (selection.includes(row.id)) outlines.push({ x, y, row });
     }
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
     ctx.lineWidth = 2 / displayScale;
     ctx.strokeStyle = "#285df6";
-    for (const box of outlines) ctx.strokeRect(...box);
+    for (const { x, y, row } of outlines) {
+      ctx.save();
+      ctx.translate(x, y);
+      if (row.axes) ctx.transform(...row.axes);
+      ctx.strokeRect(0, 0, row.width, row.height);
+      ctx.restore();
+    }
     if (this.hover?.index === index) {
-      const { x, y, width, height, outline } = this.hover.row;
+      const { x, y, width, height, outline, axes } = this.hover.row;
       ctx.lineWidth = 1 / scale;
       ctx.strokeStyle = "#285df6";
       const radii = outline && nodeCornerRadii(outline);
-      if (radii?.some(Boolean)) {
-        ctx.save();
-        ctx.translate(x + (outline.flipX ? width : 0), y + (outline.flipY ? height : 0));
+      ctx.save();
+      ctx.translate(x, y);
+      if (axes) ctx.transform(...axes);
+      else if (outline) {
+        ctx.translate(outline.flipX ? width : 0, outline.flipY ? height : 0);
         ctx.scale(outline.flipX ? -1 : 1, outline.flipY ? -1 : 1);
+      }
+      if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
           ctx.beginPath();
           ctx.roundRect(0, 0, width, height, radii);
           ctx.stroke();
         }
-        ctx.restore();
-      } else ctx.strokeRect(x, y, width, height);
+      } else ctx.strokeRect(0, 0, width, height);
+      ctx.restore();
     }
     const marquee = this.drag?.canvas === canvas && this.drag.marquee;
     if (marquee) {
@@ -1651,8 +1663,9 @@ class Workspace {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
       const reach = pad + strokeReach(r.outline);
-      if (x < r.x - reach || x > r.x + r.width + reach ||
-          y < r.y - reach || y > r.y + r.height + reach) return false;
+      const box = r.bounds ?? r;
+      if (x < box.x - reach || x > box.x + box.width + reach ||
+          y < box.y - reach || y > box.y + box.height + reach) return false;
       // The projection is flat. Its page contributes no ancestor transform.
       return hitsShape(null, { ...r.outline, x: r.x, y: r.y }, x, y, pad);
     });
@@ -2097,8 +2110,10 @@ class Workspace {
         const page = this.state.panePages?.[index] ?? this.state;
         const edit = this.drag.edit;
         this.drag.boxIds = page.rows.filter((item, i) => {
-          const row = edit?.id === item.id ? { ...item, [edit.axis]: edit.value } : item;
-          if (row.hidden || row.locked) return false;
+          if (item.hidden || item.locked) return false;
+          const box = item.bounds ?? item;
+          const row = edit?.id === item.id
+            ? { ...box, [edit.axis]: box[edit.axis] + (edit.value - item[edit.axis]) } : box;
           if (page.framed && i === 0 && !row.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;

@@ -24,7 +24,8 @@ function cover(tab) {
   canvas.height = 284;
   const ctx = canvas.getContext("2d");
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  for (const row of rows) {
+  for (const item of rows) {
+    const row = item.bounds ?? item;
     left = Math.min(left, row.x);
     top = Math.min(top, row.y);
     right = Math.max(right, row.x + row.width);

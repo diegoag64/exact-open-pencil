@@ -5,7 +5,15 @@ struct Layer: Decodable {
   let id, name: String
   let hidden, unpainted, locked: Bool?
   let x, y, width, height: CGFloat
+  let axes: [CGFloat]?
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+  func transform(at origin: CGPoint) -> CGAffineTransform {
+    guard let axes, axes.count == 6 else { return CGAffineTransform(translationX: origin.x, y: origin.y) }
+    return CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3],
+                             tx: origin.x + axes[4], ty: origin.y + axes[5])
+  }
+  var localBox: CGRect { CGRect(origin: .zero, size: box.size) }
+  var worldBox: CGRect { localBox.applying(transform(at: box.origin)) }
 }
 
 struct Raster: Decodable {

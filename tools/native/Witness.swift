@@ -332,6 +332,20 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "turned-rectangle" {
+          guard let window, let row = state?.rows.first, abs(row.worldBox.width - 40) < 0.001,
+                abs(row.worldBox.height - 160) < 0.001 else { throw Failure("Wrong rotated bounds") }
+          let box = project(row.worldBox)
+          let point = convert(CGPoint(x: box.midX, y: box.minY + 20), to: nil)
+          let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          mouseDown(with: click)
+          try await settle()
+          guard state?.selection == [row.id], state?.revision == 0 else { throw Failure("Rotated hit") }
+          print("turned rectangle passed")
+          return
+        }
         if trial == "locked-rectangles" {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
           let top = project(rows[2].box)
