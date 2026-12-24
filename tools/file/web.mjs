@@ -6892,6 +6892,32 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
           await board.waitFor();
         }
       }
+      if (scene === "stack-open") {
+        const front = [255, 102, 51, 255], back = [51, 153, 255, 255];
+        await press(260, 180, "Front");
+        // Move within Clear one axis at a time. Check both the newly
+        // covered and uncovered parts of the underlying blue rectangle.
+        for (const [changes, expected, hitX, hitY] of [
+          [{ x: 20 }, [front, back, back], 190, 180],
+          [{ y: 120 }, [back, back, front], 190, 230],
+          [{ x: 80, y: 60 }, [back, front, back], 335, 180],
+        ]) {
+          await tab.workers()[0].evaluate(({ id, changes }) => {
+            self.viewportTestGraph().updateNode(id, changes);
+          }, { id: ids.get("Front"), changes });
+          await canvas.press("Escape");
+          await board.waitFor();
+          const colors = await canvas.evaluate(c => {
+            const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+            return [[190, 180], [335, 180], [190, 230]].map(([x, y]) =>
+              [...ctx.getImageData(e + x, f + y, 1, 1).data]);
+          });
+          assert.deepEqual(colors, expected);
+          await press(hitX, hitY, "Front");
+        }
+        await canvas.press("Escape");
+        await board.waitFor();
+      }
       await press(200, 305, "Stack");
       await press(200, 305, "");
       await press(200, 305, "Stack", "right");
@@ -7567,7 +7593,7 @@ async function gridWheel(browser, engine) {
     // without changing the fill to catch stale pixels and stale offsets.
     const blue = { r: 0, g: 0, b: 1, a: 1 };
     const outline = { type: "SOLID", color: blue, visible: true, opacity: 1, align: "OUTSIDE", weight: 4 };
-    async function updateRaster(changes) {
+    async function updateRaster(changes, expected = [selection]) {
       await tab.locator('.layers button[data-layer="' + selection + '"]').click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), selection);
@@ -7577,9 +7603,17 @@ async function gridWheel(browser, engine) {
       await tab.evaluate(() => { window.gridRasters = []; });
       await canvas.press("Escape");
       await board.waitFor();
-      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), [selection]);
+      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), expected);
       assert.equal(await tab.evaluate(() => window.gridLive()), live);
     }
+    // Root translation only changes the placement of an existing image.
+    await updateRaster({ x: 4 }, []);
+    assert.deepEqual(await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [1, 52].map(x => ctx.getImageData(e + x * a, f + 25 * a, 1, 1).data[3]);
+    }), [0, 255]);
+    await updateRaster({ x: 0 }, []);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     async function updateStroke(changes, widths) {
       await updateRaster(changes);
       // Scan outward from the midpoint of each edge, stopping in the
