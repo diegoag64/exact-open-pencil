@@ -7665,6 +7665,23 @@ async function gridWheel(browser, engine) {
     assert(await canvas.evaluate(c => c.toDataURL()) === rounded);
     await updateRaster({ cornerRadius: 0 });
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    // A 45° turn covers the left gap. At 30° skew the top and bottom
+    // of the square shift horizontally in opposite directions.
+    async function orientation(changes, expected) {
+      await updateRaster(changes);
+      assert.deepEqual(await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [[1, 1], [-6, 25], [25, 25], [2, 9], [2, 41]].map(([x, y]) =>
+          ctx.getImageData(e + x * a, f + y * a, 1, 1).data[3]);
+      }), expected);
+    }
+    await orientation({ rotation: 45 }, [0, 255, 255, 0, 0]);
+    await updateRaster({ rotation: 0 });
+    await orientation({ skew: 30 }, [0, 0, 255, 255, 0]);
+    await orientation({ flipX: true }, [0, 0, 255, 0, 255]);
+    await orientation({ flipY: true }, [0, 0, 255, 255, 0]);
+    await updateRaster({ skew: 0, flipX: false, flipY: false });
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 400, y + 300);
     function anchored(from, to, factor) {
