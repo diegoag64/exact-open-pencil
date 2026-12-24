@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Planned
-**Source:** `packages/core/src/editor/tool-registry.ts`, `packages/core/src/editor/structure`, `packages/core/src/editor/handles`, `src/components/LayerTree`, `src/components/properties`, `tests/e2e/layers`, `tests/e2e/editor`, `tests/e2e/design`
+**Source:** `tests/e2e/canvas/top-level-frame-click.spec.ts`, `packages/core/src/editor/tool-registry.ts`, `packages/core/src/editor/structure`, `packages/core/src/editor/handles`, `src/components/LayerTree`, `src/components/properties`, `tests/e2e/layers`, `tests/e2e/editor`, `tests/e2e/design`
 **Related:** LLP 0201, LLP 0203
 
 ## Properties
@@ -14,7 +14,7 @@
 ## Implementation
 
 1. Build pages, searchable virtualized layer tree, visibility, lock, rename, reorder and grouping. Add frames, sections, basic shapes, lines and presets. Route tool shortcuts by mode. Provide a selection summary and mixed inspector values.
-2. Port move, rotate, resize, scale, align, distribute, constrain, snap, measure, duplicate, nudge, reparent and multi-edit previews. Preserve world transforms and support read-only and partially editable selections. Include search/replace and layer statuses.
+2. Replay `viewport.depth.move` from `tests/e2e/canvas/top-level-frame-click.spec.ts`. Drag the auto-layout gap by (60, 40) and verify the frame moves to (160, 140) with its children and stays selected. Port move, rotate, resize, scale, align, distribute, constrain, snap, measure, duplicate, nudge, reparent and multi-edit previews. Preserve world transforms and support read-only and partially editable selections. Include search/replace and layer statuses.
 
 ## Verification
 

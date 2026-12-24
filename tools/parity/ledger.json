@@ -258,7 +258,7 @@
       "host": "web",
       "mode": "browser",
       "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::dragging the empty area of a top-level auto layout frame moves it",
-      "owner": "0203",
+      "owner": "0204",
       "expected": "Dragging auto-layout padding moves the frame",
       "target": null,
       "result": "unmeasured"

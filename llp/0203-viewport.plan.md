@@ -1,7 +1,7 @@
 # LLP 0203: Match input, selection and large-document navigation
 
 **Type:** Plan
-**Status:** Active
+**Status:** Complete
 **Governs:** `tools/parity/ledger.json`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/locale.mjs`, `tools/file/locale.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/style.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0203/viewport` | Pointer and touch traces select the same layers and settle at the same camera without phantom edits. (Step 3) | — | unmeasured |
+| `0203/viewport` | Pointer and touch traces select the same layers and settle at the same camera without phantom edits. (Step 3) | `PENCIL_LARGE_FIG=1 python3 tools/file.py --viewport && PENCIL_LARGE_FIG=1 python3 tools/native.py --viewport` | holds |
 
 ## Implementation
 
@@ -605,4 +605,6 @@
 
 [Refresh a rectangle after a graph fill change](../evidence/0203.md#refresh-a-rectangle-after-a-graph-fill-change) replaces one cached grid image on the next projection.
 
-Next in step 3, verify the complete viewport suite on both hosts.
+[Verify viewport input and camera settlement](../evidence/0203.md#verify-viewport-input-and-camera-settlement) covers the combined suites and the remaining host limits.
+
+LLP 0204 owns the auto-layout frame translation case in the click-depth suite. The viewport suite checks the padding hit and selected ID. Movement of the frame and its children remains unmeasured.
