@@ -555,4 +555,6 @@
 
 [Replay navigation with card labels selected](../evidence/0203.md#replay-navigation-with-card-labels-selected) checks reversals, taps and cancellation against nested targets.
 
-Next in step 3, match the first hit on frames that resize to fit their contents.
+[Fit resized frames on first open](../evidence/0203.md#fit-resized-frames-on-first-open) updates clipping and initial fit from resolved auto-layout bounds.
+
+Next in step 3, check position and undo history after cancellation against the web parity ledger.

@@ -799,6 +799,12 @@ def verify_page_visits(product, folder):
     geometry = work / "geometry.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    hug = work / "hug"
+    hug.mkdir()
+    (hug / "welcome.done").touch()
+    (work / "geometry.fig.hug.fig").rename(hug / "gold-preview.fig")
+    result = launch(product, hug, "hug-card", "wait:5000", "light")
+    assert "hug card passed" in result, result
     for count in (500, 2000):
         case = work / str(count)
         case.mkdir()

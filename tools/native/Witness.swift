@@ -2095,6 +2095,24 @@ extension Board {
           print("card inspector passed")
           return
         }
+        if trial == "hug-card" {
+          guard let window, let frame = state?.rows.first, frame.width == 224, frame.height == 124,
+                let child = frame.contents?.first, child.name == "Wide" else { throw Failure("Hug box") }
+          for (x, id) in [(175, child.id), (220, frame.id)] {
+            let point = project(CGRect(x: CGFloat(x), y: 80, width: 0, height: 0)).origin
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+              let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              if type == .leftMouseDown { mouseDown(with: event) } else { mouseUp(with: event) }
+            }
+            try await settle()
+            guard state?.selection == [id], state?.dirty == false, state?.revision == 0
+              else { throw Failure("Hug selection") }
+          }
+          print("hug card passed")
+          return
+        }
         if trial == "frame-cards-500" || trial == "frame-cards-2000" {
           guard let window, let rows = state?.rows, rows.count == (trial == "frame-cards-500" ? 50 : 200)
             else { throw Failure("Expected all frame cards") }

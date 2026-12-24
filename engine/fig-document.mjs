@@ -170,6 +170,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false) {
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
+    // The snapshot precedes export. Hug sizing can change the frame itself
+    // as well as its children, so fit and clipping need the resolved box.
+    if (!row.nested && n.type === "FRAME" && n.layoutMode !== "NONE") {
+      row.width = n.width;
+      row.height = n.height;
+    }
     if (n.type === "SECTION") {
       // Open a simple frame row for navigation only. More complex sections
       // retain the atomic cover fallback and no section owns frame guides.

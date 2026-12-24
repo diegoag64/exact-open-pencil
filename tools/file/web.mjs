@@ -10115,6 +10115,69 @@ async function cardTap(browser, engine) {
   }
 }
 
+async function stackedCards(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.stacked.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const points = JSON.parse(await readFile(capture + "/geometry.fig.stacked.json", "utf8"));
+    for (const [x, y, name] of points) {
+      const position = await canvas.evaluate((c, [x, y]) => {
+        const m = c.getContext("2d").getTransform();
+        return { x: m.e + x * m.a, y: m.f + y * m.d };
+      }, [x, y]);
+      await canvas.click({ position });
+      await board.waitFor();
+      assert.equal(await tab.locator("#name").textContent(), name || "No selection", engine + " stack " + x);
+    }
+    await canvas.press("Enter");
+    await board.waitFor();
+    assert.equal((await board.getAttribute("data-selection")).split(",").length, 2);
+    await canvas.press("Shift+Enter");
+    await board.waitFor();
+    assert.equal(await tab.locator("#name").textContent(), "Clipped");
+    await tab.screenshot({ path: capture + "/" + engine + "-stacked.png" });
+  } finally {
+    await tab.close();
+  }
+}
+
+async function hugCard(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.hug.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const { x, y, width, height } = await canvas.boundingBox();
+    const left = x + Math.round((width - 224) / 2), top = y + Math.round((height - 124) / 2);
+    for (const [dx, name] of [[175, "Wide"], [220, "Hug"]]) {
+      await tab.mouse.click(left + dx, top + 80);
+      await board.waitFor();
+      assert.equal(await tab.locator("#name").textContent(), name, engine + " hug " + dx);
+      await tab.screenshot({ path: capture + "/" + engine + "-hug-" + name + ".png" });
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function frameBox(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
@@ -11372,6 +11435,8 @@ async function viewportTests(browser, engine) {
   await insideBox(browser, engine);
   await frameChild(browser, engine);
   await cardTap(browser, engine);
+  await stackedCards(browser, engine);
+  await hugCard(browser, engine);
   await frameBox(browser, engine);
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);

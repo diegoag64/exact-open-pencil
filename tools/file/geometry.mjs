@@ -501,3 +501,47 @@ for (const locked of [false, true]) {
   }
 }
 await Bun.write(process.env.GEOMETRY + ".stack-locked.fig", (await figFormat.writeDocument(lockedStack)).data);
+
+const hug = new SceneGraph();
+const hugFrame = hug.createNode("FRAME", hug.getPages()[0].id, {
+  name: "Hug", layoutMode: "VERTICAL", primaryAxisSizing: "HUG", counterAxisSizing: "HUG",
+  width: 60, height: 40, paddingTop: 12, paddingBottom: 12, paddingLeft: 12, paddingRight: 12,
+  clipsContent: true,
+});
+hug.createNode("RECTANGLE", hugFrame.id, { name: "Wide", width: 200, height: 100,
+  fills: [{ type: "SOLID", color: { r: 0.1, g: 0.5, b: 0.9, a: 1 }, opacity: 1, visible: true }] });
+const hugData = (await figFormat.writeDocument(hug)).data;
+const { graph: reflow } = await figFormat.readDocument({ name: "hug.fig", data: hugData });
+const hugPage = reflow.getPages()[0].id;
+reflow.applyDerivedLayoutDuring(() => computeAllLayouts(reflow, hugPage));
+const [sized] = reflow.getChildren(hugPage);
+if (sized.width !== 224 || sized.height !== 124 ||
+    reflow.hitTestSelectable(175, 80, hugPage, new Set())?.name !== "Wide")
+  throw Error("Unexpected hug layout");
+await Bun.write(process.env.GEOMETRY + ".hug.fig", hugData);
+
+const stacked = new SceneGraph();
+const stackedPage = stacked.getPages()[0].id;
+for (const [index, clip] of [false, true].entries()) {
+  const card = stacked.createNode("FRAME", stackedPage, {
+    name: clip ? "Clipped" : "Open", x: index * 300, width: 180, height: 140,
+    layoutMode: "HORIZONTAL", itemSpacing: -40, itemReverseZIndex: true, clipsContent: clip,
+  });
+  for (const [i, name] of ["First", "Second"].entries())
+    stacked.createNode("RECTANGLE", card.id, {
+      name: card.name + " " + name, x: i * 80, width: 120, height: 100,
+      fills: [solid(i, 0.4, 1 - i)],
+    });
+}
+const stackData = (await figFormat.writeDocument(stacked)).data;
+const { graph: stackReader } = await figFormat.readDocument({ name: "stacked.fig", data: stackData });
+const reopenedStackPage = stackReader.getPages()[0].id;
+stackReader.applyDerivedLayoutDuring(() => computeAllLayouts(stackReader, reopenedStackPage));
+const stackPoints = [[100, 60, "Open First"], [195, 60, "Open Second"], [100, 120, "Open"],
+  [400, 60, "Clipped First"], [495, 60, ""], [400, 120, "Clipped"]];
+for (const [x, y, name] of stackPoints) {
+  const node = stackReader.hitTestSelectable(x, y, reopenedStackPage, new Set(), { pad: 3.5 });
+  if ((node?.name ?? "") !== name) throw Error("Unexpected card hit " + x + " " + node?.name);
+}
+await Bun.write(process.env.GEOMETRY + ".stacked.fig", stackData);
+await Bun.write(process.env.GEOMETRY + ".stacked.json", JSON.stringify(stackPoints));
