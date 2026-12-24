@@ -516,6 +516,40 @@ extension Board {
           print(trial == "space-pan" ? "space pan passed" : "middle pan passed")
           return
         }
+        if trial == "ruler-ticks" {
+          guard let window, window.makeFirstResponder(self), scale == 1 else { throw Failure("Ruler focus") }
+          @MainActor func strips() throws -> [Data] {
+            try [CGRect(x: 30, y: 0, width: 320, height: 20),
+                 CGRect(x: 0, y: 30, width: 20, height: 320)].map { area in
+              guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing ruler") }
+              cacheDisplay(in: area, to: rep)
+              guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing ticks") }
+              return data
+            }
+          }
+          guard let leftmost = state?.rows.first else { throw Failure("Missing fit target") }
+          apply(["kind": "move", "id": leftmost.id, "x": -100, "y": 0])
+          try await settle()
+          guard let changed = state?.rows.first, changed.x == -100, project(changed.box).minX >= 20
+            else { throw Failure("Layer under ruler") }
+          history("undo")
+          try await settle()
+          let before = try strips()
+          let point = CGPoint(x: 180, y: 180)
+          wheelInput(at: point, dx: 4, dy: 0, flags: [])
+          try await settle()
+          let after = try strips()
+          guard before[0] != after[0], before[1] == after[1] else { throw Failure("Horizontal ruler pan") }
+          wheelInput(at: point, dx: 0, dy: 3, flags: [])
+          try await settle()
+          let both = try strips()
+          guard both[0] == after[0], both[1] != after[1] else { throw Failure("Vertical ruler pan") }
+          guard shortcut("R", code: 15, flags: [.shift]), try strips() != both,
+                shortcut("R", code: 15, flags: [.shift]), try strips() == both, state?.revision == 2
+            else { throw Failure("Ruler toggle") }
+          print("ruler ticks passed")
+          return
+        }
         if trial == "pixel-grid" {
           guard let window else { throw Failure("Missing grid window") }
           let ratio = window.backingScaleFactor
@@ -1315,6 +1349,11 @@ extension Board {
             return data
           }
           if trial == "sides-hover" {
+            // The top sample lands at y=17. The ruler must block the
+            // layer until the scale is hidden.
+            move(50, -15)
+            guard hover == nil, window.makeFirstResponder(self), shortcut("R", code: 15, flags: [.shift])
+              else { throw Failure("Ruler hover isolation") }
             guard row.outline?.independentStrokeWeights == true else { throw Failure("Missing side weights") }
             let samples: [(CGFloat, CGFloat, Bool)] = [
               (50, 50, false), (50, -15, true), (50, -16, false),
@@ -1981,7 +2020,7 @@ extension Board {
           right.greenComponent - max(right.redComponent, right.blueComponent) > 0.3 else { throw Failure("Wrong page raster") }
     func background(_ index: Int) throws -> NSColor {
       let box = panes[index].bounds
-      guard let color = rep.colorAt(x: Int((box.minX + 8) * ratio), y: Int((box.minY + 8) * ratio))?.usingColorSpace(.sRGB)
+      guard let color = rep.colorAt(x: Int((box.minX + 22) * ratio), y: Int((box.minY + 22) * ratio))?.usingColorSpace(.sRGB)
       else { throw Failure("No page background") }
       return color
     }
@@ -1995,9 +2034,18 @@ extension Board {
           min(yellow.redComponent, yellow.greenComponent) - yellow.blueComponent > 0.3,
           min(cyan.greenComponent, cyan.blueComponent) - cyan.redComponent > 0.3
     else { throw Failure("Wrong split page backgrounds: \(yellow), \(cyan)") }
-    // A click on the inactive pane must select its own rectangle.
-    paneCommand("focusPane", index: 0)
+    // A ruler press activates the pane without selecting artwork.
+    let leftPane = panes[0].bounds
+    let ruler = NSEvent.mouseEvent(with: .leftMouseDown,
+      location: convert(CGPoint(x: leftPane.midX, y: leftPane.minY + 10), to: nil), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    let selections = state?.paneSelections
+    mouseDown(with: ruler)
+    release(ruler)
     try await settle()
+    guard state?.activePane == 0, state?.paneSelections == selections else { throw Failure("Ruler activation") }
+    // A click on the inactive pane must select its own rectangle.
     let target = panes[1].project(detail.box)
     let position = convert(CGPoint(x: target.midX, y: target.midY), to: nil)
     let click = NSEvent.mouseEvent(with: .leftMouseDown, location: position, modifierFlags: [],

@@ -281,4 +281,8 @@
 
 [Draw the macOS pixel grid](../evidence/0203.md#draw-the-macos-pixel-grid) checks line coverage, pan and Shift+Quote.
 
-Next in step 3, draw macOS ruler ticks and labels.
+[Draw macOS ruler ticks and labels](../evidence/0203.md#draw-macos-ruler-ticks-and-labels) checks separate axis motion and Shift+R.
+
+[Keep rulers clear of initial artwork](../evidence/0203.md#keep-rulers-clear-of-initial-artwork) checks negative X, strip hover and activation.
+
+Next in step 3, show macOS selection edges on the rulers.

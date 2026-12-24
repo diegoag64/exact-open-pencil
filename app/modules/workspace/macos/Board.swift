@@ -257,6 +257,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var order = [String]()
   private var paths = [String: URL]()
   private var active = ""
+  private var hiddenRulers = Set<String>()
   private var hiddenGrids = Set<String>()
   private var hiddenPanels = Set<String>()
   private var panelsHidden: Bool { hiddenPanels.contains(active) }
@@ -664,6 +665,10 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }),
           hitTest(convert(p, to: superview)) === self else { clearHover(); return }
     let pane = surfaces[index]
+    if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
+      clearHover()
+      return
+    }
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     guard let row = state.visibleLayers(in: index).reversed().lazy.compactMap({ $0.hit(at: world, scale: pane.scale) }).first,
           row.frame != true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
@@ -777,8 +782,9 @@ final class Board: NSView, NSTextFieldDelegate {
     let frame = state.visibleLayers(in: 0).reduce(first.worldBox) { $0.union($1.worldBox) }
     scale = min(1, max(1, left - 48) / frame.width, max(1, bounds.height - 48) / frame.height)
     if !state.framed {
-      // Preserve the normal origin until the content would leave the canvas.
-      origin = CGPoint(x: max(16 - frame.minX * scale, min(32, left - 32 - frame.maxX * scale)),
+      // Share the 48-point fit allowance equally so the leftmost
+      // layer clears the ruler even when its world X is negative.
+      origin = CGPoint(x: max(24 - frame.minX * scale, min(32, left - 24 - frame.maxX * scale)),
                        y: max(24 - frame.minY * scale, min(32, bounds.height - 24 - frame.maxY * scale)))
       return
     }
@@ -791,6 +797,59 @@ final class Board: NSView, NSTextFieldDelegate {
     return Pane(bounds: CGRect(x: 0, y: 0, width: width, height: bounds.height), origin: origin, scale: scale)
   }
   func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
+
+  private var rulersVisible: Bool { state?.tour == false && !hiddenRulers.contains(active) }
+
+  private func drawRulers(in pane: Pane, delta: CGPoint) {
+    let raw = 100 / pane.scale
+    let magnitude = pow(10.0, floor(log10(Double(raw))))
+    let step = CGFloat(magnitude * ([1.0, 2, 5, 10].first { Double(raw) <= $0 * magnitude } ?? 10))
+    let spacing = step * pane.scale / 5
+    let area = pane.bounds
+    let panel = NSColor.windowBackgroundColor.withAlphaComponent(1)
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor
+    ]
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current?.cgContext.translateBy(x: area.minX - delta.x, y: area.minY - delta.y)
+    panel.setFill()
+    CGRect(x: 0, y: 0, width: area.width, height: 20).fill()
+    CGRect(x: 0, y: 0, width: 20, height: area.height).fill()
+    NSColor.separatorColor.setFill()
+    CGRect(x: 0, y: 19, width: area.width, height: 1).fill()
+    CGRect(x: 19, y: 0, width: 1, height: area.height).fill()
+    for vertical in [false, true] {
+      let extent = vertical ? area.height : area.width
+      let offset = vertical ? pane.origin.y + delta.y - area.minY : pane.origin.x + delta.x - area.minX
+      let start = ceil((20 - offset) / spacing)
+      for i in 0...Int(ceil(extent / spacing)) {
+        let index = start + CGFloat(i)
+        let at = index * spacing + offset
+        guard at >= 20 && at <= extent else { continue }
+        let major = index.truncatingRemainder(dividingBy: 5) == 0
+        let size: CGFloat = major ? 10 : 5
+        NSColor.secondaryLabelColor.setFill()
+        let tick = vertical ? CGRect(x: 20 - size, y: floor(at), width: size, height: 1)
+                            : CGRect(x: floor(at), y: 20 - size, width: 1, height: size)
+        tick.fill()
+        guard major else { continue }
+        let label = String(format: "%.0f", Double(floor(index * step / 5 + 0.5))) as NSString
+        NSGraphicsContext.saveGraphicsState()
+        let context = NSGraphicsContext.current?.cgContext
+        if vertical {
+          context?.translateBy(x: 4, y: at - 2)
+          context?.rotate(by: -.pi / 2)
+        } else {
+          context?.translateBy(x: at + 2, y: 4)
+        }
+        label.draw(at: .zero, withAttributes: attributes)
+        NSGraphicsContext.restoreGraphicsState()
+      }
+    }
+    panel.setFill()
+    CGRect(x: 0, y: 0, width: 19, height: 19).fill()
+    NSGraphicsContext.restoreGraphicsState()
+  }
 
   // Use one nonzero-winding fill so crossings have the same alpha as
   // the lines. Round in device pixels, including any live pan offset.
@@ -903,6 +962,7 @@ final class Board: NSView, NSTextFieldDelegate {
         border.lineWidth = 1
         border.stroke()
       }
+      if rulersVisible { drawRulers(in: pane, delta: delta) }
       NSGraphicsContext.restoreGraphicsState()
     }
     if panelsHidden || state.tour {
@@ -1114,6 +1174,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    hiddenRulers.remove(id)
     hiddenGrids.remove(id)
     hiddenPanels.remove(id)
     pickers.remove(id)
@@ -1322,7 +1383,13 @@ final class Board: NSView, NSTextFieldDelegate {
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    if flags == [.shift], event.keyCode == 39 {
+    if flags == [.shift], event.keyCode == 15 {
+      if !event.isARepeat {
+        if !hiddenRulers.insert(active).inserted { hiddenRulers.remove(active) }
+        clearHover()
+        needsDisplay = true
+      }
+    } else if flags == [.shift], event.keyCode == 39 {
       if !event.isARepeat {
         if !hiddenGrids.insert(active).inserted { hiddenGrids.remove(active) }
         needsDisplay = true
@@ -1631,6 +1698,12 @@ final class Board: NSView, NSTextFieldDelegate {
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
+    if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
+      if !secondary, let active = state.activePane, active != index {
+        paneCommand("focusPane", index: index)
+      }
+      return
+    }
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
