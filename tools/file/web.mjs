@@ -5330,6 +5330,31 @@ async function dragPan(browser, engine) {
     await byId(/^tab-/).click();
     await tab.locator("canvas:focus").waitFor();
     await check(42, 30);
+    // middle-pan.spec.ts crosses from the canvas to the inspector.
+    const bounds = await canvas.boundingBox();
+    const edge = Math.floor(bounds.x + bounds.width);
+    const y = Math.round(bounds.y + bounds.height / 2);
+    const over = x => canvas.evaluate((c, [x, y]) => c.getRootNode().elementFromPoint(x, y) === c, [x, y]);
+    assert(await over(edge - 40));
+    assert(!await over(edge + 36));
+    await canvas.evaluate(el => el.addEventListener("pointerdown", e => {
+      el.dataset.middlePointer = String(e.pointerId);
+    }, { once: true }));
+    const captured = () => canvas.evaluate(el => el.hasPointerCapture(+el.dataset.middlePointer));
+    await tab.mouse.move(edge - 40, y);
+    await tab.mouse.down({ button: "middle" });
+    await tab.mouse.move(edge - 28, y);
+    await check(54, 30);
+    await tab.mouse.move(edge + 36, y);
+    assert(await captured(), engine + " lost pan outside");
+    await check(118, 30);
+    await tab.mouse.up({ button: "middle" });
+    await board.waitFor();
+    assert(!await captured(), engine + " retained pan after lift");
+    await tab.mouse.move(edge - 40, y);
+    await check(118, 30);
+    assert.equal(await board.getAttribute("data-selection"), selection);
+    assert.equal(await board.getAttribute("data-undo"), "Create rectangle");
   } finally {
     await tab.close();
   }

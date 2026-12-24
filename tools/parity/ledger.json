@@ -155,6 +155,17 @@
       "result": "matched"
     },
     {
+      "id": "viewport.pan.outside",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/middle-pan.spec.ts::keeps middle-button panning active beyond the canvas edge",
+      "owner": "0203",
+      "expected": "Keep all 76 CSS pixels of pan across the right edge and stop on release",
+      "evidence": "evidence/0203.md#pan-beyond-the-web-canvas",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
       "id": "viewport.grid.zoom",
       "host": "web",
       "mode": "browser",

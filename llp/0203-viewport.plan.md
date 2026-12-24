@@ -601,4 +601,6 @@
 
 [Preserve modifier hover after one pixel of drift](../evidence/0203.md#preserve-modifier-hover-after-one-pixel-of-drift) rechecks the current point after movement with a held button.
 
-Next in step 3, pan beyond the web canvas.
+[Pan beyond the web canvas](../evidence/0203.md#pan-beyond-the-web-canvas) checks middle button capture across the inspector edge and release.
+
+Next in step 3, verify the complete viewport suite on both hosts.
