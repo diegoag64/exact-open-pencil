@@ -195,4 +195,6 @@
 
 [Profile web card hit testing](../evidence/0203.md#profile-web-card-hit-testing) measures the hit method on both scenes.
 
-Next in step 3, verify read-only selection on macOS card scenes.
+[Select macOS frame cards](../evidence/0203.md#select-macos-frame-cards) checks the second and last frame in both scenes.
+
+Next in step 3, check macOS move thresholds and Shift locking.

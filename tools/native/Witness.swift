@@ -332,6 +332,23 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "frame-cards-500" || trial == "frame-cards-2000" {
+          guard let window, let rows = state?.rows, rows.count == (trial == "frame-cards-500" ? 50 : 200)
+            else { throw Failure("Expected all frame cards") }
+          for row in [rows[1], rows[rows.count - 1]] {
+            let box = project(row.box)
+            let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: click)
+            try await settle()
+            guard state?.selection == [row.id], state?.revision == 0,
+                  !xField.isEnabled, !yField.isEnabled else { throw Failure("Expected read-only card") }
+          }
+          print(trial + " passed")
+          return
+        }
         if trial == "turnclip" || trial == "turnoverflow" {
           guard let window, let frame = state?.rows.first else { throw Failure("Missing frame") }
           @MainActor func press(_ x: CGFloat) async throws {
