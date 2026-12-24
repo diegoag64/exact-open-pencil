@@ -1380,11 +1380,7 @@ final class Board: NSView, NSTextFieldDelegate {
             if selection.count == 1 { sizeLayer = row }
             selectedBounds = selectedBounds.union(row.localBox.applying(row.transform(at: box.origin)))
           }
-          if selection.contains(row.id) {
-            Self.selectionColor.setStroke()
-          } else {
-            NSColor.controlAccentColor.setStroke()
-          }
+          Self.selectionColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
           if highlighted, let path = row.hoverPath, let context = NSGraphicsContext.current?.cgContext {
@@ -1427,11 +1423,10 @@ final class Board: NSView, NSTextFieldDelegate {
         }
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
-      if let rect = zoomRect ?? boxDrag?.rect {
-        let color = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
-        color.withAlphaComponent(34/255).setFill()
+      if let rect = zoomRect ?? boxDrag?.rect, !rect.isEmpty {
+        Self.selectionColor.withAlphaComponent(0.08).setFill()
         rect.fill()
-        color.setStroke()
+        Self.selectionColor.setStroke()
         let border = NSBezierPath(rect: rect)
         border.lineWidth = 1
         border.stroke()

@@ -35,4 +35,6 @@
 
 [Hover over section padding on web](../evidence/0205.md#hover-over-section-padding-on-web) checks the wider stroke on a section.
 
-Next in step 1, compare hover and drag on AppKit.
+[Hover and drag on AppKit](../evidence/0205.md#hover-and-drag-on-appkit) checks the 2× display and single-axis drags.
+
+Next in step 1, compare AppKit section hover width.

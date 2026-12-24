@@ -3500,7 +3500,40 @@ extension Board {
       let result: [String: Any] = ["scale": dpr, "pixels": pixels, "selection": state?.selection ?? []]
       try JSONSerialization.data(withJSONObject: result).write(to: folder.appendingPathComponent(stage + ".json"))
     }
+    guard let window else { throw Failure("Paint window") }
+    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+      let point = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+      return NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
     try capture("scene")
+    mouseMoved(with: event(.mouseMoved, 60, 60))
+    guard hover?.id == back.id else { throw Failure("Paint hover") }
+    try capture("hover")
+    mouseMoved(with: event(.mouseMoved, 180, 140))
+    try capture("unhovered")
+    // Include both empty drag paths outside the smaller artwork patch.
+    let area = project(CGRect(x: 110, y: 60, width: 80, height: 90))
+    @MainActor func dragPixels() throws -> Data {
+      guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Empty drag capture") }
+      cacheDisplay(in: area, to: rep)
+      guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Empty drag PNG") }
+      return data
+    }
+    let blank = try dragPixels()
+    mouseDown(with: event(.leftMouseDown, 180, 140))
+    for (x, y) in [(180, 70), (118, 140)] {
+      mouseDragged(with: event(.leftMouseDragged, CGFloat(x), CGFloat(y)))
+      guard marquee?.rect?.isEmpty == true, try dragPixels() == blank else { throw Failure("Empty drag line") }
+    }
+    mouseDragged(with: event(.leftMouseDragged, 118, 70))
+    guard marquee != nil else { throw Failure("Paint marquee") }
+    try capture("marquee")
+    cancelOperation(nil)
+    mouseUp(with: event(.leftMouseUp, 118, 70))
+    try await settle()
+    try capture("cancelled")
     apply(["kind": "select", "ids": [back.id]])
     try await settle()
     try capture("selected")

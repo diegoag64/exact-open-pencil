@@ -801,23 +801,31 @@ def verify_paint(product, work):
     reference = json.loads((work / "overlap.json").read_text())
     result = launch(product, work, "paint-overlap", "wait:5000", "light")
     assert "paint overlap passed" in result, result
-    for stage in ("scene", "selected", "restored"):
+    for stage in ("scene", "hover", "unhovered", "marquee", "cancelled", "selected", "restored"):
         report = json.loads((work / f"{stage}.json").read_text())
         selected = stage == "selected"
-        expected = reference[str(report["scale"])]["full" if selected else "scene"]
+        layer = {"selected": "full", "hover": "hover", "marquee": "marquee"}.get(stage, "scene")
+        expected = reference[str(report["scale"])][layer]
         print(stage, report, "expected", expected)
         assert report["selection"] == ([reference["id"]] if selected else [])
         assert len(report["pixels"]) == len(expected)
         for i, (actual, target) in enumerate(zip(report["pixels"], expected)):
-            # The default accent crosses the display profile on the way
-            # back to sRGB. Only the stroke and label can differ by rounding.
-            if selected and i in (2, 6):
-                allowance = (1, 0, 1 if i == 2 and report["scale"] == 1 else 0, 0)
-                assert len(actual) == len(target) == 4
-                assert all(abs(a - b) <= limit for a, b, limit in zip(actual, target, allowance))
+            # Compare only the marquee border and interior away from live
+            # selection outlines. The display profile can shift a channel
+            # by one level on conversion back to sRGB.
+            if stage == "marquee" and i not in (3, 5):
+                continue
+            if stage == "marquee" and i == 3:
+                allowance = (0, 0, 1, 0)
+            elif (selected and i == 6) or (stage in ("selected", "hover") and i == 2) or stage == "marquee":
+                edge = i != 6
+                allowance = (1, 0, int(edge and report["scale"] == 1), 0)
             else:
-                assert actual == target
-    assert (work / "scene.png").read_bytes() == (work / "restored.png").read_bytes()
+                allowance = (0, 0, 0, 0)
+            assert len(actual) == len(target) == 4
+            assert all(abs(a - b) <= limit for a, b, limit in zip(actual, target, allowance)), (stage, i, actual, target)
+    for stage in ("unhovered", "cancelled", "restored"):
+        assert (work / "scene.png").read_bytes() == (work / f"{stage}.png").read_bytes()
 
 
 def verify_page_visits(product, folder):
