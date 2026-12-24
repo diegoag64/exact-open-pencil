@@ -466,7 +466,7 @@ extension Board {
           print("temporary zoom passed")
           return
         }
-        if trial == "wheel-reversals" {
+        if trial == "wheel-reversals" || trial == "caption-reversals" {
           struct Recording: Decodable {
             struct Event: Decodable {
               let deltaX, deltaY, clientX, clientY: CGFloat
@@ -476,8 +476,21 @@ extension Board {
             let wheel: [Event]
           }
           guard let window, let row = state?.rows.first else { throw Failure("Missing reversal scene") }
-          apply(["kind": "select", "ids": [row.id]])
+          let target: String
+          if trial == "caption-reversals" {
+            guard let caption = row.parts?.first?.contents?.first, caption.name == "Caption",
+                  caption.axes != nil else { throw Failure("Missing reversal caption") }
+            target = caption.id
+            let point = project(CGRect(x: 140, y: 60, width: 0, height: 0)).origin
+            rightMouseDown(with: NSEvent.mouseEvent(with: .rightMouseDown, location: convert(point, to: nil),
+              modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+          } else {
+            target = row.id
+            apply(["kind": "select", "ids": [target]])
+          }
           try await settle()
+          guard state?.selection == [target] else { throw Failure("Initial reversal selection") }
           var total = 0, pauses = 0
           for name in ["momentum", "pinch", "repeated-pinch"] {
             paneCommand("zoomPane", index: 0)
@@ -509,7 +522,7 @@ extension Board {
               } while i < events.count && events[i].deltaY * events[start].deltaY > 0
               try await settle()
               guard abs(scale - level) < 0.00001, hypot(origin.x - expected.x, origin.y - expected.y) < 0.01,
-                    state?.selection == [row.id], state?.revision == 0, state?.dirty == false,
+                    state?.selection == [target], state?.revision == 0, state?.dirty == false,
                     state?.undo == nil, state?.redo == nil else { throw Failure("Wheel reversal checkpoint") }
               pauses += 1
             }

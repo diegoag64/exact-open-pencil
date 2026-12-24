@@ -479,4 +479,6 @@
 
 [Run section probes outside the file open task](../evidence/0203.md#run-section-probes-outside-the-file-open-task) separates the macOS trial dispatcher from its section assertions.
 
-Next in step 3, compare selection and camera after repeated section zoom reversals.
+[Preserve nested text selection across gesture reversals](../evidence/0203.md#preserve-nested-text-selection-across-gesture-reversals) replays momentum and pinch with a nested diagonal caption selected.
+
+Next in step 3, check real cover reversal traces with a nested selection.

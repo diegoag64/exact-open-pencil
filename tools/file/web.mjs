@@ -6748,13 +6748,14 @@ async function largeCover(browser, engine, heavy = false, section = false) {
 
 async function navigationReversals(browser, engine, leaves = 0) {
   if (!leaves) {
-    for (const size of [500, 2000]) await navigationReversals(browser, engine, size);
+    for (const size of [500, 2000, "diagonal-caption"]) await navigationReversals(browser, engine, size);
   }
   // Pinned first-page IDs and union of top-level boxes from the FIG reader.
   const fixture = {
     material3: { ids: ["55870:2704"], bounds: [2150, -3033, 2028, 5576] },
     nuxtui: { ids: ["3740:114479", "3724:67"], bounds: [-6283, 1086, 3560, 5230] },
   }[leaves];
+  const caption = leaves === "diagonal-caption";
   const checkpoints = [];
   let events = 0;
   for (const name of ["momentum-pan", "pinch", "repeated-pinch"]) {
@@ -6784,13 +6785,7 @@ async function navigationReversals(browser, engine, leaves = 0) {
       await board.waitFor();
       const cards = (await board.getAttribute("data-children")).split(",");
       if (fixture) assert.deepEqual(cards, fixture.ids);
-      else assert.equal(cards.length, leaves ? leaves / 10 : 1);
-      if (leaves) {
-        await tab.locator(".layers button").last().click();
-        await board.waitFor();
-      }
-      const selected = await board.getAttribute("data-selection");
-      assert(selected && selected === cards.at(-1));
+      else assert.equal(cards.length, leaves && !caption ? leaves / 10 : 1);
       const canvas = tab.locator("canvas[tabindex]:visible");
       const box = await canvas.boundingBox();
       const camera = () => canvas.evaluate(el => {
@@ -6801,13 +6796,25 @@ async function navigationReversals(browser, engine, leaves = 0) {
       if (leaves) {
         // Pinned large-document.ts uses 240 by 236 cards with 32 point gaps.
         const columns = Math.ceil(Math.sqrt(cards.length));
-        const [left, top, width, height] = fixture?.bounds ??
-          [0, 0, columns * 272 - 32, Math.ceil(cards.length / columns) * 268 - 32];
+        const [left, top, width, height] = fixture?.bounds ?? (caption ? [0, 0, 600, 400] :
+          [0, 0, columns * 272 - 32, Math.ceil(cards.length / columns) * 268 - 32]);
         const [w, h] = await canvas.evaluate(el => [el.clientWidth, el.clientHeight]);
-        const fit = Math.min((w - 64) / width, (h - 80) / height);
+        const fit = Math.min(1, (w - 64) / width, (h - 80) / height);
         assert(Math.abs(zoom - fit) < 0.00001 && Math.abs(x + left * fit - Math.round((w - width * fit) / 2)) < 0.01 &&
           Math.abs(y + top * fit - Math.round((h - height * fit) / 2)) < 0.01, engine + " initial card fit " + leaves);
       } else assert.deepEqual([zoom, x, y], [1, 32, 40]);
+      if (caption) {
+        await tab.mouse.click(box.x + x + 140 * zoom, box.y + y + 60 * zoom, { button: "right" });
+        await board.waitFor();
+        assert.equal(await tab.locator(".inspector #name").innerText(), "Caption");
+      } else if (leaves) {
+        await tab.locator(".layers button").last().click();
+        await board.waitFor();
+      }
+      const selected = await board.getAttribute("data-selection");
+      if (caption) assert(selected && !cards.includes(selected) && !selected.includes(","));
+      else assert.equal(selected, cards.at(-1));
+      assert.deepEqual(await camera(), [zoom, x, y], "selection changed the camera");
       // Pause at each reversal. Preserve the intervals within each burst.
       for (let i = 0; i < wheel.length;) {
         const start = i;
@@ -6843,7 +6850,7 @@ async function navigationReversals(browser, engine, leaves = 0) {
         await board.waitFor();
         assert.equal(await board.getAttribute("data-selection"), selected, engine + " " + name + " event " + i);
         assert.equal(await board.getAttribute("data-undo"), leaves ? "" : "Create rectangle");
-        if (fixture) assert.equal(await board.getAttribute("data-dirty"), "false");
+        if (leaves) assert.equal(await board.getAttribute("data-dirty"), "false");
         const actual = await camera();
         assert(Math.abs(actual[0] - zoom) < 0.00001 && Math.hypot(actual[1] - x, actual[2] - y) < 0.01,
           engine + " settled camera " + leaves + " " + name + " event " + i);
