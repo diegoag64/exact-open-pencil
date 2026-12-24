@@ -259,4 +259,6 @@
 
 [Read shared posters in a fresh Bun process](../evidence/0205.md#read-shared-posters-in-a-fresh-bun-process) checks pre-edit images against downloaded FIGs.
 
-Next in step 1, map shader rendering and save coverage to the parity ledger.
+[Map shader checks to pinned tests](../evidence/0205.md#map-shader-checks-to-pinned-tests) records four narrow web results and 36 open selectors.
+
+Next in step 1, wait for Core tiles to settle before sampling the overlap reference.

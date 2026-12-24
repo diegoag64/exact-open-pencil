@@ -330,6 +330,410 @@
       "result": "matched"
     },
     {
+      "id": "paint.shader.fill-undo",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::a fill becomes a shader as one undo step",
+      "owner": "0205",
+      "expected": "a fill becomes a shader as one undo step",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.preset-image",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::changing the preset keeps the paint’s image",
+      "owner": "0205",
+      "expected": "changing the preset keeps the paint’s image",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.frame-size",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::draws the frame at twice the layer’s size under the paint’s image",
+      "owner": "0205",
+      "expected": "The eight default WebKit shader fills on 200 by 140 cards store 400 by 280 frames under their paint keys",
+      "evidence": "evidence/0205.md#compare-each-procedural-frame-with-its-source-preset",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
+    },
+    {
+      "id": "paint.shader.preset-redraw",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::draws again after a resize and after undoing a preset change",
+      "owner": "0205",
+      "expected": "draws again after a resize and after undoing a preset change",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.multi-fill",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::sets a shader on several layers as one undo step, each with its own image",
+      "owner": "0205",
+      "expected": "sets a shader on several layers as one undo step, each with its own image",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.stroke-weight",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::a stroke keeps its weight when it becomes a shader",
+      "owner": "0205",
+      "expected": "a stroke keeps its weight when it becomes a shader",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.previous-paint",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::a shader keeps the colour or gradient it replaced, for switching back",
+      "owner": "0205",
+      "expected": "a shader keeps the colour or gradient it replaced, for switching back",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.prepare-page",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::a page is prepared only once its shaders have frames, without drawing in the background",
+      "owner": "0205",
+      "expected": "a page is prepared only once its shaders have frames, without drawing in the background",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.cancellation",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/paints.test.ts::a cancelled page drawing does not fail the drawing queued after it",
+      "owner": "0205",
+      "expected": "a cancelled page drawing does not fail the drawing queued after it",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.effect-undo",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::an effect becomes a shader effect with its preset as one undo step",
+      "owner": "0205",
+      "expected": "an effect becomes a shader effect with its preset as one undo step",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.effect-chain",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a layer draws through each of its Shader effects in turn, into the last one’s frame",
+      "owner": "0205",
+      "expected": "a layer draws through each of its Shader effects in turn, into the last one’s frame",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.split-effects",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a preset of several shaders becomes one Shader effect each",
+      "owner": "0205",
+      "expected": "a preset of several shaders becomes one Shader effect each",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.remove-effects",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::fewer shaders leave the first Shader effects their images, and remove the rest with their variables",
+      "owner": "0205",
+      "expected": "fewer shaders leave the first Shader effects their images, and remove the rest with their variables",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.hidden-effects",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::shaders split from a hidden Shader effect stay hidden",
+      "owner": "0205",
+      "expected": "shaders split from a hidden Shader effect stay hidden",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.settle-frame",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::settling waits for a frame whose drawing has started",
+      "owner": "0205",
+      "expected": "settling waits for a frame whose drawing has started",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.upright-input",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::takes in the layer upright, opaque, without its shadow, at the frame’s size",
+      "owner": "0205",
+      "expected": "takes in the layer upright, opaque, without its shadow, at the frame’s size",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.content-redraw",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::draws again when the layer’s content changes, not when it moves",
+      "owner": "0205",
+      "expected": "draws again when the layer’s content changes, not when it moves",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.inside-shadow",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::the input leaves out a drop shadow that falls inside the layer’s box",
+      "owner": "0205",
+      "expected": "the input leaves out a drop shadow that falls inside the layer’s box",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.copy-image",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a copy of the layer draws its frame under an image of its own",
+      "owner": "0205",
+      "expected": "a copy of the layer draws its frame under an image of its own",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.copy-stale",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a copy made before its edited original redraws draws a frame of its own",
+      "owner": "0205",
+      "expected": "a copy made before its edited original redraws draws a frame of its own",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.exclude-self",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::the input leaves out the Shader effect itself",
+      "owner": "0205",
+      "expected": "the input leaves out the Shader effect itself",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.replace-layer",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::its frame stands in for the layer and its children, with the shadow around it",
+      "owner": "0205",
+      "expected": "its frame stands in for the layer and its children, with the shadow around it",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.missing-frame",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::without a frame drawn yet, the layer draws as it is",
+      "owner": "0205",
+      "expected": "A red rectangle without a shader frame shows its red fill with WebGPU disabled",
+      "evidence": "evidence/0205.md#distinguish-stored-and-missing-shader-frames",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
+    },
+    {
+      "id": "paint.shader.ellipse-clip",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::an ellipse’s frame is see-through outside it, inside it where it has no fill",
+      "owner": "0205",
+      "expected": "an ellipse’s frame is see-through outside it, inside it where it has no fill",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.group-clip",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a group’s frame shows only where its children are",
+      "owner": "0205",
+      "expected": "a group’s frame shows only where its children are",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.corner-clip",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a frame’s shows within its rounded corners, its children’s shapes left out",
+      "owner": "0205",
+      "expected": "a frame’s shows within its rounded corners, its children’s shapes left out",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.path-clip",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a stroked path’s frame shows along every stroke, its widest included",
+      "owner": "0205",
+      "expected": "a stroked path’s frame shows along every stroke, its widest included",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.full-box",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::a layer filling its box keeps the frame as drawn",
+      "owner": "0205",
+      "expected": "a layer filling its box keeps the frame as drawn",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.store-ellipse",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::the editor stores an ellipse’s frame within the ellipse",
+      "owner": "0205",
+      "expected": "the editor stores an ellipse’s frame within the ellipse",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-fill",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/fills.test.ts::a shader fill keeps its frame and preset through a .fig archive",
+      "owner": "0205",
+      "expected": "The downloaded Aurora fills retain their preset and pre-edit frame bytes on both pages",
+      "evidence": "evidence/0205.md#read-shared-posters-in-a-fresh-bun-process",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
+    },
+    {
+      "id": "paint.shader.fig-dedupe",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/fills.test.ts::images stored under other names are written once, under the SHA-1 of their bytes",
+      "owner": "0205",
+      "expected": "images stored under other names are written once, under the SHA-1 of their bytes",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-stand-in",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a .fig shows Figma a Shader effect as its frame over the layer, which keeps its place",
+      "owner": "0205",
+      "expected": "a .fig shows Figma a Shader effect as its frame over the layer, which keeps its place",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-restore",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::reading the .fig back puts the Shader effect back and drops the frame standing in",
+      "owner": "0205",
+      "expected": "reading the .fig back puts the Shader effect back and drops the frame standing in",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-missing",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a Shader effect whose frame was never drawn still comes back from a .fig",
+      "owner": "0205",
+      "expected": "A missing WaveDistortion frame keeps its preset and remains absent after two saves with WebGPU disabled",
+      "evidence": "evidence/0205.md#keep-shader-frames-across-two-web-saves",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
+    },
+    {
+      "id": "paint.shader.fig-sticky",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a sticky drawn through a Shader effect is written transparent under its frame",
+      "owner": "0205",
+      "expected": "a sticky drawn through a Shader effect is written transparent under its frame",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-glass",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::the frame keeps the glass the canvas draws behind it",
+      "owner": "0205",
+      "expected": "the frame keeps the glass the canvas draws behind it",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-opacity",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a .fig gives Figma the opacity variable on the frame, the layer staying transparent",
+      "owner": "0205",
+      "expected": "a .fig gives Figma the opacity variable on the frame, the layer staying transparent",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-mode",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::the frame taking the opacity variable resolves it in the mode the layer sets",
+      "owner": "0205",
+      "expected": "the frame taking the opacity variable resolves it in the mode the layer sets",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-variables",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::reading the .fig back keeps the variables of the layer’s opacity and later effects",
+      "owner": "0205",
+      "expected": "reading the .fig back keeps the variables of the layer’s opacity and later effects",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.fig-chain",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a layer with two Shader effects shows Figma one frame, and reads back with both",
+      "owner": "0205",
+      "expected": "a layer with two Shader effects shows Figma one frame, and reads back with both",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
       "id": "history.interleave",
       "host": "headless",
       "mode": "unit",
