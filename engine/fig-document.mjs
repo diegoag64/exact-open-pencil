@@ -5,7 +5,7 @@ import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
-import { readShaderPaints, shaderEffectChain, shaderOfPaint } from "@open-pencil/scene-graph/shaders";
+import { createShaderEffect, readShaderPaints, shaderEffectChain, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -75,6 +75,7 @@ const rendered = new Set();
 // A shader can replace its PNG without changing its image key. The
 // headless renderer retains decoded images between layer exports.
 const dirtyFrames = new Set();
+const privateEffects = new Set();
 // Patterns borrow pixels from outside the raster, including other pages.
 // Track only cached owners, even for unresolved or chained references.
 const patternOwners = new Set();
@@ -542,28 +543,51 @@ async function projection(index = chapter, prepared) {
 // Core draws effect inputs before calling the rasterizer. Bound that work
 // up front and avoid attaching a first canvas where it could reflow text
 // or auto-layout. Other pages still get input-free procedural fills.
-function canDrawEffects(page) {
-  let count = 0;
+function effectInputs(page) {
+  const inputs = [];
   for (const node of graph.getAllNodes()) {
     if (node.type === "TEXT" || node.layoutMode !== "NONE") return false;
     if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
     const chain = shaderEffectChain(node);
     if (!chain) continue;
     const [fill] = node.fills;
-    if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
+    if (node.type !== "RECTANGLE" || node.childIds.length || inputs.length >= 16 ||
         node.effects.length !== 1 || node.strokes.length || node.fills.length !== 1 ||
         !(fill.type === "SOLID" || (fill.type === "IMAGE" && !shaderOfPaint(node, fill) && graph.images.has(fill.imageHash))) ||
         JSON.stringify(chain.preset) !== '{"components":[{"type":"WaveDistortion"}]}') return false;
+    inputs.push({ id: node.id, image: chain.shader.image, before: graph.images.get(chain.shader.image) });
   }
-  return count > 0;
+  return inputs.length ? inputs : null;
+}
+
+// FIG deduplicates equal poster bytes. Core can see shared shaders on
+// loaded pages, but not pending pages or ordinary image fills. Give a
+// newly drawn effect its own key before the next page reads that poster.
+function isolateEffectFrames(inputs) {
+  for (const { id, image, before } of inputs) {
+    const bytes = graph.images.get(image);
+    if (!before || !bytes || bytes === before || privateEffects.has(image)) continue;
+    const node = graph.getNode(id);
+    const chain = node && shaderEffectChain(node);
+    if (chain?.shader.image !== image) continue;
+    const next = createShaderEffect(chain.preset).shader.image;
+    const effects = node.effects.map(effect => ({ ...effect, shader: { ...effect.shader, image: next } }));
+    const pluginData = withShaderPaints(node, node.fills, [{ ...chain.shader, image: next }], effects);
+    privateEffects.add(next);
+    graph.images.set(next, bytes);
+    graph.images.set(image, before);
+    graph.updateNode(id, { effects, pluginData });
+  }
 }
 
 async function drawPageFrames(page, rasterizer) {
-  if (!rasterizer?.effectInput || !canDrawEffects(page)) return session.drawPageFrames(page, rasterizer);
+  const inputs = rasterizer?.effectInput && effectInputs(page);
+  if (!inputs) return session.drawPageFrames(page, rasterizer);
   await withHeadlessExport(async (renderer, ck) => {
     for (const image of dirtyFrames) renderer.forgetImage(image);
     dirtyFrames.clear();
     await session.drawPageFrames(page, rasterizer, renderer, ck);
+    isolateEffectFrames(inputs);
   });
 }
 

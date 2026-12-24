@@ -801,6 +801,23 @@ const waveCard = wave.createNode("RECTANGLE", wave.getPages()[0].id, {
 wave.updateNode(waveCard.id, { pluginData: withShaderPaints(waveCard, waveCard.fills, [distortion.shader], waveCard.effects) });
 await Bun.write(path + "-wave.fig", (await figFormat.writeDocument(wave)).data);
 
+const waves = new SceneGraph();
+waves.createNode("RECTANGLE", waves.getPages()[0].id, {
+  width: 40, height: 20, fills: [ink(1, 1, 1)],
+});
+for (const mixed of [false, true]) {
+  const page = waves.addPage(mixed ? "Mixed" : "Wave");
+  for (const [index, type] of (mixed ? ["WaveDistortion", "Twirl"] : ["WaveDistortion"]).entries()) {
+    const { effect, shader } = createShaderEffect({ components: [{ type }] });
+    waves.images.set(shader.image, posterBytes);
+    const node = waves.createNode("RECTANGLE", page.id, {
+      name: type, x: 60 * index, width: 40, height: 20, fills: [ink(1, 0, 0)], effects: [effect],
+    });
+    waves.updateNode(node.id, { pluginData: withShaderPaints(node, [], [shader], [effect]) });
+  }
+}
+await Bun.write(path + "-wave-pages.fig", (await figFormat.writeDocument(waves)).data);
+
 const replacement = posterPixels.slice();
 for (let i = 0; i < replacement.length; i += 4) replacement[i] = 255;
 await Bun.write(path + "-next.png", encodeImage(ck, { width: 40, height: 20, pixels: replacement }));

@@ -13056,6 +13056,51 @@ function shaderSamples(canvas) {
   });
 }
 
+async function paintWavePages(browser, engine) {
+  await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
+    const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    const worker = tab.workers()[0];
+    const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(page => page.id));
+    assert.equal(pages.length, 3);
+    let current = 0;
+    let active;
+    for (const index of [1, 2, 1, 2, 1, 0]) {
+      await canvas.press(index > current ? "PageDown" : "PageUp");
+      current = index;
+      await tab.locator('[data-page="' + pages[index] + '"][data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+      const pixels = await shaderSamples(canvas);
+      console.log(engine, "wave visit", index, gpu, JSON.stringify(pixels));
+      if (index === 0) {
+        assert.deepEqual(pixels.slice(0, 2), Array(2).fill([255, 255, 255, 255]));
+        continue;
+      }
+      const cards = await worker.evaluate(id => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(id).filter(node => node.effects.length)
+          .map(node => {
+            const { preset, image } = self.testShaderOfEffect(node, node.effects[0]);
+            return { type: preset.components[0].type, image };
+          });
+      }, pages[index]);
+      if (index === 1) {
+        active ??= cards[0].image;
+        assert.equal(cards[0].image, active);
+      } else {
+        assert.equal(cards[0].image, cards[1].image);
+        assert.equal(cards[0].image === active, !gpu);
+      }
+      assert.deepEqual(cards.map(card => card.type), index === 1 ? ["WaveDistortion"] : ["WaveDistortion", "Twirl"]);
+      const poster = [[0, 255, 0, 255], [0, 0, 255, 255]];
+      if (index === 2) assert.deepEqual(pixels, [...poster, ...poster]);
+      else if (!gpu) assert.deepEqual(pixels.slice(0, 2), poster);
+      else for (const pixel of pixels.slice(0, 2)) {
+        assert.ok(pixel[0] >= 250);
+        assert.deepEqual(pixel.slice(1), [0, 0, 255]);
+      }
+    }
+  });
+}
+
 async function paintWave(browser, engine) {
   const saved = engine + "-wave-saved";
   let original;
@@ -14219,6 +14264,7 @@ async function paintOverlap(browser, engine) {
   await paintShaderPages(browser, engine);
   await paintStaleFrame(browser, engine);
   await paintAurora(browser, engine);
+  await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
