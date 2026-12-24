@@ -362,7 +362,22 @@ extension Board {
           return
         }
         if trial == "temporary-zoom" {
-          for cursor in [Self.zoomInCursor, Self.zoomAwayCursor, Self.panCursor, Self.draggingCursor] {
+          let artwork = [Self.zoomInCursor, Self.zoomAwayCursor, Self.panCursor, Self.draggingCursor]
+          for (cursor, name) in zip(artwork, ["zoom-in", "zoom-out", "hand", "hand-grab"]) {
+            let path = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/" + name + ".svg")
+            let raw = try String(contentsOf: path, encoding: .utf8)
+            let flat = NSImage(data: Data(raw.replacingOccurrences(of: "filter=\"url(#shadow)\"", with: "").utf8))!
+            func coverage(_ image: NSImage) throws -> Double {
+              guard let data = image.tiffRepresentation, let rep = NSBitmapImageRep(data: data) else {
+                throw Failure("Cursor bitmap")
+              }
+              var alpha = 0.0
+              for x in 0..<rep.pixelsWide {
+                for y in 0..<rep.pixelsHigh { alpha += Double(rep.colorAt(x: x, y: y)!.alphaComponent) }
+              }
+              return alpha / Double(rep.pixelsWide * rep.pixelsHigh)
+            }
+            guard try coverage(cursor.image) > coverage(flat) + 0.005 else { throw Failure("Missing cursor shadow") }
             guard cursor !== NSCursor.crosshair, cursor !== NSCursor.openHand, cursor !== NSCursor.closedHand,
                   cursor.hotSpot == CGPoint(x: 16, y: 16), cursor.image.size == CGSize(width: 32, height: 32),
                   cursor.image.tiffRepresentation != nil else { throw Failure("Missing viewport cursor") }

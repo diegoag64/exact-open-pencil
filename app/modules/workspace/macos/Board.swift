@@ -343,9 +343,23 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   private static func viewportCursor(_ name: String, fallback: NSCursor) -> NSCursor {
     let path = Bundle.main.resourceURL?.appendingPathComponent("Engine.bundle/" + name + ".svg")
-    guard let path, let image = NSImage(contentsOf: path), image.isValid else { return fallback }
-    image.size = CGSize(width: 32, height: 32)
-    return NSCursor(image: image, hotSpot: CGPoint(x: 16, y: 16))
+    // AppKit's SVG decoder ignores feDropShadow. Remove the reference
+    // before adding the same shadow, including on future decoders.
+    guard let path, let svg = try? String(contentsOf: path, encoding: .utf8),
+          let image = NSImage(data: Data(svg.replacingOccurrences(of: "filter=\"url(#shadow)\"", with: "").utf8)),
+          image.isValid else { return fallback }
+    let artwork = NSImage(size: CGSize(width: 32, height: 32), flipped: false) { rect in
+      NSGraphicsContext.saveGraphicsState()
+      defer { NSGraphicsContext.restoreGraphicsState() }
+      let shadow = NSShadow()
+      shadow.shadowColor = NSColor.black.withAlphaComponent(0.5)
+      shadow.shadowOffset = CGSize(width: 0, height: -1.25)
+      shadow.shadowBlurRadius = 2
+      shadow.set()
+      image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+      return true
+    }
+    return NSCursor(image: artwork, hotSpot: CGPoint(x: 16, y: 16))
   }
   private static let zoomInCursor = viewportCursor("zoom-in", fallback: .crosshair)
   private static let zoomAwayCursor = viewportCursor("zoom-out", fallback: .crosshair)

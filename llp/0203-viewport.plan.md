@@ -351,4 +351,6 @@
 
 [Scan macOS layers without a visibility copy](../evidence/0203.md#scan-macos-layers-without-a-visibility-copy) checks the shared hover and press lookup.
 
-Next in step 3, check macOS cursor shadows.
+[Check macOS cursor shadows](../evidence/0203.md#check-macos-cursor-shadows) checks the four rendered cursor images.
+
+Next in step 3, cancel macOS moves when switching tabs.
