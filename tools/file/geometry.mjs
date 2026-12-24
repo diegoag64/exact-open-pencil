@@ -17,6 +17,18 @@ const page = graph.getPages()[0];
 const solid = (r, g, b) => ({
   type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true,
 });
+// tests/e2e/viewport/zoom-pan.spec.ts
+const grid = new SceneGraph();
+const gridPage = grid.getPages()[0];
+for (let i = 0; i < 200; i++) {
+  grid.createNode("RECTANGLE", gridPage.id, {
+    x: (i % 15) * 60, y: Math.floor(i / 15) * 60, width: 50, height: 50,
+    fills: [solid(0.5, 0.5, 0.8)],
+  });
+}
+await Bun.write(process.env.GEOMETRY + ".viewport-first.txt", grid.getNode(gridPage.id).childIds[0]);
+await Bun.write(process.env.GEOMETRY + ".viewport.fig", (await figFormat.writeDocument(grid)).data);
+
 const frame = graph.createNode("FRAME", page.id, {
   width: 400, height: 300, clipsContent: false, fills: [solid(1, 0, 0)],
 });

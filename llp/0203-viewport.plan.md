@@ -497,4 +497,6 @@
 
 [Cancel an inactive layer tap during an edit](../evidence/0203.md#cancel-an-inactive-layer-tap-during-an-edit) extends the release rule to touches on selectable layers, including when leaving the field starts the edit.
 
-Next in step 3, replay zoom and pan on the 200 rectangle scene from the pinned viewport test.
+[Replay viewport input on two hundred rectangles](../evidence/0203.md#replay-viewport-input-on-two-hundred-rectangles) uses the pinned zoom and pan grid with browser wheel delivery and a synthetic burst.
+
+Next in step 3, replay the same 200 rectangle grid through the macOS wheel handler.

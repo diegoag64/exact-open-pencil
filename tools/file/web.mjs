@@ -7166,6 +7166,92 @@ async function zoomSpeedSettings(browser, engine) {
   }
 }
 
+async function gridWheel(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 1080 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    // Replay the macOS wheel profile. Other hosts can interpret integer
+    // deltas as accelerated notches, even for synthetic WheelEvents.
+    await tab.addInitScript(() => {
+      if (!/Mac/.test(navigator.platform))
+        Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.viewport.fig");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const node = await canvas.elementHandle();
+    const camera = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    });
+    const before = await camera();
+    const rows = tab.locator(".layers button");
+    assert.equal(await rows.count(), 200);
+    const clean = await canvas.evaluate(c => c.toDataURL());
+    await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
+    await board.waitFor();
+    const selection = await board.getAttribute("data-selection");
+    assert.equal(selection, await readFile(capture + "/geometry.fig.viewport-first.txt", "utf8"));
+    assert.equal(await tab.locator('.layers button[aria-pressed="true"]').getAttribute("data-layer"), selection);
+    assert(await canvas.evaluate(c => c.toDataURL()) !== clean);
+    await tab.screenshot({ path: capture + "/" + engine + "-viewport-grid.png" });
+    await canvas.press("Escape");
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), "");
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 400, y + 300);
+    function anchored(from, to, factor) {
+      assert(Math.abs(to[0] / from[0] - factor) < 0.00001, engine + " zoom factor");
+      assert(Math.abs(to[1] - (400 + factor * (from[1] - 400))) < 0.01, engine + " X anchor");
+      assert(Math.abs(to[2] - (300 + factor * (from[2] - 300))) < 0.01, engine + " Y anchor");
+    }
+    await tab.keyboard.down("Control");
+    await tab.mouse.wheel(0, -100);
+    await tab.keyboard.up("Control");
+    await tab.waitForFunction(([c, scale]) => c.getContext("2d").getTransform().a > scale, [node, before[0]]);
+    await board.waitFor();
+    const zoom = await camera();
+    // The macOS branch of wheel.ts treats Ctrl as pinch, without wheel notches.
+    anchored(before, zoom, 4);
+    await tab.mouse.wheel(100, 50);
+    await tab.waitForFunction(([c, x, y]) => {
+      const m = c.getContext("2d").getTransform();
+      return m.e < x && m.f < y;
+    }, [node, zoom[1], zoom[2]]);
+    await board.waitFor();
+    const pan = await camera();
+    assert.equal(pan[0], zoom[0]);
+    const unit = 120 / Math.hypot(100, 50);
+    assert(Math.abs(pan[1] - zoom[1] + unit * 100) < 0.01, engine + " pan X");
+    assert(Math.abs(pan[2] - zoom[2] + unit * 50) < 0.01, engine + " pan Y");
+    await canvas.evaluate(c => {
+      const box = c.getBoundingClientRect();
+      for (let i = 0; i < 50; i++) c.dispatchEvent(new WheelEvent("wheel", {
+        ctrlKey: true, deltaY: -5, clientX: box.x + 400, clientY: box.y + 300,
+        bubbles: true, cancelable: true,
+      }));
+    });
+    await tab.waitForFunction(([c, scale]) => c.getContext("2d").getTransform().a > scale, [node, pan[0]]);
+    await board.waitFor();
+    const burst = await camera();
+    assert(burst[0] > pan[0] && burst[0] < 256);
+    anchored(pan, burst, 32);
+    assert.equal(await board.getAttribute("data-selection"), "");
+    assert.equal(await board.getAttribute("data-undo"), "");
+    console.log(engine, "viewport grid", { before, zoom, pan, burst });
+  } finally {
+    await tab.close();
+  }
+}
+
 async function wheelZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7176,6 +7262,12 @@ async function wheelZoom(browser, engine) {
   try {
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
+    // Replay the macOS wheel profile. Other hosts can interpret integer
+    // deltas as accelerated notches, even for synthetic WheelEvents.
+    await tab.addInitScript(() => {
+      if (!/Mac/.test(navigator.platform))
+        Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    });
     await tab.goto(origin);
     await byId("welcome-skip").click();
     await byId("home-new-design").click();
@@ -10648,6 +10740,7 @@ async function localeSearch(browser, engine) {
     for (const fixture of ["material3", "nuxtui"]) await navigationReversals(browser, engine, fixture);
   }
   await zoomSpeedSettings(browser, engine);
+  await gridWheel(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
   await layerHover(browser, engine);
