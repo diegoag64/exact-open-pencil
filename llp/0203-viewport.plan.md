@@ -491,4 +491,6 @@
 
 [Keep section taps cancellable during an edit](../evidence/0203.md#keep-section-taps-cancellable-during-an-edit) delays activation on section padding and blank canvas until release during an edit. A touch on a selectable layer still queues activation on press.
 
-Next in step 3, check an inactive section drag when the coordinate reply arrives during the gesture.
+[Hold an inactive section drag across a coordinate reply](../evidence/0203.md#hold-an-inactive-section-drag-across-a-coordinate-reply) checks the selection and live preview when the reply lands on either side of release.
+
+Next in step 3, check touch marquee cancellation on Escape, blur and tab switch.

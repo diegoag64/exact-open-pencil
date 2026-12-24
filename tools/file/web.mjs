@@ -6253,6 +6253,8 @@ async function frameCards(browser, engine) {
 async function queuedSection(browser, engine, mode = "touch") {
   if (mode === "touch") {
     await queuedSection(browser, engine, "mouse");
+    await queuedSection(browser, engine, "early");
+    await queuedSection(browser, engine, "late");
     if (engine === "chromium") await queuedSection(browser, engine, "cancel");
   }
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1600, height: 960 } });
@@ -6277,6 +6279,21 @@ async function queuedSection(browser, engine, mode = "touch") {
     assert.equal(await tab.locator(".inspector #name").innerText(), "Section");
     const sectionId = await board.getAttribute("data-selection");
     assert(sectionId);
+    const drag = mode === "early" || mode === "late";
+    let full;
+    if (drag) {
+      await canvas.press("Escape");
+      await board.waitFor();
+      const position = await canvas.evaluate(c => {
+        const m = c.getContext("2d").getTransform();
+        return { x: m.e + 450 * m.a, y: m.f + 180 * m.d };
+      });
+      await canvas.click({ position, button: "right" });
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(), "Full");
+      full = await board.getAttribute("data-selection");
+      assert(full && full !== sectionId);
+    }
     await tab.getByTestId("insert").click();
     const idle = tab.locator('[aria-busy="false"][data-revision="1"]');
     await idle.waitFor();
@@ -6315,7 +6332,30 @@ async function queuedSection(browser, engine, mode = "touch") {
       return [b.x + m.e + 700 * m.a, b.y + m.f + 400 * m.d];
     });
     assert(await target.evaluate((c, point) => c.getRootNode().elementFromPoint(...point) === c, point));
-    if (mode === "cancel") {
+    if (drag) {
+      const end = await dest.evaluate(c => {
+        const m = c.getContext("2d").getTransform(), b = c.getBoundingClientRect();
+        return [b.x + m.e + 270 * m.a, b.y + m.f + 65 * m.d];
+      });
+      const pixel = () => target.evaluate(c => {
+        const ctx = c.getContext("2d");
+        const sample = ctx.getTransform().transformPoint({ x: 540, y: 300 });
+        return [...ctx.getImageData(sample.x, sample.y, 1, 1).data];
+      });
+      const before = await pixel();
+      await tab.mouse.move(...point);
+      await tab.mouse.down();
+      await tab.mouse.move(...end, { steps: 5 });
+      const preview = await pixel();
+      assert.notDeepEqual(preview, before);
+      if (mode === "early") {
+        await tab.evaluate(() => window.finishEdit());
+        await tab.locator('[aria-busy="false"][data-revision="2"]').waitFor();
+        assert.deepEqual(await pixel(), preview);
+      }
+      assert(await target.evaluate(c => !c.matches("section.current canvas")));
+      await tab.mouse.up();
+    } else if (mode === "cancel") {
       const session = await tab.context().newCDPSession(tab);
       try {
         const first = { x: point[0], y: point[1], id: 1 };
@@ -6326,7 +6366,7 @@ async function queuedSection(browser, engine, mode = "touch") {
       }
     } else if (mode === "mouse") await tab.mouse.click(...point);
     else await tab.touchscreen.tap(...point);
-    await tab.evaluate(() => window.finishEdit());
+    if (mode !== "early") await tab.evaluate(() => window.finishEdit());
 
     const moved = tab.locator('[aria-busy="false"][data-revision="2"]');
     await moved.waitFor();
@@ -6335,7 +6375,7 @@ async function queuedSection(browser, engine, mode = "touch") {
       assert.equal(await moved.getAttribute("data-selection"), rectId);
     } else {
       await tab.waitForFunction(c => c.matches("section.current canvas:focus"), target);
-      assert.equal(await moved.getAttribute("data-selection"), sectionId, "queued section " + mode);
+      assert.equal(await moved.getAttribute("data-selection"), drag ? full : sectionId, "queued section " + mode);
     }
   } finally {
     await tab.close();
