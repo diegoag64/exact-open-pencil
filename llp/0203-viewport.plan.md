@@ -339,4 +339,6 @@
 
 [Hide the macOS minimap from its context menu](../evidence/0203.md#hide-the-macos-minimap-from-its-context-menu) checks the English action and hidden hit area.
 
-Next in step 3, replay wheel reversals on macOS.
+[Replay wheel reversals on macOS](../evidence/0203.md#replay-wheel-reversals-on-macos) checks all three synthetic recordings at each pause.
+
+Next in step 3, use temporary zoom on macOS.

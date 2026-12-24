@@ -361,6 +361,57 @@ extension Board {
           print("wheel split passed")
           return
         }
+        if trial == "wheel-reversals" {
+          struct Recording: Decodable {
+            struct Event: Decodable {
+              let deltaX, deltaY, clientX, clientY: CGFloat
+              let timeMs: Double
+              let ctrlKey: Bool
+            }
+            let wheel: [Event]
+          }
+          guard let window, let row = state?.rows.first else { throw Failure("Missing reversal scene") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          var total = 0, pauses = 0
+          for name in ["momentum", "pinch", "repeated-pinch"] {
+            paneCommand("zoomPane", index: 0)
+            try await settle()
+            let url = folder.appendingPathComponent(name + ".json")
+            let events = try JSONDecoder().decode(Recording.self, from: Data(contentsOf: url)).wheel
+            var expected = origin, level = scale
+            var i = 0
+            while i < events.count {
+              let start = i, clock = ProcessInfo.processInfo.systemUptime
+              repeat {
+                let event = events[i]
+                let delay = (event.timeMs - events[start].timeMs) / 1000 - (ProcessInfo.processInfo.systemUptime - clock)
+                if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+                let point = convert(CGPoint(x: event.clientX, y: window.contentLayoutRect.height - event.clientY), from: nil)
+                guard singlePane.bounds.contains(point) else { throw Failure("Reversal off canvas") }
+                if event.ctrlKey {
+                  let factor = pow(2, -event.deltaY / 50)
+                  level *= factor
+                  expected.x = point.x + (expected.x - point.x) * factor
+                  expected.y = point.y + (expected.y - point.y) * factor
+                } else {
+                  expected.x -= 2 * event.deltaX
+                  expected.y -= 2 * event.deltaY
+                }
+                wheelInput(at: point, dx: -event.deltaX, dy: -event.deltaY, flags: event.ctrlKey ? [.control] : [])
+                i += 1
+                total += 1
+              } while i < events.count && events[i].deltaY * events[start].deltaY > 0
+              try await settle()
+              guard abs(scale - level) < 0.00001, hypot(origin.x - expected.x, origin.y - expected.y) < 0.01,
+                    state?.selection == [row.id], state?.revision == 0, state?.dirty == false,
+                    state?.undo == nil, state?.redo == nil else { throw Failure("Wheel reversal checkpoint") }
+              pauses += 1
+            }
+          }
+          print("wheel reversals passed", total, pauses)
+          return
+        }
         if trial == "wheel-zoom" {
           struct Trace: Decodable {
             struct Step: Decodable { let deltaY: CGFloat }
