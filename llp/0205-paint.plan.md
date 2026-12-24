@@ -213,4 +213,6 @@
 
 [Composite Normal layers in the AppKit document profile](../evidence/0205.md#composite-normal-layers-in-the-appkit-document-profile) compares source-over into two device contexts.
 
-Next in step 1, force a fresh web layer export with selection visible.
+[Export the selected layer without editing marks](../evidence/0205.md#export-the-selected-layer-without-editing-marks) checks the new PNG in the selection reply.
+
+Next in step 1, compare the Boolean visual matrix with Core.

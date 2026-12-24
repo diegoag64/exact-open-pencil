@@ -13613,6 +13613,21 @@ async function paintOverlap(browser, engine) {
       compareOutline(hovered, hover);
       await tab.mouse.move(10, 10);
       assert.equal(await canvas.evaluate(c => c.toDataURL()), clean);
+      // Force a fresh layer export in the very reply that selects it.
+      // Otherwise a cached scene image could hide accidental editing chrome.
+      await tab.evaluate(id => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.intent?.kind !== "select") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          this.addEventListener("message", ({ data }) => {
+            const result = data.result;
+            const layer = result.images.find(image => image.id === id);
+            window.selectedExport = { selection: result.selection, layer };
+          }, { once: true });
+          return post.call(this, { ...message, missingImages: [id] }, ...args);
+        };
+      }, expected.id);
       await canvas.click({ position });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), expected.id);
@@ -13621,6 +13636,25 @@ async function paintOverlap(browser, engine) {
       console.log(engine, deviceScaleFactor, "selection edge", selected[2], "Core", full[2]);
       assert.equal(overlays[2][3], deviceScaleFactor === 1 ? 128 : 255);
       compareOutline(selected, full);
+      const exported = await tab.evaluate(async () => {
+        const { selection, layer } = window.selectedExport;
+        const bitmap = await createImageBitmap(new Blob([layer.data], { type: "image/png" }));
+        try {
+          const c = document.createElement("canvas");
+          c.width = bitmap.width;
+          c.height = bitmap.height;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(bitmap, 0, 0);
+          const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+          return { selection, size: [c.width, c.height], offset: [layer.dx, layer.dy],
+            solid: pixels.every((v, i) => v === (i % 4 === 0 || i % 4 === 3 ? 255 : 0)) };
+        } finally {
+          bitmap.close();
+          delete window.selectedExport;
+        }
+      });
+      console.log(engine, deviceScaleFactor, "selected PNG", exported);
+      assert.deepEqual(exported, { selection: [expected.id], size: [80, 60], offset: [0, 0], solid: true });
       await canvas.press("Escape");
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
