@@ -577,4 +577,6 @@
 
 [Select the leading painted frame](../evidence/0203.md#select-the-leading-painted-frame) allows Command on padding while keeping plain presses available for marquee selection.
 
-Next in step 3, replay the navigation traces on a reflected nested selection.
+[Replay navigation on a reflected selection](../evidence/0203.md#replay-navigation-on-a-reflected-selection) checks fit, selection and label placement at every pause.
+
+Next in step 3, advance nested clicks during a pending AppKit pan.

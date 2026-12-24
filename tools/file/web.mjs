@@ -7053,7 +7053,7 @@ async function navigationReversals(browser, engine, leaves = 0, nested = false) 
   const label = nested && typeof leaves === "number"
     ? await readFile(capture + "/geometry.fig." + leaves + ".label", "utf8") : null;
   if (!leaves) {
-    for (const size of [500, 2000, "diagonal-caption"]) await navigationReversals(browser, engine, size);
+    for (const size of [500, 2000, "diagonal-caption", "reflect-11"]) await navigationReversals(browser, engine, size);
   }
   // Pinned first-page IDs and union of top-level boxes from the FIG reader.
   const fixture = {
@@ -7061,6 +7061,16 @@ async function navigationReversals(browser, engine, leaves = 0, nested = false) 
     nuxtui: { ids: ["3740:114479", "3724:67"], bounds: [-6283, 1086, 3560, 5230] },
   }[leaves];
   const caption = leaves === "diagonal-caption";
+  const mirrored = leaves === "reflect-11";
+  const reflected = capture + "/geometry.fig.reflect-11";
+  // Fit the reflected section by its rotated world box. Reflection
+  // keeps the centre and absolute extents unchanged.
+  const angle = 25 * Math.PI / 180;
+  const spanX = 500 * Math.cos(angle) + 350 * Math.sin(angle);
+  const spanY = 350 * Math.cos(angle) + 500 * Math.sin(angle);
+  const rotated = [390 - spanX / 2, 315 - spanY / 2, spanX, spanY];
+  const sample = mirrored && JSON.parse(await readFile(reflected + ".json", "utf8"))[0];
+  const anchor = mirrored && JSON.parse(await readFile(reflected + ".labels", "utf8"))[0];
   const checkpoints = [];
   let events = 0;
   for (const name of ["momentum-pan", "pinch", "repeated-pinch"]) {
@@ -7090,26 +7100,29 @@ async function navigationReversals(browser, engine, leaves = 0, nested = false) 
       await board.waitFor();
       const cards = (await board.getAttribute("data-children")).split(",");
       if (fixture) assert.deepEqual(cards, fixture.ids);
-      else assert.equal(cards.length, leaves && !caption ? leaves / 10 : 1);
+      else assert.equal(cards.length, leaves && !caption && !mirrored ? leaves / 10 : 1);
       const canvas = tab.locator("canvas[tabindex]:visible");
       const box = await canvas.boundingBox();
       const camera = () => canvas.evaluate(el => {
         const { a, e, f } = el.getContext("2d").getTransform();
         return [a, e, f].map(v => v / devicePixelRatio);
       });
-      if (caption) await observeDimensions(canvas);
+      if (caption || mirrored) await observeDimensions(canvas);
       let [zoom, x, y] = await camera();
       if (leaves) {
         // Pinned large-document.ts uses 240 by 236 cards with 32 point gaps.
         const columns = Math.ceil(Math.sqrt(cards.length));
-        const [left, top, width, height] = fixture?.bounds ?? (caption ? [0, 0, 600, 400] :
+        const [left, top, width, height] = fixture?.bounds ?? (mirrored ? rotated : caption ? [0, 0, 600, 400] :
           [0, 0, columns * 272 - 32, Math.ceil(cards.length / columns) * 268 - 32]);
         const [w, h] = await canvas.evaluate(el => [el.clientWidth, el.clientHeight]);
         const fit = Math.min(1, (w - 64) / width, (h - 80) / height);
         assert(Math.abs(zoom - fit) < 0.00001 && Math.abs(x + left * fit - Math.round((w - width * fit) / 2)) < 0.01 &&
           Math.abs(y + top * fit - Math.round((h - height * fit) / 2)) < 0.01, engine + " initial card fit " + leaves);
       } else assert.deepEqual([zoom, x, y], [1, 32, 40]);
-      if (label !== null) {
+      if (mirrored) {
+        await tab.mouse.click(box.x + x + sample[0] * zoom, box.y + y + sample[1] * zoom);
+        await board.waitFor();
+      } else if (label !== null) {
         await tab.mouse.click(box.x + x + 392 * zoom, box.y + y + 217 * zoom);
         await board.waitFor();
         assert.equal(await tab.locator(".inspector #name").innerText(), "Label 1-9");
@@ -7127,7 +7140,8 @@ async function navigationReversals(browser, engine, leaves = 0, nested = false) 
         await board.waitFor();
       }
       const selected = await board.getAttribute("data-selection");
-      if (caption) assert(selected && !cards.includes(selected) && !selected.includes(","));
+      if (mirrored) assert.equal(selected, sample[2]);
+      else if (caption) assert(selected && !cards.includes(selected) && !selected.includes(","));
       else assert.equal(selected, label ?? (nested ? "58956:9357" : cards.at(-1)));
       assert.deepEqual(await camera(), [zoom, x, y], "selection changed the camera");
       // Pause at each reversal. Preserve the intervals within each burst.
@@ -7170,6 +7184,10 @@ async function navigationReversals(browser, engine, leaves = 0, nested = false) 
         const actual = await camera();
         assert(Math.abs(actual[0] - zoom) < 0.00001 && Math.hypot(actual[1] - x, actual[2] - y) < 0.01,
           engine + " settled camera " + leaves + " " + name + " event " + i);
+        if (mirrored) {
+          await checkDimensions(canvas, "70 × 30", x + anchor.x * zoom, y + anchor.y * zoom,
+            anchor.rotation * Math.PI / 180, devicePixelRatio);
+        }
         if (caption) {
           const shift = 100 * Math.SQRT1_2;
           await checkDimensions(canvas, "200 × 40", x + (200 + shift) * zoom,
