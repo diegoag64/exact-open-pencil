@@ -13,11 +13,11 @@ final class Board: NSView, NSTextFieldDelegate {
   private weak var themedWindow: NSWindow?
 
   private func restoreAppearance() {
-    themedWindow?.appearance = inheritedAppearance
-    themedContent?.appearance = inheritedContentAppearance
     for sheet in themedWindow?.sheets ?? [] {
       sheet.appearance = inheritedAppearance ?? inheritedContentAppearance
     }
+    themedWindow?.appearance = inheritedAppearance
+    themedContent?.appearance = inheritedContentAppearance
     themedContent = nil
     inheritedContentAppearance = nil
     themedWindow = nil
@@ -34,9 +34,10 @@ final class Board: NSView, NSTextFieldDelegate {
       inheritedContentAppearance = themedContent?.appearance
     }
     let scheme = NSAppearance(named: themeSetting == "dark" ? .darkAqua : .aqua)
+    // Exact refreshes field colors when the host view's appearance changes.
+    for sheet in window.sheets { sheet.appearance = scheme }
     window.appearance = scheme
     themedContent?.appearance = scheme
-    for sheet in window.sheets { sheet.appearance = scheme }
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
