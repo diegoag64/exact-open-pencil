@@ -578,7 +578,7 @@ function visit(pane, id) {
   if (reply.reason) throw Error(reply.reason);
 }
 
-export async function dispatch(message) {
+export async function dispatch(message, rasterizer) {
   // Only the bundled, digest-checked tour may bypass the editable layer subset.
   if (message.op === "tour" && !session) {
     graph = (await openArchive(demo.buffer)).graph;
@@ -603,6 +603,7 @@ export async function dispatch(message) {
   if (message.op === "open" || message.op === "new") {
     if (message.op === "open" && !message.data) throw Error("Missing FIG data");
     await open(message.op === "new" ? { name: "Untitled.fig" } : message);
+    if (message.op === "open") await session.drawPageFrames(view.snapshot().page, rasterizer);
     return projection();
   }
   if (message.op === "ack") {
@@ -624,6 +625,7 @@ export async function dispatch(message) {
     // Prepare the destination before giving up the current selection and camera.
     archive?.load(target.id);
     if (!supported(target)) throw new UnsupportedPage();
+    await session.drawPageFrames(target.id, rasterizer);
     const prepared = await render(graph.getChildren(target.id));
     visit(view, target.id);
     return projection(chapter, prepared);

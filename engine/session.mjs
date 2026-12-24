@@ -436,6 +436,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
+    async drawPageFrames(page, rasterizer) {
+      if (closed || !rasterizer) return;
+      editor.setShaderRasterizer(rasterizer);
+      try {
+        await editor.drawPageShaderFrames(page);
+      } finally {
+        editor.setShaderRasterizer(null);
+      }
+    },
     ready: () => (closed ? refuse("closed") : { ...header(), pageIds: graph.getPages().map(p => p.id) }),
     log: () => structuredClone(journal),
     // Capture the checkpoint before asynchronous I/O. The writer is added in 0103.

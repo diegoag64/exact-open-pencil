@@ -1540,11 +1540,35 @@ class Workspace {
       this.apply({ kind: name });
     } else this.notice("Nothing to " + name);
   }
+  async drawAurora(port, size) {
+    let raster, bytes;
+    try {
+      if (!this.closed && navigator.gpu) {
+        const module = await import("./shaders.mjs");
+        if (!this.closed) {
+          raster = module.createShaderRasterizer();
+          bytes = await raster?.render({ components: [{ type: "Aurora" }] }, size);
+        }
+      }
+    } catch {
+      // A missing adapter or failed GPU pipeline leaves the saved image intact.
+    } finally {
+      raster?.destroy();
+      port.postMessage(bytes ?? null);
+      port.close();
+    }
+  }
   ask(worker, message) {
     return new Promise((resolve, reject) => {
-      worker.onmessage = ({ data }) =>
-        data.unsupportedPage ? reject(new DocumentFailure("page")) :
-        data.error ? reject(Error(data.error)) : resolve(data.result);
+      worker.onmessage = ({ data, ports }) => {
+        if (data.aurora) {
+          this.drawAurora(ports[0], data.aurora);
+          return;
+        }
+        if (data.unsupportedPage) reject(new DocumentFailure("page"));
+        else if (data.error) reject(Error(data.error));
+        else resolve(data.result);
+      };
       worker.onerror = () => reject(Error("Document worker failed"));
       worker.postMessage(message);
     });

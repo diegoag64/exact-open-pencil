@@ -26,6 +26,11 @@ def bundle_palette(destination, native=False):
 
 
 def bundle_web_helpers(folder):
+    # This browser-only module has no Vue dependency. Load it on demand.
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild",
+                    "packages/vue/src/canvas/surface/shader/rasterizer.ts",
+                    "--bundle", "--format=esm", "--outfile=" + str(folder / "shaders.mjs")],
+                   cwd=SOURCE, check=True)
     bundle_palette(folder / "palette.mjs")
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
@@ -92,7 +97,14 @@ def build(work, dist, fixed):
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js")
+    scene = SOURCE / "packages/scene-graph/node_modules"
+    shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
+    shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
     palette_notices(engine)
+    shaders = (SOURCE / "packages/vue/node_modules/shaders").resolve()
+    gpu = (shaders.parent / "typegpu").resolve()
+    for package in (shaders, gpu, gpu.parent / "typed-binary"):
+        shutil.copyfile(package / "LICENSE", engine / (package.name + "-LICENSE.txt"))
     motion = (SOURCE / "packages/vue/node_modules/motion-dom").resolve()
     for package in ("motion-dom", "motion-utils"):
         shutil.copyfile(motion.parent / package / "LICENSE.md", engine / (package + "-LICENSE.txt"))

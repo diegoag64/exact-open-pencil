@@ -806,4 +806,8 @@ const sky = aurora.createNode("RECTANGLE", white.id, {
   width: 40, height: 20, fills: [glow.paint],
 });
 aurora.updateNode(sky.id, { pluginData: withShaderPaints(sky, sky.fills, [glow.shader]) });
+await Bun.write(path + "-stale.fig", (await figFormat.writeDocument(aurora)).data);
+import { stillContentKey } from "@open-pencil/scene-graph/paints";
+glow.shader.frame = { width: 40, height: 20, preset: stillContentKey(glow.shader.preset) };
+aurora.updateNode(sky.id, { pluginData: withShaderPaints(sky, sky.fills, [glow.shader]) });
 await Bun.write(path + "-aurora.fig", (await figFormat.writeDocument(aurora)).data);

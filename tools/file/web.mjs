@@ -13849,7 +13849,39 @@ async function paintAurora(browser, engine) {
   });
 }
 
+async function paintStaleFrame(browser, engine) {
+  await withPaintFixture(browser, engine, "stale", async (canvas, tab) => {
+    const adapter = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    const bytes = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const frame = graph.getChildren(graph.getPages()[0].id)[0];
+      const [card] = graph.getChildren(frame.id);
+      return [...graph.images.get(card.fills[0].imageHash)];
+    });
+    const result = await canvas.evaluate(async (c, bytes) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const pixels = ctx.getImageData(e, f, 40, 20).data;
+      const size = [bitmap.width, bitmap.height];
+      bitmap.close();
+      return { size, a, first: [...pixels.slice(0, 4)], last: [...pixels.slice(-4)] };
+    }, bytes);
+    console.log(engine, "Aurora open", adapter, bytes.length, result);
+    assert.equal(result.a, 1);
+    if (adapter) {
+      assert.deepEqual(result.size, [80, 40]);
+      assert.notDeepEqual(result.first, [0, 255, 0, 255]);
+      assert.notDeepEqual(result.last, [0, 0, 255, 255]);
+    } else {
+      assert.deepEqual(result.size, [40, 20]);
+      assert.deepEqual(result.first, [0, 255, 0, 255]);
+      assert.deepEqual(result.last, [0, 0, 255, 255]);
+    }
+  });
+}
+
 async function paintOverlap(browser, engine) {
+  await paintStaleFrame(browser, engine);
   await paintAurora(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);

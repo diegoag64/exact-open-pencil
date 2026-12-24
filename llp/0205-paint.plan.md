@@ -235,4 +235,6 @@
 
 [Compare a runtime Aurora frame with the web canvas](../evidence/0205.md#compare-a-runtime-aurora-frame-with-the-web-canvas) compares all 800 WebKit pixels.
 
-Next in step 1, refresh stale default Aurora fills when opening a web page.
+[Refresh default Aurora fills on web page entry](../evidence/0205.md#refresh-default-aurora-fills-on-web-page-entry) checks a current and a stale frame.
+
+Next in step 1, verify Aurora page switches and save generated frames.
