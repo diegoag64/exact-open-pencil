@@ -3860,6 +3860,7 @@ async function motionSettings(browser, engine) {
   tab.setDefaultTimeout(5000);
   const byId = id => tab.getByTestId(id);
   const motion = byId("settings-motion");
+  const reset = byId("settings-motion-reset");
   const policy = value => tab.locator('html[data-motion="' + value + '"]').waitFor();
   const { motionLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   try {
@@ -3893,6 +3894,12 @@ async function motionSettings(browser, engine) {
     await byId("settings-open").click();
     await policy("off");
     assert.equal(await motion.inputValue(), "off");
+    await reset.press("Enter");
+    await reset.waitFor({ state: "detached" });
+    assert(await motion.evaluate(el => el.matches(":focus")));
+    assert.equal(await motion.inputValue(), "system");
+    assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.animations")), "system");
+    await motion.selectOption("off");
     await motion.selectOption("system");
     await policy("full");
     await tab.evaluate(() => {
@@ -3901,6 +3908,11 @@ async function motionSettings(browser, engine) {
     await motion.selectOption("off");
     await byId("motion-error").waitFor();
     await policy("off");
+    await reset.click();
+    await policy("full");
+    assert(await byId("motion-error").isVisible());
+    assert(await reset.isVisible());
+    assert(await motion.evaluate(el => el.matches(":focus")));
     await tab.reload();
     await policy("full");
     await tab.evaluate(() => localStorage.setItem("pencil.animations", "invalid"));

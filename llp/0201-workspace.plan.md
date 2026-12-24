@@ -327,7 +327,9 @@
 
 [Remember recent file layout](../evidence/0201.md#remember-recent-file-layout) covers persistence of Grid and List preferences.
 
-Next in step 2, restore the system animation preference from General settings. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Reset animations](../evidence/0201.md#reset-animations) covers restoring Follow system, focus and unavailable storage.
+
+Next in step 2, check repeated Space after resetting Arabic interface mirroring. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

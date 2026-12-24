@@ -152,6 +152,9 @@ component App:
   action chooseMotion(value: string):
     animations = value
     drawing-view.setMotion(target="board", value=value)
+  action resetMotion():
+    chooseMotion("system")
+    focus("settings-motion")
   action receiveMotion(value: string):
     motionError = value == "unavailable"
     if value != "unavailable":
@@ -944,6 +947,9 @@ component App:
                 select(id="settings-motion", value=animations, change=chooseMotion, testId="settings-motion", aria-label=part(motionLabels, 0), flex=1, min-width=0, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
                   option (part(motionLabels, 1)) value="system"
                   option (part(motionLabels, 2)) value="off"
+              if animations != "system" || motionError:
+                button(style=[Tool], justify-content="center", press=resetMotion, keydown=guardActivationRepeat, testId="settings-motion-reset", aria-label=`${part(themeLabels, 4)} · ${part(motionLabels, 0)}`, background-color="panel.field", color="surface", height=36):
+                  text(part(themeLabels, 4))
               if motionError:
                 text(part(settingsLabels, 10), role="alert", testId="motion-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
               if scaleLabels != "":

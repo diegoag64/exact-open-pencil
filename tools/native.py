@@ -1100,15 +1100,19 @@ def verify_motion(product, folder):
     work.mkdir()
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("de")
-    for name, change, expected in [("off", "off", "off"), ("restart", "", "off"), ("system", "system", "system")]:
+    for name, change, expected in [("off", "off", "off"), ("restart", "", "off"), ("reset", "", "system"), ("system", "system", "system")]:
         trial = "welcome-motion-" + name
         script = "press:settings-open;wait:700"
+        if name == "reset":
+            script += ";press:settings-motion-reset;wait:500"
         if change:
             script += ";select:settings-motion:" + change + ";wait:500"
         launch(product, work, trial, script, "light")
         report = json.loads((work / (trial + ".json")).read_text())
         assert report["dialogs_open"] == 1 and "Animationen" in report["texts"], report
         assert (work / "motion.txt").read_text() == expected
+        if name == "reset":
+            assert report["focused_test_id"] == "settings-motion"
 
 
 def verify_mirror(product, folder):
