@@ -1,4 +1,4 @@
-import { createWheelSteps } from "./wheel.mjs";
+import { createWheelSteps, PINCH_SCALE_EXPONENT } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -316,6 +316,7 @@ class Workspace {
       this.hand = null;
     };
     this.cancelMove = () => {
+      this.cancelWheel();
       this.releaseHand();
       if (!this.drag) return;
       const { canvas, pointer } = this.drag;
@@ -1525,6 +1526,7 @@ class Workspace {
     cancelAnimationFrame(this.wheelFrame);
     this.wheelFrame = undefined;
     this.wheelFrames.clear();
+    this.gesture = null;
   }
   scheduleWheel() {
     if (this.wheelFrames.size)
@@ -1537,10 +1539,13 @@ class Workspace {
     this.wheelFrames.delete(index);
     this.wheelFrames.set(index, pending);
     this.scheduleWheel();
-    if (step.kind === "zoom") {
+    if (step.kind === "zoom" || step.kind === "gesture") {
       const box = pane.canvas.getBoundingClientRect();
       pending.point = { x: event.clientX - box.left, y: event.clientY - box.top };
-      pending.factor *= step.scale;
+      if (step.kind === "gesture") {
+        pending.absolute = step.zoom;
+        pending.factor = 1;
+      } else pending.factor *= step.scale;
     } else {
       pending.dx += step.dx;
       pending.dy += step.dy;
@@ -1558,7 +1563,7 @@ class Workspace {
     if (pane.scale < minZoom) return;
     const { dx, dy, point, factor } = pending;
     if (!point && !dx && !dy) return;
-    const zoom = Math.max(minZoom, Math.min(256, pane.scale * factor));
+    const zoom = Math.max(minZoom, Math.min(256, (pending.absolute ?? pane.scale) * factor));
     // As in OpenPencil, zoom wins a mixed frame. Keep the world point under
     // the final pointer position fixed, including when the scale clamps.
     const center = (size, offset, delta, anchor) => point
@@ -1582,7 +1587,12 @@ class Workspace {
   navigate(index, camera) {
     const pane = this.panes[index];
     return this.run(async () => {
-      await this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision });
+      pane.requestedZoom = camera.zoom;
+      try {
+        await this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision });
+      } finally {
+        delete pane.requestedZoom;
+      }
       // Keep keyboard zoom and page shortcuts on the newly active canvas.
       if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
         this.focusAfterPan(pane.canvas);
@@ -1591,10 +1601,35 @@ class Workspace {
   bindInput(c, index) {
     const pane = this.panes[index];
     const wheelStep = createWheelSteps();
+    const canNavigate = () => !this.closed && this.state && !this.state.tour &&
+      !this.drag && !this.resizing && !this.fields.includes(this.host.shadowRoot.activeElement) &&
+      pane.scale >= minZoom;
+    // WebKit gesture scales are relative to the start, not the last event.
+    c.addEventListener("gesturestart", event => {
+      if (event.defaultPrevented || !canNavigate()) return;
+      event.preventDefault();
+      // A fresh sequence replaces an unpainted gesture on the same pane.
+      if (this.wheelFrames.get(index)?.absolute !== undefined) {
+        this.wheelFrames.delete(index);
+        if (!this.wheelFrames.size) this.cancelWheel();
+      }
+      this.gesture = { index, zoom: pane.requestedZoom ?? pane.scale };
+    }, { passive: false });
+    c.addEventListener("gesturechange", event => {
+      if (this.gesture?.index !== index || event.defaultPrevented) return;
+      event.preventDefault();
+      if (!canNavigate() || !Number.isFinite(event.scale) || event.scale <= 0 ||
+          !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
+      const zoom = this.gesture.zoom * event.scale ** PINCH_SCALE_EXPONENT;
+      this.queueWheel(index, { kind: "gesture", zoom }, event);
+    }, { passive: false });
+    c.addEventListener("gestureend", event => {
+      if (this.gesture?.index !== index) return;
+      event.preventDefault();
+      this.gesture = null;
+    }, { passive: false });
     c.onwheel = event => {
-      if (event.defaultPrevented || this.closed ||
-          !this.state || this.state.tour || this.drag || this.resizing ||
-          this.fields.includes(this.host.shadowRoot.activeElement) || !(pane.scale >= minZoom)) return;
+      if (event.defaultPrevented || !canNavigate()) return;
       event.preventDefault();
       this.queueWheel(index, wheelStep(event), event);
     };

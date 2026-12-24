@@ -37,4 +37,6 @@
 
 [Drag across split views](../evidence/0203.md#drag-across-split-views) checks inactive starts, cancellation and transfer of focus.
 
-Next in step 1, check WebKit gesture zoom around a fixed point.
+[WebKit gesture zoom](../evidence/0203.md#webkit-gesture-zoom) checks absolute scale and pointer anchoring.
+
+Next in step 1, check two-finger touchscreen zoom and cancellation.

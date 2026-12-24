@@ -30,7 +30,7 @@ def bundle_web_helpers(folder):
     # Tree shaking keeps the wheel step calculator without the Vue event bindings.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "wheel.mjs")], cwd=SOURCE, check=True,
-                   input=b'export { createWheelSteps } from "./packages/vue/src/shared/input/wheel.ts";')
+                   input=b'export { createWheelSteps, PINCH_SCALE_EXPONENT } from "./packages/vue/src/shared/input/wheel.ts";')
 
 
 def palette_notices(folder):

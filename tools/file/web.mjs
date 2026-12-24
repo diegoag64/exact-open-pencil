@@ -5411,6 +5411,85 @@ async function splitWheel(browser, engine) {
   }
 }
 
+async function gestureZoom(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const point = await canvas.evaluate(c => {
+      const { left, top } = c.getBoundingClientRect();
+      const clientX = Math.round(left + 115), clientY = Math.round(top + 168);
+      const m = c.getContext("2d").getTransform();
+      window.pinch = (type, scale) => {
+        const event = Object.assign(new Event("gesture" + type, { cancelable: true }),
+          { clientX, clientY, scale });
+        if (c.dispatchEvent(event)) throw Error("gesture " + type + " default");
+      };
+      window.pinch("start", 1);
+      window.pinch("change", Math.exp(0.25));
+      window.pinch("change", Math.exp(0.5));
+      return { x: clientX - left, y: clientY - top, left: m.e, top: m.f };
+    });
+    async function check(scale) {
+      await tab.waitForFunction(scale => {
+        const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas");
+        return Math.abs(c.getContext("2d").getTransform().a - scale) < 0.0001;
+      }, scale);
+      const drift = await canvas.evaluate((el, p) => {
+        const m = el.getContext("2d").getTransform();
+        return Math.hypot((p.x - p.left) * m.a + m.e - p.x, (p.y - p.top) * m.d + m.f - p.y);
+      }, point);
+      assert(drift < 0.01, engine + " gesture drift " + drift);
+    }
+    await check(2);
+    await tab.evaluate(() => {
+      window.pinch("change", Math.exp(-0.5));
+      window.pinch("end", 1);
+    });
+    await check(0.5);
+    await tab.evaluate(async () => {
+      window.pinch("start", 1);
+      window.pinch("change", Math.exp(0.5));
+      window.pinch("end", 1);
+      window.pinch("start", 1);
+      window.pinch("end", 1);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await check(0.5);
+    // Once the previous frame is sent, its zoom is the next gesture's base.
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "zoomPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeGesture = () => post.call(this, message, ...args);
+      };
+      window.pinch("start", 1);
+      window.pinch("change", Math.exp(0.5));
+      window.pinch("end", 1);
+    });
+    await tab.waitForFunction(() => !!window.resumeGesture);
+    await tab.evaluate(() => {
+      window.pinch("start", 1);
+      window.pinch("change", Math.exp(0.5));
+      window.pinch("end", 1);
+      window.resumeGesture();
+    });
+    await check(2);
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function wheelZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -5940,6 +6019,7 @@ async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
+  await gestureZoom(browser, engine);
   await splitWheel(browser, engine);
   await dragPan(browser, engine);
   await splitDragPan(browser, engine);
