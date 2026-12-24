@@ -1546,7 +1546,6 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   override func mouseDown(with event: NSEvent) {
-    if hand && !event.modifierFlags.contains(.control) { beginPan(event, middle: false); return }
     canvasPress(event, secondary: event.modifierFlags.contains(.control))
   }
 
@@ -1563,6 +1562,7 @@ final class Board: NSView, NSTextFieldDelegate {
       window?.makeFirstResponder(self)
       return
     }
+    if hand && !secondary { beginPan(event, middle: false); return }
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]

@@ -469,7 +469,7 @@ extension Board {
               keyDown(with: space(.keyDown))
               mouseDown(with: event(.leftMouseDown, 0, 0))
               mouseDragged(with: event(.leftMouseDragged, 32, -8))
-              keyUp(with: space(.keyUp))
+              if mode != "blur" { keyUp(with: space(.keyUp)) }
             } else {
               otherMouseDown(with: event(.otherMouseDown, 0, 0))
               otherMouseDragged(with: event(.otherMouseDragged, 32, -8))
@@ -486,9 +486,32 @@ extension Board {
             if trial == "space-pan" { mouseUp(with: event(.leftMouseUp, 48, -12)) }
             else { otherMouseUp(with: event(.otherMouseUp, 48, -12)) }
             try await settle()
+            if trial == "space-pan" {
+              guard !hand else { throw Failure("Stuck hand " + mode) }
+              mouseDown(with: event(.leftMouseDown, -44, -44))
+              guard panDrag == nil else { throw Failure("Unexpected hand drag") }
+              mouseUp(with: event(.leftMouseUp, -44, -44))
+              try await settle()
+            }
             let expected = mode == "release" ? CGPoint(x: initial.x + 32, y: initial.y - 8) : initial
             guard start == nil, origin == expected, state?.selection == [row.id],
                   state?.revision == 0, state?.dirty == false else { throw Failure("Middle pan " + mode) }
+          }
+          if trial == "space-pan" {
+            guard window.makeFirstResponder(self) else { throw Failure("Missing split focus") }
+            split(down: false)
+            try await settle()
+            guard let bar = dividers.first?.bar else { throw Failure("Expected divider") }
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: " ", charactersIgnoringModifiers: " ",
+              isARepeat: false, keyCode: 49)!)
+            let x = bar.midX - 130, y = bar.midY - 130
+            mouseDown(with: event(.leftMouseDown, x, y))
+            guard hand, resizing != nil, panDrag == nil else { throw Failure("Hand blocked divider") }
+            mouseUp(with: event(.leftMouseUp, x, y))
+            NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+            guard !hand else { throw Failure("Hand survived focus loss") }
           }
           print(trial == "space-pan" ? "space pan passed" : "middle pan passed")
           return

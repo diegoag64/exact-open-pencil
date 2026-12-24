@@ -253,4 +253,6 @@
 
 [Keep the split pan visible through release](../evidence/0203.md#keep-the-split-pan-visible-through-release) checks both crops while the camera request is pending.
 
-Next in step 3, check macOS Hand release and split dividers.
+[Check macOS Hand release and split dividers](../evidence/0203.md#check-macos-hand-release-and-split-dividers) checks normal presses and divider priority.
+
+Next in step 3, move a macOS rectangle on its first press.
