@@ -1642,9 +1642,9 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     // Shift can toggle a rectangle alongside a frame, but the worker
-    // cannot move a selection containing a frame.
+    // cannot move an unlocked frame. Locked members stay in place.
     if let hit, event.modifierFlags.contains(.shift),
-       hit.frame == true || rows.contains(where: { $0.frame == true && selected.contains($0.id) }) {
+       hit.frame == true || rows.contains(where: { $0.frame == true && $0.locked != true && selected.contains($0.id) }) {
       // Inactive presses go through paneCommand so an open position
       // field commits before activation. For removal, wait for release.
       if state.activePane == nil || state.activePane == index {
@@ -1672,8 +1672,8 @@ final class Board: NSView, NSTextFieldDelegate {
     if let hit, hit.nested != true, hit.frame != true {
       // Keep the pressed row while the engine acknowledges its selection.
       // Pointer events can finish the gesture before the reply arrives.
-      let rectangles = rows.filter { $0.frame != true && $0.nested != true }
-      let eligible = Set(rectangles.map(\.id))
+      let candidates = rows.filter { ($0.frame != true || $0.locked == true) && $0.nested != true }
+      let eligible = Set(candidates.map(\.id))
       let extend = selected.allSatisfy { eligible.contains($0) }
       let shift = extend && event.modifierFlags.contains(.shift)
       if extend && selected.contains(hit.id) {
@@ -1688,7 +1688,7 @@ final class Board: NSView, NSTextFieldDelegate {
         apply(["kind": "select", "ids": moveSelection])
       }
       moveScale = pane.scale
-      let locked = Set(rectangles.filter { $0.locked == true }.map(\.id))
+      let locked = Set(candidates.filter { $0.locked == true }.map(\.id))
       movable = moveSelection.filter { !locked.contains($0) }
       moveTarget = hit
       start = p

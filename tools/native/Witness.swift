@@ -589,6 +589,33 @@ extension Board {
             try await settle()
             try await press(parts[0], ids)
           }
+          if trial == "secondary-locked" {
+            try await press(parts[0], [frame.id])
+            guard let sibling = state?.rows.last, sibling.id != frame.id else { throw Failure("Missing sibling") }
+            let box = project(sibling.box)
+            @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat) {
+              let point = convert(CGPoint(x: box.midX + dx, y: box.midY), to: nil)
+              let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.shift],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              switch type {
+              case .leftMouseDown: mouseDown(with: event)
+              case .leftMouseDragged: mouseDragged(with: event)
+              default: mouseUp(with: event)
+              }
+            }
+            fire(.leftMouseDown, 0)
+            fire(.leftMouseDragged, 12)
+            fire(.leftMouseUp, 12)
+            try await settle()
+            guard state?.selection == [frame.id, sibling.id], state?.rows.first?.x == frame.x,
+                  state?.rows.last?.x == sibling.x + 12, state?.revision == 1
+              else { throw Failure("Locked frame group") }
+            history("undo")
+            try await settle()
+            guard state?.rows.last?.x == sibling.x, state?.rows.first?.x == frame.x
+              else { throw Failure("Locked frame undo") }
+          }
           print(trial + " passed")
           return
         }

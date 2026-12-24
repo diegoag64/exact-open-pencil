@@ -275,4 +275,6 @@
 
 [Shift-select a child during a macOS position edit](../evidence/0203.md#shift-select-a-child-during-a-macos-position-edit) checks the board handler while X is pending.
 
-Next in step 3, move a rectangle next to a locked macOS frame.
+[Move a rectangle next to a locked macOS frame](../evidence/0203.md#move-a-rectangle-next-to-a-locked-macos-frame) checks filtering before a group move.
+
+Next in step 3, draw the macOS pixel grid.
