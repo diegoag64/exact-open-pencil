@@ -259,6 +259,10 @@ final class Board: NSView, NSTextFieldDelegate {
   let restorePanels = NSButton(title: "Show UI (⌘ + Backslash)", target: nil, action: nil)
 
   @objc func toggleUI() {
+    if sendingWheel {
+      afterInspector { [weak self] in self?.toggleUI() }
+      return
+    }
     guard !busy, !closed, start == nil, resizing == nil, state?.tour == false else { return }
     layoutSubtreeIfNeeded()
     beforeToggle = panes.isEmpty ? [singlePane] : panes
@@ -1221,10 +1225,22 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func selectionKey(_ event: NSEvent) -> Bool {
     guard window?.firstResponder === self, let state, !state.tour,
-          !state.selection.isEmpty, !busy, start == nil, resizing == nil else { return false }
+          !state.selection.isEmpty, (!busy || sendingWheel), start == nil, resizing == nil else { return false }
+    func select(_ ids: [String]) {
+      guard !event.isARepeat else { return }
+      let pane = state.activePane
+      afterInspector { [weak self] in
+        guard let self else { return }
+        if let pane, pane != self.state?.activePane {
+          self.paneCommand("focusPane", index: pane, ids: ids)
+        } else {
+          self.apply(["kind": "select", "ids": ids])
+        }
+      }
+    }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if event.keyCode == 53 && flags.isEmpty {
-      if !event.isARepeat { apply(["kind": "select", "ids": [String]()]) }
+      select([])
       return true
     }
     guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
@@ -1241,7 +1257,7 @@ final class Board: NSView, NSTextFieldDelegate {
       }
     }
     guard ids != state.selection else { return false }
-    if !event.isARepeat { apply(["kind": "select", "ids": ids]) }
+    select(ids)
     return true
   }
 

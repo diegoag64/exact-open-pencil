@@ -461,6 +461,26 @@ extension Board {
           try await press(53)
           guard state?.selection == [], state?.revision == 0, state?.dirty == false
             else { throw Failure("Expected cleared selection") }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
+          for (key, shift, ids) in [(36, false, parts.map(\.id)), (36, true, [frame.id]), (53, false, [])] {
+            wheelInput(at: CGPoint(x: 100, y: 130), dx: 1, dy: 2, flags: [])
+            guard busy else { throw Failure("Missing wheel request") }
+            try await press(UInt16(key), shift: shift)
+            guard state?.selection == ids, state?.revision == 0, state?.dirty == false
+              else { throw Failure("Selection key lost during wheel") }
+          }
+          for hidden in [true, false] {
+            wheelInput(at: CGPoint(x: 100, y: 130), dx: 1, dy: 2, flags: [])
+            guard busy else { throw Failure("Missing wheel before panel shortcut") }
+            window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "\\", charactersIgnoringModifiers: "\\",
+              isARepeat: false, keyCode: 42)!)
+            try await settle()
+            guard panelsHidden == hidden, state?.revision == 0, state?.dirty == false
+              else { throw Failure("Panel shortcut lost during wheel") }
+          }
           print("selection keys passed")
           return
         }

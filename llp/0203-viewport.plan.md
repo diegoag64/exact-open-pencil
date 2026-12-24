@@ -209,4 +209,6 @@
 
 [Route wheel input across macOS panes](../evidence/0203.md#route-wheel-input-across-macos-panes) checks independent cameras, selection and active pane order.
 
-Next in step 3, check macOS selection and UI shortcuts during wheel input.
+[Keep macOS shortcuts during wheel input](../evidence/0203.md#keep-macos-shortcuts-during-wheel-input) checks selection keys and panel visibility during a camera request.
+
+Next in step 3, check macOS trackpad magnification.
