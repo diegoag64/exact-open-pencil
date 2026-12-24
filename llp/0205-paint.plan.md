@@ -239,4 +239,6 @@
 
 [Keep a generated Aurora frame through a page switch and save](../evidence/0205.md#keep-a-generated-aurora-frame-through-a-page-switch-and-save) checks the downloaded second page with WebGPU disabled.
 
-Next in step 1, deliver a late shader reply during a second page visit.
+[Ignore an expired frame on the next page visit](../evidence/0205.md#ignore-an-expired-frame-on-the-next-page-visit) checks timeout fallback and a distinct current reply.
+
+Next in step 1, render more default procedural shader fills on web.

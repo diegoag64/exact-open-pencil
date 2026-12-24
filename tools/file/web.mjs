@@ -13939,7 +13939,63 @@ async function paintShaderPages(browser, engine) {
   }
 }
 
+async function paintLateFrame(browser, engine) {
+  await withPaintFixture(browser, engine, "aurora-pages", async (canvas, tab) => {
+    const ids = await tab.workers()[0].evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+    const page = index => tab.locator('[data-page="' + ids[index] + '"][data-dirty="false"][aria-busy="false"]');
+    const sample = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 10, f + 10, 1, 1).data];
+    });
+    await tab.evaluate(() => {
+      // Make both requests return null, then take control of reply timing.
+      Object.defineProperty(navigator, "gpu", { value: undefined });
+      const send = MessagePort.prototype.postMessage;
+      const close = MessagePort.prototype.close;
+      const held = new Set();
+      window.replies = [];
+      MessagePort.prototype.postMessage = function (data, ...args) {
+        if (data !== null) return send.call(this, data, ...args);
+        held.add(this);
+        window.replies.push(bytes => {
+          send.call(this, bytes && new Uint8Array(bytes));
+          held.delete(this);
+          close.call(this);
+        });
+      };
+      MessagePort.prototype.close = function () {
+        if (!held.has(this)) close.call(this);
+      };
+    });
+    await canvas.press("PageDown");
+    await tab.waitForFunction(() => window.replies.length === 1);
+    await page(1).waitFor({ timeout: 12000 });
+    assert.deepEqual(await sample(), [0, 255, 0, 255]);
+    await canvas.press("PageUp");
+    await page(0).waitFor();
+    await canvas.press("PageDown");
+    await tab.waitForFunction(() => window.replies.length === 2);
+    // A late red frame must not satisfy the next visit. That request
+    // must consume its own yellow frame, not time out to green again.
+    await tab.evaluate(async () => {
+      const c = document.createElement("canvas");
+      c.width = 80;
+      c.height = 40;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "red";
+      ctx.fillRect(0, 0, 80, 40);
+      const blob = await new Promise(resolve => c.toBlob(resolve));
+      window.replies[0](await blob.arrayBuffer());
+    });
+    await tab.evaluate(bytes => window.replies[1](bytes), Array.from(await readFile(capture + "/overlap-next.png")));
+    await page(1).waitFor();
+    assert.deepEqual(await sample(), [255, 255, 0, 255]);
+    console.log(engine, "late Aurora ignored");
+  });
+}
+
 async function paintOverlap(browser, engine) {
+  await paintLateFrame(browser, engine);
   await paintShaderPages(browser, engine);
   await paintStaleFrame(browser, engine);
   await paintAurora(browser, engine);
