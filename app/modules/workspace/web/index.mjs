@@ -53,7 +53,8 @@ function guideHit(pane, page, x, y) {
   return best;
 }
 
-function drawGuides(svg, height, scale, left, top, guides, frame, preview, selected) {
+function drawGuides(svg, height, scale, left, top, guides, frame, preview, selected, hovered) {
+  const labels = [];
   svg.setAttribute("height", height);
   let lines = "";
   function line({ axis, position }, owner, index) {
@@ -67,7 +68,19 @@ function drawGuides(svg, height, scale, left, top, guides, frame, preview, selec
       ? `x1="${at}" x2="${at}" y1="${owner ? dy : 0}" y2="${owner ? dy + owner.height * scale : "100%"}"`
       : `y1="${at}" y2="${at}" x1="${owner ? dx : 0}" x2="${owner ? dx + owner.width * scale : "100%"}"`;
     const active = selected && selected.from === owner?.id && selected.index === index;
-    const style = active ? 'data-selected="true" stroke="#1a73f2"' : 'stroke="#d94a33" stroke-opacity=".78"';
+    const hot = hovered && hovered.from === owner?.id && hovered.index === index;
+    const dragging = index === undefined;
+    if (preview ? dragging : active || hot) {
+      const placement = axis === "x" ? `x="${at}" y="13" text-anchor="middle"`
+        : `transform="translate(13 ${at}) rotate(-90)" x="2" y="3"`;
+      labels.push(`<text class="guide-position" fill="#f24822" ${placement}>${Math.round(position * 100) / 100}</text>`);
+    }
+    const style = active ? 'data-selected="true" stroke="#1a73f2"' :
+      dragging ? 'stroke="#1a73f2"' : hot ? 'stroke="#f56642"' : 'stroke="#d94a33" stroke-opacity=".78"';
+    if (dragging && owner) {
+      const path = axis === "x" ? `M${at} 0V${height}` : `M0 ${at}H${svg.clientWidth}`;
+      lines += `<path d="${path}" stroke="#1a73f2" stroke-dasharray="3 4"/>`;
+    }
     lines += `<line data-axis="${axis}" data-position="${position}" ${style} ${segment}/>`;
   }
   guides.forEach((guide, i) => line(guide, null, i));
@@ -77,11 +90,12 @@ function drawGuides(svg, height, scale, left, top, guides, frame, preview, selec
     svg.innerHTML = lines;
     svg.lines = lines;
   }
+  return labels.join("");
 }
 
 // The rulers follow the display camera, including transient pan and zoom.
 // Use bounded screen steps so large world coordinates cannot stall a loop.
-function drawRulers(svg, width, height, scale, left, top, visible, outlines, ctx) {
+function drawRulers(svg, width, height, scale, left, top, visible, outlines, ctx, guideLabels) {
   svg.style.display = visible ? "block" : "none";
   if (!visible) return;
   const bounds = [Infinity, -Infinity, Infinity, -Infinity];
@@ -94,7 +108,8 @@ function drawRulers(svg, width, height, scale, left, top, visible, outlines, ctx
     bounds[3] = Math.max(bounds[3], minY + box.height);
   }
   const key = [width, height, scale, left, top, ...bounds].join(",");
-  if (svg.dataset.camera === key) return;
+  if (svg.dataset.camera === key && svg.guideLabels === guideLabels) return;
+  svg.guideLabels = guideLabels;
   svg.dataset.camera = key;
   svg.setAttribute("height", height);
   const raw = 100 / scale;
@@ -147,7 +162,7 @@ function drawRulers(svg, width, height, scale, left, top, visible, outlines, ctx
   }
   svg.innerHTML = `<path fill="var(--panel)" d="M0 0H${width}V20H20V${height}H0Z"/>
     <path stroke="var(--border)" d="M0 19.5H${width}M19.5 0V${height}"/>
-    <path stroke="var(--muted)" d="${ticks.join("")}"/>${labels.join("")}${marks.join("")}
+    <path stroke="var(--muted)" d="${ticks.join("")}"/>${labels.join("")}${marks.join("")}${guideLabels}
     <rect width="19" height="19" fill="var(--panel)"/>`;
 }
 
@@ -1752,12 +1767,13 @@ class Workspace {
     }
     const guidesHidden = this.state.tour || this.tabs.get(this.active)?.hideGuides;
     if (guidesHidden || index !== (this.state.activePane ?? 0)) delete canvas.dataset.guideAxis;
-    drawGuides(canvas.previousElementSibling, height, displayScale, preview?.left ?? left, preview?.top ?? top,
+    const guideLabels = drawGuides(canvas.previousElementSibling, height, displayScale, preview?.left ?? left, preview?.top ?? top,
       guidesHidden ? [] : page.guides ?? [], !guidesHidden && page.rows[0]?.parts ? page.rows[0] : null,
       !guidesHidden && this.drag?.canvas === canvas && this.drag.guidePreview,
-      index === (this.state.activePane ?? 0) && this.tabs.get(this.active)?.selectedGuide);
+      index === (this.state.activePane ?? 0) && this.tabs.get(this.active)?.selectedGuide,
+      this.hover?.index === index && this.hover.guide);
     drawRulers(canvas.nextElementSibling, width, height, displayScale, preview?.left ?? left, preview?.top ?? top,
-      !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx);
+      !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx, guideLabels);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
     ctx.lineWidth = 2 / displayScale;
@@ -1769,7 +1785,7 @@ class Workspace {
       ctx.strokeRect(0, 0, row.width, row.height);
       ctx.restore();
     }
-    if (this.hover?.index === index) {
+    if (this.hover?.index === index && this.hover.row) {
       const { x, y, width, height, outline, axes } = this.hover.row;
       ctx.lineWidth = 1 / scale;
       ctx.strokeStyle = "#285df6";
@@ -2320,7 +2336,12 @@ class Workspace {
         const target = guideTarget(e);
         if (target) {
           c.dataset.guideAxis = target.axis;
-          return this.clearHover();
+          if (target.index === undefined) return this.clearHover();
+          const current = this.hover?.guide;
+          if (this.hover?.index === index && current?.from === target.from && current?.index === target.index) return;
+          this.clearHover();
+          this.hover = { index, guide: target };
+          return this.paintPane(pane, index);
         }
         delete c.dataset.guideAxis;
         const row = this.canvasHit(index, e);

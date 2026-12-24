@@ -161,4 +161,6 @@
 
 [Select and delete web guides](../evidence/0203.md#select-and-delete-web-guides) checks keyboard removal and selection clearing.
 
-Next in step 2, check guide position labels on rulers.
+[Show guide positions on rulers](../evidence/0203.md#show-guide-positions-on-rulers) checks owner coordinates during drag, hover and selection.
+
+Next in step 2, check Alt duplication at unchanged positions.
