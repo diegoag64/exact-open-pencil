@@ -66,6 +66,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.arabic = code == "ar"
     board.savePanel = .init(prompt: prompt, suffix: suffix, message: message)
     board.operationLabels = operations
+    if let labels = module.forProperty("minimapLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {
+      board.minimapLabels = labels
+      try? emitMinimapLabel(labels[0])
+    }
     if let label = module.forProperty("pixelSnapLabels")?.forProperty(code), label.isString {
       board.pixelSnapLabel = label.toString()
     }
@@ -132,6 +136,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.localize = { [weak self] languages, saved in
       self?.localize(languages, saved, persist: false)
     }
+    board.minimapChanged = { [weak self] shown in try? self?.emitMinimapShown(shown) }
     board.startRecents()
     board.picker = { [weak self] id, focusTab in
       try? self?.emitPicker(id)
@@ -174,8 +179,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {
-      // No minimap label is published until the native overlay is available.
-      case .toggleMinimap: break
+      case .toggleMinimap:
+        board.toggleMinimap(nil)
+        board.window?.makeFirstResponder(board)
       case .toggleUI: board.toggleUI()
       case .scrollTabs, .setInterfaceScale, .setRecentView, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)

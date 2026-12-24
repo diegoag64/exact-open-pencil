@@ -12,9 +12,11 @@ private final class TestRecents {
   private var homeView: URL { marker.deletingLastPathComponent().appendingPathComponent("home-view.txt") }
   private var motion: URL { marker.deletingLastPathComponent().appendingPathComponent("motion.txt") }
   private var mirror: URL { marker.deletingLastPathComponent().appendingPathComponent("mirror.txt") }
+  private var minimap: URL { marker.deletingLastPathComponent().appendingPathComponent("minimap.txt") }
   private var pixelSnap: URL { marker.deletingLastPathComponent().appendingPathComponent("pixel-snap.txt") }
   private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
   func string(forKey key: String) -> String? {
+    if key == "pencil.showMinimap" { return try? String(contentsOf: minimap, encoding: .utf8) }
     if key == "pencil.snapToPixelGrid" { return try? String(contentsOf: pixelSnap, encoding: .utf8) }
     if key == "open-pencil:home-files-view" { return try? String(contentsOf: homeView, encoding: .utf8) }
     if key == "open-pencil:theme" { return try? String(contentsOf: theme, encoding: .utf8) }
@@ -23,7 +25,7 @@ private final class TestRecents {
     if key == "open-pencil-locale" { return (try? String(contentsOf: language, encoding: .utf8)) ?? ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
     return try? String(contentsOf: preference, encoding: .utf8)
   }
-  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? {
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
@@ -569,6 +571,29 @@ extension Board {
           mouseUp(with: pointer(.leftMouseUp, 48))
           guard try strips() == marked, state?.revision == 2 else { throw Failure("Ruler cancel") }
           print("ruler ticks passed")
+          return
+        }
+        if trial == "minimap-hide" {
+          guard let window else { throw Failure("Missing minimap window") }
+          var left = false
+          for _ in 0..<600 where showMinimap {
+            if window.firstResponder !== self { left = true }
+            try await Task.sleep(for: .milliseconds(10))
+          }
+          try await Task.sleep(for: .milliseconds(150))
+          guard left, !showMinimap, window.firstResponder === self else {
+            throw Failure("Minimap View focus")
+          }
+          print("minimap focus passed")
+          return
+        }
+        if trial == "minimap-menu" {
+          guard let state, let menu = zoomMenus.first?.menu, let item = menu.item(withTitle: "Minimap"),
+                overview(singlePane, 0, state) == nil else { throw Failure("Minimap persisted hide") }
+          menu.performActionForItem(at: menu.index(of: item))
+          guard overview(singlePane, 0, state) != nil, item.title == "Hide minimap", !busy,
+                state.revision == 0 else { throw Failure("Minimap menu restore") }
+          print("minimap menu passed")
           return
         }
         if trial == "minimap" {

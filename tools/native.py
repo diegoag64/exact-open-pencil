@@ -699,7 +699,7 @@ def verify_view_menu(product, folder):
     for appearance in ["light", "dark"]:
         for state, script, expected in [
             ("open", show + "key:\uf701:125", "zoom-fit"),
-            ("cap", splits + show + "key:\uf700:126", "toggle-ui"),
+            ("cap", splits + show + "key:\uf700:126", "view-minimap"),
         ]:
             trial = "view-" + state + "-" + appearance
             launch(product, folder, trial, "wait:2500;" + script + ";wait:400", appearance)
@@ -780,6 +780,12 @@ def verify_page_visits(product, folder):
     for trial in ("pixel-snap-disable", "pixel-snap-enable"):
         result = launch(product, work / "hidden", trial, "wait:5000", "light")
         assert "pixel snap passed" in result, result
+    result = launch(product, work / "hidden", "minimap-hide",
+                    "wait:2200;press:view-menu;wait:400;key:\uf700:126;wait:300;press:view-minimap;wait:500", "light")
+    assert "minimap focus passed" in result, result
+    assert (work / "hidden/minimap.txt").read_text() == "off"
+    result = launch(product, work / "hidden", "minimap-menu", "wait:5000", "light")
+    assert "minimap menu passed" in result, result
     result = launch(product, work / "hidden", "minimap", "wait:5000", "light")
     assert "minimap passed" in result, result
     verify_minimap_marker(work / "hidden")

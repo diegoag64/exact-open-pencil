@@ -329,4 +329,6 @@
 
 [Pan with the macOS minimap](../evidence/0203.md#pan-with-the-macos-minimap) checks the viewport grab offset, cancellation and release.
 
-Next in step 3, toggle the macOS minimap.
+[Toggle the macOS minimap](../evidence/0203.md#toggle-the-macos-minimap) checks View, Zoom and preference persistence.
+
+Next in step 3, delay macOS minimap refits.

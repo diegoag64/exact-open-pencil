@@ -115,6 +115,24 @@ final class Board: NSView, NSTextFieldDelegate {
   var recents: ((String) -> Void)?
   private let recentStore = UserDefaults.standard
   var limitChanged: ((String) -> Void)?
+  var minimapChanged: ((Bool) -> Void)?
+  private let minimapKey = "pencil.showMinimap"
+  private var showMinimap = true
+  var minimapLabels = ["Minimap", "Hide minimap"] {
+    didSet { updateMinimapMenus() }
+  }
+  private func updateMinimapMenus() {
+    for menu in zoomMenus { menu.menu?.item(withTag: -3)?.title = minimapLabels[showMinimap ? 1 : 0] }
+  }
+  @objc func toggleMinimap(_ sender: Any?) {
+    guard !closed, state?.tour == false, start == nil, resizing == nil else { return }
+    showMinimap.toggle()
+    recentStore.set(showMinimap ? "on" : "off", forKey: minimapKey)
+    updateMinimapMenus()
+    minimapChanged?(showMinimap)
+    clearHover()
+    needsDisplay = true
+  }
   private let pixelSnapKey = "pencil.snapToPixelGrid"
   private var snapToPixels = true {
     didSet {
@@ -153,6 +171,8 @@ final class Board: NSView, NSTextFieldDelegate {
   func startRecents() {
     guard !started else { return }
     started = true
+    showMinimap = recentStore.string(forKey: minimapKey) != "off"
+    updateMinimapMenus()
     snapToPixels = recentStore.string(forKey: pixelSnapKey) != "off"
     recentLimit = parseLimit(recentStore.string(forKey: limitKey) ?? "") ?? 10
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
@@ -164,6 +184,7 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       themeChanged?(themeSetting)
       recentViewChanged?(recentStore.string(forKey: recentViewKey) == "list" ? "list" : "grid")
+      minimapChanged?(showMinimap)
       motionChanged?(recentStore.string(forKey: motionKey) == "off" ? "off" : "system")
       mirrorInterface = recentStore.string(forKey: mirrorKey) != "off"
       mirrorChanged?(mirrorInterface ? "on" : "off")
@@ -493,7 +514,7 @@ final class Board: NSView, NSTextFieldDelegate {
   // Match minimap/geometry.ts. Work in board points so split panes
   // share the same hit and draw transform.
   private func overview(_ pane: Pane, _ index: Int, _ state: Snapshot) -> Overview? {
-    guard !panelsHidden, !state.tour else { return nil }
+    guard showMinimap, !panelsHidden, !state.tour else { return nil }
     let content = state.visibleLayers(in: index).reduce(CGRect.null) { $0.union($1.worldBox) }
     guard !content.isNull else { return nil }
     let w = max(1, content.width), h = max(1, content.height)
@@ -583,6 +604,10 @@ final class Board: NSView, NSTextFieldDelegate {
       snap.state = snapToPixels ? .on : .off
       control.menu?.addItem(.separator())
       control.menu?.addItem(snap)
+      let mapItem = NSMenuItem(title: minimapLabels[1], action: #selector(toggleMinimap(_:)), keyEquivalent: "")
+      mapItem.target = self
+      mapItem.tag = -3
+      control.menu?.addItem(mapItem)
       addSubview(control)
     }
     for handle in handles {
