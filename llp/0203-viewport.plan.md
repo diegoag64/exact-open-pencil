@@ -429,4 +429,6 @@
 
 [Track real cover resources across twenty opens](../evidence/0203.md#track-real-cover-resources-across-twenty-opens) checks first-page readiness and release with a dirty design retained.
 
-Next in step 3, check section clicks and marquee selection in the pinned two-frame scene.
+[Select frames and drag inside a section](../evidence/0203.md#select-frames-and-drag-inside-a-section) checks padding clicks, secondary clicks and a marquee inside a simple section.
+
+Next in step 3, check plain hits inside a populated section frame.

@@ -399,6 +399,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let pane: Pane
     let rows: [Layer]
     let nested: Bool
+    let section: Bool
     var rect: CGRect?
     var ids = [String]()
   }
@@ -896,7 +897,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if p.y >= pane.bounds.maxY - 132, (p.x >= pane.bounds.maxX - 172 || p.x <= pane.bounds.minX + 180),
        overview(pane, index, state)?.map.bounds.contains(p) == true { clearHover(); return }
     let editable = index == (state.activePane ?? 0) && !hiddenGuides.contains(active)
-      && (!state.framed || state.rows.first?.parts != nil)
+      && (!state.framed || (state.rows.first?.parts != nil && state.rows.first?.section != true))
     let left = p.x < pane.bounds.minX + 20, top = p.y < pane.bounds.minY + 20
     if rulersVisible && (left || top) {
       clearHover()
@@ -2362,7 +2363,7 @@ final class Board: NSView, NSTextFieldDelegate {
       if let active = state.activePane, active != index {
         paneCommand("focusPane", index: index)
       } else if !secondary, !busy, !hiddenGuides.contains(active),
-                !state.framed || state.rows.first?.parts != nil,
+                !state.framed || (state.rows.first?.parts != nil && state.rows.first?.section != true),
                 (p.x < pane.bounds.minX + 20) != (p.y < pane.bounds.minY + 20),
                 window?.makeFirstResponder(self) == true, !busy {
         start = p
@@ -2371,7 +2372,7 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     if !secondary, !busy, index == (state.activePane ?? 0), !hiddenGuides.contains(active),
-       !state.framed || state.rows.first?.parts != nil, let source = guideHit(p, in: pane, state: state) {
+       !state.framed || (state.rows.first?.parts != nil && state.rows.first?.section != true), let source = guideHit(p, in: pane, state: state) {
       guard window?.makeFirstResponder(self) == true, !busy else { return }
       if !state.selection.isEmpty {
         let visibility = guideVisibility
@@ -2436,7 +2437,9 @@ final class Board: NSView, NSTextFieldDelegate {
         world.x >= $0.box.minX && world.x <= $0.box.maxX &&
         world.y >= $0.box.minY && world.y <= $0.box.maxY }
       start = p
-      marquee = Marquee(index: index, pane: pane, rows: container?.parts ?? rows, nested: container != nil)
+      marquee = Marquee(index: index, pane: pane, rows: container?.parts ?? rows, nested: container != nil,
+                        section: container?.section == true)
+      if let container, container.section == true && selected.isEmpty { marquee?.ids = [container.id] }
       needsDisplay = true
       return
     }
@@ -2559,6 +2562,7 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     if var box = marquee {
+      if box.section && box.rect == nil && hypot(p.x - start.x, p.y - start.y) < 3 { return }
       let rect = CGRect(x: min(p.x, start.x), y: min(p.y, start.y),
                         width: abs(p.x - start.x), height: abs(p.y - start.y))
       box.rect = rect

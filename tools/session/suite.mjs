@@ -112,6 +112,28 @@ test("selection can reach a frame child without granting nested edits", () => {
   session.close();
 });
 
+test("direct section frames can be selected without gaining edit rights", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const section = graph.createNode("SECTION", page.id, {});
+  const frame = graph.createNode("FRAME", section.id, {});
+  const leaf = graph.createNode("RECTANGLE", frame.id, {});
+  const other = graph.addPage("Other");
+  const session = bindDocument("section", graph);
+  const a = session.attach("canvas"), b = session.attach("split", "read");
+  equal(send(b, select(frame.id)).selection, [frame.id]);
+  equal(a.snapshot().selection, []);
+  reject(a, select(leaf.id), "unknown-layer");
+  reject(a, move(frame.id, 10), "unknown-layer");
+  reject(a, { kind: "delete", id: frame.id }, "unknown-layer");
+  equal(a.beginDrag(frame.id), null);
+  equal(a.snapshot().revision, 0);
+  equal(a.snapshot().dirty, false);
+  send(b, { kind: "page", id: other.id });
+  reject(b, select(frame.id), "unknown-layer");
+  session.close();
+});
+
 test("deeper frame selection follows ancestry without changing edit ownership", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -720,6 +742,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 });
 
-if (passed.length !== 19) throw Error("incomplete session suite");
+if (passed.length !== 20) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

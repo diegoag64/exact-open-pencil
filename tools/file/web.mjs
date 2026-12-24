@@ -6205,6 +6205,108 @@ async function frameCards(browser, engine) {
   assert(large.pathMs <= Math.max(small.pathMs * ratio * 2, 10), engine + " replay scaling");
 }
 
+async function sectionClicks(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1600, height: 960 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.section-clicks.fig");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const [x, y] = await canvas.evaluate(el => {
+      const m = el.getContext("2d").getTransform(), b = el.getBoundingClientRect();
+      if (m.a !== 1) throw Error("Expected unscaled section");
+      return [b.left + m.e, b.top + m.f];
+    });
+    const ids = new Map();
+    async function press(dx, dy, name, button = "left") {
+      await tab.mouse.click(x + dx, y + dy, { button });
+      await board.waitFor();
+      const id = await board.getAttribute("data-selection");
+      if (!name) return assert.equal(id, "");
+      assert(id && !id.includes(","));
+      const selected = tab.locator(".inspector #name");
+      assert.equal((await selected.innerText()).trim(), name);
+      if (ids.has(name)) assert.equal(id, ids.get(name));
+      ids.set(name, id);
+      assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    await press(700, 400, "Section");
+    await canvas.press("Escape");
+    await board.waitFor();
+    for (const [dx, dy, name] of [[450, 180, "Full"], [150, 155, "Empty"], [700, 400, "Section"]]) {
+      await press(dx, dy, name, "right");
+      await canvas.press("Escape");
+      await board.waitFor();
+    }
+    async function drag(dx, dy) {
+      await tab.mouse.move(x + dx, y + dy);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 500, y + 250, { steps: 10 });
+      await tab.mouse.up();
+      await board.waitFor();
+    }
+    // CanvasPointer.drag uses canvas coordinates. Subtract the driver's 50px pan.
+    await drag(30, 50);
+    const both = [ids.get("Empty"), ids.get("Full")].join(",");
+    assert.equal(await board.getAttribute("data-selection"), both);
+    await tab.mouse.click(x + 150, y + 155);
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), both);
+    await tab.screenshot({ path: capture + "/" + engine + "-section-clicks.png" });
+    await press(700, 400, "");
+    await drag(80, 100);
+    assert.equal(await board.getAttribute("data-selection"), ids.get("Empty"));
+    await press(700, 400, "");
+    await press(700, 400, "Section");
+    await canvas.press("Escape");
+    await board.waitFor();
+    if (engine === "chromium") {
+      const session = await tab.context().newCDPSession(tab);
+      try {
+        const first = { x: x + 610, y: y + 420, id: 0 };
+        const second = { x: x + 700, y: y + 420, id: 1 };
+        for (const [type, touchPoints] of [
+          ["touchStart", [first]], ["touchStart", [first, second]],
+          ["touchMove", [first, { ...second, x: x + 745 }]], ["touchCancel", []],
+        ]) {
+          await session.send("Input.dispatchTouchEvent", { type, touchPoints });
+          await board.waitFor();
+          assert.equal(await board.getAttribute("data-selection"), "", type + " must not commit tap");
+          if (type === "touchMove")
+            assert.equal(await canvas.evaluate(el => el.getContext("2d").getTransform().a), 1.5);
+        }
+        assert.equal(await canvas.evaluate(el => el.getContext("2d").getTransform().a), 1);
+      } finally {
+        await session.detach();
+      }
+    }
+    for (const expected of [ids.get("Section"), ""]) {
+      await tab.touchscreen.tap(x + 750, y + 450);
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " section tap");
+    }
+    for (const expected of [ids.get("Section"), ""]) {
+      await canvas.evaluate((el, [clientX, clientY]) => {
+        for (const type of ["pointerdown", "pointerup"])
+          el.dispatchEvent(new PointerEvent(type, { pointerType: "pen", pointerId: 67,
+            isPrimary: true, button: 0, clientX, clientY, bubbles: true, cancelable: true }));
+      }, [x + 750, y + 450]);
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " section pen");
+    }
+    assert.equal(await board.getAttribute("data-undo"), "");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function largeCover(browser, engine, heavy = false, section = false) {
   if (!section) await largeCover(browser, engine, heavy, true);
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
@@ -9844,6 +9946,7 @@ async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
+  await sectionClicks(browser, engine);
   await largeCover(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await largeCover(browser, engine, true);
   await navigationReversals(browser, engine);

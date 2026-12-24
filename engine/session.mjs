@@ -61,6 +61,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     let parent = node.parentId;
     while (parent && !seen.has(parent)) {
       const frame = graph.getNode(parent);
+      if (frame?.type === "SECTION") {
+        return node.type === "FRAME" && node.parentId === parent && !frame.internalOnly && frame.parentId === page;
+      }
       if (frame?.type !== "FRAME" || frame.internalOnly) return false;
       if (frame.parentId === page) return true;
       seen.add(parent);

@@ -1522,6 +1522,51 @@ extension Board {
           print("guide lines passed")
           return
         }
+        if trial == "section-clicks" {
+          guard let window, let section = state?.rows.first, let children = section.parts,
+                children.map({ $0.name }) == ["Empty", "Full"] else { throw Failure("Missing section frames") }
+          @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+            let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+            return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          }
+          @MainActor func check(_ ids: [String]) async throws {
+            try await settle()
+            guard state?.selection == ids, state?.revision == 0, state?.dirty == false, state?.undo == nil
+              else { throw Failure("Section selection " + ids.joined(separator: ",")) }
+          }
+          @MainActor func padding() {
+            mouseDown(with: event(.leftMouseDown, 700, 400))
+            mouseUp(with: event(.leftMouseUp, 700, 400))
+          }
+          padding()
+          try await check([section.id])
+          rightMouseDown(with: event(.rightMouseDown, 450, 180))
+          try await check([children[1].id])
+          rightMouseDown(with: event(.rightMouseDown, 150, 155))
+          try await check([children[0].id])
+          rightMouseDown(with: event(.rightMouseDown, 700, 400))
+          try await check([section.id])
+          padding()
+          try await check([])
+          // CanvasPointer.drag starts at (80,100) with a 50pt pan.
+          mouseDown(with: event(.leftMouseDown, 30, 50))
+          mouseDragged(with: event(.leftMouseDragged, 500, 250))
+          mouseUp(with: event(.leftMouseUp, 500, 250))
+          try await check(children.map { $0.id })
+          mouseDown(with: event(.leftMouseDown, 150, 155))
+          mouseUp(with: event(.leftMouseUp, 150, 155))
+          try await check(children.map { $0.id })
+          padding()
+          try await check([])
+          mouseDown(with: event(.leftMouseDown, 80, 100))
+          mouseDragged(with: event(.leftMouseDragged, 500, 250))
+          mouseUp(with: event(.leftMouseUp, 500, 250))
+          try await check([children[0].id])
+          print("section clicks passed")
+          return
+        }
         if trial == "frame-box" {
           guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
                 children.count == 4 else { throw Failure("Expected scoped marquee scene") }

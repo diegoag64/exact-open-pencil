@@ -40,6 +40,11 @@ function leftInk(graph, parent, width = 240) {
   });
 }
 
+const clickScene = new SceneGraph();
+const { createSectionClickScene } = await import("./tests/helpers/canvas/section-clicks/scene.ts");
+createSectionClickScene(clickScene, clickScene.getPages()[0].id);
+await Bun.write(process.env.GEOMETRY + ".section-clicks.fig", (await figFormat.writeDocument(clickScene)).data);
+
 const cover = new SceneGraph();
 const section = cover.createNode("SECTION", cover.getPages()[0].id, {
   name: "Cover", clipsContent: false, width: 320, height: 5576, fills: [solid(0.2, 0.3, 0.9)],

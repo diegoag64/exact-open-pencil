@@ -158,10 +158,24 @@ function hitRows(rows) {
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
     // Only the leading frame has child and guide navigation. Additional
     // frames are selectable as a unit, with the same read-only placement.
-    // A section shares frame placement controls but stays atomic. It
-    // cannot own guides or expose editable children through this view.
     if (container(n)) row.frame = true;
-    if (n.type === "SECTION") continue;
+    if (n.type === "SECTION") {
+      // Open a simple frame row for navigation only. More complex sections
+      // retain the atomic cover fallback and no section owns frame guides.
+      if (row !== rows[0] || n.flipX || n.flipY || n.skew || n.layoutMode !== "NONE") continue;
+      const frames = graph.getChildren(n.id);
+      if (!frames.length || !frames.every(c => c.type === "FRAME" && c.visible && !c.isMask &&
+          !c.internalOnly && !c.rotation && !c.skew && !c.flipX && !c.flipY && c.layoutMode === "NONE")) continue;
+      row.section = true;
+      row.hasPaint = true;
+      row.clip = n.clipsContent;
+      row.parts = frames.map(c => ({
+        id: c.id, name: c.name, nested: true, locked: c.locked, frame: true, hasPaint: true,
+        x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
+        panel: { x: panelNumber(c.x), y: panelNumber(c.y), dx: 0, dy: 0 },
+      }));
+      continue;
+    }
     if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
       const children = graph.getChildren(n.id);
       // Nested frames start closed. Only expose their direct rectangle

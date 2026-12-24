@@ -913,6 +913,12 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.section.fig").rename(section / "gold-preview.fig")
     result = launch(product, section, "section-cover", "wait:5000", "light")
     assert "section cover passed" in result, result
+    clicks = work / "section-clicks"
+    clicks.mkdir()
+    (clicks / "welcome.done").touch()
+    (work / "geometry.fig.section-clicks.fig").rename(clicks / "gold-preview.fig")
+    result = launch(product, clicks, "section-clicks", "wait:5000", "light")
+    assert "section clicks passed" in result, result
     turned = work / "nested-turn"
     turned.mkdir()
     (turned / "welcome.done").touch()

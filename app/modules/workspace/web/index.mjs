@@ -2499,7 +2499,7 @@ class Workspace {
       // Leave ordinary selection and pane activation available wherever
       // this canvas cannot determine the guide owner.
       if (e.pointerType !== "mouse" || tab?.hideGuides || index !== (this.state.activePane ?? 0) ||
-          (this.state.framed && !this.state.rows[0]?.parts)) return;
+          (this.state.framed && (!this.state.rows[0]?.parts || this.state.rows[0]?.section))) return;
       if (!tab?.hideRulers && (e.offsetX < 20) !== (e.offsetY < 20))
         return { axis: e.offsetX < 20 ? "x" : "y" };
       return guideHit(pane, this.state.panePages?.[index] ?? this.state, e.offsetX, e.offsetY);
@@ -2648,9 +2648,12 @@ class Workspace {
       }
       const target = this.canvasHit(index, e, false, true);
       const scope = target?.parts;
-      const hit = scope ? null : target;
-      // A plain press on a selected child keeps the rest of the selection.
       const prior = this.state.paneSelections?.[index] ?? this.state.selection;
+      // Non-mouse padding presses use the normal tap path. A second
+      // contact can still cancel a deferred touch selection.
+      const tapSection = target?.section && e.pointerType !== "mouse" && !prior.length;
+      const hit = scope && !tapSection ? null : target;
+      // A plain press on a selected child keeps the rest of the selection.
       const pressIds = hit?.nested && prior.includes(hit.id) ? prior : hit ? [hit.id] : [];
       if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {
         const frame = (this.state.panePages?.[index] ?? this.state).rows[0];
@@ -2676,7 +2679,9 @@ class Workspace {
           ? { id: draft.id, axis: draft.field === this.fields[0] ? "x" : "y", value } : null;
         c.setPointerCapture(e.pointerId);
         const { left, top, scale } = pane;
-        this.drag = { canvas: c, pointer: e.pointerId, boxIds: [], scope, edit, pressView: { left, top, scale },
+        this.drag = { canvas: c, pointer: e.pointerId,
+          boxIds: target?.section && !prior.length ? [target.id] : [],
+          section: target?.section, scope, edit, pressView: { left, top, scale },
           startX: (e.offsetX - left) / scale, startY: (e.offsetY - top) / scale };
         return this.paintPane(pane, index);
       }
@@ -2770,6 +2775,8 @@ class Workspace {
         const cx = (e.offsetX - left) / scale, cy = (e.offsetY - top) / scale;
         const x = Math.min(startX, cx), y = Math.min(startY, cy);
         const width = Math.abs(cx - startX), height = Math.abs(cy - startY);
+        if (!this.drag.marquee && this.drag.section &&
+            Math.hypot(width, height) * scale < 3) return;
         this.drag.marquee = { x, y, width, height };
         const page = this.state.panePages?.[index] ?? this.state;
         const edit = this.drag.edit;

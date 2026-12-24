@@ -28,7 +28,7 @@ struct Layer: Decodable {
     return nil
   }
 
-  let nested, clip, frame, emptyFrame, hasPaint: Bool?
+  let nested, clip, frame, section, emptyFrame, hasPaint: Bool?
 
   struct Outline: Decodable {
     let cornerRadius: CGFloat
