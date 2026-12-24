@@ -140,6 +140,8 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   return resolveObjectPixelSnap(ids, bounds, targets, editor, guides);
 }
 
+const selectionColor = "#3b82f5";
+
 // Collect overlay placements alongside the bitmaps so a later sibling
 // cannot cover the outline of an earlier selection.
 function drawScene(ctx, rows, images, moving, selection) {
@@ -166,7 +168,7 @@ function drawSelectionOutlines(ctx, outlines, scale) {
   ctx.save();
   // Default OpenPencil accent, one screen pixel regardless of zoom.
   ctx.lineWidth = 1 / scale;
-  ctx.strokeStyle = "#3b82f5";
+  ctx.strokeStyle = selectionColor;
   for (const { x, y, row } of outlines) {
     ctx.save();
     ctx.translate(x, y);
@@ -211,7 +213,7 @@ function drawSelectionSize(ctx, outlines, zoom, ratio) {
   ctx.textBaseline = "alphabetic";
   ctx.font = SIZE_FONT_SIZE + "px system-ui";
   const width = ctx.measureText(text).width + 2 * SIZE_PILL_PADDING_X;
-  ctx.fillStyle = "#285df6";
+  ctx.fillStyle = selectionColor;
   ctx.beginPath();
   ctx.roundRect(-width / 2, SIZE_PILL_PADDING_Y, width, SIZE_PILL_HEIGHT, SIZE_PILL_RADIUS);
   ctx.fill();

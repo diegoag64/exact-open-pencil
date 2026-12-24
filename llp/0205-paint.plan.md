@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `app/modules/workspace/macos/Board.swift`, `tools/native.py`, `tools/native/Witness.swift`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/paint.mjs`, `tools/file/web.mjs`
-**Source:** `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
+**Source:** `packages/core/src/canvas/labels/selection.ts`, `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
 **Related:** LLP 0203
 
 ## Properties
@@ -27,4 +27,6 @@
 
 [Compare AppKit selection over artwork](../evidence/0205.md#compare-appkit-selection-over-artwork) checks the same document on a 2× Mac display.
 
-Next in step 1, compare the selection size label against the default accent.
+[Use the selection color for dimensions](../evidence/0205.md#use-the-selection-color-for-dimensions) checks the label background above the text.
+
+Next in step 1, compare the hover outline and marquee with Core.

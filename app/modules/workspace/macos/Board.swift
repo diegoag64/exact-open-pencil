@@ -1181,6 +1181,8 @@ final class Board: NSView, NSTextFieldDelegate {
     return number(size.width) + " × " + number(size.height)
   }
 
+  private static let selectionColor = NSColor(srgbRed: 59/255, green: 130/255, blue: 245/255, alpha: 1)
+
   private func drawSizeLabel(_ box: CGRect, layer: Layer?, in pane: Pane, delta: CGPoint) {
     let projected = pane.project(box)
     guard max(projected.width, projected.height) >= 10 else { return }
@@ -1205,7 +1207,7 @@ final class Board: NSView, NSTextFieldDelegate {
     context.translateBy(x: at.x, y: at.y)
     context.rotate(by: angle)
     let pill = CGRect(x: -width / 2, y: 6, width: width, height: 18)
-    NSColor.controlAccentColor.setFill()
+    Self.selectionColor.setFill()
     NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
     text.draw(at: CGPoint(x: pill.minX + 6, y: pill.minY + 13 - font.ascender), withAttributes: attributes)
   }
@@ -1379,7 +1381,7 @@ final class Board: NSView, NSTextFieldDelegate {
             selectedBounds = selectedBounds.union(row.localBox.applying(row.transform(at: box.origin)))
           }
           if selection.contains(row.id) {
-            NSColor(srgbRed: 59/255, green: 130/255, blue: 245/255, alpha: 1).setStroke()
+            Self.selectionColor.setStroke()
           } else {
             NSColor.controlAccentColor.setStroke()
           }

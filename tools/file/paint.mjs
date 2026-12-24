@@ -1,3 +1,4 @@
+import { LABEL_FONT_SIZE, SIZE_FONT_SIZE } from "@open-pencil/core/constants";
 // Run inside the pinned checkout. The reference draws both layers together,
 // independently of the port's per-layer worker images.
 import { DEFAULT_ACCENT, accentBaseColor, deriveAccentPalette } from "./src/app/shell/accent/palette.ts";
@@ -20,12 +21,22 @@ if (!path) throw Error("Missing paint fixture path");
 await Bun.write(path + ".fig", (await figFormat.writeDocument(graph)).data);
 
 // Sample the red layer, overlap, selected right edge and blue layer.
-// Stay clear of selection handles and text.
-const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75]];
+// Also check the size label background, clear of handles and text.
+const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];
 const expected = { points, id: back.id };
 for (const dpr of [1, 2]) {
   const renderer = new SkiaRenderer(ck, ck.MakeSurface(240 * dpr, 180 * dpr));
   try {
+    // Use only the bundled face. Sample the pill above the glyphs.
+    const face = ck.Typeface.MakeFreeTypeFaceFromData(
+      await Bun.file("packages/core/assets/InterVariable.ttf").arrayBuffer());
+    if (!face) throw Error("Missing Inter");
+    try {
+      renderer.chromeFonts.label = new ck.Font(face, LABEL_FONT_SIZE);
+      renderer.chromeFonts.size = new ck.Font(face, SIZE_FONT_SIZE);
+    } finally {
+      face.delete();
+    }
     renderer.setSelectionTheme(deriveAccentPalette(accentBaseColor(DEFAULT_ACCENT), "light").selection);
     Object.assign(renderer, { viewportWidth: 240, viewportHeight: 180, dpr, pageId: page.id, showRulers: false });
     const frames = expected[dpr] = {};

@@ -810,9 +810,9 @@ def verify_paint(product, work):
         assert len(report["pixels"]) == len(expected)
         for i, (actual, target) in enumerate(zip(report["pixels"], expected)):
             # The default accent crosses the display profile on the way
-            # back to sRGB. Only the stroke sample can differ by rounding.
-            if selected and i == 2:
-                allowance = (1, 0, 1 if report["scale"] == 1 else 0, 0)
+            # back to sRGB. Only the stroke and label can differ by rounding.
+            if selected and i in (2, 6):
+                allowance = (1, 0, 1 if i == 2 and report["scale"] == 1 else 0, 0)
                 assert len(actual) == len(target) == 4
                 assert all(abs(a - b) <= limit for a, b, limit in zip(actual, target, allowance))
             else:

@@ -3474,7 +3474,7 @@ extension Board {
       guard [1, 2].contains(dpr), rep.pixelsWide == 120 * dpr, rep.pixelsHigh == 80 * dpr,
             let bytes = rep.representation(using: .png, properties: [:]) else { throw Failure("Paint scale") }
       try bytes.write(to: folder.appendingPathComponent(stage + ".png"))
-      let points = [(60, 60), (100, 75), (120, 75), (140, 75), (121, 75), (118, 75)]
+      let points = [(60, 60), (100, 75), (120, 75), (140, 75), (121, 75), (118, 75), (90, 108)]
       // Color-match the capture as an image. colorAt on the cached
       // representation can interpret Display P3 components as device RGB.
       guard let image = rep.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
