@@ -543,6 +543,10 @@ extension Board {
           print("paint roots passed")
           return
         }
+        if trial == "paint-ramps" {
+          try testGradientImages()
+          return
+        }
         if trial == "paint-images" {
           try testPaintImages()
           return
@@ -3542,6 +3546,44 @@ extension Board {
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
     print(hidden ? "hidden size passed" : "group size passed")
+  }
+
+  private func testGradientImages() throws {
+    struct Reference: Decodable {
+      struct Step: Decodable { let raster: [[Int]] }
+      let probes: [[Int]]
+      let steps: [Step]
+    }
+    let data = try Data(contentsOf: folder.appendingPathComponent("gradient.json"))
+    let reference = try JSONDecoder().decode(Reference.self, from: data)
+    guard let rows = state?.rows, rows.count == 5, reference.probes.count == 11,
+          reference.steps.count == 8, let space = CGColorSpace(name: CGColorSpace.sRGB)
+      else { throw Failure("Missing gradients") }
+    for index in 0..<5 {
+      guard let row = rows.first(where: { $0.x == CGFloat(index * 200) }),
+            let (image, offset) = pictures[row.id], offset == .zero,
+            let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+            cg.width == 200, cg.height == 120,
+            let context = CGContext(data: nil, width: 200, height: 120,
+              bitsPerComponent: 8, bytesPerRow: 800, space: space,
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let storage = context.data else { throw Failure("Missing gradient raster") }
+      context.draw(cg, in: CGRect(x: 0, y: 0, width: 200, height: 120))
+      let expected = reference.steps[index + 1].raster
+      guard expected.count == reference.probes.count else { throw Failure("Gradient count") }
+      try withExtendedLifetime(context) {
+        let bytes = storage.assumingMemoryBound(to: UInt8.self)
+        for (point, rgba) in zip(reference.probes, expected) {
+          guard point.count == 2, (0..<200).contains(point[0]), (0..<120).contains(point[1])
+            else { throw Failure("Gradient point") }
+          let start = point[1] * 800 + point[0] * 4
+          let actual = (0..<4).map { Int(bytes[start + $0]) }
+          guard actual == rgba else { throw Failure("Gradient \(index) \(point) \(actual) vs \(rgba)") }
+        }
+      }
+      print("gradient raster", index, expected.count)
+    }
+    print("paint ramps passed")
   }
 
   private func testPaintImages() throws {

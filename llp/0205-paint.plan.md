@@ -149,4 +149,6 @@
 
 [Refresh the overlap when layout changes](../evidence/0205.md#refresh-the-overlap-when-layout-changes) checks the layout switch without a geometry edit.
 
-Next in step 1, compare gradient fills on AppKit.
+[Check decoded gradient images on AppKit](../evidence/0205.md#check-decoded-gradient-images-on-appkit) compares 55 decoded samples with Core.
+
+Next in step 1, refresh mesh paints after plugin data changes.

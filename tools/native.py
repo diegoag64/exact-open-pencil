@@ -874,6 +874,13 @@ def verify_paint(product, work):
             print(filename, "swatches", y, deltas)
             errors.extend(deltas)
     assert max(errors) <= 2, errors
+    ramps = work / "ramps"
+    ramps.mkdir()
+    (ramps / "welcome.done").touch()
+    (work / "overlap-ramps.fig").rename(ramps / "gold-preview.fig")
+    (work / "overlap-gradient.json").rename(ramps / "gradient.json")
+    result = launch(product, ramps, "paint-ramps", "wait:5000", "light")
+    assert "paint ramps passed" in result, result
     images = work / "images"
     images.mkdir()
     (images / "welcome.done").touch()

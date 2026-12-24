@@ -396,3 +396,14 @@ const stackRow = stack.createNode("FRAME", stackPage.id, {
 for (const [x, fill] of [[0, ink(1, 0, 0)], [20, ink(0, 0, 1)]])
   stack.createNode("RECTANGLE", stackRow.id, { x, width: 40, height: 40, fills: [fill] });
 await Bun.write(path + "-stack.fig", (await figFormat.writeDocument(stack)).data);
+
+// Lay out the five unclipped fills next to each other for AppKit.
+const ramp = new SceneGraph();
+const rampPage = ramp.getPages()[0];
+for (const [index, fill] of [horizontal, vertical, gradient("GRADIENT_RADIAL", offset),
+  gradient("GRADIENT_ANGULAR", [1, 0, 0, 0, 1, 0]), gradient("GRADIENT_DIAMOND", offset)].entries()) {
+  ramp.createNode("RECTANGLE", rampPage.id, {
+    x: index * 200, y: 0, width: 200, height: 120, fills: [fill],
+  });
+}
+await Bun.write(path + "-ramps.fig", (await figFormat.writeDocument(ramp)).data);
