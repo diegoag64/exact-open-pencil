@@ -183,4 +183,6 @@
 
 [Snap moving layers to page guides](../evidence/0203.md#snap-moving-layers-to-page-guides) checks edges, centre and transient feedback.
 
-Next in step 2, check object alignment while dragging web layers.
+[Align moving web layers with objects](../evidence/0203.md#align-moving-web-layers-with-objects) checks alignment and page guide precedence.
+
+Next in step 2, check pixel-grid rounding on fractional moves.

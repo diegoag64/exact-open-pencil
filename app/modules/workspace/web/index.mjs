@@ -87,20 +87,27 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
 
 // Page guides apply to the whole moving selection. Nested layers are
 // still read-only. Rows with rotation already carry their world box.
-function pageGuideSnap(drag, page, zoom, dx, dy) {
+function moveSnap(drag, page, zoom, dx, dy) {
   const ids = drag.group ?? new Set([drag.id]);
-  const boxes = page.rows.filter(row => ids.has(row.id)).map(row => {
+  const boxes = [], targets = [];
+  for (const row of page.rows) {
+    if (!ids.has(row.id) && (row.hidden || drag.selected?.has(row.id))) continue;
     const origin = row.id === drag.id ? drag.origin : row;
     const box = row.bounds ?? row;
-    return { x: box.x + (origin.x - row.x) + dx, y: box.y + (origin.y - row.y) + dy,
-      width: box.width, height: box.height, rotation: 0, skew: 0, flipX: false, flipY: false };
-  });
+    const node = { id: row.id, x: box.x, y: box.y, width: box.width, height: box.height,
+      rotation: 0, skew: 0, flipX: false, flipY: false };
+    if (ids.has(row.id)) {
+      node.x += origin.x - row.x + dx;
+      node.y += origin.y - row.y + dy;
+      boxes.push(node);
+    } else targets.push(node);
+  }
   const bounds = computeSelectionBounds(boxes);
   if (!bounds) return;
-  const editor = { state: { zoom, snappingPreferences: { objects: false, pixelGrid: false } } };
-  const targets = page.guides.map(({ axis, position }) =>
+  const editor = { state: { zoom, snappingPreferences: { objects: true, pixelGrid: false } } };
+  const guides = (page.guides ?? []).map(({ axis, position }) =>
     ({ kind: "canvas-guide", axis, position, from: -1e6, to: 1e6 }));
-  return resolveObjectPixelSnap(ids, bounds, [], editor, targets);
+  return resolveObjectPixelSnap(ids, bounds, targets, editor, guides);
 }
 
 function guideHit(pane, page, x, y) {
@@ -2463,13 +2470,14 @@ class Workspace {
       if (shift && member) drag.removeOnClick = selected.filter(id => id !== hit.id);
       let ids = member ? selected : shift ? [...selected, hit.id] : [hit.id];
       if (ids.length > 1) {
+        drag.selected = new Set(ids);
         drag.group = new Set(ids);
         for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
         drag.toggleOnly = hasChild || (page.framed && drag.group.has(page.rows[0].id));
         // The worker can only translate unlocked rectangles together.
         // A plain press can still pick up one editable member of a mixed set.
         if (drag.toggleOnly && !shift) {
-          drag.group = null;
+          drag.group = drag.selected = null;
           drag.toggleOnly = false;
           ids = [hit.id];
         }
@@ -2689,7 +2697,7 @@ class Workspace {
       dx /= pane.scale;
       dy /= pane.scale;
       const page = this.state.panePages?.[index] ?? this.state;
-      const snap = !e.ctrlKey && page.guides?.length ? pageGuideSnap(this.drag, page, pane.scale, dx, dy) : null;
+      const snap = !e.ctrlKey && (page.rows.length > 1 || page.guides?.length) ? moveSnap(this.drag, page, pane.scale, dx, dy) : null;
       this.drag.snaps = snap?.guides;
       // OpenPencil chooses the dominant axis again after applying both corrections.
       dx += snap?.correction.x ?? 0;

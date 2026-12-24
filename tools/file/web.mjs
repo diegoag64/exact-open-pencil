@@ -6343,6 +6343,52 @@ async function frameGuide(browser, engine) {
   }
 }
 
+async function objectSnap(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const idle = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    for (const n of [1, 2]) {
+      await byId("insert").click();
+      await idle(n);
+    }
+    const fields = tab.getByRole("spinbutton");
+    await fields.first().fill("180");
+    await fields.first().press("Enter");
+    await idle(3);
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const { x, y } = await canvas.boundingBox();
+    const drag = async (delta, n, expected) => {
+      await tab.mouse.move(x + 230, y + 80);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 230 + delta, y + 83);
+      await tab.mouse.up();
+      await idle(n);
+      assert.equal(await fields.first().inputValue(), String(expected), engine + " alignment X");
+      assert.equal(await fields.last().inputValue(), "20", engine + " alignment Y");
+    };
+    await drag(-81, 4, 96);
+    await byId("undo").click();
+    await idle(5);
+    await tab.mouse.move(x + 10, y + 210);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 132, y + 210);
+    await tab.mouse.up();
+    await idle(6);
+    // Right edge of the stationary layer is 96. Page guide 100 wins
+    // even when moving X 97 is nearer to the stationary edge.
+    await drag(-83, 7, 100);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function pageGuideSnap(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7457,6 +7503,29 @@ async function hiddenHit(browser, engine) {
     await tab.locator(".layers button").nth(1).click();
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), front, engine + " layer row");
+    // A hidden unlocked member still moves and contributes to the
+    // selection bounds. Its distant edge keeps the centre off this guide.
+    const idle = tab.locator('[data-page][aria-busy="false"]');
+    await tab.mouse.move(x + 10, y + 210);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 132, y + 210);
+    await tab.mouse.up();
+    await idle.waitFor();
+    await tab.locator(".layers button").last().click();
+    await idle.waitFor();
+    await canvas.click({ position: { x: 82, y: 90 }, modifiers: ["Shift"] });
+    await idle.waitFor();
+    assert.equal(await idle.getAttribute("data-selection"), [distant, back].join(","));
+    await tab.mouse.move(x + 82, y + 90);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 129, y + 100);
+    await tab.mouse.up();
+    await idle.waitFor();
+    for (const [index, value] of [[0, "47"], [2, "8047"]]) {
+      await tab.locator(".layers button").nth(index).click();
+      await idle.waitFor();
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), value, engine + " hidden member");
+    }
   } finally {
     await tab.close();
   }
@@ -7535,7 +7604,7 @@ async function lockedPair(browser, engine) {
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 52, y + 90);
     await tab.mouse.down();
-    await tab.mouse.move(x + 62, y + 100);
+    await tab.mouse.move(x + 89, y + 100);
     await tab.mouse.up();
     await idle.waitFor();
     assert.equal(await idle.getAttribute("data-selection"), ids, engine + " locked member");
@@ -7551,11 +7620,11 @@ async function lockedPair(browser, engine) {
         window.activatePair = () => post.call(this, message, ...args);
       };
     });
-    await canvas.first().dblclick({ position: { x: 60, y: 90 } });
+    await canvas.first().dblclick({ position: { x: 86, y: 90 } });
     await tab.evaluate(() => window.activatePair());
     await idle.waitFor();
     assert.equal(await idle.getAttribute("data-selection"), back, engine + " second press");
-    for (const [index, value] of [[0, "10"], [1, "50"], [2, "80"]]) {
+    for (const [index, value] of [[0, "37"], [1, "77"], [2, "80"]]) {
       await tab.locator(".layers button").nth(index).click();
       await idle.waitFor();
       assert.equal(await tab.getByRole("spinbutton").first().inputValue(), value);
@@ -8907,6 +8976,7 @@ async function localeSearch(browser, engine) {
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
+  await objectSnap(browser, engine);
   await pageGuideSnap(browser, engine);
   await pageGuide(browser, engine);
   await minimapOptions(browser, engine);
