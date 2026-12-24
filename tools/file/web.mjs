@@ -484,6 +484,9 @@ async function paletteAdjacent(tab, engine) {
   await byId("palette").screenshot({ path: capture + "/" + engine + "-adjacent.png" });
   await byId("palette-previous-tab").click();
   await ready(12);
+  // Activation reports ready before its focus frame. Typing earlier can
+  // send the number to the canvas and leave X unchanged.
+  await tab.locator("canvas:focus").waitFor();
   await x.fill("91");
   await run("next");
   await ready(0);
@@ -539,6 +542,7 @@ async function paletteSave(tab, engine) {
   await tabs.first().click();
   await ready(0);
   await abortNextCopy(tab);
+  await tab.locator("canvas:focus").waitFor();
   await x.fill("107");
   await tab.keyboard.press("Control+k");
   const search = byId("command-search");

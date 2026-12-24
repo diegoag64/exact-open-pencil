@@ -364,3 +364,5 @@ Review the Russian download wording with a fluent speaker. Revisit the tight bot
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
 
 [Wait for the welcome dialog before keyboard input](../evidence/0201.md#wait-for-the-welcome-dialog-before-keyboard-input) records a WebKit file chooser race and six isolated repeats. Check the full replay for the separate canvas focus timeout.
+
+[Wait for canvas focus before editing after a tab switch](../evidence/0201.md#wait-for-canvas-focus-before-editing-after-a-tab-switch) reproduces the later WebKit timeout at revision 13 by holding the focus frame.
