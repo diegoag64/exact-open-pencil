@@ -75,4 +75,6 @@
 
 [Marquee in a different pane](../evidence/0203.md#marquee-in-a-different-pane) checks a local preview and cancellation before activation.
 
-Next in step 1, check Shift selection of individual rectangles.
+[Undo after switching panes](../evidence/0203.md#undo-after-switching-panes) checks a delayed activation and a rejected activation.
+
+Next in step 1, check toggling individual rectangles with Shift.

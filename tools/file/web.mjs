@@ -6379,33 +6379,40 @@ async function splitMove(browser, engine) {
     await byId("split-right").click();
     const right = canvas.nth(1);
     await right.waitFor();
-    for (const mode of ["early", "cancel", "repeat", "late"]) {
+    for (const mode of ["reject", "undo", "early", "cancel", "repeat", "late"]) {
       const target = tab.locator("section:not(.current) canvas:visible");
       const { x, y } = await target.boundingBox();
       const index = await canvas.first().evaluate(c => c.matches("section.current canvas")) ? 1 : 0;
-      await tab.mouse.move(x + (mode === "early" ? 80 : 110), y + 80);
+      const start = ["reject", "undo", "early"].includes(mode);
+      await tab.mouse.move(x + (start ? 80 : 110), y + 80);
       await tab.evaluate(() => {
         const post = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function (message, ...args) {
           if (message.op !== "focusPane") return post.call(this, message, ...args);
           Worker.prototype.postMessage = post;
-          window.sendFocus = () => post.call(this, message, ...args);
+          window.sendFocus = reject => post.call(this, reject ? { ...message, revision: -1 } : message, ...args);
         };
       });
       await tab.mouse.down({ clickCount: mode === "repeat" ? 2 : 1 });
-      await tab.mouse.move(x + (mode === "early" ? 110 : 140), y + 80);
+      await tab.mouse.move(x + (start ? 110 : 140), y + 80);
       if (mode === "cancel") await tab.keyboard.press("Escape");
       if (mode === "late") {
         await tab.evaluate(() => window.sendFocus());
         await idle();
       }
       await tab.mouse.up({ clickCount: mode === "repeat" ? 2 : 1 });
-      if (mode !== "late") await tab.evaluate(() => window.sendFocus());
+      if (mode === "undo") await tab.keyboard.press("Control+z");
+      if (mode !== "late") await tab.evaluate(reject => window.sendFocus(reject), mode === "reject");
       await idle();
+      if (mode === "reject") {
+        await canvas.nth(1-index).and(tab.locator("section.current canvas:focus")).waitFor();
+        assert.equal(await board.getAttribute("data-revision"), "1");
+        continue;
+      }
       await canvas.nth(index).and(tab.locator("section.current canvas:focus")).waitFor();
       assert.equal(await board.getAttribute("data-selection"), id);
-      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), mode === "late" ? "76" : "46", engine + " " + mode);
-      assert.equal(await board.getAttribute("data-revision"), mode === "late" ? "3" : "2");
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), mode === "undo" ? "16" : mode === "late" ? "76" : "46", engine + " " + mode);
+      assert.equal(await board.getAttribute("data-revision"), mode === "undo" ? "3" : mode === "late" ? "5" : "4");
     }
   } finally {
     await tab.close();

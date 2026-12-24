@@ -819,7 +819,7 @@ class Workspace {
     // A tab can be activated without first moving DOM focus away from the canvas.
     if (this.drag && name === "activate" && args.key !== this.active &&
         (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
-    if (this.editing && (name === "undo" || name === "redo")) {
+    if ((this.editing || this.pendingMove) && (name === "undo" || name === "redo")) {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
     }
@@ -1888,6 +1888,9 @@ class Workspace {
           : this.apply({ kind: "select", ids });
         if (activate) c.focus();
         selection.then(() => {
+          if (this.closed) return;
+          if (activate && this.activeCanvas() !== c && this.host.shadowRoot.activeElement === c)
+            this.activeCanvas().focus({ preventScroll: true });
           if (this.drag === drag && (this.activeCanvas() !== c || this.selected()?.id !== hit.id))
             this.cancelMove();
         });
