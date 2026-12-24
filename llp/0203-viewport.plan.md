@@ -349,4 +349,6 @@
 
 [Clear web guide selection on zoom](../evidence/0203.md#clear-web-guide-selection-on-zoom) checks a Z press on a guide with another selected.
 
-Next in step 3, scan macOS layers without a visibility copy.
+[Scan macOS layers without a visibility copy](../evidence/0203.md#scan-macos-layers-without-a-visibility-copy) checks the shared hover and press lookup.
+
+Next in step 3, check macOS cursor shadows.

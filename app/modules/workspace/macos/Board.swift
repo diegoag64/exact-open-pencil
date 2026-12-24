@@ -884,7 +884,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if guideCursorAxis != nil { clearHover() }
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
-    guard let row = state.visibleLayers(in: index).reversed().lazy.compactMap({ $0.hit(at: world, scale: pane.scale) }).first,
+    guard let row = state.layerHit(in: index, at: world, scale: pane.scale),
           row.frame != true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
     if hover?.index == index && hover?.id == row.id { return }
@@ -2301,7 +2301,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
-    let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world, scale: pane.scale, secondary: secondary) }.first
+    let hit = state.layerHit(in: index, at: world, scale: pane.scale, secondary: secondary)
     if !secondary && !sendingWheel && (xField.currentEditor() != nil || yField.currentEditor() != nil) {
       guard window?.makeFirstResponder(self) == true else { return }
     }

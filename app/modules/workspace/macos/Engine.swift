@@ -257,6 +257,14 @@ struct Snapshot: Decodable {
   let guides: [CanvasGuide]?
   let pageColor: PagePaint
   let colorSpace: String?
+  // Layer.hit rejects hidden rows. Scan front to back without first
+  // copying every visible layer, including for a hit on the front card.
+  func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false) -> Layer? {
+    for row in (panePages?[index].rows ?? rows).reversed() {
+      if let hit = row.hit(at: point, scale: scale, secondary: secondary) { return hit }
+    }
+    return nil
+  }
   func visibleLayers(in index: Int) -> [Layer] {
     (panePages?[index].rows ?? rows).filter { $0.hidden != true }
   }

@@ -3167,9 +3167,7 @@ extension Board {
     let pane = singlePane
     func hit(_ point: CGPoint) -> String? {
       let world = CGPoint(x: (point.x - pane.origin.x) / pane.scale, y: (point.y - pane.origin.y) / pane.scale)
-      return snapshot.visibleLayers(in: 0).reversed().lazy.compactMap {
-        $0.hit(at: world, scale: pane.scale)
-      }.first?.id
+      return snapshot.layerHit(in: 0, at: world, scale: pane.scale)?.id
     }
     let path = (0...40).map { i in
       let fraction = CGFloat(i) / 40
