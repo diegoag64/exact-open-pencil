@@ -2495,11 +2495,16 @@ class Workspace {
       menu.style.top = Math.max(4, Math.min(e.clientY, innerHeight - menu.offsetHeight - 4)) + "px";
       hide.focus({ preventScroll: true });
     };
-    // WebKit can light-dismiss on the opening right-button release.
-    map.addEventListener("pointerup", e => {
-      if ((e.button === 2 || e.ctrlKey) && hide.matches(":focus") && !menu.matches(":popover-open"))
-        menu.showPopover();
-    });
+    // Releasing Control first can dismiss the opening menu before pointerup
+    // in WebKit or before click in Chromium. A later press while busy
+    // may leave focus on the old item, so remember the opening press.
+    let openingMenu = false;
+    const keepMenu = e => {
+      if (openingMenu && hide.matches(":focus") && !menu.matches(":popover-open")) menu.showPopover();
+      if (e.type === "click") openingMenu = false;
+    };
+    map.addEventListener("pointerup", keepMenu);
+    map.addEventListener("click", keepMenu);
     menu.onkeydown = e => {
       if (e.key === "Escape" || e.key === "Tab") {
         dismiss();
@@ -2537,8 +2542,10 @@ class Workspace {
     };
     const owns = e => this.drag?.mapPane === pane && e.pointerId === this.drag.pointer;
     map.onpointerdown = e => {
+      openingMenu = false;
       // Keep the opening release even if the mouse slips off the map.
       if ((e.button === 2 || (e.ctrlKey && e.button === 0 && /Mac/.test(navigator.platform))) && !this.drag && !this.resizing) {
+        openingMenu = true;
         map.setPointerCapture(e.pointerId);
         return;
       }

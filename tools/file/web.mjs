@@ -8435,12 +8435,53 @@ async function minimapOptions(browser, engine) {
     await hide.waitFor({ state: "hidden" });
     await tab.locator("canvas:focus").waitFor();
     if (await tab.evaluate(() => /Mac/.test(navigator.platform))) {
+      const camera = () => tab.locator("canvas[tabindex]:visible").evaluate(c => {
+        const { a, e, f } = c.getContext("2d").getTransform();
+        return [a, e, f];
+      });
+      const before = await camera();
+      await tab.mouse.move(bounds.x + 5, bounds.y + 50);
+      await tab.keyboard.down("Control");
+      await tab.mouse.down();
+      await tab.keyboard.up("Control");
+      await tab.mouse.up();
+      await hide.waitFor();
+      assert(await hide.evaluate(el => el.matches(":focus")), engine + " Control released first");
+      await tab.keyboard.press("Escape");
+      await tab.locator("canvas:focus").waitFor();
+      // An explicit dismissal during the press must survive the release.
+      await tab.keyboard.down("Control");
+      await tab.mouse.down();
+      await tab.keyboard.up("Control");
+      await hide.waitFor();
+      await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+      await tab.locator("canvas:focus").waitFor();
+      await hide.waitFor({ state: "hidden" });
       await map.click({ modifiers: ["Control"] });
       await hide.waitFor();
       assert(await hide.evaluate(el => el.matches(":focus")), engine + " control click");
+      assert.deepEqual(await camera(), before);
       await tab.locator("canvas[tabindex]:visible").click({ button: "right", position: { x: 180, y: 210 } });
       await hide.waitFor({ state: "hidden" });
     }
+    // A busy primary press can leave focus on the old menu item.
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "zoomPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeMapFit = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.locator("canvas[tabindex]:visible").press("Shift+1");
+    await tab.waitForFunction(() => !!window.resumeMapFit);
+    await map.click({ button: "right" });
+    await hide.waitFor();
+    await map.click({ position: { x: 4, y: 4 } });
+    await hide.waitFor({ state: "hidden" });
+    await tab.evaluate(() => window.resumeMapFit());
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     await map.click({ button: "right" });
     await hide.click();
     assert.equal(await map.count(), 0);

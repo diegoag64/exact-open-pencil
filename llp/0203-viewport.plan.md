@@ -527,4 +527,8 @@
 
 [Delete AppKit guides with Shift](../evidence/0203.md#delete-appkit-guides-with-shift) accepts Shift with Backspace and forward Delete on the focused board while preserving the Escape modifier check.
 
-Next in step 3, check a minimap Control click when Control is released first.
+[Keep the minimap menu open across Control release](../evidence/0203.md#keep-the-minimap-menu-open-across-control-release) preserves focus when the modifier lifts before the pointer.
+
+[Respect minimap dismissal while busy](../evidence/0203.md#respect-minimap-dismissal-while-busy) limits menu restoration to a secondary press or macOS Control click.
+
+Next in step 3, preserve command order while a guide press clears the layer selection.
