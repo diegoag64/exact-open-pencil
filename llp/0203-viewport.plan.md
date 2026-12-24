@@ -309,4 +309,6 @@
 
 [Clear web layers when selecting guides](../evidence/0203.md#clear-web-layers-when-selecting-guides) checks creation, clicks and transfers after reopening.
 
-Next in step 3, show macOS guide positions on rulers.
+[Show macOS guide positions on rulers](../evidence/0203.md#show-macos-guide-positions-on-rulers) checks selected and hovered guide labels.
+
+Next in step 3, snap macOS moves to page guides.

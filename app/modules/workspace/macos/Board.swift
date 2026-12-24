@@ -900,6 +900,44 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private var rulersVisible: Bool { state?.tour == false && !hiddenRulers.contains(active) }
 
+  private func drawGuidePositions(in pane: Pane, delta: CGPoint, state: Snapshot) {
+    let area = pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y)
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor(srgbRed: 242/255, green: 72/255, blue: 34/255, alpha: 1)
+    ]
+    func label(_ axis: String, _ position: CGFloat, _ owner: Layer?) {
+      let origin = owner.map { pane.project($0.box).origin } ?? pane.origin
+      let x = axis == "x"
+      let at = (x ? origin.x : origin.y) + position * pane.scale
+      guard at.isFinite, at >= (x ? area.minX : area.minY) + 20, at <= (x ? area.maxX : area.maxY) else { return }
+      let rounded = floor(position * 100 + 0.5) / 100
+      let text = (rounded == floor(rounded) ? String(format: "%.0f", Double(rounded)) : String(Double(rounded))) as NSString
+      NSGraphicsContext.saveGraphicsState()
+      let context = NSGraphicsContext.current?.cgContext
+      if x {
+        context?.translateBy(x: at - text.size(withAttributes: attributes).width / 2, y: area.minY + 3)
+      } else {
+        context?.translateBy(x: area.minX + 6, y: at - 2)
+        context?.rotate(by: -.pi / 2)
+      }
+      text.draw(at: .zero, withAttributes: attributes)
+      NSGraphicsContext.restoreGraphicsState()
+    }
+    if let drag = guideDrag, let position = drag.position {
+      label(drag.axis, position, drag.owner)
+      return
+    }
+    func mark(_ hit: GuideHit?) {
+      guard let hit else { return }
+      let frame = hit.owner == nil ? nil : state.rows.first
+      guard frame?.id == hit.owner, let guides = frame == nil ? state.guides : frame?.guides,
+            guides.indices.contains(hit.index) else { return }
+      label(hit.axis, guides[hit.index].position, frame)
+    }
+    mark(selectedGuide)
+    if hoveredGuide != selectedGuide { mark(hoveredGuide) }
+  }
+
   private func drawRulers(in pane: Pane, delta: CGPoint, selection: CGRect) {
     let raw = 100 / pane.scale
     let magnitude = pow(10.0, floor(log10(Double(raw))))
@@ -1127,7 +1165,12 @@ final class Board: NSView, NSTextFieldDelegate {
         if let area { line(in: area, dashed: false) }
         line(in: pane.bounds, dashed: area != nil)
       }
-      if rulersVisible { drawRulers(in: pane, delta: delta, selection: selectedBounds) }
+      if rulersVisible {
+        drawRulers(in: pane, delta: delta, selection: selectedBounds)
+        if index == (state.activePane ?? 0), !hiddenGuides.contains(active) {
+          drawGuidePositions(in: pane, delta: delta, state: state)
+        }
+      }
       NSGraphicsContext.restoreGraphicsState()
     }
     if panelsHidden || state.tour {

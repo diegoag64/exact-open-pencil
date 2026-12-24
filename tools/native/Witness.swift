@@ -939,14 +939,28 @@ extension Board {
           let blank = try patches()
           apply(["kind": "addPageGuide", "axis": "y", "position": frame.y + 75])
           try await settle()
+          @MainActor func labels() throws -> [Data] {
+            try [CGRect(x: box.minX + 60, y: 0, width: 40, height: 19),
+                 CGRect(x: 0, y: box.minY + 35, width: 19, height: 40)].map { area in
+              guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Guide scale") }
+              cacheDisplay(in: area, to: rep)
+              guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Guide label") }
+              return data
+            }
+          }
+          let pageLabels = try labels()
           let selectedPage = try patches()
           escapeGuide()
+          let plain = try labels()
+          guard pageLabels[0] == plain[0], pageLabels[1] != plain[1] else { throw Failure("Page guide position") }
           let page = try patches()
           guard selectedPage[2] != page[2] else { throw Failure("Page guide selection") }
           guard page[0...1] == blank[0...1], page[2] != blank[2], page[3] != blank[3]
             else { throw Failure("Page guide line") }
           apply(["kind": "addFrameGuide", "id": frame.id, "axis": "x", "position": 80])
           try await settle()
+          let frameLabels = try labels()
+          guard frameLabels[0] != plain[0], frameLabels[1] == plain[1] else { throw Failure("Frame guide position") }
           let selectedFrame = try patches()
           escapeGuide()
           let both = try patches()
@@ -969,11 +983,13 @@ extension Board {
               context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!)
           }
           hoverAt(85, 10)
+          guard try labels() == frameLabels else { throw Failure("Frame hover position") }
           let over = try patches()
           guard over[0] != both[0], over[1...] == both[1...] else { throw Failure("Frame guide hover") }
           hoverAt(80, 206)
           guard try patches() == both else { throw Failure("Frame guide hover extent") }
           hoverAt(80, 75)
+          guard try labels() == pageLabels else { throw Failure("Page hover position") }
           let crossing = try patches()
           guard crossing[0] == both[0], crossing[2] != both[2], crossing[3] != both[3]
             else { throw Failure("Page guide tie") }
