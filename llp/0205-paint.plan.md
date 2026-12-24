@@ -101,4 +101,6 @@
 
 [Search web images in paint order](../evidence/0205.md#search-web-images-in-paint-order) checks snapshot replacement and overflow.
 
-Next in step 1, check transient movement across chunk boundaries.
+[Move a preview across web chunks](../evidence/0205.md#move-a-preview-across-web-chunks) checks transient placement without decoding.
+
+Next in step 1, hold a web image during page navigation.

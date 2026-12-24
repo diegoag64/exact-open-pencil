@@ -7865,6 +7865,25 @@ async function gridWheel(browser, engine) {
     // The macOS branch of wheel.ts treats Ctrl as pinch, without wheel notches.
     anchored(before, zoom, 4);
     await checkDraws();
+    // Move the first image from an entirely offscreen chunk through
+    // two gaps between grid rows. No decode or history entry is needed.
+    async function gapAlpha() {
+      return canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [[295, 235], [355, 295]].map(([x, y]) =>
+          ctx.getImageData(e + x * a, f + y * a, 1, 1).data[3]);
+      });
+    }
+    assert.deepEqual(await gapAlpha(), [0, 0]);
+    for (const [left, top, pixels] of [
+      [270, 210, [255, 0]], [330, 270, [0, 255]], [0, 0, [0, 0]],
+    ]) {
+      await updateRaster({ x: left, y: top }, [], true);
+      assert.deepEqual(await camera(), zoom);
+      assert.equal(await board.getAttribute("data-selection"), "");
+      assert.deepEqual(await gapAlpha(), pixels);
+    }
+    console.log(engine, "grid preview passed");
     // At 4× the pane begins at world x=268. The box ends at 264,
     // but its outside stroke reaches 271. Sample in the grid gap.
     await updateRaster({ x: 214, y: 210, strokes: [{ ...outline, weight: 7 }] });
