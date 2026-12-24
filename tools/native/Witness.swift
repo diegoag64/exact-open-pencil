@@ -332,6 +332,24 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "locked-rectangles" {
+          guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
+          let top = project(rows[2].box)
+          @MainActor func press(_ x: CGFloat) async throws {
+            let point = convert(CGPoint(x: x, y: top.midY), to: nil)
+            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: click)
+            try await settle()
+          }
+          try await press(top.minX + top.width / 4)
+          guard state?.selection == [rows[1].id] else { throw Failure("Locked front intercepted the press") }
+          try await press(top.maxX - top.width / 8)
+          guard state?.selection == [], state?.revision == 0 else { throw Failure("Locked-only region") }
+          print("locked rectangles passed")
+          return
+        }
         if trial == "hidden-rectangles" || trial == "clear-rectangles" {
           guard let window, let back = state?.rows.first, state?.rows.count == (trial == "hidden-rectangles" ? 3 : 2),
                 state?.images.count == 1, scale == 1 else { throw Failure("Unexpected layer bounds or paint") }

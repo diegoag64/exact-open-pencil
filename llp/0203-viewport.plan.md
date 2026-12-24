@@ -107,4 +107,6 @@
 
 [Transparent rectangles](../evidence/0203.md#transparent-rectangles) checks geometry without a PNG and selection through transparent paint.
 
-Next in step 2, check primary selection through locked rectangles on macOS.
+[Locked hits on macOS](../evidence/0203.md#locked-hits-on-macos) checks selection behind a locked front layer.
+
+Next in step 2, check rotated rectangle bounds, outlines and input.

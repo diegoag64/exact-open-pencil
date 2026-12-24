@@ -744,6 +744,12 @@ def verify_page_visits(product, folder):
         trial = kind + "-rectangles"
         result = launch(product, case, trial, "wait:4000", "light")
         assert trial + " passed" in result, result
+    locked = work / "locked"
+    locked.mkdir()
+    (locked / "welcome.done").touch()
+    (work / "geometry.fig.stack.fig").rename(locked / "gold-preview.fig")
+    result = launch(product, locked, "locked-rectangles", "wait:4000", "light")
+    assert "locked rectangles passed" in result, result
     (work / "geometry.fig.pages.fig").rename(work / "gold-preview.fig")
     result = launch(product, work, "page-visits", "wait:8500", "light")
     assert "page-visits passed" in result, result

@@ -1210,7 +1210,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let hit = state.visibleLayers(in: index).reversed().first {
-      $0.unpainted != true && surfaces[index].project($0.box).contains(p)
+      $0.locked != true && $0.unpainted != true && surfaces[index].project($0.box).contains(p)
     }
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
