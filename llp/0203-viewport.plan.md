@@ -397,4 +397,6 @@
 
 [Keep web secondary clicks shallow](../evidence/0203.md#keep-web-secondary-clicks-shallow) checks a modified right click on a closed frame.
 
-Next in step 3, check mixed selections on a nested press.
+[Check rotated leaves and opaque child hits](../evidence/0203.md#check-rotated-leaves-and-opaque-child-hits) checks clipping, Tab and a visible ellipse over Top.
+
+Next in step 3, check resource counts across twenty open and close cycles.

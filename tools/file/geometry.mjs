@@ -132,10 +132,19 @@ depth.createNode("RECTANGLE", inset.id, {
 depth.createNode("RECTANGLE", outer.id, {
   name: "Top", x: 180, y: 110, width: 80, height: 60, fills: [solid(1, 0.55, 0.2)],
 });
-depth.createNode("FRAME", outer.id, {
+const clearFrame = depth.createNode("FRAME", outer.id, {
   name: "Clear", x: 220, y: 80, width: 60, height: 70, clipsContent: true, fills: [],
 });
 await Bun.write(process.env.GEOMETRY + ".depth.fig", (await figFormat.writeDocument(depth)).data);
+// The same overlap now has a painted child with no drill-in geometry.
+depth.createNode("ELLIPSE", clearFrame.id, {
+  name: "Dot", x: 5, y: 35, width: 20, height: 20, fills: [solid(0.5, 0.25, 0.8)],
+});
+// Rotate around the centre on Inset's right edge. Half the painted leaf is clipped.
+depth.createNode("RECTANGLE", inset.id, {
+  name: "Turn", x: 120, y: 30, width: 80, height: 40, rotation: 90, fills: [solid(1, 0.75, 0.25)],
+});
+await Bun.write(process.env.GEOMETRY + ".depth-turn.fig", (await figFormat.writeDocument(depth)).data);
 
 const scope = new SceneGraph();
 const canvasPage = scope.getPages()[0];

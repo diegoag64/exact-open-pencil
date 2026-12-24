@@ -878,6 +878,12 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.sides.fig").rename(sides / "gold-preview.fig")
     result = launch(product, sides, "sides-hover", "wait:5000", "light")
     assert "sides hover passed" in result, result
+    turned = work / "nested-turn"
+    turned.mkdir()
+    (turned / "welcome.done").touch()
+    (work / "geometry.fig.depth-turn.fig").rename(turned / "gold-preview.fig")
+    result = launch(product, turned, "nested-turn", "wait:5000", "light")
+    assert "nested turn passed" in result, result
     nested = work / "nested-frame"
     nested.mkdir()
     (nested / "welcome.done").touch()

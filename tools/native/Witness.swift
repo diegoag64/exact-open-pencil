@@ -1102,7 +1102,7 @@ extension Board {
           print(trial + " passed")
           return
         }
-        if trial == "nested-frame" {
+        if trial == "nested-frame" || trial == "nested-turn" {
           guard let window, let rows = state?.rows, let children = rows.first?.parts,
                 children.count == 3, children[0].frame == true else { throw Failure("Missing inner frame") }
           @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = [], twice: Bool = false) async throws {
@@ -1118,6 +1118,23 @@ extension Board {
             try await settle()
             guard state?.selection == expected, state?.revision == 0, state?.dirty == false
               else { throw Failure("Nested hit") }
+          }
+          if trial == "nested-turn" {
+            try await press(235, 125, [children[2].id])
+            guard let layers = children[0].contents, layers.count == 2 else { throw Failure("Turn layers") }
+            try await press(190, 50, [layers[1].id], flags: [.command])
+            guard Double(xField.stringValue) == 140, Double(yField.stringValue) == 10
+              else { throw Failure("Turn local position") }
+            for reverse in [false, true] {
+              window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: reverse ? [.shift] : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!)
+              try await settle()
+              guard state?.selection == [layers[reverse ? 1 : 0].id] else { throw Failure("Turn sibling") }
+            }
+            try await press(210, 50, [])
+            print("nested turn passed")
+            return
           }
           try await press(110, 90, [children[0].id])
           guard title.stringValue == "Inset", !xField.isEnabled, Double(xField.stringValue) == 40

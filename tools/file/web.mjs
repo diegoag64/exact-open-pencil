@@ -7847,7 +7847,8 @@ async function clearScope(browser, engine) {
   }
 }
 
-async function nestedFrame(browser, engine) {
+async function nestedFrame(browser, engine, turned = false) {
+  if (!turned) await nestedFrame(browser, engine, true);
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   const canvas = tab.locator("canvas[tabindex]:visible");
@@ -7859,7 +7860,7 @@ async function nestedFrame(browser, engine) {
     await byId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
     await byId("home-open").click();
-    await (await pending).setFiles(capture + "/geometry.fig.depth.fig");
+    await (await pending).setFiles(capture + (turned ? "/geometry.fig.depth-turn.fig" : "/geometry.fig.depth.fig"));
     await canvas.waitFor();
     const board = tab.locator('[data-revision="0"][aria-busy="false"]');
     await board.waitFor();
@@ -7873,6 +7874,25 @@ async function nestedFrame(browser, engine) {
       assert(await tab.getByRole("spinbutton").first().isDisabled());
       return selection();
     };
+    if (turned) {
+      await click(235, 125, "Clear");
+      await tab.keyboard.down("Meta");
+      const turn = await click(190, 50, "Turn");
+      await tab.keyboard.up("Meta");
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "140");
+      assert.equal(await tab.getByRole("spinbutton").last().inputValue(), "10");
+      await tab.screenshot({ path: capture + "/" + engine + "-nested-turn.png" });
+      await tab.keyboard.press("Tab");
+      await board.waitFor();
+      assert.equal(await tab.locator("#name").textContent(), "Leaf");
+      await tab.keyboard.press("Shift+Tab");
+      await board.waitFor();
+      assert.equal(await selection(), turn);
+      await tab.mouse.click(left + 210, top + 50);
+      await board.waitFor();
+      assert.equal(await selection(), "", engine + " outside Inset clip");
+      return;
+    }
     const inset = await click(110, 90, "Inset");
     assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "40");
     const pixels = () => canvas.evaluate(c => c.toDataURL());
