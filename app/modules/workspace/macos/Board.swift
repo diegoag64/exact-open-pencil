@@ -39,8 +39,18 @@ final class Board: NSView, NSTextFieldDelegate {
     window.appearance = scheme
     themedContent?.appearance = scheme
   }
+  @objc private func lostMoveWindow(_ notification: Notification) {
+    if start != nil { cancelOperation(nil) }
+  }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    let center = NotificationCenter.default
+    center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    if start != nil { cancelOperation(nil) }
+    if let window, !closed {
+      center.addObserver(self, selector: #selector(lostMoveWindow(_:)),
+                         name: NSWindow.didResignKeyNotification, object: window)
+    }
     applyAppearance()
   }
   func setTheme(_ value: String) {
@@ -1283,6 +1293,8 @@ final class Board: NSView, NSTextFieldDelegate {
     needsDisplay = true
   }
   func dispose() {
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    cancelOperation(nil)
     closed = true
     restoreAppearance()
     afterEdit = nil

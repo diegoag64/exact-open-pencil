@@ -199,4 +199,6 @@
 
 [Gate macOS moves on pointer distance](../evidence/0203.md#gate-macos-moves-on-pointer-distance) checks the threshold and the last preview before release.
 
-Next in step 3, cancel macOS moves when the window loses focus.
+[Cancel a macOS move on focus loss](../evidence/0203.md#cancel-a-macos-move-on-focus-loss) checks cancellation and the next drag.
+
+Next in step 3, check macOS keyboard selection inside a frame.

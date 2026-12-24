@@ -377,6 +377,19 @@ extension Board {
           try await settle()
           guard state?.revision == 3, state?.selected?.x == row.x + 9, state?.selected?.y == row.y - 7
             else { throw Failure("Shift vertical") }
+          fire(.leftMouseDown, 9, -7)
+          fire(.leftMouseDragged, 19, -7)
+          NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+          fire(.leftMouseUp, 19, -7)
+          try await settle()
+          guard state?.revision == 3, state?.selected?.x == row.x + 9
+            else { throw Failure("Committed move after focus loss") }
+          fire(.leftMouseDown, 9, -7)
+          fire(.leftMouseDragged, 13, -7)
+          fire(.leftMouseUp, 13, -7)
+          try await settle()
+          guard state?.revision == 4, state?.selected?.x == row.x + 13
+            else { throw Failure("Lost next move after focus loss") }
           let previous = state?.revision
           fire(.leftMouseDown, 9, -7)
           fire(.leftMouseDragged, 19, -2)
