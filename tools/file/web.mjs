@@ -7876,6 +7876,17 @@ async function nestedFrame(browser, engine) {
     const inset = await click(110, 90, "Inset");
     assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "40");
     await tab.screenshot({ path: capture + "/" + engine + "-nested-frame.png" });
+    await tab.keyboard.press("Enter");
+    await board.waitFor();
+    assert.equal(await tab.locator("#name").textContent(), "Leaf", engine + " enter inner frame");
+    assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "30");
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    const leaf = await selection();
+    assert.notEqual(leaf, inset);
+    await tab.screenshot({ path: capture + "/" + engine + "-nested-leaf.png" });
+    await tab.keyboard.press("Shift+Enter");
+    await board.waitFor();
+    assert.equal(await selection(), inset);
     const topLayer = await click(190, 130, "Top");
     assert.notEqual(inset, topLayer);
     assert.equal(await click(55, 45, "Inset"), inset);
@@ -7885,6 +7896,13 @@ async function nestedFrame(browser, engine) {
     await tab.keyboard.press("Enter");
     await board.waitFor();
     assert.equal(await selection(), [inset, topLayer].join(","));
+    await tab.keyboard.press("Enter");
+    await board.waitFor();
+    assert.equal(await selection(), [leaf, topLayer].join(","));
+    assert.equal(await tab.locator("#name").textContent(), "Leaf, Top");
+    await tab.keyboard.press("Shift+Enter");
+    await board.waitFor();
+    assert.equal(await selection(), await board.getAttribute("data-children"));
   } finally {
     await tab.close();
   }

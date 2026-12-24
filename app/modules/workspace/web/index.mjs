@@ -85,6 +85,20 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
   }
 }
 
+// The top frame exposes parts to the canvas. A closed child frame
+// keeps its own contents available for selection navigation.
+function parentOf(frame, id) {
+  if (!frame?.parts) return;
+  for (const row of frame.parts) {
+    if (row.id === id) return frame;
+    if (row.contents?.some(child => child.id === id)) return row;
+  }
+}
+
+function layerRows(row) {
+  return row.parts ? [row, ...row.parts.flatMap(part => [part, ...(part.contents ?? [])])] : [row];
+}
+
 // Page guides apply to the whole moving selection. Nested layers are
 // still read-only. Rows with rotation already carry their world box.
 function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
@@ -1605,7 +1619,8 @@ class Workspace {
   selected() {
     if (this.state?.selection.length !== 1) return;
     const id = this.state.selection[0];
-    return this.state.rows.find(row => row.id === id) ?? this.state.rows[0]?.parts?.find(row => row.id === id);
+    const rows = this.state.rows;
+    return rows.find(row => row.id === id) ?? (rows[0]?.parts && layerRows(rows[0]).find(row => row.id === id));
   }
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
@@ -1617,7 +1632,7 @@ class Workspace {
   }
   updateSelectionName(row = this.selected()) {
     this.find("#name").textContent = this.state?.selection.length > 1
-      ? this.state.rows.flatMap(item => item.parts ? [item, ...item.parts] : [item])
+      ? this.state.rows.flatMap(layerRows)
         .filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
       : row?.name ?? this.panelText.noSelection;
   }
@@ -1923,6 +1938,9 @@ class Workspace {
       if (selection.includes(row.id)) outlines.push({ x, y, row });
       for (const child of row.parts ?? []) {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
+        for (const leaf of child.contents ?? []) {
+          if (!leaf.hidden && selection.includes(leaf.id)) outlines.push({ x: leaf.x, y: leaf.y, row: leaf });
+        }
       }
     }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
@@ -2507,7 +2525,7 @@ class Workspace {
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const member = selected.includes(hit.id);
       const page = this.state.panePages?.[index] ?? this.state;
-      const hasChild = page.rows[0]?.parts?.some(row => selected.includes(row.id));
+      const hasChild = selected.some(id => parentOf(page.rows[0], id));
       const shift = !hasChild && e.shiftKey && e.pointerType === "mouse" && !hit.locked && !this.busy;
       if (shift && member) drag.removeOnClick = selected.filter(id => id !== hit.id);
       let ids = member ? selected : shift ? [...selected, hit.id] : [hit.id];
@@ -2609,7 +2627,7 @@ class Workspace {
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
         // A nested selection has no move intent yet. Toggle it without
         // arming a top-level drag. Adding a child replaces its ancestor.
-        if (hit.frame || hit.nested || frame?.parts?.some(row => selected.includes(row.id))) {
+        if (hit.frame || hit.nested || selected.some(id => parentOf(frame, id))) {
           const ids = selected.includes(hit.id) ? selected.filter(id => id !== hit.id)
             : [...selected.filter(id => !hit.nested || id !== frame.id), hit.id];
           e.preventDefault();
@@ -2897,7 +2915,8 @@ class Workspace {
           // including hidden and locked siblings as in selection/navigation.ts.
           const rows = this.state.rows;
           const ids = this.state.selection.map(id => {
-            const siblings = frame?.parts?.some(child => child.id === id) ? frame.parts : rows;
+            const parent = parentOf(frame, id);
+            const siblings = parent?.contents ?? parent?.parts ?? rows;
             const i = siblings.findIndex(row => row.id === id);
             return i < 0 ? id : siblings[(i + (e.shiftKey ? 1 : -1) + siblings.length) % siblings.length].id;
           });
@@ -2909,11 +2928,13 @@ class Workspace {
           }
         }
         if (e.key === "Enter" && frame?.parts && !e.repeat) {
-          const children = frame.parts.map(child => child.id);
           const selected = this.state.selection;
           const ids = e.shiftKey
-            ? [...new Set(selected.map(id => children.includes(id) ? frame.id : id))]
-            : selected.flatMap(id => id === frame.id ? children : [id]);
+            ? [...new Set(selected.map(id => parentOf(frame, id)?.id ?? id))]
+            : selected.flatMap(id => {
+              const children = id === frame.id ? frame.parts : frame.parts.find(row => row.id === id)?.contents;
+              return children ? children.map(row => row.id) : [id];
+            });
           if (ids.length !== selected.length || ids.some((id, i) => id !== selected[i])) {
             e.preventDefault();
             return this.apply({ kind: "select", ids });

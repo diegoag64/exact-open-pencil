@@ -148,21 +148,25 @@ function hitRows(rows) {
     // Only the leading frame has child and guide navigation. Additional
     // frames are selectable as a unit, with the same read-only placement.
     if (n.type === "FRAME") row.frame = true;
-    if (row.frame && !row.nested && row === rows[0] && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
+    if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
       const children = graph.getChildren(n.id);
-      // Nested frames start closed. Keep their bounds as one target
-      // when their contents cannot spill outside the frame.
+      // Nested frames start closed. Only expose their direct rectangle
+      // children for drill-in, with the frame still owning the clip.
       const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
-        (c.type === "FRAME" && c.visible && c.clipsContent && !c.rotation && !c.skew &&
+        (!row.nested && c.type === "FRAME" && c.visible && c.clipsContent && !c.rotation && !c.skew &&
           !c.flipX && !c.flipY && c.layoutMode === "NONE"));
       if (children.length && children.every(supportedChild)) {
-        row.clip = n.clipsContent;
-        row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
-        row.parts = children.map(c => ({
+        const parts = children.map(c => ({
           id: c.id, name: c.name, nested: true, locked: c.locked,
-          x: n.x + c.x, y: n.y + c.y, width: c.width, height: c.height,
+          x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
         }));
-        hitRows(row.parts);
+        if (row.nested) row.contents = parts;
+        else {
+          row.clip = n.clipsContent;
+          row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
+          row.parts = parts;
+        }
+        hitRows(parts);
       }
     }
     if (n.type !== "RECTANGLE") continue;

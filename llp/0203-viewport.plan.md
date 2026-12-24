@@ -379,4 +379,6 @@
 
 [Select a nested frame on the canvas](../evidence/0203.md#select-a-nested-frame-on-the-canvas) checks a clipped child frame and an overlapping page-space hit.
 
-Next in step 3, check web Enter within a nested frame.
+[Enter nested frames on web](../evidence/0203.md#enter-nested-frames-on-web) checks Enter, Shift+Enter and mixed selections.
+
+Next in step 3, check nested frame keys on macOS.
