@@ -503,4 +503,6 @@
 
 [Show single layer dimensions on web](../evidence/0203.md#show-single-layer-dimensions-on-web) uses the source label metrics for a single unrotated selection.
 
+[Measure a visible selection as one group](../evidence/0203.md#measure-a-visible-selection-as-one-group) places one label below the enclosing world bounds, including during a group move.
+
 Next in step 3, show the single layer size on macOS.

@@ -142,15 +142,29 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
 
 // The size label follows the selected layer but keeps its screen dimensions.
 function drawSelectionSize(ctx, outlines, zoom, ratio) {
-  if (outlines.length !== 1) return;
-  const { x, y, row } = outlines[0];
-  if (row.axes || !hasTransformHandles(row.width * zoom, row.height * zoom)) return;
-  const text = panelNumber(row.width) + " × " + panelNumber(row.height);
+  if (!outlines.length) return;
+  const single = outlines.length === 1 ? outlines[0].row : null;
+  if (single?.axes) return;
+  // Multi-selection uses the enclosing world box, including the live
+  // movement of each row and the transformed extents of rotated layers.
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const { x, y, row } of outlines) {
+    const box = row.bounds ?? row;
+    const ox = x + (box.x - row.x), oy = y + (box.y - row.y);
+    left = Math.min(left, ox);
+    top = Math.min(top, oy);
+    right = Math.max(right, ox + box.width);
+    bottom = Math.max(bottom, oy + box.height);
+  }
+  const w = single ? single.width : right - left, h = single ? single.height : bottom - top;
+  if (!hasTransformHandles(w * zoom, h * zoom)) return;
+  const text = panelNumber(w) + " × " + panelNumber(h);
   ctx.save();
-  ctx.translate(x + row.width / 2, y + row.height);
+  ctx.translate((left + right) / 2, bottom);
   // labelScreenMatrix snaps upright anchors in CSS pixels, before DPR.
   const { e, f } = ctx.getTransform();
-  ctx.setTransform(ratio, 0, 0, ratio, Math.round(e / ratio) * ratio, Math.round(f / ratio) * ratio);
+  if (single) ctx.setTransform(ratio, 0, 0, ratio, Math.round(e / ratio) * ratio, Math.round(f / ratio) * ratio);
+  else ctx.scale(1 / zoom, 1 / zoom);
   ctx.direction = "ltr";
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
@@ -2007,7 +2021,7 @@ class Workspace {
       ctx.strokeRect(0, 0, row.width, row.height);
       ctx.restore();
     }
-    if (!this.state.tour && selection.length === 1 && !(this.drag?.canvas === canvas && this.drag.boxIds))
+    if (!this.state.tour && selection.length === outlines.length && !(this.drag?.canvas === canvas && this.drag.boxIds))
       drawSelectionSize(ctx, outlines, displayScale, ratio);
     if (this.hover?.index === index && this.hover.row) {
       const { x, y, width, height, outline, axes } = this.hover.row;

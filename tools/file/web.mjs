@@ -9813,6 +9813,20 @@ async function groupDrag(browser, engine) {
     await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
     const { x, y } = await canvas.boundingBox();
     const pixels = () => canvas.evaluate(c => c.toDataURL());
+    await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), draw = ctx.fillText;
+      ctx.fillText = function (text, x, y) {
+        if (text.includes(" × ")) {
+          const point = this.getTransform().transformPoint({ x, y });
+          c.sizeLabel = [text, point.x, point.y];
+        }
+        return draw.call(this, text, x, y);
+      };
+    });
+    const checkSize = async (dx, dy) => {
+      // (16,20) to (260,80), with a 6 px gap and a 13 px baseline.
+      assert.deepEqual(await canvas.evaluate(c => c.sizeLabel), ["244 × 60", 32 + 138 + dx, 40 + 80 + 19 + dy]);
+    };
     await canvas.click({ position: { x: 80, y: 80 }, modifiers: ["Shift"] });
     await idle();
     const selected = [second, id].join(",");
@@ -9824,19 +9838,24 @@ async function groupDrag(browser, engine) {
     await canvas.click({ position: { x: 80, y: 80 }, modifiers: ["Shift"] });
     await idle();
     assert.equal(await board.getAttribute("data-selection"), selected);
+    await checkSize(0, 0);
+    await tab.screenshot({ path: capture + "/" + engine + "-group-size.png" });
     const before = await pixels();
     const drag = async cancel => {
       await tab.mouse.move(x + 80, y + 80);
       await tab.mouse.down();
       await tab.mouse.move(x + 140, y + 120);
+      await checkSize(60, 40);
       if (cancel) await tab.keyboard.press("Escape");
       await tab.mouse.up();
       await idle();
       assert.equal(await board.getAttribute("data-selection"), selected, engine + " group");
     };
     await drag(true);
+    await checkSize(0, 0);
     assert(await pixels() === before);
     await drag(false);
+    await checkSize(60, 40);
     assert.equal(await board.getAttribute("data-revision"), "4");
     assert.equal(await board.getAttribute("data-undo"), "Move layers");
     const moved = await pixels();
