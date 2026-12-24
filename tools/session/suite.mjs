@@ -138,6 +138,40 @@ test("direct section frames can be selected without gaining edit rights", () => 
   session.close();
 });
 
+test("selection reaches swatches through section rows without granting edits", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const section = graph.createNode("SECTION", page.id, {});
+  const rows = graph.createNode("FRAME", section.id, { layoutMode: "VERTICAL" });
+  const row = graph.createNode("FRAME", rows.id, { layoutMode: "HORIZONTAL" });
+  const card = graph.createNode("FRAME", row.id, { layoutMode: "VERTICAL" });
+  const chip = graph.createNode("RECTANGLE", card.id, {});
+  const loose = graph.createNode("RECTANGLE", section.id, {});
+  const group = graph.createNode("GROUP", row.id, {});
+  const grouped = graph.createNode("FRAME", group.id, {});
+  const hidden = graph.createNode("FRAME", card.id, { internalOnly: true });
+  const privateChip = graph.createNode("RECTANGLE", hidden.id, {});
+  const other = graph.addPage("Other");
+  const session = bindDocument("swatch", graph);
+  const a = session.attach("canvas"), b = session.attach("split", "read");
+  equal(send(b, select(card.id)).selection, [card.id]);
+  for (const id of [row.id, card.id, chip.id]) {
+    equal(send(a, select(id)).selection, [id]);
+    reject(a, move(id, 10), "unknown-layer");
+    reject(a, pick(id, 0.5), "unknown-layer");
+    reject(a, { kind: "delete", id }, "unknown-layer");
+    equal(a.beginDrag(id), null);
+  }
+  equal(send(a, select(chip.id, row.id)).selection, [row.id]);
+  for (const id of [loose.id, grouped.id, privateChip.id]) reject(a, select(id), "unknown-layer");
+  equal(b.snapshot().selection, [card.id]);
+  equal(a.snapshot().revision, 0);
+  equal(a.snapshot().dirty, false);
+  send(b, { kind: "page", id: other.id });
+  reject(b, select(chip.id), "unknown-layer");
+  session.close();
+});
+
 test("deeper frame selection follows ancestry without changing edit ownership", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -746,6 +780,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 });
 
-if (passed.length !== 20) throw Error("incomplete session suite");
+if (passed.length !== 21) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

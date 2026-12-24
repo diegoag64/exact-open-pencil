@@ -449,4 +449,6 @@
 
 [Stop hits at painted section padding](../evidence/0203.md#stop-hits-at-painted-section-padding) checks overlapping sections and a covered editable rectangle.
 
-Next in step 3, check nested row selection against the swatch fixture.
+[Select descendants of section rows without granting edits](../evidence/0203.md#select-descendants-of-section-rows-without-granting-edits) checks nested frame ancestry and edit refusal in two views.
+
+Next in step 3, check the pinned auto-layout swatch scene on the canvas.

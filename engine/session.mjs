@@ -62,10 +62,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     while (parent && !seen.has(parent)) {
       const frame = graph.getNode(parent);
       if (frame?.type === "SECTION") {
-        // A section exposes its direct frames and their rectangle children.
-        const direct = node.type === "FRAME" ? node.parentId === parent :
-          graph.getNode(node.parentId)?.parentId === parent;
-        return direct && !frame.internalOnly && frame.parentId === page;
+        // Section navigation follows the same frame ancestry as page
+        // navigation. A rectangle must still belong to a frame.
+        return !frame.internalOnly && frame.parentId === page &&
+          (node.type === "FRAME" || node.parentId !== parent);
       }
       if (frame?.type !== "FRAME" || frame.internalOnly) return false;
       if (frame.parentId === page) return true;
