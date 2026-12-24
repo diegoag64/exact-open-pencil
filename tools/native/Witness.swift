@@ -1105,14 +1105,16 @@ extension Board {
         if trial == "nested-frame" {
           guard let window, let rows = state?.rows, let children = rows.first?.parts,
                 children.count == 2, children[0].frame == true else { throw Failure("Missing inner frame") }
-          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = []) async throws {
+          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = [], twice: Bool = false) async throws {
             let box = project(rows[0].box)
             let p = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
-            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: flags,
+            for count in 1...(twice ? 2 : 1) {
+              let event = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-            mouseDown(with: event)
-            release(event)
+              context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+              mouseDown(with: event)
+              release(event)
+            }
             try await settle()
             guard state?.selection == expected, state?.revision == 0, state?.dirty == false
               else { throw Failure("Nested hit") }
@@ -1146,6 +1148,8 @@ extension Board {
           try await enter(true)
           try await press(110, 90, [leaf.id], flags: [.shift, .command])
           try await press(190, 130, [children[1].id])
+          try await press(110, 90, [leaf.id], twice: true)
+          try await press(55, 45, [], twice: true)
           print("nested frame passed")
           return
         }

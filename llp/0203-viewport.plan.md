@@ -389,4 +389,6 @@
 
 [Enter a child frame with a web double click](../evidence/0203.md#enter-a-child-frame-with-a-web-double-click) checks the second press while selection is pending.
 
-Next in step 3, check macOS repeated clicks within a child frame.
+[Enter a child frame with a macOS double click](../evidence/0203.md#enter-a-child-frame-with-a-macos-double-click) checks rapid presses before the selection reply.
+
+Next in step 3, check empty nested frames over painted siblings.

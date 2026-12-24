@@ -578,6 +578,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let map: Pane
     let viewport: CGRect
   }
+  private var openingFrame: (index: Int, id: String)?
   private var activatingMap: Int?
   private var mapGrab: (view: Overview, ratio: CGFloat, offset: CGPoint)?
 
@@ -1518,6 +1519,7 @@ final class Board: NSView, NSTextFieldDelegate {
       busy = false
       steppingSibling = false
       activatingMap = nil
+      openingFrame = nil
       pendingPosition = nil
       editingPosition = false
       applyingHistory = false
@@ -2287,6 +2289,27 @@ final class Board: NSView, NSTextFieldDelegate {
     guard !secondary || (start == nil && resizing == nil) else { return }
     guard let state, !state.tour else { return }
     if busy && !editingPosition && !sendingWheel {
+      // Queue only a selection. Replaying a full press after mouse-up
+      // could arm a drag if the second click straddled a layer edge.
+      if let frame = openingFrame, !secondary, event.clickCount == 2, afterEdit == nil,
+         event.modifierFlags.intersection([.shift, .command]).isEmpty {
+        let surfaces = panes.isEmpty ? [singlePane] : panes
+        guard surfaces.indices.contains(frame.index) else { return }
+        let pane = surfaces[frame.index]
+        let p = convert(event.locationInWindow, from: nil)
+        let delta = displayedPan(in: frame.index)
+        let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                            y: (p.y - pane.origin.y - delta.y) / pane.scale)
+        guard pane.bounds.contains(p),
+              state.layerHit(in: frame.index, at: world, scale: pane.scale)?.id == frame.id,
+              let target = state.layerHit(in: frame.index, at: world, scale: pane.scale, deep: true) else { return }
+        afterEdit = { [weak self] in
+          guard let self, let current = self.state, (current.activePane ?? 0) == frame.index,
+                current.selection == [frame.id] else { return }
+          self.apply(["kind": "select", "ids": target.id == frame.id ? [] : [target.id]])
+        }
+        return
+      }
       if let index = activatingMap, !secondary, event.clickCount == 2, afterEdit == nil,
          panes.indices.contains(index), let map = overview(panes[index], index, state)?.map,
          map.bounds.contains(convert(event.locationInWindow, from: nil)) {
@@ -2400,6 +2423,12 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     let selected = state.paneSelections?[index] ?? state.selection
     let rows = state.panePages?[index].rows ?? state.rows
+    if event.clickCount == 2, !event.modifierFlags.contains(.shift),
+       let hit, hit.contents != nil, selected == [hit.id], index == (state.activePane ?? 0),
+       let target = state.layerHit(in: index, at: world, scale: pane.scale, deep: true) {
+      apply(["kind": "select", "ids": target.id == hit.id ? [] : [target.id]])
+      return
+    }
     if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
       guard window?.makeFirstResponder(self) == true else { return }
       let container = rows.first { $0.parts != nil && $0.hasPaint == true &&
@@ -2449,6 +2478,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if activating && (hit == nil || hit?.nested == true || hit?.frame == true ||
                       busy || xField.currentEditor() != nil || yField.currentEditor() != nil) {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
+      if busy, let hit, hit.contents != nil { openingFrame = (index, hit.id) }
       return
     }
     window?.makeFirstResponder(self)
@@ -2484,6 +2514,7 @@ final class Board: NSView, NSTextFieldDelegate {
       start = p
     } else {
       apply(["kind": "select", "ids": hit.map { [$0.id] } ?? []])
+      if busy, let hit, hit.contents != nil { openingFrame = (index, hit.id) }
     }
   }
   override func mouseDragged(with event: NSEvent) {
