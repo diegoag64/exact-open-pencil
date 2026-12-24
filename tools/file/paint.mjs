@@ -383,3 +383,14 @@ for (const patch of [{}, { clipsContent: false }, { fills: [vertical] },
   }
 }
 await Bun.write(path + "-gradient.json", JSON.stringify({ probes, steps }));
+
+// Match Core's overlappingRow with a negative 20px gap.
+const stack = new SceneGraph();
+const stackPage = stack.getPages()[0];
+const stackRow = stack.createNode("FRAME", stackPage.id, {
+  width: 60, height: 40, layoutMode: "HORIZONTAL", itemSpacing: -20,
+  itemReverseZIndex: false, fills: [],
+});
+for (const [x, fill] of [[0, ink(1, 0, 0)], [20, ink(0, 0, 1)]])
+  stack.createNode("RECTANGLE", stackRow.id, { x, width: 40, height: 40, fills: [fill] });
+await Bun.write(path + "-stack.fig", (await figFormat.writeDocument(stack)).data);

@@ -12681,6 +12681,30 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintStack(browser, engine) {
+  await withPaintFixture(browser, engine, "stack", async (canvas, tab) => {
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    const red = [255, 0, 0, 255], blue = [0, 0, 255, 255];
+    for (const first of [false, true, false]) {
+      await tab.locator(".layers button").first().click();
+      await idle.waitFor();
+      await tab.workers()[0].evaluate(itemReverseZIndex => {
+        const graph = self.viewportTestGraph();
+        const row = graph.getChildren(graph.getPages()[0].id)[0];
+        graph.updateNode(row.id, { itemReverseZIndex });
+      }, first);
+      await canvas.press("Escape");
+      await idle.waitFor();
+      const pixels = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [10, 30, 50].map(x => [...ctx.getImageData(e + x * a, f + 20 * a, 1, 1).data]);
+      });
+      console.log(engine, "stack first", first, pixels);
+      assert.deepEqual(pixels, [red, first ? red : blue, blue]);
+    }
+  });
+}
+
 async function paintGradients(browser, engine) {
   const { probes, steps } = JSON.parse(await readFile(capture + "/overlap-gradient.json", "utf8"));
   await withPaintFixture(browser, engine, "gradient", async (canvas, tab) => {
@@ -12898,6 +12922,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintStack(browser, engine);
   await paintGradients(browser, engine);
   await paintMask(browser, engine);
   await paintBlend(browser, engine);
