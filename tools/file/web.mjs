@@ -12685,14 +12685,18 @@ async function paintStack(browser, engine) {
   await withPaintFixture(browser, engine, "stack", async (canvas, tab) => {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
     const red = [255, 0, 0, 255], blue = [0, 0, 255, 255];
-    for (const first of [false, true, false]) {
+    for (const [patch, first] of [
+      [{ itemReverseZIndex: false }, false], [{ itemReverseZIndex: true }, true],
+      [{ layoutMode: "NONE" }, false], [{ layoutMode: "HORIZONTAL" }, true],
+      [{ itemReverseZIndex: false }, false],
+    ]) {
       await tab.locator(".layers button").first().click();
       await idle.waitFor();
-      await tab.workers()[0].evaluate(itemReverseZIndex => {
+      await tab.workers()[0].evaluate(patch => {
         const graph = self.viewportTestGraph();
         const row = graph.getChildren(graph.getPages()[0].id)[0];
-        graph.updateNode(row.id, { itemReverseZIndex });
-      }, first);
+        graph.updateNode(row.id, patch);
+      }, patch);
       await canvas.press("Escape");
       await idle.waitFor();
       const pixels = await canvas.evaluate(c => {

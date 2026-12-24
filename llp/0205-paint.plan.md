@@ -147,4 +147,6 @@
 
 [Check both image orientations together](../evidence/0205.md#check-both-image-orientations-together) checks ordinary and custom drawing in the same frame.
 
-Next in step 1, refresh the overlap when auto layout switches off.
+[Refresh the overlap when layout changes](../evidence/0205.md#refresh-the-overlap-when-layout-changes) checks the layout switch without a geometry edit.
+
+Next in step 1, compare gradient fills on AppKit.
