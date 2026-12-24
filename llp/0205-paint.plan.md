@@ -247,4 +247,6 @@
 
 [Track AppKit paint resources across twenty closes](../evidence/0205.md#track-appkit-paint-resources-across-twenty-closes) checks that the images and engine are released after every close.
 
-Next in step 1, track WebGPU buffers across twenty document closes.
+[Track WebGPU resources across twenty closes](../evidence/0205.md#track-webgpu-resources-across-twenty-closes) checks explicit buffer destruction on WebKit.
+
+Next in step 1, render a default WaveDistortion effect from layer pixels.

@@ -14064,7 +14064,81 @@ async function paintProcedural(browser, engine) {
   });
 }
 
+async function paintGpuCycles(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 1080 } });
+  tab.setDefaultTimeout(10000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const available = await tab.evaluate(async () => {
+      if (!(await navigator.gpu?.requestAdapter())) return false;
+      const resources = [];
+      for (const [owner, method, resource] of [
+        [GPUAdapter, "requestDevice", GPUDevice],
+        [GPUDevice, "createTexture", GPUTexture],
+        [GPUDevice, "createBuffer", GPUBuffer],
+      ]) {
+        const live = new WeakSet();
+        const count = { created: 0, destroyed: 0 };
+        resources.push(count);
+        const create = owner.prototype[method];
+        const destroy = resource.prototype.destroy;
+        const track = item => {
+          live.add(item);
+          count.created++;
+          return item;
+        };
+        owner.prototype[method] = function (...args) {
+          const result = create.apply(this, args);
+          return method === "requestDevice" ? result.then(track) : track(result);
+        };
+        resource.prototype.destroy = function () {
+          destroy.call(this);
+          if (live.delete(this)) count.destroyed++;
+        };
+      }
+      window.gpuResources = () => resources;
+      return true;
+    });
+    if (!available) {
+      console.log(engine, "GPU cycles skipped, no adapter");
+      return;
+    }
+    const byId = id => tab.getByTestId(id);
+    await byId("welcome-skip").click();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    let previous = 0;
+    for (let i = 0; i < 20; i++) {
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles(capture + "/overlap-procedural.fig");
+      await board.waitFor();
+      const sizes = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const frame = graph.getChildren(graph.getPages()[0].id)[0];
+        return graph.getChildren(frame.id).map(card => graph.images.get(card.fills[0].imageHash).length);
+      });
+      assert.equal(sizes.length, 10);
+      assert.ok(sizes.slice(0, 8).every(n => n !== sizes[9]));
+      await byId("commands").click();
+      await byId("palette-close-tab").click();
+      await byId("home-open").waitFor();
+      const [devices, textures, buffers] = await tab.evaluate(() => window.gpuResources());
+      assert.deepEqual(devices, { created: 1, destroyed: 0 });
+      assert.equal(textures.created, textures.destroyed);
+      assert.equal(buffers.created, buffers.destroyed);
+      assert.ok(buffers.created >= previous + 8, "missing WebGPU buffer observations");
+      previous = buffers.created;
+      console.log(engine, "GPU cycle", i + 1, JSON.stringify({ devices, textures, buffers }));
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function paintOverlap(browser, engine) {
+  await paintGpuCycles(browser, engine);
   await paintProcedural(browser, engine);
   await paintLateFrame(browser, engine);
   await paintShaderPages(browser, engine);
