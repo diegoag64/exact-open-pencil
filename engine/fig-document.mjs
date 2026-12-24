@@ -498,8 +498,8 @@ async function render(rows) {
           return;
         }
         if (!bounds) throw Error("Layer has no render bounds");
-        if (!chapters && (node.type === "SECTION" || row.width > 4096 || row.height > 4096) &&
-            !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) throw new UnsupportedPage();
+        if (!chapters && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
+          throw new UnsupportedPage();
         const data = renderNodesToImage(ck, renderer, graph, node.parentId, ids, {
           scale: 1, format: "PNG", trimTransparent: false,
         });

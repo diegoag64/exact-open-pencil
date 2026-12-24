@@ -91,4 +91,6 @@
 
 [Save through a persistent decode failure](../evidence/0205.md#save-through-a-persistent-decode-failure) keeps the worker revision usable.
 
-Next in step 1, check raster limits on small frames.
+[Check the measured raster limit](../evidence/0205.md#check-the-measured-raster-limit) checks overflow outside small frames.
+
+Next in step 1, verify the AppKit raster limit.

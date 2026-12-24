@@ -7221,8 +7221,12 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
   }
 }
 
-async function largeCover(browser, engine, heavy = false, section = false) {
-  if (!section) await largeCover(browser, engine, heavy, true);
+async function largeCover(browser, engine, heavy = false, fixture = "tall") {
+  if (fixture === "tall") {
+    if (!heavy) await largeCover(browser, engine, false, "narrow");
+    await largeCover(browser, engine, heavy, "section");
+  }
+  const section = fixture === "section";
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(heavy ? 120000 : 10000);
   try {
@@ -7234,13 +7238,13 @@ async function largeCover(browser, engine, heavy = false, section = false) {
     await tab.getByTestId("home-open").click();
     await (await pending).setFiles(heavy
       ? resolve(source, section ? "tests/fixtures/material3.fig" : "tests/fixtures/nuxtui.fig")
-      : capture + (section ? "/geometry.fig.section.fig" : "/geometry.fig.tall.fig"));
+      : capture + "/geometry.fig." + fixture + ".fig");
     const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
     await board.or(tab.locator("output.error:visible")).first().waitFor();
-    assert(await board.isVisible(), engine + " tall frame " + await tab.locator("output.error:visible").allTextContents());
+    assert(await board.isVisible(), engine + " " + fixture + " " + await tab.locator("output.error:visible").allTextContents());
     const ids = (await board.getAttribute("data-children")).split(",");
     assert.equal(ids.length, heavy && !section ? 2 : 1);
-    if (!heavy) {
+    if (!heavy && fixture !== "narrow") {
       // An offset based on the text box instead of ink shifts the raster
       // left by over 100 units. Sample the fill 40 units from the right.
       const pixel = await tab.locator("canvas[tabindex]:visible").evaluate(el => {

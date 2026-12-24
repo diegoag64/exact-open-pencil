@@ -264,6 +264,20 @@ tall.createNode("RECTANGLE", overflowFrame.id, {
 });
 await Bun.write(process.env.GEOMETRY + ".tall.fig", (await figFormat.writeDocument(tall)).data);
 
+// A small frame can have a very wide raster. The rightmost child
+// reaches the edge limit on the first page and crosses it on the next.
+const narrow = new SceneGraph();
+for (const extent of [8192, 8193]) {
+  const page = extent === 8192 ? narrow.getPages()[0] : narrow.addPage("Beyond limit");
+  const frame = narrow.createNode("FRAME", page.id, {
+    width: 160, height: 80, clipsContent: false, fills: [solid(0, 1, 0)],
+  });
+  narrow.createNode("RECTANGLE", frame.id, {
+    x: extent - 50, y: 10, width: 50, height: 40, fills: [solid(0, 0, 1)],
+  });
+}
+await Bun.write(process.env.GEOMETRY + ".narrow.fig", (await figFormat.writeDocument(narrow)).data);
+
 // Identical page bounds make a partial marquee comparable with and without children.
 const selection = new SceneGraph();
 const root = selection.getPages()[0];
