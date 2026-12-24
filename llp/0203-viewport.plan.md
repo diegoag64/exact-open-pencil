@@ -551,4 +551,6 @@
 
 [Run AppKit viewport checks independently](../evidence/0203.md#run-appkit-viewport-checks-independently) provides a focused signed background test command.
 
-Next in step 3, check direct label hits after card layout.
+[Select rendered card children](../evidence/0203.md#select-rendered-card-children) opens simple page-level auto-layout cards for read-only selection while retaining their padding.
+
+Next in step 3, replay reversals with a card label selected.

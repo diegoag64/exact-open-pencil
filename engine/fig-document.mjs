@@ -187,6 +187,27 @@ function hitRows(rows, sectionDepth = 0, coverage = false) {
       hitRows(row.parts, 1);
       continue;
     }
+    // A page-level auto-layout frame owns the gaps between its children.
+    // Use rendered positions and retain document order for keyboard navigation.
+    if (!sectionDepth && !row.nested && simpleFrame(n) && n.layoutMode !== "NONE") {
+      const children = graph.getChildren(n.id);
+      if (children.length && children.every(c => !c.internalOnly && !c.isMask &&
+          (c.type === "RECTANGLE" || (c.type === "TEXT" && !c.skew)))) {
+        row.clip = clipsChildren(n);
+        row.ownsGaps = true;
+        // Skip whole cards on misses only when no paint can escape the box.
+        row.childrenInside = children.every(c => !c.visible || (!c.rotation && !c.skew &&
+          !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
+          c.x + c.width <= n.width && c.y + c.height <= n.height));
+        row.firstOnTop = n.itemReverseZIndex;
+        row.contents = children.map(c => ({
+          id: c.id, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
+          x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
+        }));
+        hitRows(row.contents);
+      }
+      continue;
+    }
     if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && (sectionDepth || n.layoutMode === "NONE")) {
       // Keep contents in document order for Tab and Enter. Only the
       // pointer search follows first-on-top stacking.
@@ -295,11 +316,13 @@ async function projection(index = chapter, prepared) {
     state.dirty = false;
     state.pageName = chapters[index].name;
   }
+  // prepareForExport resolves auto layout. Even the first hit map must
+  // reflect the positions used by the raster.
+  const images = prepared ?? await render(state.rows);
   if (!chapters) {
     hitRows(state.rows);
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
   }
-  const images = prepared ?? await render(state.rows);
   for (const image of images) rendered.add(image.id);
   const framed = container(graph.getChildren(state.page)[0]);
   chapter = index;

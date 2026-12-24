@@ -100,7 +100,7 @@ function parentOf(rows, id) {
 function findLayer(rows, id) {
   for (const row of rows) {
     if (row.id === id) return row;
-    if (!row.parts) continue;
+    if (!row.parts && !row.contents) continue;
     const child = layerRows(row).find(layer => layer.id === id);
     if (child) return child;
   }
@@ -1995,8 +1995,9 @@ class Workspace {
       const raster = this.images.get(row.id);
       if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
       if (selection.includes(row.id)) outlines.push({ x, y, row });
-      if (row.parts && selection.length) {
-        for (const child of row.parts.flatMap(layerRows)) {
+      const children = row.parts ?? row.contents;
+      if (children && selection.length) {
+        for (const child of children.flatMap(layerRows)) {
           if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
         }
       }
@@ -2128,6 +2129,13 @@ class Workspace {
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
+      if (!guide && row.ownsGaps && row.contents && !row.hidden && (includeLocked || !row.locked) &&
+          (row.clip ? hits(row) : !row.childrenInside ||
+            (x >= row.x - pad && x <= row.x + row.width + pad &&
+             y >= row.y - pad && y <= row.y + row.height + pad))) {
+        const item = row.firstOnTop ? row.contents.find(hits) : row.contents.findLast(hits);
+        if (item) return row.locked ? row : item;
+      }
       if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
           (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
         // A frame in a section is already open. Its empty interior starts
@@ -3140,7 +3148,7 @@ class Workspace {
             return this.apply({ kind: "select", ids }).finally(() => { this.steppingCanvas = null; });
           }
         }
-        if (e.key === "Enter" && rows[0]?.parts && !e.repeat) {
+        if (e.key === "Enter" && !e.repeat && rows.some(r => r.parts || r.contents)) {
           const selected = this.state.selection;
           const ids = e.shiftKey
             ? [...new Set(selected.map(id => parentOf(rows, id)?.id ?? id))]

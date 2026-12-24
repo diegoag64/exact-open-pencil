@@ -24,7 +24,7 @@ extension Array where Element == Layer {
   func layer(_ id: String) -> Layer? {
     for row in self {
       if row.id == id { return row }
-      if row.parts != nil, let child = row.selectionRows.first(where: { $0.id == id }) { return child }
+      if row.parts != nil || row.contents != nil, let child = row.selectionRows.first(where: { $0.id == id }) { return child }
     }
     return nil
   }
@@ -53,7 +53,7 @@ struct Layer: Decodable {
     return nil
   }
 
-  let nested, clip, frame, section, emptyFrame, hasPaint, ownsGaps, firstOnTop: Bool?
+  let nested, clip, frame, section, emptyFrame, hasPaint, ownsGaps, firstOnTop, childrenInside: Bool?
 
   struct Outline: Decodable {
     let cornerRadius: CGFloat
@@ -181,6 +181,19 @@ struct Layer: Decodable {
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
            deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
+    if !guide, nested != true, ownsGaps == true, let contents {
+      let pad = clip == true ? 0 : 3.5 / scale
+      if (clip != true && childrenInside != true) ||
+          (point.x >= box.minX - pad && point.x <= box.maxX + pad &&
+           point.y >= box.minY - pad && point.y <= box.maxY + pad) {
+        for i in contents.indices {
+          let child = contents[firstOnTop == true ? i : contents.count - 1 - i]
+          if let leaf = child.hit(at: point, scale: scale, secondary: secondary) {
+            return locked == true ? self : leaf
+          }
+        }
+      }
+    }
     if let parts {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
                              point.y >= box.minY && point.y <= box.maxY) else { return nil }
@@ -415,7 +428,7 @@ struct Snapshot: Decodable {
         if row.section == true && row.marqueeScope(at: point, scale: scale) != nil { return nil }
         continue
       }
-      if row.section != true, hit.locked != true, let contents = hit.contents {
+      if row.section != true, hit.ownsGaps != true, hit.locked != true, let contents = hit.contents {
         if deep || drill || contents.contains(where: { ids.contains($0.id) }) {
           for child in contents.reversed() {
             if let leaf = child.hit(at: point, scale: scale, secondary: secondary) { return leaf }

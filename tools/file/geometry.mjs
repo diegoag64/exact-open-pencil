@@ -1,5 +1,6 @@
 // Produce a real archive in the prepared source with two distinct kinds of overflow.
 import { setPageBackgrounds } from "@open-pencil/core/figma-api";
+import { computeAllLayouts } from "@open-pencil/core/layout";
 import { figFormat } from "@open-pencil/core/io";
 import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -433,7 +434,18 @@ for (const count of [500, 2000]) {
     },
   }, count);
   if (profile.nodeCount !== count) throw Error("Unexpected navigation scene size");
-  await Bun.write(process.env.GEOMETRY + "." + count + ".fig", (await figFormat.writeDocument(cards)).data);
+  const data = (await figFormat.writeDocument(cards)).data;
+  const { graph: saved } = await figFormat.readDocument({ name: "cards.fig", data });
+  const pageId = saved.getPages()[0].id;
+  // prepareForExport lays out the whole page. The raw FIG stacks every
+  // child at (0,0), which is not where the renderer draws those layers.
+  saved.applyDerivedLayoutDuring(() => computeAllLayouts(saved, pageId));
+  const label = saved.hitTestSelectable(392, 217, pageId, new Set(), { pad: 3.5 });
+  const gap = saved.hitTestSelectable(507, 118, pageId, new Set(), { pad: 3.5 });
+  if (label?.name !== "Label 1-9" || gap?.name !== "Card 1" || label.parentId !== gap.id)
+    throw Error("Unexpected saved card targets");
+  await Bun.write(process.env.GEOMETRY + "." + count + ".label", label.id);
+  await Bun.write(process.env.GEOMETRY + "." + count + ".fig", data);
 }
 
 const sides = new SceneGraph();

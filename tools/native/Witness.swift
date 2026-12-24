@@ -2093,9 +2093,19 @@ extension Board {
           guard let window, let rows = state?.rows, rows.count == (trial == "frame-cards-500" ? 50 : 200)
             else { throw Failure("Expected all frame cards") }
           try profileCardHits(rows)
+          guard let label = rows[1].contents?.last, label.name == "Label 1-9"
+            else { throw Failure("Missing card label") }
+          let firstCard = project(rows[1].box)
+          let target = convert(CGPoint(x: firstCard.midX, y: firstCard.minY + 217 * singlePane.scale), to: nil)
+          mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: target, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+          try await settle()
+          guard state?.selection == [label.id], state?.revision == 0, !xField.isEnabled, !yField.isEnabled
+            else { throw Failure("Expected read-only label") }
           for row in [rows[1], rows[rows.count - 1]] {
             let box = project(row.box)
-            let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            let point = convert(CGPoint(x: box.maxX - singlePane.scale, y: box.midY), to: nil)
             let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
@@ -2106,7 +2116,7 @@ extension Board {
           }
           var second = project(rows[1].box)
           @MainActor func shift(_ type: NSEvent.EventType, _ offset: CGFloat = 0) {
-            let point = convert(CGPoint(x: second.midX + offset, y: second.midY), to: nil)
+            let point = convert(CGPoint(x: second.maxX - second.width / 240 + offset, y: second.midY), to: nil)
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.shift],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
@@ -4120,7 +4130,7 @@ extension Board {
   }
 
   // Measure the same reverse scan as mouseMoved, without event delivery,
-  // repaint or guides. The non-leading cards are atomic in this fixture.
+  // repaint or guides. Use the right padding for a card hit.
   private func profileCardHits(_ rows: [Layer]) throws {
     guard let snapshot = state, let last = rows.last else { throw Failure("Missing profile") }
     let pane = singlePane
@@ -4135,7 +4145,7 @@ extension Board {
     let ids = path.map(hit)
     let miss = CGPoint(x: pane.origin.x - 100 * pane.scale, y: pane.origin.y - 100 * pane.scale)
     let card = pane.project(last.box)
-    let center = CGPoint(x: card.midX, y: card.midY)
+    let padding = CGPoint(x: card.maxX - pane.scale, y: card.midY)
     func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
     var runs = [[String: Double]]()
     for run in 0...5 {
@@ -4148,7 +4158,7 @@ extension Board {
       for _ in 0..<50 where hit(miss) != nil { throw Failure("Frame miss") }
       let missMs = (clock() - before) / 50
       let lastStart = clock()
-      for _ in 0..<50 where hit(center) != last.id { throw Failure("Frame center") }
+      for _ in 0..<50 where hit(padding) != last.id { throw Failure("Frame padding") }
       let hitMs = (clock() - lastStart) / 50
       if run > 0 { runs.append(["pathMs": pathMs, "missMs": missMs, "hitMs": hitMs]) }
     }

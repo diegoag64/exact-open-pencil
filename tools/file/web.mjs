@@ -6237,7 +6237,7 @@ async function frameCards(browser, engine) {
             }
             const pathMs = (performance.now() - start) / repeats;
             return { calls, totalMs, pathMs, missMs: average(-100, -100),
-              hitMs: average(last.x + last.width / 2, last.y + last.height / 2, last.id) };
+              hitMs: average(last.x + last.width - 5, last.y + last.height / 2, last.id) };
           },
         };
       }, (await workspace).url());
@@ -6270,9 +6270,29 @@ async function frameCards(browser, engine) {
       const median = key => runs.map(r => r[key]).sort((a, b) => a - b)[2];
       profiles.push({ count, runs, totalMs: median("totalMs"), pathMs: median("pathMs"), missMs: median("missMs"),
         baseMs: median("baseMs"), selectionMs: median("selectionMs"), panMs: median("panMs") });
+      const label = await readFile(capture + "/geometry.fig." + count + ".label", "utf8");
+      const atLabel = await canvas.evaluate(el => {
+        const m = el.getContext("2d").getTransform();
+        return { x: m.e + m.a * 392, y: m.f + m.d * 217 };
+      });
+      await canvas.click({ position: atLabel });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), label, engine + " card label " + count);
+      assert.equal(await tab.locator("#name").textContent(), "Label 1-9");
+      assert(await tab.getByRole("spinbutton").first().isDisabled());
+      await tab.screenshot({ path: capture + "/" + engine + "-card-label-" + count + ".png" });
+      await canvas.press("Tab");
+      await board.waitFor();
+      assert.equal(await tab.locator("#name").textContent(), "Row 1-8");
+      await canvas.press("Shift+Enter");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), ids[1]);
+      await canvas.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
       const point = await canvas.evaluate(el => {
         const m = el.getContext("2d").getTransform();
-        return { x: m.e + m.a * (272 + 120), y: m.f + m.d * 118 };
+        return { x: Math.ceil(m.e + m.a * (272 + 232)), y: m.f + m.d * 118 };
       });
       await canvas.click({ position: point });
       await board.waitFor();
