@@ -909,6 +909,19 @@ def verify_paint(product, work):
             errors.extend(deltas)
     assert max(errors) <= 2, errors
     web.boolean_matrix(runtime(), work)
+    shader = work / "shader"
+    shader.mkdir()
+    (shader / "welcome.done").touch()
+    (work / "overlap-shader.fig").rename(shader / "gold-preview.fig")
+    result = launch(product, shader, "paint-roots", "wait:5000", "light")
+    assert "paint roots passed" in result, result
+    for filename in ("roots.png", "direct.png"):
+        scale, samples = blend_samples(shader, filename, 150, 10, (10, 32, 70, 92))
+        print("shader", filename, scale, samples)
+        # Display P3 capture followed by ColorSync sRGB conversion can
+        # produce red=3 at pure green. Keep the direct sRGB control exact.
+        greens = [[0, 255, 0], [3, 255, 0]] if filename == "roots.png" else [[0, 255, 0]]
+        assert samples[0] in greens and samples[1:] == [[0, 0, 255], [255, 0, 0], [255, 0, 0]], samples
     matrix = work / "boolean"
     matrix.mkdir()
     (matrix / "welcome.done").touch()

@@ -231,4 +231,6 @@
 
 [Keep shader frames across two web saves](../evidence/0205.md#keep-shader-frames-across-two-web-saves) checks presets and PNG bytes across four downloads.
 
-Next in step 1, check both shader cards on AppKit.
+[Check stored and missing shader frames on AppKit](../evidence/0205.md#check-stored-and-missing-shader-frames-on-appkit) compares two captures at four positions.
+
+Next in step 1, compare an Aurora runtime frame with the web canvas.
