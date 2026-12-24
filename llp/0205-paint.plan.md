@@ -251,4 +251,6 @@
 
 [Draw WaveDistortion from layer pixels](../evidence/0205.md#draw-wavedistortion-from-layer-pixels) checks web image distortion and fallback.
 
-Next in step 1, verify WaveDistortion across save and reopen without a GPU.
+[Reopen WaveDistortion without WebGPU](../evidence/0205.md#reopen-wavedistortion-without-webgpu) checks saved frame bytes and the visible boundary.
+
+Next in step 1, check WaveDistortion page navigation and mixed effect fallback.

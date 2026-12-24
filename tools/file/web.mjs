@@ -13057,24 +13057,56 @@ function shaderSamples(canvas) {
 }
 
 async function paintWave(browser, engine) {
-  await withPaintFixture(browser, engine, "wave", async (canvas, tab) => {
-    const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
-    const edges = await canvas.evaluate(c => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      return Array.from({ length: 180 }, (_, i) => {
-        const row = ctx.getImageData(e + a * 50, f + a * (10 + i), Math.floor(300 * a), 1).data;
-        if (row[1] < 200 || row.at(-2) < 200) throw Error("Missing image fill");
-        for (let x = 0; x < row.length; x += 4)
-          if (row[x + 2] > row[x + 1]) return 50 + x / (4 * a);
-        throw Error("Missing color boundary");
+  const saved = engine + "-wave-saved";
+  let original;
+  for (const name of ["wave", saved]) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const frame = await tab.workers()[0].evaluate(async () => {
+        const graph = self.viewportTestGraph();
+        const rows = graph.getChildren(graph.getPages()[0].id);
+        const card = rows.find(row => row.name === "Wave");
+        const shader = self.testShaderOfEffect(card, card.effects[0]);
+        const bytes = graph.images.get(shader.image);
+        const digest = bytes ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))] : null;
+        return { count: rows.length, preset: shader.preset, digest, size: bytes?.length ?? 0 };
       });
-    });
-    const spread = Math.max(...edges) - Math.min(...edges);
-    console.log(engine, "wave boundary", gpu, Math.min(...edges), Math.max(...edges));
-    if (gpu) {
-      assert.ok(Math.abs(Math.min(...edges) - 220) <= 2 && Math.abs(Math.max(...edges) - 280) <= 2);
-    } else assert.ok(spread === 0 && Math.abs(edges[0] - 250) <= 1);
-  });
+      assert.deepEqual(frame.preset, { components: [{ type: "WaveDistortion" }] });
+      const edges = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return Array.from({ length: 180 }, (_, i) => {
+          const row = ctx.getImageData(e + a * 150, f + a * (10 + i), Math.floor(200 * a), 1).data;
+          if (row[1] < 200 || row.at(-2) < 200) throw Error("Missing image fill");
+          for (let x = 0; x < row.length; x += 4)
+            if (row[x + 2] > row[x + 1]) return 150 + x / (4 * a);
+          throw Error("Missing color boundary");
+        });
+      });
+      console.log(engine, "wave frame", name, gpu, frame.count, frame.size);
+      if (name === saved) {
+        assert.equal(gpu, false);
+        assert.deepEqual(frame, { ...original.frame, count: 2 });
+        assert.deepEqual(edges, original.edges);
+        return;
+      }
+      assert.equal(frame.count, 1);
+      assert.equal(frame.size > 0, gpu);
+      original = { frame, edges };
+      const spread = Math.max(...edges) - Math.min(...edges);
+      console.log(engine, "wave boundary", gpu, Math.min(...edges), Math.max(...edges));
+      if (gpu) {
+        assert.ok(Math.abs(Math.min(...edges) - 220) <= 2 && Math.abs(Math.max(...edges) - 280) <= 2);
+      } else assert.ok(spread === 0 && Math.abs(edges[0] - 250) <= 1);
+
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
+    }, { persistent: true, disableGPU: name === saved });
+  }
   await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
     const sizes = await tab.workers()[0].evaluate(() => {
