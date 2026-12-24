@@ -2052,7 +2052,14 @@ class Workspace {
       const row = rows[i];
       if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
           (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
-        const child = row.parts.findLast(hits);
+        // A clear frame's empty area is a fallback behind painted siblings.
+        let empty;
+        const child = row.parts.findLast(part => {
+          if (!hits(part)) return false;
+          if (!part.frame || part.hasPaint || part.contents?.some(hits)) return true;
+          empty ??= part;
+          return false;
+        }) ?? empty;
         if (child) {
           if (row.locked) return row;
           // A selected descendant keeps its frame open. The frame

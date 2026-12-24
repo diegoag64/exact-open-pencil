@@ -132,6 +132,9 @@ depth.createNode("RECTANGLE", inset.id, {
 depth.createNode("RECTANGLE", outer.id, {
   name: "Top", x: 180, y: 110, width: 80, height: 60, fills: [solid(1, 0.55, 0.2)],
 });
+depth.createNode("FRAME", outer.id, {
+  name: "Clear", x: 220, y: 80, width: 60, height: 70, clipsContent: true, fills: [],
+});
 await Bun.write(process.env.GEOMETRY + ".depth.fig", (await figFormat.writeDocument(depth)).data);
 
 const scope = new SceneGraph();

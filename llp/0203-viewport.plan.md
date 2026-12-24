@@ -391,4 +391,6 @@
 
 [Enter a child frame with a macOS double click](../evidence/0203.md#enter-a-child-frame-with-a-macos-double-click) checks rapid presses before the selection reply.
 
-Next in step 3, check empty nested frames over painted siblings.
+[Select painted siblings through empty frames](../evidence/0203.md#select-painted-siblings-through-empty-frames) checks clear frame fallback on both hosts.
+
+Next in step 3, check plain hover within a selected child frame.

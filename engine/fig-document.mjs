@@ -155,7 +155,11 @@ function hitRows(rows) {
       const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
         (!row.nested && c.type === "FRAME" && c.visible && c.clipsContent && !c.rotation && !c.skew &&
           !c.flipX && !c.flipY && c.layoutMode === "NONE"));
-      if (children.length && children.every(supportedChild)) {
+      const supported = children.every(supportedChild);
+      // Without child hit geometry, keep the frame atomic. Its visible
+      // contents must not pass clicks to the layer behind it.
+      row.hasPaint = !supported || n.fills.some(paintShows) || n.strokes.some(paintShows);
+      if (children.length && supported) {
         const parts = children.map(c => ({
           id: c.id, name: c.name, nested: true, locked: c.locked,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
@@ -163,7 +167,6 @@ function hitRows(rows) {
         if (row.nested) row.contents = parts;
         else {
           row.clip = n.clipsContent;
-          row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
           row.parts = parts;
         }
         hitRows(parts);

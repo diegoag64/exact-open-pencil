@@ -1104,7 +1104,7 @@ extension Board {
         }
         if trial == "nested-frame" {
           guard let window, let rows = state?.rows, let children = rows.first?.parts,
-                children.count == 2, children[0].frame == true else { throw Failure("Missing inner frame") }
+                children.count == 3, children[0].frame == true else { throw Failure("Missing inner frame") }
           @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = [], twice: Bool = false) async throws {
             let box = project(rows[0].box)
             let p = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
@@ -1123,6 +1123,8 @@ extension Board {
           guard title.stringValue == "Inset", !xField.isEnabled, Double(xField.stringValue) == 40
             else { throw Failure("Nested inspector") }
           try await press(190, 130, [children[1].id])
+          try await press(235, 125, [children[1].id])
+          try await press(270, 95, [children[2].id])
           try await press(55, 45, [children[0].id])
           @MainActor func enter(_ shift: Bool) async throws {
             window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
@@ -1138,7 +1140,7 @@ extension Board {
           try await enter(true)
           try await enter(false)
           try await enter(false)
-          guard title.stringValue == "Leaf, Top" else { throw Failure("Mixed descendants") }
+          guard title.stringValue == "Leaf, Top, Clear" else { throw Failure("Mixed descendants") }
           try await enter(true)
           guard state?.selection == [rows[0].id], state?.revision == 0, state?.dirty == false
             else { throw Failure("Outermost selection") }
