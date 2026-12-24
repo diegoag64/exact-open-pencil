@@ -199,7 +199,7 @@ const ground = ink(0.24, 0.48, 0.72);
 setPageBackgrounds(strips, stripPage, [ground]);
 // Two colors in a single layer expose an upside-down image inside a correctly placed box.
 const band = strips.createNode("FRAME", stripPage.id, {
-  x: 640, y: 240, width: 80, height: 96, fills: [ink(1, 0, 0)],
+  x: 640, y: 240, width: 80, height: 96, blendMode: "COLOR_BURN", fills: [ink(1, 0, 0)],
 });
 strips.createNode("RECTANGLE", band.id, {
   x: 0, y: 48, width: 80, height: 48, fills: [ink(0, 0, 1)],

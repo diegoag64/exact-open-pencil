@@ -683,6 +683,8 @@ final class Board: NSView, NSTextFieldDelegate {
     source.draw(image, in: box.offsetBy(dx: -area.minX, dy: -area.minY))
     source.flush()
     buffer.flush()
+    // The contexts own the storage borrowed for the entire pixel loop.
+    defer { withExtendedLifetime((source, buffer)) {} }
     guard let src = source.data, let dst = buffer.data else { return false }
     let top = buffer.height - Int(area.maxY)
     for y in 0..<source.height {

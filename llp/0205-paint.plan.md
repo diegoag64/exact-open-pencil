@@ -139,4 +139,6 @@
 
 [Refresh a nested mask on web](../evidence/0205.md#refresh-a-nested-mask-on-web) checks the mask flag and mask type.
 
-Next in step 1, compare gradient edits and clipping against Core.
+[Keep AppKit blend storage alive](../evidence/0205.md#keep-appkit-blend-storage-alive) checks the orientation of a custom blend.
+
+Next in step 1, check web gradient edits and clipping against Core.
