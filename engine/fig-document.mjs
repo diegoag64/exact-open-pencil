@@ -76,7 +76,7 @@ const rasterFields = new Set([
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
-  "effects", "opacity", "fills", "strokes", "independentStrokeWeights",
+  "blendMode", "effects", "opacity", "fills", "strokes", "independentStrokeWeights",
   "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight",
 ]);
 

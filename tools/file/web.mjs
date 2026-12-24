@@ -12562,10 +12562,37 @@ async function withPaintFixture(browser, engine, fixture, check) {
     await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
     const canvas = tab.locator("canvas[tabindex]:visible");
     await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + ".png" });
-    await check(canvas);
+    await check(canvas, tab);
   } finally {
     await tab.close();
   }
+}
+
+async function paintBlend(browser, engine) {
+  const samples = JSON.parse(await readFile(capture + "/overlap-blend.json", "utf8"));
+  assert.deepEqual(samples, { NORMAL: [0, 0, 255, 255], MULTIPLY: [0, 0, 0, 255], SCREEN: [255, 0, 255, 255] });
+  await withPaintFixture(browser, engine, "blend", async (canvas, tab) => {
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    for (const mode of ["NORMAL", "MULTIPLY", "SCREEN", "NORMAL"]) {
+      await tab.locator(".layers button").first().click();
+      await idle.waitFor();
+      await tab.workers()[0].evaluate(blendMode => {
+        const graph = self.viewportTestGraph();
+        const frame = graph.getChildren(graph.getPages()[0].id)[0];
+        graph.updateNode(graph.getChildren(frame.id)[0].id, { blendMode });
+      }, mode);
+      await canvas.press("Escape");
+      await idle.waitFor();
+      const pixels = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [10, 80].map(x => [...ctx.getImageData(e + x * a, f + 50 * a, 1, 1).data]);
+      });
+      assert.deepEqual(pixels, [[255, 0, 0, 255], samples[mode]]);
+      if (mode !== "NORMAL")
+        await canvas.screenshot({ path: capture + "/" + engine + "-blend-" + mode + ".png" });
+      console.log(engine, "nested blend", mode, pixels[1]);
+    }
+  });
 }
 
 async function paintImages(browser, engine) {
@@ -12681,6 +12708,7 @@ async function paintHistory(browser, engine) {
 
 async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
+  await paintBlend(browser, engine);
   await paintImages(browser, engine);
   await paintDashes(browser, engine);
   const expected = JSON.parse(await readFile(capture + "/overlap.json", "utf8"));

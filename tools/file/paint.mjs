@@ -114,3 +114,36 @@ for (let i = 0; i < stripes.pixels.length; i += 16) {
 }
 picture(stripes, 260, 32);
 await Bun.write(path + "-images.fig", (await figFormat.writeDocument(images)).data);
+
+// Draw a nested layer against an opaque red frame using Core's scene pass.
+const blends = new SceneGraph();
+const blendPage = blends.getPages()[0];
+const blendFrame = blends.createNode("FRAME", blendPage.id, {
+  x: 0, y: 0, width: 160, height: 100, fills: back.fills,
+});
+const foreground = blends.createNode("RECTANGLE", blendFrame.id, {
+  x: 40, y: 20, width: 80, height: 60, blendMode: "NORMAL",
+  fills: [{ type: "SOLID", color: { r: 0, g: 0, b: 1, a: 1 }, opacity: 1, visible: true }],
+});
+await Bun.write(path + "-blend.fig", (await figFormat.writeDocument(blends)).data);
+const samples = {};
+for (const mode of ["NORMAL", "MULTIPLY", "SCREEN"]) {
+  blends.updateNode(foreground.id, { blendMode: mode });
+  const view = new SkiaRenderer(ck, ck.MakeSurface(160, 100));
+  try {
+    Object.assign(view, { viewportWidth: 160, viewportHeight: 100, dpr: 1, pageId: blendPage.id, showRulers: false });
+    view.render(blends, new Set(), {}, 1, "scene");
+    const image = view.surface.makeImageSnapshot();
+    try {
+      samples[mode] = Array.from(image.readPixels(80, 50, {
+        width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+      }));
+    } finally {
+      image.delete();
+    }
+  } finally {
+    view.destroy();
+  }
+}
+await Bun.write(path + "-blend.json", JSON.stringify(samples));
