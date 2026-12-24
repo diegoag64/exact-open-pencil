@@ -68,7 +68,11 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           (node.type === "FRAME" || node.parentId !== parent);
       }
       if (frame?.type !== "FRAME" || frame.internalOnly) return false;
-      if (frame.parentId === page) return node.type !== "TEXT";
+      if (frame.parentId === page) {
+        // A top-level auto-layout card exposes direct labels for inspection.
+        // Edit authorization still requires a page child.
+        return node.type !== "TEXT" || (node.parentId === frame.id && frame.layoutMode !== "NONE");
+      }
       seen.add(parent);
       parent = frame.parentId;
     }

@@ -138,6 +138,33 @@ test("direct section frames can be selected without gaining edit rights", () => 
   session.close();
 });
 
+test("card labels can be selected but cannot become top-level edits", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const card = graph.createNode("FRAME", page.id, { layoutMode: "VERTICAL" });
+  const label = graph.createNode("TEXT", card.id, { name: "Label", width: 200, height: 14 });
+  const plain = graph.createNode("FRAME", page.id, { x: 300 });
+  const other = graph.createNode("TEXT", plain.id, {});
+  const nested = graph.createNode("FRAME", card.id, { x: 400 });
+  const deep = graph.createNode("TEXT", nested.id, {});
+  const internal = graph.createNode("TEXT", card.id, { internalOnly: true });
+  const away = graph.addPage("Other");
+  const session = bindDocument("cards", graph);
+  const a = session.attach("canvas"), b = session.attach("split", "read");
+  equal(send(a, select(label.id)).selection, [label.id]);
+  equal(b.snapshot().selection, []);
+  equal(send(b, select(label.id)).selection, [label.id]);
+  for (const id of [other.id, deep.id, internal.id]) reject(a, select(id), "unknown-layer");
+  for (const edit of [move(label.id, 10), pick(label.id, 0.5), { kind: "delete", id: label.id }])
+    reject(a, edit, "unknown-layer");
+  equal(a.beginDrag(label.id), null);
+  equal(send(a, select(label.id, card.id)).selection, [card.id]);
+  equal(a.snapshot().revision, 0);
+  send(b, { kind: "page", id: away.id });
+  reject(b, select(label.id), "unknown-layer");
+  session.close();
+});
+
 test("selection reaches swatches through section rows without granting edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -782,6 +809,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 });
 
-if (passed.length !== 21) throw Error("incomplete session suite");
+if (passed.length !== 22) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

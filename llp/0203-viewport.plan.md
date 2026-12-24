@@ -545,4 +545,6 @@
 
 [Preserve nested clicks across pan replies](../evidence/0203.md#preserve-nested-clicks-across-pan-replies) checks the second click during a queued selection and during a later pan.
 
+[Accept direct card labels for inspection](../evidence/0203.md#accept-direct-card-labels-for-inspection) allows direct text selection in top-level auto-layout frames without granting edits.
+
 Next in step 3, check hits beside the flattened outline of a circle.
