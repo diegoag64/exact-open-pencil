@@ -40,6 +40,7 @@ final class Board: NSView, NSTextFieldDelegate {
     themedContent?.appearance = scheme
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
+    wheelPans.removeAll()
     if start != nil { cancelOperation(nil) }
   }
   override func viewDidMoveToWindow() {
@@ -872,7 +873,7 @@ final class Board: NSView, NSTextFieldDelegate {
     guard !closed, !busy, start == nil else { return }
     busy = true
     if !editingPosition { inspect() }
-    showNotice(operationLabels["working"] ?? "Working…", key: "working")
+    if !sendingPan { showNotice(operationLabels["working"] ?? "Working…", key: "working") }
     Task { @MainActor in
       var followUp: (() -> Void)?
       do {
@@ -1040,7 +1041,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if xField.currentEditor() != nil || yField.currentEditor() != nil {
       window?.makeFirstResponder(self)
     }
-    if editingPosition {
+    if editingPosition || sendingPan {
       if afterEdit == nil { afterEdit = command }
     } else if !busy && !closed {
       command()
@@ -1144,6 +1145,10 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   func history(_ kind: String, fromPalette: Bool = false) {
     guard (kind == "undo" ? state?.undo : state?.redo) != nil else { return }
+    if sendingPan {
+      afterInspector { [weak self] in self?.history(kind, fromPalette: fromPalette) }
+      return
+    }
     if fromPalette { window?.makeFirstResponder(self) }
     guard !busy, !closed, start == nil else { return }
     applyingHistory = true
@@ -1258,11 +1263,78 @@ final class Board: NSView, NSTextFieldDelegate {
     history(key == "y" || flags.contains(.shift) ? "redo" : "undo")
     return true
   }
+  // Keep precise wheel input while a previous pan is crossing the engine
+  // boundary. Drain the most recently touched pane last to activate it.
+  private var wheelPans: [(index: Int, delta: CGPoint)] = []
+  private var sendingPan = false
+
+  override func scrollWheel(with event: NSEvent) {
+    guard event.hasPreciseScrollingDeltas, event.modifierFlags.intersection([.command, .control]).isEmpty
+    else { return super.scrollWheel(with: event) }
+    panWheel(at: convert(event.locationInWindow, from: nil),
+             dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, shift: event.modifierFlags.contains(.shift))
+  }
+
+  private func panWheel(at point: CGPoint, dx: CGFloat, dy: CGFloat, shift: Bool) {
+    guard !closed, state?.tour == false, start == nil, resizing == nil, !busy || (sendingPan && afterEdit == nil),
+          xField.currentEditor() == nil, yField.currentEditor() == nil else { return }
+    layoutSubtreeIfNeeded()
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
+          surfaces[index].scale >= minZoom else { return }
+    // AppKit reports content motion, opposite DOM wheel deltas.
+    let horizontal = shift && abs(dy) > abs(dx)
+    var delta = CGPoint(x: horizontal ? dy : dx, y: horizontal ? 0 : dy)
+    let length = hypot(delta.x, delta.y)
+    guard length.isFinite, length > 0 else { return }
+    let factor = min(2, 120 / length)
+    delta.x *= factor
+    delta.y *= factor
+    if let slot = wheelPans.firstIndex(where: { $0.index == index }) {
+      let earlier = wheelPans.remove(at: slot).delta
+      delta.x += earlier.x
+      delta.y += earlier.y
+    }
+    wheelPans.append((index, delta))
+    if !sendingPan { flushPan() }
+  }
+
+  private func flushPan() {
+    guard !wheelPans.isEmpty, let engine, let state, !closed else { return }
+    layoutSubtreeIfNeeded()
+    let (index, delta) = wheelPans.removeFirst()
+    let pane = panes.isEmpty ? singlePane : panes[index]
+    let camera = ["x": (pane.bounds.midX - pane.origin.x - delta.x) / pane.scale,
+                  "y": (pane.bounds.midY - pane.origin.y - delta.y) / pane.scale,
+                  "zoom": pane.scale]
+    sendingPan = true
+    run { [self] in
+      defer { sendingPan = false }
+      do {
+        let result: Snapshot = try await engine.request(["op": "zoomPane", "revision": state.revision,
+          "visit": state.visit, "index": index, "camera": camera])
+        guard !closed else { return }
+        anchors.removeValue(forKey: index)
+        try show(result)
+        // Give the first queued command priority over residual momentum.
+        if afterEdit == nil {
+          afterEdit = { [weak self] in self?.flushPan() }
+        } else {
+          wheelPans.removeAll()
+        }
+      } catch {
+        wheelPans.removeAll()
+        throw error
+      }
+    }
+  }
+
   override func mouseDown(with event: NSEvent) {
-    guard let state, !state.tour, !busy || editingPosition else { return }
+    guard let state, !state.tour, !busy || editingPosition || sendingPan else { return }
     layoutSubtreeIfNeeded()
     let p = convert(event.locationInWindow, from: nil)
     if let divider = dividers.first(where: { $0.bar.contains(p) }) {
+      guard !sendingPan else { return }
       resizing = divider
       window?.makeFirstResponder(self)
       return
@@ -1272,6 +1344,21 @@ final class Board: NSView, NSTextFieldDelegate {
     let pane = surfaces[index]
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world) }.first
+    if sendingPan {
+      // Select what was visible at press time, without starting a drag
+      // after the button may already have been released.
+      let ids = hit.map { [$0.id] } ?? []
+      afterInspector { [weak self] in
+        guard let self else { return }
+        if self.state?.activePane != nil {
+          self.paneCommand("focusPane", index: index, ids: ids)
+        } else {
+          self.window?.makeFirstResponder(self)
+          self.apply(["kind": "select", "ids": ids])
+        }
+      }
+      return
+    }
     if let current = state.activePane, index != current {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
       return

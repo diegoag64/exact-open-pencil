@@ -332,6 +332,54 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "wheel-pan" {
+          struct Trace: Decodable {
+            struct Step: Decodable { let deltaX, deltaY: CGFloat }
+            let wheel: [Step]
+          }
+          let trace = try JSONDecoder().decode(Trace.self, from: Data(contentsOf: folder.appendingPathComponent("momentum.json")))
+          guard let row = state?.rows.first, scale == 1 else { throw Failure("Missing pan target") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          let initial = origin
+          let cursor = CGPoint(x: 100, y: 130)
+          for step in trace.wheel {
+            panWheel(at: cursor, dx: -step.deltaX, dy: -step.deltaY, shift: false)
+          }
+          try await settle()
+          guard origin == CGPoint(x: initial.x - 123, y: initial.y - 197),
+                state?.selection == [row.id] else { throw Failure("Pan reversal") }
+          panWheel(at: cursor, dx: 1, dy: 15, shift: true)
+          panWheel(at: cursor, dx: 0, dy: 500, shift: false)
+          try await settle()
+          guard origin == CGPoint(x: initial.x - 93, y: initial.y - 77),
+                state?.revision == 0, state?.dirty == false else { throw Failure("Pan cap or Shift") }
+          insert()
+          try await settle()
+          guard state?.revision == 1, window?.makeFirstResponder(self) == true else { throw Failure("Pan edit") }
+          panWheel(at: cursor, dx: 2, dy: 1, shift: false)
+          guard busy, shortcut() else { throw Failure("Expected Command-Z during pan") }
+          try await settle()
+          guard state?.revision == 2, state?.redo != nil else { throw Failure("Dropped Undo during pan") }
+          panWheel(at: cursor, dx: 2, dy: 1, shift: false)
+          afterInspector { [weak self] in self?.history("redo") }
+          try await settle()
+          guard state?.revision == 3, state?.redo == nil else { throw Failure("Dropped Redo during pan") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          guard let window, state?.selection == [row.id] else { throw Failure("Expected click target") }
+          let status = notice.stringValue
+          panWheel(at: cursor, dx: 2, dy: 1, shift: false)
+          guard notice.stringValue == status else { throw Failure("Pan replaced status") }
+          let point = convert(CGPoint(x: 350, y: 300), to: nil)
+          mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+          try await settle()
+          guard state?.selection == [], state?.revision == 3 else { throw Failure("Dropped click during pan") }
+          print("wheel pan passed")
+          return
+        }
         if trial == "selection-keys" {
           guard let window, let frame = state?.rows.first, let parts = frame.parts,
                 parts.count == 4, window.makeFirstResponder(self) else { throw Failure("Expected frame children") }

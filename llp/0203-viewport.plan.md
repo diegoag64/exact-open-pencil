@@ -203,4 +203,6 @@
 
 [Navigate macOS frame selections by keyboard](../evidence/0203.md#navigate-macos-frame-selections-by-keyboard) checks child and parent selection and Escape.
 
-Next in step 3, replay precise wheel pans on macOS.
+[Pan macOS panes with precise wheel input](../evidence/0203.md#pan-macos-panes-with-precise-wheel-input) checks accumulated deltas and direction reversal.
+
+Next in step 3, check macOS pointer-anchored wheel zoom.
