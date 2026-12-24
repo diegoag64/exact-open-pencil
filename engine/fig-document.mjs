@@ -287,12 +287,24 @@ export async function dispatch(message) {
       throw error;
     }
   }
-  const { intent } = message;
+  let { intent } = message;
   if (
-    !["create", "move", "select", "undo", "redo"].includes(intent.kind) ||
+    !["create", "move", "select", "undo", "redo", "translateSelection"].includes(intent.kind) ||
     (intent.kind === "move" && graph.getNode(intent.id)?.type !== "RECTANGLE")
   ) {
     throw Error("Unsupported action");
+  }
+  if (intent.kind === "translateSelection") {
+    const { ids, dx, dy } = intent;
+    if (!Array.isArray(ids) || ids.length < 2 || ids.length !== current.selection.length ||
+        !ids.every((id, i) => id === current.selection[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
+      throw Error("Invalid selection move");
+    const items = ids.map(id => {
+      const node = graph.getNode(id);
+      if (node?.type !== "RECTANGLE" || node.locked) throw Error("Unsupported layer");
+      return { kind: "move", id, x: node.x + dx, y: node.y + dy };
+    });
+    intent = { kind: "batch", items };
   }
   const result = view.apply(view.request(intent, message.requestId, message.revision));
   if (result.reason) throw Error(result.reason);

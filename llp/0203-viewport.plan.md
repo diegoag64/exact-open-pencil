@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
+**Governs:** `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -85,4 +85,6 @@
 
 [Marquee after a coordinate edit](../evidence/0203.md#marquee-after-a-coordinate-edit) checks releasing before and after the coordinate reply.
 
-Next in step 1, check dragging selected rectangles as a group.
+[Move selected rectangles together](../evidence/0203.md#move-selected-rectangles-together) checks a single undo step and a delayed Shift add.
+
+Next in step 1, check direct mouse hits on locked rectangles.

@@ -6421,6 +6421,95 @@ async function draftBox(browser, engine) {
   }
 }
 
+async function groupDrag(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const id = await board.getAttribute("data-selection");
+    const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    const second = await board.getAttribute("data-selection");
+    const field = tab.getByRole("spinbutton").first();
+    await field.fill("180");
+    await field.press("Enter");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    await canvas.click({ position: { x: 80, y: 80 }, modifiers: ["Shift"] });
+    await idle();
+    const selected = [second, id].join(",");
+    assert.equal(await board.getAttribute("data-selection"), selected);
+    const before = await pixels();
+    const drag = async cancel => {
+      await tab.mouse.move(x + 80, y + 80);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 140, y + 120);
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+      await idle();
+      assert.equal(await board.getAttribute("data-selection"), selected, engine + " group");
+    };
+    await drag(true);
+    assert(await pixels() === before);
+    await drag(false);
+    assert.equal(await board.getAttribute("data-revision"), "4");
+    assert.equal(await board.getAttribute("data-undo"), "Move layers");
+    const moved = await pixels();
+    assert(before !== moved);
+    await tab.keyboard.press("Control+z");
+    await idle();
+    assert(await pixels() === before, engine + " undo both");
+    await tab.keyboard.press("Control+Shift+z");
+    await idle();
+    assert(await pixels() === moved, engine + " redo both");
+    for (const [i, value] of [[0, "76"], [1, "240"]]) {
+      await tab.locator(".layers button").nth(i).click();
+      await idle();
+      assert.equal(await field.inputValue(), value);
+      assert.equal(await tab.getByRole("spinbutton").nth(1).inputValue(), "60");
+    }
+    // Add on the same press as the drag and release ahead of selection.
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "select") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.selectPair = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.down("Shift");
+    await tab.mouse.move(x + 140, y + 120);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 160, y + 115);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await tab.evaluate(() => window.selectPair());
+    await idle();
+    assert.equal(await board.getAttribute("data-selection"), selected);
+    assert.equal(await board.getAttribute("data-revision"), "7");
+    for (const [i, value] of [[0, "96"], [1, "260"]]) {
+      await tab.locator(".layers button").nth(i).click();
+      await idle();
+      assert.equal(await field.inputValue(), value);
+      assert.equal(await tab.getByRole("spinbutton").nth(1).inputValue(), "60");
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function selectBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7299,6 +7388,7 @@ async function localeSearch(browser, engine) {
   await selectBox(browser, engine);
   await draftBox(browser, engine);
   await shiftPick(browser, engine);
+  await groupDrag(browser, engine);
   await frameBox(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);

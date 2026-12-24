@@ -1091,7 +1091,7 @@ class Workspace {
         }
         const row = this.selected();
         if (move) {
-          if (row?.id === id) await this.applyOnce(move);
+          if (this.state.selection.includes(id)) await this.applyOnce(move);
         } else if (row?.id === id && row[axis] !== value) {
           await this.applyOnce({ kind: "move", id, x: row.x, y: row.y, [axis]: value });
         }
@@ -1120,7 +1120,7 @@ class Workspace {
         delete tab.anchors[this.state.activePane ?? 0];
     }
     if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
-    if (intent === this.pendingMove) this.pendingMove = null;
+    if (intent === this.pendingMove?.move) this.pendingMove = null;
     this.update(state);
   }
   async save(id = this.active, middle = false) {
@@ -1555,7 +1555,9 @@ class Workspace {
     const selection = this.drag?.canvas === canvas && this.drag.boxIds
       || this.state.paneSelections?.[index] || this.state.selection;
     for (const row of rows) {
-      const { x, y } = moving?.id === row.id ? moving : row;
+      const { x, y } = moving?.group?.has(row.id)
+        ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
+        : moving?.id === row.id ? moving : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
       ctx.drawImage(bitmap, x + dx, y + dy);
       if (selection.includes(row.id)) {
@@ -1886,26 +1888,18 @@ class Workspace {
       c.setPointerCapture(e.pointerId);
       const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
         canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
-      if (e.shiftKey && e.pointerType === "mouse" && !hit.locked && !this.busy) {
-        const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-        if (selected.includes(hit.id)) {
-          // A Shift click removes on release. A drag keeps its selection.
-          drag.removeOnClick = selected.filter(id => id !== hit.id);
-          if (selected.length > 1) drag.toggleOnly = true;
-          if (!activate) return;
-        } else if (selected.length) {
-          const ids = [...selected, hit.id];
-          this.drag = null;
-          c.releasePointerCapture(e.pointerId);
-          if (activate) {
-            e.preventDefault();
-            return this.command("focusPane", { index, ids });
-          }
-          return this.apply({ kind: "select", ids });
-        }
+      const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+      const member = selected.includes(hit.id);
+      const shift = e.shiftKey && e.pointerType === "mouse" && !hit.locked && !this.busy;
+      if (shift && member) drag.removeOnClick = selected.filter(id => id !== hit.id);
+      const ids = member ? selected : shift ? [...selected, hit.id] : [hit.id];
+      if (ids.length > 1) {
+        const page = this.state.panePages?.[index] ?? this.state;
+        drag.group = new Set(ids);
+        drag.toggleOnly = page.rows.some((row, i) =>
+          drag.group.has(row.id) && (row.locked || (page.framed && i === 0)));
       }
-      if (activate || hit !== this.selected()) {
-        const ids = drag.toggleOnly ? this.state.paneSelections[index] : [hit.id];
+      if (activate || !member) {
         const selection = activate
           ? this.apply(null, { op: "focusPane", index, ids, revision: this.state.revision })
           : this.apply({ kind: "select", ids });
@@ -2050,8 +2044,10 @@ class Workspace {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
         else dx = 0;
       }
-      this.drag.x = row.x + Math.round(dx / pane.scale);
-      this.drag.y = row.y + Math.round(dy / pane.scale);
+      this.drag.dx = Math.round(dx / pane.scale);
+      this.drag.dy = Math.round(dy / pane.scale);
+      this.drag.x = row.x + this.drag.dx;
+      this.drag.y = row.y + this.drag.dy;
       this.paint();
     };
     c.onpointerup = (e) => {
@@ -2065,7 +2061,7 @@ class Workspace {
       }
       // Layer moves commit the last preview, including its axis lock.
       if (!this.drag.id) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy } = this.drag;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ removeOnClick });
@@ -2093,14 +2089,15 @@ class Workspace {
         return this.navigate(index, camera);
       }
       if (dragStarted) {
-        const move = { kind: "move", id, x, y };
+        const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
+          : { kind: "move", id, x, y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
-          this.pendingMove = move;
+          this.pendingMove = { move, id, x, y, group, dx, dy };
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
-        } else if (this.selected()?.id === id) this.apply(move);
+        } else if (this.state.selection.includes(id)) this.apply(move);
       }
     };
     const zoomAlt = held => {
