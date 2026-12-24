@@ -1028,3 +1028,18 @@ export const minimapLabels = {
   "ru": ["Мини-карта","Скрыть мини-карту"],
   "zh-CN": ["小地图","隐藏小地图"],
 };
+
+export const pixelSnapLabels = {
+  "en": "Snap to pixel grid",
+  "ar": "المحاذاة إلى شبكة البكسل",
+  "de": "Am Pixelraster ausrichten",
+  "es": "Ajustar a la cuadrícula de píxeles",
+  "fr": "Aligner sur la grille de pixels",
+  "it": "Aggancia alla griglia di pixel",
+  "ja": "ピクセルグリッドにスナップ",
+  "ko": "픽셀 그리드에 스냅",
+  "pl": "Przyciągaj do siatki pikseli",
+  "pt-BR": "Alinhar à grade de pixels",
+  "ru": "Привязка к пиксельной сетке",
+  "zh-CN": "吸附到像素网格"
+};

@@ -187,4 +187,6 @@
 
 [Snap web moves to design pixels](../evidence/0203.md#snap-web-moves-to-design-pixels) checks fractional starts and Control bypass.
 
-Next in step 2, expose the pixel snapping preference in Zoom.
+[Toggle pixel snapping in web Zoom](../evidence/0203.md#toggle-pixel-snapping-in-web-zoom) checks persistence, keyboard and split panes.
+
+Next in step 2, check navigation recordings against the web camera.

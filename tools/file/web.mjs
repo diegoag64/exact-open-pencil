@@ -6343,6 +6343,57 @@ async function frameGuide(browser, engine) {
   }
 }
 
+async function pixelSnapOptions(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const start = async () => {
+      await tab.getByTestId("home-new-design").click();
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    };
+    await start();
+    const zoom = tab.locator(".single-zoom select");
+    const option = zoom.locator('option[value="pixel-snap"]');
+    const label = "Snap to pixel grid";
+    assert.equal(await option.textContent(), "✓  " + label);
+    await zoom.selectOption("pixel-snap");
+    assert.equal(await zoom.inputValue(), "current");
+    assert.equal(await option.textContent(), label);
+    await tab.reload();
+    await start();
+    assert.equal(await option.textContent(), label);
+    const field = tab.getByRole("spinbutton").first();
+    await field.fill("16.25");
+    await field.press("Enter");
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const { x, y } = await canvas.boundingBox();
+    for (const [revision, expected] of [[3, "36.25"], [4, "56"]]) {
+      await tab.mouse.move(x + 90, y + 80);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 110, y + 80);
+      await tab.mouse.up();
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.equal(await field.inputValue(), expected, engine + " pixel preference");
+      if (revision === 3) await canvas.press("ControlOrMeta+Shift+Quote");
+    }
+    assert.equal(await option.textContent(), "✓  " + label);
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    const panes = tab.locator('section:visible .zoom');
+    await panes.nth(1).waitFor();
+    await panes.first().selectOption("pixel-snap");
+    assert.deepEqual(await panes.locator('[value="pixel-snap"]').allTextContents(), [label, label]);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function pixelSnap(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -9020,6 +9071,7 @@ async function localeSearch(browser, engine) {
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
+  await pixelSnapOptions(browser, engine);
   await pixelSnap(browser, engine);
   await objectSnap(browser, engine);
   await pageGuideSnap(browser, engine);

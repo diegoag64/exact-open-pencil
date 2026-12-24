@@ -5,7 +5,7 @@ import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.m
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { pixelSnapLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -87,7 +87,7 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
 
 // Page guides apply to the whole moving selection. Nested layers are
 // still read-only. Rows with rotation already carry their world box.
-function moveSnap(drag, page, zoom, dx, dy) {
+function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const ids = drag.group ?? new Set([drag.id]);
   const boxes = [], targets = [];
   for (const row of page.rows) {
@@ -107,7 +107,7 @@ function moveSnap(drag, page, zoom, dx, dy) {
   const editor = { state: {
     zoom, documentKind: "design", canvasView: { id: "edit" },
     hostRestrictions: { tools: null, readOnly: false },
-    snappingPreferences: { objects: true, pixelGrid: true },
+    snappingPreferences: { objects: true, pixelGrid },
   } };
   const guides = (page.guides ?? []).map(({ axis, position }) =>
     ({ kind: "canvas-guide", axis, position, from: -1e6, to: 1e6 }));
@@ -294,6 +294,7 @@ function readLayout() {
 }
 const scaleKey = "pencil.interfaceScale";
 const sizes = ["100", "110", "125", "150"];
+const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const mirrorKey = "pencil.mirrorInterface";
 const languageKey = "open-pencil-locale";
@@ -424,8 +425,14 @@ class Workspace {
       zoom.options[0].hidden = zoom.options[0].disabled = true;
       zoom.add(new Option("", "fit"));
       for (const level of [0.5, 1, 2]) zoom.add(new Option(level * 100 + "%", level));
+      zoom.add(new Option("", "pixel-snap"));
       zoom.add(new Option("", "minimap"));
       zoom.onchange = () => {
+        if (zoom.value === "pixel-snap") {
+          zoom.value = "current";
+          if (!this.drag && this.state && !this.state.tour) this.togglePixelSnap();
+          return;
+        }
         if (zoom.value === "minimap") {
           zoom.value = "current";
           if (this.compact.matches || this.drag || !this.state || this.state.tour) return;
@@ -636,6 +643,7 @@ class Workspace {
       this.observeTabs();
       let saved;
       try { saved = localStorage.getItem(languageKey); } catch {}
+      try { this.pixelSnapOff = localStorage.getItem(pixelSnapKey) === "off"; } catch {}
       try { this.hideMinimap = localStorage.getItem(minimapKey) === "off"; } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
       try { this.motionOff = localStorage.getItem("pencil.animations") === "off"; } catch {}
@@ -1614,6 +1622,7 @@ class Workspace {
       const [name, hide] = minimapLabels[this.language];
       map.setAttribute("aria-label", name);
       section.querySelector(".map-menu button").textContent = hide;
+      zoom.querySelector('[value="pixel-snap"]').text = (this.pixelSnapOff ? "" : "✓  ") + pixelSnapLabels[this.language];
       const option = zoom.lastElementChild;
       option.text = this.hideMinimap ? name : hide;
       option.disabled = option.hidden = this.compact.matches;
@@ -2243,6 +2252,11 @@ class Workspace {
       });
     }, { passive: false });
   }
+  togglePixelSnap() {
+    this.pixelSnapOff = !this.pixelSnapOff;
+    try { localStorage.setItem(pixelSnapKey, this.pixelSnapOff ? "off" : "on"); } catch {}
+    this.labelPanes();
+  }
   setMinimapHidden(hidden) {
     this.hideMinimap = hidden;
     this.events.emit("minimapShown", !hidden);
@@ -2701,7 +2715,7 @@ class Workspace {
       dx /= pane.scale;
       dy /= pane.scale;
       const page = this.state.panePages?.[index] ?? this.state;
-      const snap = e.ctrlKey ? null : moveSnap(this.drag, page, pane.scale, dx, dy);
+      const snap = e.ctrlKey ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
       this.drag.snaps = snap?.guides;
       // OpenPencil chooses the dominant axis again after applying both corrections.
       dx += snap?.correction.x ?? 0;
@@ -2850,6 +2864,11 @@ class Workspace {
           e.preventDefault();
           return this.apply({ kind: "removeGuide", from: selected.from, index: selected.index });
         }
+      }
+      if (mod && e.shiftKey && e.code === "Quote") {
+        e.preventDefault();
+        if (!e.repeat && !this.drag) this.togglePixelSnap();
+        return;
       }
       if (!mod && e.shiftKey && ["Quote", "KeyR", "KeyG"].includes(e.code)) {
         e.preventDefault();

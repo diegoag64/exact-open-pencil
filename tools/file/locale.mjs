@@ -16,7 +16,7 @@ import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/pa
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -40,6 +40,7 @@ for (const code of AVAILABLE_LOCALES) {
   const editor = code === "en" ? editorMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/editor.json`).json();
   assert.equal(toggleLabels[code], menu.toggleUI);
+  assert.equal(pixelSnapLabels[code], menu.snapToPixelGrid);
   assert.deepEqual(minimapLabels[code], [menu.minimap, menu.hideMinimap]);
   assert.equal(showUiLabels[code], code === "en" ? editor.showUI.input : editor.showUI);
   assert.deepEqual(scaleLabels[code], [settings.interfaceScale, settings.resetToDefault]);
