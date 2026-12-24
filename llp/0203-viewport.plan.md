@@ -193,4 +193,6 @@
 
 [Open multi-frame navigation scenes](../evidence/0203.md#open-multi-frame-navigation-scenes) checks both source scene sizes and frame selection.
 
-Next in step 3, measure web pointer navigation on the two card scenes.
+[Profile web card hit testing](../evidence/0203.md#profile-web-card-hit-testing) measures the hit method on both scenes.
+
+Next in step 3, verify read-only selection on macOS card scenes.

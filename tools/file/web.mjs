@@ -5978,12 +5978,14 @@ async function heldZoom(browser, engine) {
 }
 
 async function frameCards(browser, engine) {
+  const profiles = [];
   for (const count of [500, 2000]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
     tab.setDefaultTimeout(30000);
     try {
       await tab.route("**/*", localOnly);
       tab.on("pageerror", error => errors.push(error.message));
+      const workspace = tab.waitForResponse(/\/exact-pkg\/local\/workspace\/[a-f0-9]+\.mjs$/);
       await tab.goto(origin);
       await tab.getByTestId("welcome-skip").click();
       const pending = tab.waitForEvent("filechooser");
@@ -5994,6 +5996,69 @@ async function frameCards(browser, engine) {
       const ids = (await board.getAttribute("data-children")).split(",");
       assert.equal(ids.length, count / 10);
       const canvas = tab.locator("canvas[tabindex]:visible");
+      // Instrument the published hit method in this disposable page only.
+      // Like tests/helpers/performance/hit-testing.ts, time just the lookup.
+      const probe = await tab.evaluateHandle(async url => {
+        const { roster } = await import(url);
+        const proto = roster["drawing-view"].view.prototype;
+        const original = proto.canvasHit;
+        const path = [];
+        const repeats = 500;
+        let view, calls, totalMs;
+        proto.canvasHit = function (...args) {
+          view = this;
+          const start = performance.now();
+          const hit = original.apply(this, args);
+          totalMs += performance.now() - start;
+          path.push({ offsetX: args[1].offsetX, offsetY: args[1].offsetY, id: hit?.id });
+          calls++;
+          return hit;
+        };
+        return {
+          reset() { path.length = calls = totalMs = 0; },
+          dispose() { proto.canvasHit = original; },
+          read() {
+            if (!calls) throw Error("Pointer path missed the hit method");
+            const { left, top, scale } = view.panes[0];
+            const last = view.state.rows.at(-1);
+            function average(x, y, id) {
+              const e = { offsetX: left + x * scale, offsetY: top + y * scale };
+              const start = performance.now();
+              for (let i = 0; i < 50 * repeats; i++) {
+                if (original.call(view, 0, e)?.id !== id) throw Error("Unexpected profile hit");
+              }
+              return (performance.now() - start) / (50 * repeats);
+            }
+            // Coarse timers can return zero for individual calls. Keep the
+            // live samples and also time batches of the same pointer path.
+            const start = performance.now();
+            for (let n = 0; n < repeats; n++) {
+              for (const point of path) {
+                if (original.call(view, 0, point)?.id !== point.id) throw Error("Unstable pointer hit");
+              }
+            }
+            const pathMs = (performance.now() - start) / repeats;
+            return { calls, totalMs, pathMs, missMs: average(-100, -100),
+              hitMs: average(last.x + last.width / 2, last.y + last.height / 2, last.id) };
+          },
+        };
+      }, (await workspace).url());
+      const box = await canvas.boundingBox();
+      const runs = [];
+      try {
+        for (let i = 0; i < 6; i++) {
+          await probe.evaluate(p => p.reset());
+          await tab.mouse.move(box.x + 10, box.y + 10);
+          await tab.mouse.move(box.x + box.width - 10, box.y + box.height - 10, { steps: 40 });
+          const result = await probe.evaluate(p => p.read());
+          if (i) runs.push(result);
+        }
+      } finally {
+        await probe.evaluate(p => p.dispose());
+        await probe.dispose();
+      }
+      const median = key => runs.map(r => r[key]).sort((a, b) => a - b)[2];
+      profiles.push({ count, runs, totalMs: median("totalMs"), pathMs: median("pathMs"), missMs: median("missMs") });
       const point = await canvas.evaluate(el => {
         const m = el.getContext("2d").getTransform();
         return { x: m.e + m.a * (272 + 120), y: m.f + m.d * 118 };
@@ -6011,6 +6076,12 @@ async function frameCards(browser, engine) {
       await tab.close();
     }
   }
+  await writeFile(capture + "/" + engine + "-pointer.json", JSON.stringify(profiles, null, 2));
+  const [small, large] = profiles;
+  const ratio = large.count / small.count;
+  assert(large.missMs <= Math.max(small.missMs * ratio * 2, 1), engine + " miss scaling");
+  assert(large.totalMs <= Math.max(small.totalMs * ratio * 2, 10), engine + " pointer scaling");
+  assert(large.pathMs <= Math.max(small.pathMs * ratio * 2, 10), engine + " replay scaling");
 }
 
 async function navigationReversals(browser, engine) {
