@@ -2462,7 +2462,19 @@ final class Board: NSView, NSTextFieldDelegate {
       // after the button may already have been released.
       let selected = state.paneSelections?[index] ?? state.selection
       let ids: [String]
-      if let hit, finishingEdit, !secondary, event.modifierFlags.contains(.shift) {
+      // Replace only the matching first press queued behind this wheel.
+      // A different command already waiting for the camera keeps priority.
+      if sendingWheel, !secondary, event.modifierFlags.intersection([.shift, .command]).isEmpty,
+         let hit, hit.nested == true, event.clickCount == 1, afterEdit == nil {
+        nestedPress = (index, hit.id)
+      }
+      if sendingWheel, !secondary, event.modifierFlags.intersection([.shift, .command]).isEmpty,
+         let hit, event.clickCount == 2, nestedPress?.index == index, nestedPress?.id == hit.id,
+         let target = state.layerHit(in: index, at: world, scale: pane.scale, drill: true) {
+        afterEdit = nil
+        nestedPress = nil
+        ids = [target.id]
+      } else if let hit, finishingEdit, !secondary, event.modifierFlags.contains(.shift) {
         let layers = state.panePages?[index].rows ?? state.rows
         let ancestors = layers.ancestors(of: hit.id)
         ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }

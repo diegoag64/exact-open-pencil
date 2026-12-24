@@ -537,4 +537,6 @@
 
 [Narrow a selection during split activation](../evidence/0203.md#narrow-a-selection-during-split-activation) preserves a nested group on a single press and drills into the clicked layer on a double press.
 
-Next in step 3, check nested selection during a pending AppKit wheel request.
+[Narrow a selection behind a pending pan](../evidence/0203.md#narrow-a-selection-behind-a-pending-pan) replaces the matching queued press when the second press lands on the same nested layer.
+
+Next in step 3, check an explicit full circle beside a painted rectangle.

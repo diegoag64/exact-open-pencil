@@ -1172,7 +1172,7 @@ extension Board {
             }
             try await settle()
             guard state?.selection == expected, state?.revision == 0, state?.dirty == false
-              else { throw Failure("Nested hit") }
+              else { throw Failure("Nested hit \(x),\(y) twice=\(twice) expected \(expected) got \(state?.selection ?? [])") }
           }
           if trial == "nested-turn" {
             try await press(235, 125, [children[2].id])
@@ -1250,6 +1250,17 @@ extension Board {
           try await press(110, 90, [leaf.id], twice: true)
           try await press(55, 45, [children[0].id], twice: true)
           try await press(110, 90, [children[0].id])
+          try await press(110, 90, [leaf.id], flags: [.command])
+          let pair = [leaf.id, children[1].id]
+          try await press(190, 130, pair, flags: [.shift])
+          let at = CGPoint(x: singlePane.bounds.midX, y: singlePane.bounds.midY)
+          queueNavigation(at: at, dy: 2)
+          guard sendingWheel else { throw Failure("Expected pending nested pan") }
+          try await press(110, 90, pair)
+          queueNavigation(at: at, dy: -2)
+          guard sendingWheel else { throw Failure("Expected pending nested reversal") }
+          try await press(110, 90, [leaf.id], twice: true)
+          guard start == nil && state?.undo == nil else { throw Failure("Retained nested drag") }
           print("nested frame passed")
           return
         }
