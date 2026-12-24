@@ -63,4 +63,6 @@
 
 [Refresh layer orientation](../evidence/0205.md#refresh-layer-orientation) checks four transform fields on web.
 
-Next in step 1, refresh resized layers.
+[Refresh resized layers](../evidence/0205.md#refresh-resized-layers) covers width and height separately.
+
+Next in step 1, refresh nested visibility.

@@ -7682,6 +7682,21 @@ async function gridWheel(browser, engine) {
     await orientation({ flipY: true }, [0, 0, 255, 255, 0]);
     await updateRaster({ skew: 0, flipX: false, flipY: false });
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    // Change one dimension at a time. The right strip disappears
+    // before the bottom strip extends into the gap below.
+    for (const [change, right, below] of [
+      [{ width: 40 }, 0, 0],
+      [{ height: 56 }, 0, 255],
+      [{ width: 50, height: 50 }, 255, 0],
+    ]) {
+      await updateRaster(change);
+      assert.deepEqual(await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [[25, 25], [45, 25], [25, 53]].map(([x, y]) =>
+          ctx.getImageData(e + x * a, f + y * a, 1, 1).data[3]);
+      }), [255, right, below]);
+    }
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 400, y + 300);
     function anchored(from, to, factor) {
