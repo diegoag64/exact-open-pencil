@@ -78,6 +78,8 @@ module:
     event recentHeading(value: string)
     event recentEmpty(value: string)
     event recentHint(value: string)
+    event recentView(value: string)
+    command setRecentView(value: string) once
     event recentViews(value: string)
     event recentActions(value: string)
     event recentRemove(value: string)

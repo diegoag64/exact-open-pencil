@@ -9,17 +9,19 @@ private final class TestRecents {
   func set(_ value: Bool, forKey key: String) { try? Data(key.utf8).write(to: marker) }
   private var language: URL { marker.deletingLastPathComponent().appendingPathComponent("language.txt") }
   private var theme: URL { marker.deletingLastPathComponent().appendingPathComponent("theme.txt") }
+  private var homeView: URL { marker.deletingLastPathComponent().appendingPathComponent("home-view.txt") }
   private var motion: URL { marker.deletingLastPathComponent().appendingPathComponent("motion.txt") }
   private var mirror: URL { marker.deletingLastPathComponent().appendingPathComponent("mirror.txt") }
   private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
   func string(forKey key: String) -> String? {
+    if key == "open-pencil:home-files-view" { return try? String(contentsOf: homeView, encoding: .utf8) }
     if key == "open-pencil:theme" { return try? String(contentsOf: theme, encoding: .utf8) }
     if key == "pencil.animations" { return try? String(contentsOf: motion, encoding: .utf8) }
     if key == "pencil.mirrorInterface" { return try? String(contentsOf: mirror, encoding: .utf8) }
     if key == "open-pencil-locale" { return (try? String(contentsOf: language, encoding: .utf8)) ?? ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
     return try? String(contentsOf: preference, encoding: .utf8)
   }
-  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil:theme" ? theme : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? {
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {

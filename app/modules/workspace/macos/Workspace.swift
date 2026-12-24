@@ -119,6 +119,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
     board.themeChanged = { [weak self] value in try? self?.emitTheme(value) }
+    board.recentViewChanged = { [weak self] value in try? self?.emitRecentView(value) }
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
@@ -150,6 +151,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   }
   override func perform(_ command: Command) throws {
     if case .setTheme(let value) = command { board.setTheme(value); return }
+    if case .setRecentView(let value) = command { board.setRecentView(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .setMirror(let value) = command { board.setMirror(value); return }
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }
@@ -169,7 +171,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       guard let board else { return }
       switch command {
       case .toggleUI: board.toggleUI()
-      case .scrollTabs, .setInterfaceScale, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .scrollTabs, .setInterfaceScale, .setRecentView, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate(let key, let focusTab): board.activate(key, focusTab: focusTab)
       case .closeTab(let fromMenu):
         if fromMenu {

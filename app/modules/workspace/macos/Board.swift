@@ -50,6 +50,12 @@ final class Board: NSView, NSTextFieldDelegate {
     applyAppearance()
     themeChanged?(value)
   }
+  var recentViewChanged: ((String) -> Void)?
+  private let recentViewKey = "open-pencil:home-files-view"
+  func setRecentView(_ value: String) {
+    guard value == "list" || value == "grid" else { return }
+    recentStore.set(value, forKey: recentViewKey)
+  }
   var motionChanged: ((String) -> Void)?
   private let motionKey = "pencil.animations"
   func setMotion(_ value: String) {
@@ -126,6 +132,7 @@ final class Board: NSView, NSTextFieldDelegate {
         applyAppearance()
       }
       themeChanged?(themeSetting)
+      recentViewChanged?(recentStore.string(forKey: recentViewKey) == "list" ? "list" : "grid")
       motionChanged?(recentStore.string(forKey: motionKey) == "off" ? "off" : "system")
       mirrorInterface = recentStore.string(forKey: mirrorKey) != "off"
       mirrorChanged?(mirrorInterface ? "on" : "off")

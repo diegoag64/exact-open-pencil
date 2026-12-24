@@ -416,7 +416,7 @@ def verify_search(product, folder):
 
 def verify_recent_layout(product, folder):
     for name, steps in [("grid", ""), ("list", "press:recent-list;wait:500;"),
-                        ("restore", "press:recent-list;wait:500;press:recent-grid;wait:500;")]:
+                        ("restart", ""), ("restore", "press:recent-grid;wait:500;")]:
         trial = "welcome-rtl-home-" + name
         launch(product, folder, trial, "wait:600;" + steps + "wait:300", "light")
         report = json.loads((folder / (trial + ".json")).read_text())
@@ -431,7 +431,9 @@ def verify_recent_layout(product, folder):
         data = patch.read_bytes()
         offset = int.from_bytes(data[10:14], "little")
         rgb = data[offset:offset + 3][::-1]
-        assert len(rgb) == 3 and (min(rgb) > 250) == (name == "list"), (trial, list(rgb))
+        assert len(rgb) == 3 and (min(rgb) > 250) == (name in ("list", "restart")), (trial, list(rgb))
+        if name != "grid":
+            assert (folder / "home-view.txt").read_text() == ("grid" if name == "restore" else "list")
 
 
 def verify_recent_menu(product, folder):

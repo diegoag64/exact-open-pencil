@@ -29,6 +29,7 @@ const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
 const recentKey = "pencil.recent";
 const minZoom = 0.02;
+const recentViewKey = "open-pencil:home-files-view";
 const limitKey = "pencil.recent.limit";
 function parseLimit(value) {
   const count = Number(value);
@@ -273,6 +274,11 @@ class Workspace {
     this.find(".copies").onchange = () =>
       this.link().catch(error => this.notice(new DocumentFailure("read", error), true));
     this.refreshShelf = (event) => {
+      if (!event?.key || event.key === recentViewKey) {
+        try {
+          this.events.emit("recentView", localStorage.getItem(recentViewKey) === "list" ? "list" : "grid");
+        } catch { /* Keep the current view when storage is unavailable. */ }
+      }
       if (!event?.key || event.key === recentKey || event.key === limitKey)
         this.shelf().catch(error => this.notice(new DocumentFailure("storage", error), true));
     };
@@ -700,6 +706,11 @@ class Workspace {
       catch { return this.events.emit("theme", "unavailable"); }
       return this.events.emit("theme", args.value);
     }
+    if (name === "setRecentView") {
+      if (args.value !== "grid" && args.value !== "list") return;
+      try { localStorage.setItem(recentViewKey, args.value); } catch { /* Session only. */ }
+      return;
+    }
     if (name === "setMotion") {
       if (args.value !== "off" && args.value !== "system") return;
       this.motionOff = args.value === "off";
@@ -744,7 +755,7 @@ class Workspace {
       catch { return this.events.emit("recentLimit", "unavailable"); }
       this.displayedLimit = count;
       this.events.emit("recentLimit", String(count));
-      return this.refreshShelf();
+      return this.refreshShelf({ key: limitKey });
     }
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.

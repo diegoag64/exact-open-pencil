@@ -3652,6 +3652,32 @@ async function recentMenu(browser, engine) {
     assert.equal(await fill(list), accent);
     assert.notEqual(await fill(grid), accent);
     await tab.screenshot({ path: capture + "/" + engine + "-list.png" });
+    await tab.reload();
+    await recent.waitFor();
+    assert.equal(await list.getAttribute("aria-pressed"), "true");
+    assert(await delta() >= 56);
+    const peer = await profile.newPage();
+    await peer.route("**/*", localOnly);
+    await peer.goto(origin);
+    await peer.getByTestId("recent-grid").click();
+    await tab.locator('[data-testid="recent-grid"][aria-pressed="true"]').waitFor();
+    assert.equal(await delta(), 0);
+    await peer.close();
+    await tab.evaluate(() => {
+      const store = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "open-pencil:home-files-view") throw new Error("Storage blocked");
+        return store.call(this, key, value);
+      };
+    });
+    await list.click();
+    assert(await delta() >= 56);
+    await byId("settings-open").click();
+    await byId("limit-25").click();
+    await byId("app-settings-done").click();
+    assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.recent.limit")), "25");
+    assert.equal(await list.getAttribute("aria-pressed"), "true");
+    assert(await delta() >= 56);
     const older = byId("file-actions-1");
     const newer = byId("file-actions-0");
     const box = await newer.boundingBox();

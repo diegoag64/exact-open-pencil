@@ -325,7 +325,9 @@
 
 [Recent file layouts](../evidence/0201.md#recent-file-layouts) covers responsive local file cards and list mode.
 
-Next in step 2, restore the recent file layout across launches. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[Remember recent file layout](../evidence/0201.md#remember-recent-file-layout) covers persistence of Grid and List preferences.
+
+Next in step 2, restore the system animation preference from General settings. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
