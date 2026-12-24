@@ -335,4 +335,6 @@
 
 [Zoom from the macOS minimap](../evidence/0203.md#zoom-from-the-macos-minimap) checks three successive anchors and horizontal input.
 
-Next in step 3, fit the page from the macOS minimap.
+[Fit the page from the macOS minimap](../evidence/0203.md#fit-the-page-from-the-macos-minimap) checks double click while centring is pending.
+
+Next in step 3, hide the macOS minimap from its context menu.

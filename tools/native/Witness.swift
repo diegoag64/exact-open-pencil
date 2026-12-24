@@ -596,6 +596,35 @@ extension Board {
           print("minimap menu passed")
           return
         }
+        if trial == "minimap-split" {
+          guard let window else { throw Failure("Missing split window") }
+          split(down: false)
+          try await settle()
+          let fit = panes[0]
+          paneCommand("zoomPane", index: 0, zoom: 2)
+          try await settle()
+          paneCommand("focusPane", index: 1)
+          try await settle()
+          guard let snapshot = state, snapshot.activePane == 1, panes[0].scale == 2,
+                let view = overview(panes[0], 0, snapshot) else { throw Failure("Missing split map") }
+          let marker = view.map.project(view.viewport)
+          let at = convert(CGPoint(x: marker.midX, y: marker.midY), to: nil)
+          let right = panes[1]
+          for count in 1...2 {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+              let event = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+              if type == .leftMouseDown { mouseDown(with: event) } else { mouseUp(with: event) }
+            }
+            guard busy else { throw Failure("Missing split activation") }
+          }
+          try await settle()
+          guard state?.activePane == 0, panes[0] == fit, panes[1] == right, state?.revision == 0,
+                state?.dirty == false else { throw Failure("Minimap activation fit") }
+          print("minimap split passed")
+          return
+        }
         if trial == "minimap-line" {
           guard let window else { throw Failure("Missing line window") }
           let point = CGPoint(x: singlePane.bounds.maxX - 72, y: singlePane.bounds.maxY - 72)
@@ -623,11 +652,11 @@ extension Board {
           let pane = singlePane
           let middle = CGPoint(x: pane.bounds.maxX - 72, y: pane.bounds.maxY - 72)
           let step = pane.bounds.width / 104
-          @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat) {
+          @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, count: Int = 1) {
             let at = CGPoint(x: middle.x + dx, y: middle.y)
             let event = NSEvent.mouseEvent(with: type, location: convert(at, to: nil), modifierFlags: [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
             if type == .leftMouseDown { mouseDown(with: event) }
             else if type == .leftMouseDragged { mouseDragged(with: event) }
             else { mouseUp(with: event) }
@@ -690,6 +719,18 @@ extension Board {
           wheelInput(at: middle, dx: 15, dy: 0, flags: [.shift])
           try await settle()
           guard singlePane == magnified else { throw Failure("Horizontal minimap wheel") }
+          fire(.leftMouseDown, 58)
+          fire(.leftMouseUp, 58)
+          guard sendingWheel else { throw Failure("Expected minimap centring") }
+          fire(.leftMouseDown, 58, count: 2)
+          fire(.leftMouseUp, 58, count: 2)
+          try await settle()
+          guard singlePane == pane, state?.revision == 0, state?.selection == [row.id],
+                state?.dirty == false else { throw Failure("Minimap double click fit") }
+          // A background window may not draw until the final snapshot.
+          // Sample the fitted viewport now so the settle timer can run.
+          guard let fitted = state, overview(singlePane, 0, fitted) != nil else { throw Failure("Missing fit map") }
+          try await Task.sleep(for: .milliseconds(500))
           print("minimap passed")
           return
         }

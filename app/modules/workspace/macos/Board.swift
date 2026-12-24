@@ -520,6 +520,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let map: Pane
     let viewport: CGRect
   }
+  private var activatingMap: Int?
   private var mapGrab: (view: Overview, ratio: CGFloat, offset: CGPoint)?
 
   // Match minimap/geometry.ts. Work in board points so split panes
@@ -1456,6 +1457,7 @@ final class Board: NSView, NSTextFieldDelegate {
         if !closed { showNotice(error.localizedDescription) }
       }
       busy = false
+      activatingMap = nil
       pendingPosition = nil
       editingPosition = false
       applyingHistory = false
@@ -2121,9 +2123,13 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func finishPan() {
     guard let drag = panDrag else { return }
+    let fromMap = mapGrab != nil
     cancelOperation(nil)
     if drag.delta == .zero {
-      if drag.index != (state?.activePane ?? 0) { paneCommand("focusPane", index: drag.index) }
+      if drag.index != (state?.activePane ?? 0) {
+        paneCommand("focusPane", index: drag.index)
+        if fromMap && busy { activatingMap = drag.index }
+      }
       return
     }
     // Use the same camera commit as wheel navigation with raw screen motion.
@@ -2147,7 +2153,15 @@ final class Board: NSView, NSTextFieldDelegate {
     guard panDrag == nil else { return }
     clearHover()
     guard !secondary || (start == nil && resizing == nil) else { return }
-    guard let state, !state.tour, !busy || editingPosition || sendingWheel else { return }
+    guard let state, !state.tour else { return }
+    if busy && !editingPosition && !sendingWheel {
+      if let index = activatingMap, !secondary, event.clickCount == 2, afterEdit == nil,
+         panes.indices.contains(index), let map = overview(panes[index], index, state)?.map,
+         map.bounds.contains(convert(event.locationInWindow, from: nil)) {
+        afterEdit = { [weak self] in self?.paneCommand("zoomPane", index: index) }
+      }
+      return
+    }
     layoutSubtreeIfNeeded()
     let p = convert(event.locationInWindow, from: nil)
     if let divider = dividers.first(where: { $0.bar.contains(p) }) {
@@ -2160,6 +2174,11 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
     if let view = overview(pane, index, state), view.map.bounds.contains(p) {
+      if !secondary && event.clickCount == 2 {
+        // The first click outside the marker may still be centring the pane.
+        paneCommand("zoomPane", index: index)
+        return
+      }
       guard !secondary, !busy, pane.scale >= minZoom, start == nil,
             window?.makeFirstResponder(self) == true, !busy else { return }
       let marker = view.map.project(view.viewport)

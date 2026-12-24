@@ -791,6 +791,8 @@ def verify_page_visits(product, folder):
     result = launch(product, work / "hidden", "minimap", "wait:5000", "light")
     assert "minimap passed" in result, result
     verify_minimap_marker(work / "hidden")
+    result = launch(product, work / "hidden", "minimap-split", "wait:5000", "light")
+    assert "minimap split passed" in result, result
     result = launch(product, work / "hidden", "guide-snap", "wait:5000", "light")
     assert "guide snap passed" in result, result
     result = launch(product, work / "hidden", "first-move", "wait:5000", "light")
