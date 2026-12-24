@@ -90,6 +90,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.restorePanels.title = restore.toString().replacingOccurrences(of: "{shortcut}", with: "⌘ + Backslash")
     board.needsLayout = true
     try? emitToggleLabel(toggle.toString())
+    try? emitModalIsolation(true)
     try? emitToggleAvailable(true)
     try? emitViewLabels(views.toString())
     try? emitRectangleLabel(rectangle)

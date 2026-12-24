@@ -337,7 +337,9 @@
 
 [Home keyboard access](../evidence/0201.md#home-keyboard-access) covers keyboard navigation from search through Home and recent actions.
 
-Next in step 2, check Tab navigation in Welcome, keyboard help and the unsaved changes dialog. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
+[Dialog keyboard access](../evidence/0201.md#dialog-keyboard-access) covers Welcome, shortcut help, unsaved choices and failed demo focus.
+
+Next in step 2, check Edit and File menu availability through the two-document workspace scenario. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

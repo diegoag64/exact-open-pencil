@@ -840,6 +840,12 @@ component App:
           let next = (index + (key == "ArrowUp" ? choices.length - 1 : 1)) % choices.length
           paletteChoice = match choices.at(next) { case some(id) => id, case none => "" }
           scrollIntoView(match choices.at(next) { case some(id) => `choice-${id}`, case none => "command-search" }, block="nearest")
+  // AppKit traversal also visits the controls behind an in-window dialog.
+  // Browsers already handle this and need the opener available during close.
+  state needsModalIsolation = false
+  action setModalIsolation(value: bool):
+    needsModalIsolation = value
+  derive covered = needsModalIsolation && (settingsOpen || closePromptOpen || paletteOpen || welcomeMode != "")
   action insert():
     drawing-view.rectangle(target="board")
   action save():
@@ -852,18 +858,18 @@ component App:
           text(closingName, testId="closing-name", white-space="nowrap", overflow="hidden", text-overflow="ellipsis", font-size=16, font-weight=600, color="surface", text-align=(mirrored ? "right" : "left"))
           text(part(closeLabels, 1), font-size=15, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
           row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", justify-content="flex-end", gap=8):
-            button(style=[Tool], height=40, background-color="panel", color="muted", press=answerClose("discard"), testId="close-discard"):
+            button(tabindex=0, style=[Tool], height=40, background-color="panel", color="muted", press=answerClose("discard"), testId="close-discard"):
               text(part(closeLabels, 2))
-            button(style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="panel", color="surface", border-width=1, border-style="solid", border-color="border", id="keep-open", press=answerClose("cancel"), testId="close-cancel"):
+            button(tabindex=0, style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="panel", color="surface", border-width=1, border-style="solid", border-color="border", id="keep-open", press=answerClose("cancel"), testId="close-cancel"):
               text(part(closeLabels, 3))
-            button(style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="primary", color="on.primary", press=answerClose("save"), testId="close-save"):
+            button(tabindex=0, style=[Tool], height=40, box-sizing="border-box", min-width=72, justify-content="center", background-color="primary", color="on.primary", press=answerClose("save"), testId="close-save"):
               text(saveCopyLabel)
       dialog(id="palette", testId="palette", aria-label=(showingShortcuts ? shortcutsTitle : paletteTitle), cancel=cancelCommands, width=520, max-width="92vw", height=584, max-height="90vh", padding=0, border-width=0, border-radius=16, background-color="panel"):
         if showingShortcuts:
           column(width="100%", height="100%", box-sizing="border-box", padding=18, gap=12):
             row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=8):
               text(shortcutsTitle, role="heading", flex=1, min-width=0, overflow-wrap="anywhere", font-size=20, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
-              button(style=[Tool], background-color="accent", color="on.accent", id="shortcuts-done", testId="shortcuts-done", press=dismissCommands):
+              button(tabindex=0, style=[Tool], background-color="accent", color="on.accent", id="shortcuts-done", testId="shortcuts-done", press=dismissCommands):
                 text(part(paletteLabels, 5))
             column(flex=1, min-height=0, overflow="auto", gap=5, tabindex=0, role="group", aria-label=shortcutsTitle, testId="shortcut-list"):
               text(modifierHint, font-size=14, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
@@ -1009,11 +1015,11 @@ component App:
               text(part(welcomeLabels, 4), color="muted", font-size=14, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
           row(flex-direction=(mirrored ? "row-reverse" : "row"), gap=10, flex-wrap="wrap", justify-content="flex-end"):
             if welcomeMode != "demo":
-              button(style=[Tool], background-color="panel.field", color="surface", padding-left=8, padding-right=8, height=42, press=welcomeTour, disabled=startingTour, testId="welcome-tour"):
+              button(tabindex=0, style=[Tool], background-color="panel.field", color="surface", padding-left=8, padding-right=8, height=42, press=welcomeTour, disabled=startingTour, testId="welcome-tour"):
                 text(startingTour ? part(welcomeLabels, 6) : homeTourLabel)
-            button(style=[Tool], background-color="primary", color="on.primary", padding-left=8, padding-right=8, height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
+            button(tabindex=0, style=[Tool], background-color="primary", color="on.primary", padding-left=8, padding-right=8, height=42, autofocus=true, press=dismissWelcome, testId="welcome-skip"):
               text(welcomeMode == "demo" ? part(welcomeLabels, 2) : part(welcomeLabels, 1))
-      row(testId="toolbar", resize=resizeToolbar, height=58, overflow="auto", background-color="panel", color="surface"):
+      row(inert=covered, testId="toolbar", resize=resizeToolbar, height=58, overflow="auto", background-color="panel", color="surface"):
         row(flex-direction=(mirrored ? "row-reverse" : "row"), min-width="100%", flex-shrink=0, box-sizing="border-box", height=58, align-items="center", padding-left=18, padding-right=18, gap=10):
           button(style=[Tool], press=activateTab(""), keydown=navigateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", id="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
             text(homeTabLabel, white-space="nowrap")
@@ -1070,7 +1076,7 @@ component App:
         column(id="recent-actions", testId="recent-actions", role="menu", position-area="bottom", aria-label=recentHeading, popover="auto", cancel=cancelRecent, padding=5, background-color="panel", border-width=1, border-style="solid", border-color="border", border-radius=10):
           button(style=[Tool], id="recent-menu-remove", testId="recent-menu-remove", role="menuitem", autofocus=true, keydown=recentKeys, press=removeAimedRecent, popovertarget="recent-actions", popovertargetaction="hide", background-color="panel", color="surface", max-width="85vw"):
             text(recentRemove, direction=(language == "ar" ? "rtl" : "ltr"), overflow-wrap="anywhere")
-        column(testId="recent-files-home", height=(footerError ? "calc(100vh - 178px)" : "calc(100vh - 114px)"), overflow="auto", background-color="canvas", align-items="center"):
+        column(inert=covered, testId="recent-files-home", height=(footerError ? "calc(100vh - 178px)" : "calc(100vh - 114px)"), overflow="auto", background-color="canvas", align-items="center"):
           column(width="88%", max-width=920, padding-top=44, padding-bottom=36, gap=22):
             row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=10):
               box(width=18, height=18, border-radius=5, background-color="accent")
@@ -1126,4 +1132,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(tabindex=0, style=[Card], id=`actions-${part(entry, 0)}`, width=44, height=44, padding-left=0, padding-right=0, justify-content="center", aria-haspopup="menu", popovertarget="recent-actions", press=aimActions(part(entry, 0)), keydown=guardActivationRepeat, aria-label=`${recentActions.split("{name}").join(part(entry, 1))} (${recentDetail(entry, recentLocation)})`, testId=`file-actions-${index}`):
                     text("⋯", font-size=20, color="muted")
-      drawing-view(tabOverflow=setTabOverflow, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

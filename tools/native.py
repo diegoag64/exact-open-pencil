@@ -320,6 +320,26 @@ def verify_palette_hints(product, folder):
     ]
 
 
+def verify_dialog_traversal(product, folder):
+    work = folder / "dialog-tabs"
+    work.mkdir()
+    (work / "language.txt").write_text("en")
+    shutil.copy(folder / "gold-preview.fig", work / "gold-preview.fig")
+    dirty = "wait:2600;press:insert;wait:750;press:close;wait:550;tab;wait:450"
+    for trial, script, expected in [
+        ("welcome-tabs", "wait:650;tab;wait:450", "welcome-tour"),
+        ("dirty-tabs", dirty, "close-save"),
+        ("dirty-next", dirty + ";tab;wait:450", "close-discard"),
+        ("shortcuts-tabs", "wait:2600;press:help-menu;wait:450;press:help-shortcuts;wait:600;tab;wait:450",
+         "shortcuts-done"),
+    ]:
+        if trial != "welcome-tabs":
+            (work / "welcome.done").touch()
+        launch(product, work, trial, script, "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1 and report["focused_test_id"] == expected, (trial, report["focused_test_id"])
+
+
 def verify_shortcuts(product, folder):
     show = "wait:2500;press:commands;wait:400;type:command-search:keyboard;wait:300;key:\r:36;wait:450"
     for appearance in ["light", "dark"]:
@@ -1434,6 +1454,7 @@ def verify(product, folder, bun):
     verify_home_focus(product, folder)
     verify_palette_save(product, folder)
     verify_palette_hints(product, folder)
+    verify_dialog_traversal(product, folder)
     verify_shortcuts(product, folder)
     launch(product, folder, "palette-close", "wait:2500;press:commands;wait:400;type:command-search:zoom;"
            "wait:300;key:\x1b:53;wait:500")

@@ -897,7 +897,7 @@ class Workspace {
         this.events.emit("welcome", "failed");
         // Continue may have dismissed Welcome while the demo was loading.
         const focus = document.activeElement;
-        if (focus === document.body || focus?.matches("dialog#welcome:not([open])")) this.focusHome();
+        if (focus === document.body || focus?.closest("dialog#welcome:not([open])")) this.focusHome();
       }
       throw new DocumentFailure("open", error);
     } finally {

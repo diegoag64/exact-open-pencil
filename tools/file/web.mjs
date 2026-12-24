@@ -3946,6 +3946,46 @@ async function motionSettings(browser, engine) {
   }
 }
 
+async function dialogTraversal(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1050, height: 680 } });
+  tab.setDefaultTimeout(6000);
+  const byId = id => tab.getByTestId(id);
+  async function step(key, id) {
+    await tab.keyboard.press(key);
+    assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + id);
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").waitFor();
+    await step("Shift+Tab", "welcome-tour");
+    await step("Tab", "welcome-skip");
+    await tab.keyboard.press("Enter");
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("help-menu").click();
+    await byId("help-shortcuts").click();
+    await byId("shortcuts-done").waitFor();
+    await step("Tab", "shortcut-list");
+    await step("Shift+Tab", "shortcuts-done");
+    await tab.keyboard.press("Enter");
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await byId("close").click();
+    await byId("close-cancel").waitFor();
+    await step("Tab", "close-save");
+    await step("Shift+Tab", "close-cancel");
+    await step("Shift+Tab", "close-discard");
+    await step("Tab", "close-cancel");
+    await tab.keyboard.press("Enter");
+    await byId("unsaved").waitFor({ state: "hidden" });
+    await tab.locator('[data-revision="1"][data-dirty="true"]').waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function settingsTraversal(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 640, height: 560 } });
   const byId = id => tab.getByTestId(id);
@@ -5355,6 +5395,7 @@ async function localeSearch(browser, engine) {
   await mirrorCommands(browser, engine);
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
+  await dialogTraversal(browser, engine);
   await settingsTraversal(browser, engine);
   await mirrorSettings(browser, engine);
   await recentMenu(browser, engine);

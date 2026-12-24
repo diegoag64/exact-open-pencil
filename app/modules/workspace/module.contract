@@ -7,6 +7,7 @@ module:
     command choose() once
     event canSplit(value: bool)
     event toggleLabel(value: string)
+    event modalIsolation(value: bool)
     event toggleAvailable(value: bool)
     command toggleUI() once
     command zoom100() once
