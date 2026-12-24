@@ -464,6 +464,12 @@ async function projection(index = chapter, prepared) {
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
   }
   for (const image of images) rendered.add(image.id);
+  // Remember the absence of paint until a fill or stroke changes.
+  // A transparent layer with paints may instead be waiting for opacity.
+  for (const id of clearedImages) {
+    const node = graph.getNode(id);
+    if (!node.fills.length && !node.strokes.length) rendered.add(id);
+  }
   for (const id of retired) clearedImages.push(id);
   retired.clear();
   const framed = container(graph.getChildren(state.page)[0]);

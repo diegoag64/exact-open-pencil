@@ -7602,11 +7602,13 @@ async function gridWheel(browser, engine) {
     // deltas as accelerated notches, even for synthetic WheelEvents.
     await tab.addInitScript(() => {
       window.gridRasters = [];
+      window.gridClears = [];
       window.Worker = class extends window.Worker {
         constructor(...args) {
           super(...args);
           this.addEventListener("message", ({ data: { result } }) => {
             if (result?.images) window.gridRasters.push(result.images.map(image => image.id));
+            if (result?.clearedImages) window.gridClears.push(...result.clearedImages);
           });
         }
       };
@@ -7648,6 +7650,8 @@ async function gridWheel(browser, engine) {
       else await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), selection);
+      // Selecting an unpainted layer must not retire the same image twice.
+      assert.deepEqual(await tab.evaluate(() => window.gridClears), []);
       // As in zoom-pan.spec.ts, update the graph directly. Clearing the
       // selection requests the next projection without a document edit.
       const [worker] = tab.workers();
@@ -7661,6 +7665,8 @@ async function gridWheel(browser, engine) {
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
       assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), fill === "empty" ? [] : [selection]);
+      const cleared = await tab.evaluate(() => window.gridClears.splice(0));
+      assert.deepEqual(cleared, fill === "empty" ? [selection] : []);
       assert.deepEqual(await camera(), before);
       if (fill !== "restore") {
         const pixel = await canvas.evaluate(c => {

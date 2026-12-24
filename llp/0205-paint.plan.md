@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `engine/fig-document.mjs`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/Board.swift`, `tools/native.py`, `tools/native/Witness.swift`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/paint.mjs`, `tools/file/web.mjs`
-**Source:** `packages/scene-graph/src/types.ts`, `packages/scene-graph/src/preview.ts`, `packages/scene-graph/src/coordinate.ts`, `packages/scene-graph/src/fields/geometry.ts`, `packages/scene-graph/src/node-defaults.ts`, `packages/scene-graph/src/corners.ts`, `packages/core/tests/helpers/images.ts`, `packages/core/tests/canvas/images/sampling.test.ts`, `packages/core/tests/canvas/strokes/outlined-dashes.test.ts`, `packages/core/tests/helpers/figma-rows.ts`, `packages/core/src/canvas/strokes/sides.ts`, `packages/scene-graph/src/geometry.ts`, `packages/scene-graph/src/graph.ts`, `packages/core/src/io/formats/raster/render.ts`, `packages/core/src/editor/graph-events.ts`, `tests/e2e/viewport/zoom-pan.spec.ts`, `packages/core/src/canvas/overlays/outline.ts`, `packages/core/src/constants.ts`, `packages/core/src/canvas/overlays/feedback.ts`, `packages/core/src/canvas/labels/selection.ts`, `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
+**Source:** `packages/core/src/geometry/render-bounds.ts`, `packages/scene-graph/src/types.ts`, `packages/scene-graph/src/preview.ts`, `packages/scene-graph/src/coordinate.ts`, `packages/scene-graph/src/fields/geometry.ts`, `packages/scene-graph/src/node-defaults.ts`, `packages/scene-graph/src/corners.ts`, `packages/core/tests/helpers/images.ts`, `packages/core/tests/canvas/images/sampling.test.ts`, `packages/core/tests/canvas/strokes/outlined-dashes.test.ts`, `packages/core/tests/helpers/figma-rows.ts`, `packages/core/src/canvas/strokes/sides.ts`, `packages/scene-graph/src/geometry.ts`, `packages/scene-graph/src/graph.ts`, `packages/core/src/io/formats/raster/render.ts`, `packages/core/src/editor/graph-events.ts`, `tests/e2e/viewport/zoom-pan.spec.ts`, `packages/core/src/canvas/overlays/outline.ts`, `packages/core/src/constants.ts`, `packages/core/src/canvas/overlays/feedback.ts`, `packages/core/src/canvas/labels/selection.ts`, `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
 **Related:** LLP 0203
 
 ## Properties
@@ -78,5 +78,7 @@
 [Redo on another visible page](../evidence/0205.md#redo-on-another-visible-page) checks shared history in split panes.
 
 [Release the rectangle on undo](../evidence/0205.md#release-the-rectangle-on-undo) exercises the web controls.
+
+[Remember an unpainted rectangle](../evidence/0205.md#remember-an-unpainted-rectangle) avoids redundant cache clears.
 
 Next in step 1, verify AppKit undo and redo.
