@@ -27,6 +27,13 @@ def bundle_palette(destination, native=False):
 
 def bundle_web_helpers(folder):
     bundle_palette(folder / "palette.mjs")
+    # The Zoom tool only needs NO_INSETS from Core. Importing the entire
+    # barrel would also pull in native font and shader loaders.
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--alias:@open-pencil/core=./packages/core/src/editor/viewport/actions.ts",
+                    "--outfile=" + str(folder / "zoom.mjs")], cwd=SOURCE, check=True,
+                   input=(b'export { startZoomDrag } from "./packages/vue/src/shared/input/zoom.ts";'
+                          b'export { fitViewport } from "@open-pencil/core";'))
     # Keep the wheel calculator and touch inertia without Vue event bindings.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "wheel.mjs")], cwd=SOURCE, check=True,

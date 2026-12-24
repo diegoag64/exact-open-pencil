@@ -1,3 +1,4 @@
+import { startZoomDrag, fitViewport } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
@@ -315,12 +316,18 @@ class Workspace {
       if (this.hand && this.drag?.canvas !== this.hand) this.hand.style.cursor = "";
       this.hand = null;
     };
+    this.releaseZoom = () => {
+      if (this.zoomKey) this.zoomKey.canvas.style.cursor = "";
+      this.zoomKey = null;
+    };
     this.cancelMove = () => {
+      this.releaseZoom();
       this.cancelWheel();
       this.releaseHand();
       if (!this.drag) return;
       const { canvas, pointer } = this.drag;
       if (this.drag.pan) canvas.style.cursor = "";
+      this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
       this.paint();
@@ -1521,6 +1528,48 @@ class Workspace {
         ctx.strokeRect(x, y, row.width, row.height);
       }
     }
+    const marquee = this.drag?.canvas === canvas && this.drag.marquee;
+    if (marquee) {
+      const { x, y, width, height } = marquee;
+      ctx.fillStyle = "#285df622";
+      ctx.strokeStyle = "#285df6";
+      ctx.lineWidth = 1 / scale;
+      ctx.fillRect(x, y, width, height);
+      ctx.strokeRect(x, y, width, height);
+    }
+  }
+  beginZoom(index, event) {
+    const { canvas, scale, left, top } = this.panes[index];
+    const rect = canvas.getBoundingClientRect();
+    const point = e => {
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      return { sx, sy, cx: (sx - left) / scale, cy: (sy - top) / scale };
+    };
+    const drag = { canvas, pointer: event.pointerId, point };
+    const size = { width: canvas.clientWidth, height: canvas.clientHeight };
+    const centerOn = (x, y, level) => this.navigate(index, {
+      x, y, zoom: Math.max(minZoom, Math.min(256, level)),
+    });
+    startZoomDrag(point(event), event.altKey, {
+      state: { zoom: scale },
+      setMarquee: box => {
+        drag.marquee = box;
+        this.paint();
+      },
+      centerOn,
+      setZoomAroundPoint: (level, x, y) => {
+        const zoom = Math.max(minZoom, Math.min(256, level));
+        centerOn((x - left) / scale + (size.width / 2 - x) / zoom,
+          (y - top) / scale + (size.height / 2 - y) / zoom, zoom);
+      },
+      zoomToBounds: (x, y, right, bottom, { insets }) => {
+        const width = right - x, height = bottom - y;
+        const { zoom } = fitViewport({ x, y, width, height }, size, insets);
+        centerOn(x + width / 2, y + height / 2, zoom);
+      },
+    }, tool => { drag.zoomTool = tool; });
+    canvas.setPointerCapture(event.pointerId);
+    this.drag = drag;
   }
   wheelFrames = new Map();
   cancelWheel() {
@@ -1581,7 +1630,13 @@ class Workspace {
   }
   focusAfterPan(canvas) {
     const held = this.hand;
+    const zoomKey = this.zoomKey;
+    const cursor = zoomKey?.canvas.style.cursor;
     canvas.focus({ preventScroll: true });
+    if (zoomKey && this.host.shadowRoot.activeElement === canvas) {
+      this.zoomKey = { ...zoomKey, canvas };
+      canvas.style.cursor = cursor;
+    }
     if (held && this.host.shadowRoot.activeElement === canvas) {
       this.hand = canvas;
       canvas.style.cursor = "grab";
@@ -1729,6 +1784,12 @@ class Workspace {
       if (this.fling) this.cancelWheel();
       if (e.pointerType === "touch" && !e.isPrimary) return;
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
+      if (e.button === 0 && this.zoomKey) {
+        e.preventDefault();
+        if (this.busy || pane.scale < minZoom) return;
+        this.cancelWheel();
+        return this.beginZoom(index, e);
+      }
       if (e.button === 1 || this.hand) {
         e.preventDefault();
         if (this.busy || pane.scale < minZoom) return;
@@ -1781,6 +1842,7 @@ class Workspace {
     };
     c.onpointermove = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.zoomTool) return this.drag.zoomTool.update(this.drag.point(e), e.altKey);
       if (this.drag.tap) return;
       if (this.drag.pan) {
         this.drag.pan.left = e.clientX - this.drag.startX;
@@ -1795,14 +1857,16 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       c.onpointermove(e);
-      const { x, y, id, pan, tap } = this.drag;
+      const { x, y, id, pan, tap, zoomTool } = this.drag;
       this.drag = null;
+      if (zoomTool) return zoomTool.commit();
       if (tap) {
         if (index !== (this.state.activePane ?? 0)) return this.command("focusPane", { index, ids: tap });
         return this.apply({ kind: "select", ids: tap });
       }
       if (pan) {
         c.style.cursor = this.hand === c ? "grab" : "";
+        if (this.zoomKey) zoomAlt(e.altKey);
         if (pan.left === pane.left && pan.top === pane.top) {
           if (index !== (this.state.activePane ?? 0)) this.focusPane(index);
           return;
@@ -1816,29 +1880,53 @@ class Workspace {
       }
       this.apply({ kind: "move", id, x, y });
     };
+    const zoomAlt = held => {
+      this.drag?.zoomTool?.alt(held);
+      if (this.zoomKey) this.zoomKey.out = held;
+      if (this.zoomKey) this.zoomKey.canvas.style.cursor = held ? "zoom-out" : "zoom-in";
+    };
     c.onkeyup = e => {
+      if (e.key === "Alt") zoomAlt(false);
+      if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
     c.onblur = () => {
+      if (this.zoomKey?.canvas === c) this.releaseZoom();
       if (this.hand === c) this.releaseHand();
-      if (this.drag?.canvas === c || this.drag?.pan) this.cancelMove();
+      if (this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool) this.cancelMove();
+    };
+    // Losing the pointer ends the preview. Only key-up or focus loss ends
+    // a held tool, so the next press cannot become an unintended layer edit.
+    const cancelPreview = () => {
+      const hand = this.drag?.pan && this.hand;
+      const zoomKey = this.zoomKey;
+      this.cancelMove();
+      if (zoomKey && this.host.shadowRoot.activeElement === zoomKey.canvas) {
+        this.zoomKey = zoomKey;
+        zoomAlt(zoomKey.out);
+      }
+      if (hand && this.host.shadowRoot.activeElement === hand) {
+        this.hand = hand;
+        hand.style.cursor = "grab";
+      }
     };
     c.onpointercancel = c.onlostpointercapture = e => {
-      if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) this.cancelMove();
+      if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) cancelPreview();
     };
     c.onkeydown = (e) => {
-      if (e.key === "Escape" && !e.isComposing && this.drag) {
-        const hand = this.drag?.pan && this.hand;
-        this.cancelMove();
-        // Cancelling a preview must not turn a held Space into a layer edit.
-        if (hand) {
-          this.hand = hand;
-          hand.style.cursor = "grab";
-        }
-      }
+      if (e.key === "Alt") zoomAlt(true);
+      if (e.key === "Escape" && !e.isComposing && this.drag) cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod && e.code === "Space") {
+      if (!mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (!this.hand && !this.drag && !e.repeat) {
+          this.zoomKey = { code: e.code, canvas: c };
+          c.style.cursor = "zoom-in";
+        }
+        return;
+      }
+      if (!mod && !this.zoomKey && e.code === "Space") {
         e.preventDefault();
         if (!this.drag && !e.repeat) {
           this.hand = c;

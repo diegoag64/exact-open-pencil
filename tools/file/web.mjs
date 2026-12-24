@@ -5726,6 +5726,78 @@ async function gestureZoom(browser, engine) {
   }
 }
 
+async function heldZoom(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const box = await canvas.boundingBox();
+    const idle = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    const read = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    });
+    const move = (x, y) => tab.mouse.move(Math.round(box.x + x), Math.round(box.y + y));
+    const image = () => canvas.evaluate(c => c.toDataURL());
+    const start = await read();
+    await tab.keyboard.down("z");
+    await move(90, 100);
+    await tab.mouse.down();
+    await move(92, 100);
+    assert.deepEqual(await read(), start);
+    await tab.mouse.up();
+    await idle.waitFor();
+    const [scale, x, y] = await read();
+    assert.equal(scale, 2, engine + " zoom click");
+    assert(Math.abs(x - (start[1] * 2 - (Math.round(box.x + 90) - box.x))) < 0.01);
+    assert(Math.abs(y - (start[2] * 2 - (Math.round(box.y + 100) - box.y))) < 0.01);
+    await move(90, 100);
+    await tab.mouse.down();
+    await tab.keyboard.down("Alt");
+    await tab.mouse.up();
+    await tab.keyboard.up("Alt");
+    await idle.waitFor();
+    assert.deepEqual(await read(), start, engine + " Alt click");
+    const initial = await image();
+    await tab.mouse.down();
+    await move(290, 200);
+    assert.notEqual(await image(), initial, engine + " marquee missing");
+    assert.deepEqual(await read(), start);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.equal(await image() === initial, true, engine + " stale marquee");
+    await canvas.evaluate(c => c.addEventListener("pointerdown", e => {
+      window.zoomPointer = e.pointerId;
+    }, { once: true }));
+    await tab.mouse.down();
+    await move(120, 90);
+    await canvas.evaluate(c => c.dispatchEvent(new PointerEvent("pointercancel", { pointerId: window.zoomPointer })));
+    await tab.mouse.up();
+    assert.equal(await image() === initial, true, engine + " cancelled marquee");
+    await move(290, 200);
+    await tab.mouse.down();
+    await move(90, 100);
+    await tab.keyboard.up("z");
+    await tab.mouse.up();
+    await idle.waitFor();
+    const [zoom, left, top] = await read();
+    const size = await canvas.evaluate(c => [c.clientWidth, c.clientHeight]);
+    assert(Math.abs(zoom - Math.min(size[0] / 200, size[1] / 100)) < 0.001, engine + " fit marquee");
+    const cx = Math.round(box.x + 190) - box.x - start[1];
+    const cy = Math.round(box.y + 150) - box.y - start[2];
+    assert(Math.hypot(left + cx * zoom - size[0] / 2, top + cy * zoom - size[1] / 2) < 0.01);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function wheelZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6255,6 +6327,7 @@ async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
+  await heldZoom(browser, engine);
   await gestureZoom(browser, engine);
   await touchPinch(browser, engine);
   await splitTouch(browser, engine);

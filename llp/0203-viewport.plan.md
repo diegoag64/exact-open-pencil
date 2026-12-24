@@ -47,4 +47,6 @@
 
 [Touch navigation across split views](../evidence/0203.md#touch-navigation-across-split-views) checks pinch and tap when a different view has focus.
 
-Next in step 1, check temporary zoom with Z and a canvas click.
+[Temporary zoom tool](../evidence/0203.md#temporary-zoom-tool) checks click, Alt, drag, cancellation and release.
+
+Next in step 1, check zoom gestures across panes and alternate keyboard layouts.
