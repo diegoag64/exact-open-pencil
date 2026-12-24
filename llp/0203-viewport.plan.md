@@ -165,4 +165,6 @@
 
 [Keep Backspace on the canvas](../evidence/0203.md#keep-backspace-on-the-canvas) checks repeat keys and coincident guide copies.
 
-Next in step 2, fit the minimap to content and viewport.
+[Fit a web minimap per pane](../evidence/0203.md#fit-a-web-minimap-per-pane) checks shape, viewport and backing pixels.
+
+Next in step 2, keep the minimap stable during camera motion.

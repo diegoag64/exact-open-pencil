@@ -935,7 +935,7 @@ async function localizedPanes(browser, engine) {
     await byId("welcome-skip").click();
     await byId("home-new-design").click();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
-    assert.equal(await tab.locator("canvas").getAttribute("aria-label"), "Dessin");
+    assert.equal(await tab.locator("canvas[tabindex]").getAttribute("aria-label"), "Dessin");
     assert.equal(await tab.getByLabel("Zoom du canevas").locator('[value="fit"]').textContent(), "Ajuster à l'écran");
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
@@ -1006,7 +1006,7 @@ async function checkLayerIcon(tab, mirrored, framed) {
 async function mirrorEditor(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 1100, height: 780 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas").first();
+  const canvas = tab.locator("canvas[tabindex]").first();
   const style = (selector, prop) => tab.locator(selector).first().evaluate((el, key) => getComputedStyle(el)[key], prop);
   try {
     await tab.route("**/*", localOnly);
@@ -1599,17 +1599,17 @@ async function editorTheme(browser, engine) {
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     await tab.mouse.move(0, 0);
-    const pixels = await tab.locator("canvas").evaluate(el => el.toDataURL());
+    const pixels = await tab.locator("canvas[tabindex]").evaluate(el => el.toDataURL());
     await checkThemes(tab, engine, async (scheme, check) => {
       await check(tab.locator(".shell"), "backgroundColor", "panel");
       await check(tab.locator(".shell"), "color", "surface");
       await check(tab.locator(".shell main"), "backgroundColor", "canvas");
-      assert.equal(await tab.locator("canvas").evaluate(c => getComputedStyle(c).backgroundColor), "rgb(245, 245, 245)");
+      assert.equal(await tab.locator("canvas[tabindex]").evaluate(c => getComputedStyle(c).backgroundColor), "rgb(245, 245, 245)");
       await check(tab.locator("#layers-heading"), "color", "muted");
       await check(tab.locator('.layers button[aria-pressed="true"]'), "backgroundColor", "panel-selected-muted");
       await check(tab.locator('input[type="number"]').first(), "backgroundColor", "panel-field");
       await check(tab.locator('input[type="number"]').first(), "color", "surface");
-      assert(await tab.locator("canvas").evaluate((el, previous) => el.toDataURL() === previous, pixels));
+      assert(await tab.locator("canvas[tabindex]").evaluate((el, previous) => el.toDataURL() === previous, pixels));
       await tab.screenshot({ path: capture + "/" + engine + "-editor-" + scheme + ".png" });
     });
     await tab.setViewportSize({ width: 390, height: 720 });
@@ -2190,7 +2190,7 @@ async function middleClose(browser, engine) {
     await tab.locator("canvas:focus").waitFor();
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
-    await tab.locator("canvas").focus();
+    await tab.locator("canvas[tabindex]").focus();
     await tabs.first().click(middle);
     await byId("close-cancel").click();
     await tab.locator("canvas:focus").waitFor();
@@ -2228,7 +2228,7 @@ async function middleClose(browser, engine) {
     await tab.locator("canvas:focus").waitFor();
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
-    await tab.locator("canvas").focus();
+    await tab.locator("canvas[tabindex]").focus();
     await tabs.first().click(middle);
     await tab.keyboard.press("Meta+z");
     await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
@@ -2538,11 +2538,11 @@ async function resizeView(browser, engine) {
     }
     assert(await byId("redo").evaluate(el => el.matches(":focus") && el.getBoundingClientRect().left >= -1 &&
       el.getBoundingClientRect().right <= innerWidth + 1), engine + " after final Undo");
-    await tab.locator("canvas").press("Control+y");
+    await tab.locator("canvas[tabindex]").press("Control+y");
     await tab.locator('[data-revision="11"][aria-busy="false"]').waitFor();
     await tab.keyboard.press("Control+z");
     await tab.locator('[data-revision="12"][aria-busy="false"]').waitFor();
-    assert(await tab.locator("canvas").evaluate(el => el.matches(":focus")));
+    assert(await tab.locator("canvas[tabindex]").evaluate(el => el.matches(":focus")));
   } finally {
     await tab.close();
   }
@@ -2703,7 +2703,7 @@ async function resizeCommands(browser, engine) {
       await tab.setViewportSize({ width: 1540, height: 820 });
       const active = byId(/^tab-/).last();
       const trigger = opener === "selected" ? active :
-        opener === "canvas" ? tab.locator("canvas").first() : byId(opener ?? "commands");
+        opener === "canvas" ? tab.locator("canvas[tabindex]").first() : byId(opener ?? "commands");
       if (opener === "selected") await byId("home").press("End");
       if (opener) await trigger.press("Control+k");
       else await commands.click();
@@ -3197,7 +3197,7 @@ async function sizeSettings(browser, engine) {
 async function scaleAnchor(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas").first();
+  const canvas = tab.locator("canvas[tabindex]").first();
   const x = tab.getByRole("spinbutton").first();
   const revision = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
   const choose = async size => {
@@ -3481,7 +3481,7 @@ async function togglePanels(browser, engine) {
   const byId = id => tab.getByTestId(id);
   const restore = byId("editor-show-ui");
   const panels = tab.locator("aside:visible");
-  const canvas = tab.locator("canvas").first();
+  const canvas = tab.locator("canvas[tabindex]").first();
   const press = keys => tab.keyboard.press(keys);
   try {
     await tab.route("**/*", localOnly);
@@ -3531,19 +3531,19 @@ async function togglePanels(browser, engine) {
     assert.equal(await panels.count(), 2);
     await press("Control+Shift+Backslash");
     await tab.locator("section.current canvas:focus").waitFor();
-    await tab.locator("section:nth-child(3) canvas").waitFor();
+    await tab.locator("section:nth-child(3) > canvas").waitFor();
     await press("Meta+Backslash");
     await restore.waitFor();
-    assert.equal(await tab.locator("canvas:visible").count(), 2);
+    assert.equal(await tab.locator("canvas[tabindex]:visible").count(), 2);
     assert.equal(await tab.locator(".pane-bar:visible").count(), 0);
     await tab.setViewportSize({ width: 900, height: 800 });
     await press("Control+Shift+Backslash");
-    await tab.locator("canvas:visible").nth(2).waitFor();
+    await tab.locator("canvas[tabindex]:visible").nth(2).waitFor();
     assert.equal(await tab.locator(".pane-bar:visible").count(), 0);
     await press("Meta+Backslash");
     await tab.locator(".pane-bar:visible").nth(2).waitFor();
     await tab.locator(".close-pane:visible").first().click();
-    await tab.locator("canvas:visible").nth(2).waitFor({ state: "hidden" });
+    await tab.locator("canvas[tabindex]:visible").nth(2).waitFor({ state: "hidden" });
     await tab.locator("canvas:focus").waitFor();
     await restore.waitFor({ state: "hidden" });
     assert.equal(await panels.count(), 2);
@@ -3640,7 +3640,7 @@ async function panelScale(browser, engine) {
   const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(5000);
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas").first();
+  const canvas = tab.locator("canvas[tabindex]").first();
   const scale = async percent => {
     await tab.evaluate(value => { document.documentElement.style.fontSize = value + "%"; }, percent);
     await tab.waitForFunction(el => el.width === el.clientWidth, await canvas.elementHandle());
@@ -3878,7 +3878,7 @@ async function themeCommands(browser, engine) {
       assert.equal(await panel() === light, value !== "dark");
       await tab.locator('[data-revision="1"][data-dirty="true"]').waitFor();
     }
-    await tab.locator("canvas").focus();
+    await tab.locator("canvas[tabindex]").focus();
     await tab.keyboard.press("Control+k");
     await byId("command-search").fill("theme dark");
     await byId("palette-theme-dark").waitFor();
@@ -5130,7 +5130,7 @@ async function compactDrawer(browser, engine) {
     const tab = await browser.newPage({ locale, hasTouch: touch, viewport: { width: 320, height: 640 } });
     tab.setDefaultTimeout(5000);
     const byId = id => tab.getByTestId(id);
-    const canvas = tab.locator("canvas").first();
+    const canvas = tab.locator("canvas[tabindex]").first();
     const controls = tab.locator(".drawer button");
     const layers = controls.first(), design = controls.last();
     const press = button => touch ? button.tap() : button.press("Enter");
@@ -5204,7 +5204,7 @@ async function compactDrawer(browser, engine) {
 async function dragPan(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5263,7 +5263,7 @@ async function dragPan(browser, engine) {
 async function splitDragPan(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const panes = tab.locator("canvas:visible");
+  const panes = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5316,7 +5316,7 @@ async function splitDragPan(browser, engine) {
 async function splitHeldZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const panes = tab.locator("canvas:visible");
+  const panes = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5369,7 +5369,7 @@ async function splitHeldZoom(browser, engine) {
 async function splitWheel(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const panes = tab.locator("canvas:visible");
+  const panes = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5467,7 +5467,7 @@ async function splitWheel(browser, engine) {
 async function pinchMomentum(browser, engine) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5519,7 +5519,7 @@ async function pinchMomentum(browser, engine) {
 async function pinchContinuation(browser, engine) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5562,7 +5562,7 @@ async function pinchContinuation(browser, engine) {
 async function splitTouch(browser, engine) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const panes = tab.locator("canvas:visible");
+  const panes = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5616,7 +5616,7 @@ async function splitTouch(browser, engine) {
 async function touchPinch(browser, engine) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5703,7 +5703,7 @@ async function touchPinch(browser, engine) {
 async function gestureZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5782,7 +5782,7 @@ async function gestureZoom(browser, engine) {
 async function viewportCursors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5825,7 +5825,7 @@ async function viewportCursors(browser, engine) {
 async function rapidZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5908,7 +5908,7 @@ async function rapidZoom(browser, engine) {
 async function heldZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -5980,7 +5980,7 @@ async function heldZoom(browser, engine) {
 async function wheelZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   const path = "tests/fixtures/navigation/gestures/synthetic-pinch-reversal.json";
   const { wheel } = JSON.parse(await readFile(resolve(source, path), "utf8"));
   tab.setDefaultTimeout(6000);
@@ -6028,7 +6028,7 @@ async function wheelZoom(browser, engine) {
 async function wheelPan(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   const fixturePath = "tests/fixtures/navigation/gestures/synthetic-momentum-pan-reversal.json";
   const { wheel } = JSON.parse(await readFile(resolve(source, fixturePath), "utf8"));
   const pan = events => canvas.evaluate((el, events) => events.map(init =>
@@ -6088,7 +6088,7 @@ async function wheelPan(browser, engine) {
 async function secondarySelection(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6127,7 +6127,7 @@ async function secondarySelection(browser, engine) {
 async function splitHover(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6173,7 +6173,7 @@ async function splitHover(browser, engine) {
 async function layerHover(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6264,7 +6264,7 @@ async function frameGuide(browser, engine) {
     await byId("home-open").click();
     await (await opening).setFiles(capture + "/geometry.fig.scope.fig");
     await idle(0);
-    const canvas = tab.locator("canvas:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
     const { x, y } = await canvas.boundingBox();
     const lines = tab.locator(".guides line");
     const positions = () => lines.evaluateAll(rows => rows.map(line => [
@@ -6356,7 +6356,7 @@ async function pageGuide(browser, engine) {
     await byId("welcome-skip").click();
     await byId("home-new-design").click();
     await idle(0);
-    const canvas = tab.locator("canvas:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
     const { x, y } = await canvas.boundingBox();
     const lines = tab.locator(".guides line");
     const positions = () => lines.evaluateAll(rows => rows.map(line => [
@@ -6529,6 +6529,58 @@ async function pageGuide(browser, engine) {
   }
 }
 
+async function minimapFit(browser, engine) {
+  for (const deviceScaleFactor of [1, 2]) {
+    const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      await tab.getByTestId("home-new-design").click();
+      const canvas = tab.locator("canvas[tabindex]:visible");
+      await canvas.waitFor();
+      const map = tab.locator(".minimap:visible");
+      assert.equal(await map.count(), 0);
+      await tab.getByTestId("insert").click();
+      await map.waitFor();
+      const area = await canvas.boundingBox();
+      const box = await map.boundingBox();
+      assert.deepEqual([box.width, box.height], [155, 120], engine + " 80 by 60 content");
+      const pixels = await map.locator("canvas").evaluate(c => {
+        const bytes = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        return [c.width, c.height, bytes.some((value, i) => i % 4 === 3 && value > 0)];
+      });
+      assert.deepEqual(pixels, [155 * deviceScaleFactor, 120 * deviceScaleFactor, true]);
+      const marker = await map.locator("div").boundingBox();
+      const scale = Math.min(139 / area.width, 104 / area.height);
+      assert(Math.abs(marker.width - scale * area.width) < 0.1);
+      assert(Math.abs(marker.height - scale * area.height) < 0.1);
+      await tab.getByTestId("undo").click();
+      await map.waitFor({ state: "hidden" });
+      await tab.getByTestId("redo").click();
+      await map.waitFor();
+      await tab.setViewportSize({ width: 1200, height: 650 });
+      await tab.getByTestId("view-menu").click();
+      await tab.getByTestId("split-down").click();
+      await map.nth(1).waitFor();
+      const divider = tab.getByRole("separator", { name: "Resize views" });
+      const upper = tab.locator("section").first().locator(".minimap");
+      for (let i = 0; i < 6; i++) await divider.press("ArrowUp");
+      await upper.waitFor({ state: "hidden" });
+      assert.equal(await map.count(), 1, engine + " only bottom fits");
+      for (let i = 0; i < 6; i++) await divider.press("ArrowDown");
+      await upper.waitFor();
+      assert.equal(await map.count(), 2);
+      await tab.setViewportSize({ width: 420, height: 760 });
+      await map.first().waitFor({ state: "hidden" });
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function rulerTicks(browser, engine) {
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
@@ -6539,7 +6591,7 @@ async function rulerTicks(browser, engine) {
       await tab.goto(origin);
       await tab.getByTestId("welcome-skip").click();
       await tab.getByTestId("home-new-design").click();
-      const canvas = tab.locator("canvas:visible");
+      const canvas = tab.locator("canvas[tabindex]:visible");
       const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
       await idle.waitFor();
       const ruler = tab.locator("svg.rulers");
@@ -6593,7 +6645,7 @@ async function pixelGrid(browser, engine) {
       await tab.goto(origin);
       await tab.getByTestId("welcome-skip").click();
       await tab.getByTestId("home-new-design").click();
-      const canvas = tab.locator("canvas:visible");
+      const canvas = tab.locator("canvas[tabindex]:visible");
       const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
       await idle.waitFor();
       const pixels = () => canvas.evaluate(c => {
@@ -6646,7 +6698,7 @@ async function pixelGrid(browser, engine) {
 async function smoothHover(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6680,7 +6732,7 @@ async function smoothHover(browser, engine) {
 async function roundedHover(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6714,7 +6766,7 @@ async function roundedHover(browser, engine) {
 async function clearHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6755,7 +6807,7 @@ async function clearHit(browser, engine) {
 async function diagonalHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6785,7 +6837,7 @@ async function diagonalHit(browser, engine) {
 async function turnedHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6861,7 +6913,7 @@ async function clearScope(browser, engine) {
   for (const file of ["clearscope", "lockedclear"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
     const byId = id => tab.getByTestId(id);
-    const canvas = tab.locator("canvas:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
     tab.setDefaultTimeout(6000);
     try {
       await tab.route("**/*", localOnly);
@@ -6898,7 +6950,7 @@ async function clearScope(browser, engine) {
 async function enterChild(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6946,7 +6998,7 @@ async function enterChild(browser, engine) {
 async function childShift(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -6988,7 +7040,7 @@ async function childShift(browser, engine) {
 async function insideBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7038,7 +7090,7 @@ async function insideBox(browser, engine) {
 async function hiddenHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7083,7 +7135,7 @@ async function hiddenHit(browser, engine) {
 async function paintHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7126,7 +7178,7 @@ async function paintHit(browser, engine) {
 async function lockedPair(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7186,7 +7238,7 @@ async function lockedPair(browser, engine) {
 async function overlapHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7222,7 +7274,7 @@ async function lockedHit(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
     const byId = id => tab.getByTestId(id);
-    const canvas = tab.locator("canvas:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
     tab.setDefaultTimeout(6000);
     try {
       await tab.route("**/*", localOnly);
@@ -7269,7 +7321,7 @@ async function mixedPress(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
     const byId = id => tab.getByTestId(id);
-    const canvas = tab.locator("canvas:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
     tab.setDefaultTimeout(6000);
     try {
       await tab.route("**/*", localOnly);
@@ -7315,7 +7367,7 @@ async function frameChild(browser, engine) {
   for (const kind of ["clip", "overflow", "turnclip", "turnoverflow"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
     const byId = id => tab.getByTestId(id);
-    const canvas = tab.locator("canvas:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
     tab.setDefaultTimeout(6000);
     try {
       await tab.route("**/*", localOnly);
@@ -7371,7 +7423,7 @@ async function frameBox(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
     const byId = id => tab.getByTestId(id);
-    const canvas = tab.locator("canvas:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
     tab.setDefaultTimeout(6000);
     try {
       await tab.route("**/*", localOnly);
@@ -7406,7 +7458,7 @@ async function frameBox(browser, engine) {
 async function shiftPick(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7463,8 +7515,8 @@ async function shiftPick(browser, engine) {
     await byId("view-menu").click();
     await byId("split-right").click();
     await canvas.nth(1).waitFor();
-    const inactive = tab.locator("section:not(.current) canvas:visible");
-    const active = tab.locator("section.current canvas");
+    const inactive = tab.locator("section:not(.current) canvas[tabindex]:visible");
+    const active = tab.locator("section.current > canvas");
     const add = async expected => {
       await inactive.click({ position: { x: 240, y: 80 }, modifiers: ["Shift"] });
       await idle();
@@ -7485,7 +7537,7 @@ async function shiftPick(browser, engine) {
 async function draftBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7542,7 +7594,7 @@ async function draftBox(browser, engine) {
 async function groupDrag(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7638,7 +7690,7 @@ async function groupDrag(browser, engine) {
 async function selectBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7692,7 +7744,7 @@ async function selectBox(browser, engine) {
 async function splitBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7712,7 +7764,7 @@ async function splitBox(browser, engine) {
     await byId("split-right").click();
     const right = canvas.nth(1);
     await right.waitFor();
-    const inactive = tab.locator("section:not(.current) canvas:visible");
+    const inactive = tab.locator("section:not(.current) canvas[tabindex]:visible");
     const index = await canvas.first().evaluate(c => c.matches("section.current canvas")) ? 1 : 0;
     const dest = canvas.nth(index);
     await tab.locator('[aria-busy="false"][data-selection=""]').waitFor();
@@ -7748,7 +7800,7 @@ async function splitBox(browser, engine) {
 async function splitMove(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7767,7 +7819,7 @@ async function splitMove(browser, engine) {
     const right = canvas.nth(1);
     await right.waitFor();
     for (const mode of ["reject", "undo", "early", "cancel", "repeat", "late"]) {
-      const target = tab.locator("section:not(.current) canvas:visible");
+      const target = tab.locator("section:not(.current) canvas[tabindex]:visible");
       const { x, y } = await target.boundingBox();
       const index = await canvas.first().evaluate(c => c.matches("section.current canvas")) ? 1 : 0;
       const start = ["reject", "undo", "early"].includes(mode);
@@ -7828,7 +7880,7 @@ async function splitMove(browser, engine) {
 async function firstMove(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -7943,7 +7995,7 @@ async function firstMove(browser, engine) {
 async function axisMove(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -8002,7 +8054,7 @@ async function axisMove(browser, engine) {
 async function moveThreshold(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -8045,7 +8097,7 @@ async function moveThreshold(browser, engine) {
 async function repeatedPress(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -8083,7 +8135,7 @@ async function repeatedPress(browser, engine) {
 async function dragCancellation(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
+  const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
   try {
     await tab.route("**/*", localOnly);
@@ -8125,7 +8177,7 @@ async function dragCancellation(browser, engine) {
         // Exercise activation without relying on a pointer click to blur the canvas.
         await byId("home").evaluate(button => button.click());
         await byId("file-search").waitFor();
-        assert(!await tab.locator("canvas").first().evaluate(c =>
+        assert(!await tab.locator("canvas[tabindex]").first().evaluate(c =>
           c.hasPointerCapture(Number(c.dataset.pointer))), label + " release");
         await tab.mouse.up();
         await byId(/^tab-/).click();
@@ -8245,7 +8297,7 @@ async function workspaceScenario(browser, engine) {
       }
       await press("view-menu");
       await press("split-right");
-      await tab.locator("canvas").nth(1).waitFor();
+      await tab.locator("canvas[tabindex]").nth(1).waitFor();
       await history(false, false);
       await press("insert");
       await idle(1).waitFor();
@@ -8280,13 +8332,13 @@ async function workspaceScenario(browser, engine) {
       await tab.keyboard.press("Escape");
       await byId("close-cancel").waitFor({ state: "hidden" });
       await history(true, true);
-      assert.equal(await tab.locator("canvas").count(), 2);
+      assert.equal(await tab.locator("canvas[tabindex]").count(), 2);
       await press("close");
       await press("close-discard");
       await byId("document").filter({ hasText: first }).waitFor();
       await idle(0).waitFor();
       await tab.locator("canvas:focus").waitFor();
-      assert.equal(await tab.locator("canvas").count(), 1);
+      assert.equal(await tab.locator("canvas[tabindex]").count(), 1);
       assert.equal(await idle(0).getAttribute("data-dirty"), "false");
       await history(false, false);
       await tab.goto(origin + "/demo/");
@@ -8312,8 +8364,8 @@ async function pageCanvas(browser, engine) {
   const tab = await profile.newPage();
   tab.setDefaultTimeout(5000);
   const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas");
-  const active = tab.locator("section.current canvas");
+  const canvas = tab.locator("canvas[tabindex]");
+  const active = tab.locator("section.current > canvas");
   const details = tab.locator("#page").filter({ hasText: /^Details$/ });
   const idle = tab.locator('[data-page][aria-busy="false"]');
   try {
@@ -8526,6 +8578,7 @@ async function localeSearch(browser, engine) {
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
   await pageGuide(browser, engine);
+  await minimapFit(browser, engine);
   await rulerTicks(browser, engine);
   await pixelGrid(browser, engine);
   await smoothHover(browser, engine);

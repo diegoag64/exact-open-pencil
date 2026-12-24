@@ -1,3 +1,4 @@
+import { viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
@@ -27,6 +28,38 @@ function smoothOutline(node) {
     },
   }, node, { left: 0, top: 0, right: node.width, bottom: node.height });
   return new Path2D(parts.join(""));
+}
+
+// Reuse the page rasters, including their overflow, without selection chrome.
+function drawMinimap(map, rows, images, content, view, width, height, color) {
+  const size = minimapSize(content);
+  // Stay inside the editing surface, clear of pane controls and rulers.
+  if (size.width + 32 > width || size.height + 32 > height) {
+    map.hidden = true;
+    return;
+  }
+  const viewport = viewportBounds(view, width, height);
+  const world = minimapWorld(content, viewport, null, true);
+  const fit = fitMinimap(world, size);
+  const box = boundsOnMinimap(fit, viewport);
+  map.style.width = size.width + "px";
+  map.style.height = size.height + "px";
+  map.style.backgroundColor = color;
+  const marker = map.lastElementChild;
+  marker.style.width = box.width + "px";
+  marker.style.height = box.height + "px";
+  marker.style.transform = `translate(${box.x}px,${box.y}px)`;
+  const canvas = map.firstElementChild;
+  const ratio = devicePixelRatio;
+  canvas.width = Math.round(size.width * ratio);
+  canvas.height = Math.round(size.height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(fit.scale * ratio, 0, 0, fit.scale * ratio, fit.offsetX * ratio, fit.offsetY * ratio);
+  ctx.imageSmoothingQuality = "high";
+  for (const row of rows) {
+    const raster = images.get(row.id);
+    if (raster) ctx.drawImage(raster.bitmap, row.x + raster.dx, row.y + raster.dy);
+  }
 }
 
 function guideHit(pane, page, x, y) {
@@ -306,6 +339,7 @@ class Workspace {
               <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
+              <div class="minimap" hidden aria-hidden="true"><canvas></canvas><div></div></div>
             </section>`).join("")}
         </main>
         <div class="drawer">
@@ -341,7 +375,7 @@ class Workspace {
         zoom.value = "current";
         this.command("zoomPane", { index, level });
       };
-      return { section, activate, zoom, canvas: section.querySelector("canvas") };
+      return { section, activate, zoom, map: section.querySelector(".minimap"), canvas: section.querySelector("canvas") };
     });
     this.bindFileMenu();
     this.mobileHistory = [...root.querySelectorAll(".mobile-history > button[data-action]")];
@@ -1764,6 +1798,13 @@ class Workspace {
       for (const child of row.parts ?? []) {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
       }
+    }
+    pane.map.hidden = !rows.length || this.state.tour || this.compact.matches ||
+      Boolean(this.tabs.get(this.active)?.collapsed);
+    if (!pane.map.hidden) {
+      drawMinimap(pane.map, rows, this.images, { minX: x, minY: y, maxX: x + w, maxY: y + h },
+        { panX: preview?.left ?? left, panY: preview?.top ?? top, zoom: displayScale },
+        width, height, canvas.style.backgroundColor);
     }
     const guidesHidden = this.state.tour || this.tabs.get(this.active)?.hideGuides;
     if (guidesHidden || index !== (this.state.activePane ?? 0)) delete canvas.dataset.guideAxis;

@@ -51,6 +51,9 @@ def bundle_web_helpers(folder):
                    input=(b'export { startZoomDrag } from "./packages/vue/src/shared/input/zoom.ts";'
                           b'export { isPastPointerDragThreshold } from "./packages/vue/src/shared/input/drag-threshold.ts";'
                           b'export { fitViewport } from "@open-pencil/core";'))
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "src/app/editor/canvas/minimap/geometry.ts",
+                    "--outfile=" + str(folder / "minimap.mjs")], cwd=SOURCE, check=True)
     # Keep the wheel calculator and touch inertia without Vue event bindings.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "wheel.mjs")], cwd=SOURCE, check=True,
