@@ -135,6 +135,21 @@ def verify_history_keys(product, folder):
     assert "history-keys true" in result
 
 
+def verify_theme_command(product, folder):
+    work = folder / "theme-command"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    trial = "theme-command"
+    result = launch(product, work, trial, "wait:2700;press:insert;wait:850;press:commands;wait:500;"
+                    "type:command-search:theme;wait:500;press:palette-theme-dark;wait:800;"
+                    "press:commands;wait:400;type:command-search:theme;wait:500", "light")
+    report = json.loads((work / (trial + ".json")).read_text())
+    assert report["is_dark"] and (work / "theme.txt").read_text() == "dark"
+    assert "Revision 1" in result and "Theme · Auto" in report["texts"], trial
+
+
 def verify_palette_ranking(product, folder):
     launch(product, folder, "ranking", "wait:2500;press:commands;wait:400;"
            "type:command-search:zoom ot;wait:500", "light")
@@ -1302,6 +1317,7 @@ def verify(product, folder, bun):
     verify_view_keys(product, folder)
     verify_history_keys(product, folder)
     verify_history_focus(product, folder)
+    verify_theme_command(product, folder)
     verify_palette_ranking(product, folder)
     verify_palette_empty(product, folder)
     verify_palette_files(product, folder)

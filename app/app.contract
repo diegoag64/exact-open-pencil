@@ -642,6 +642,8 @@ component App:
         drawing-view.redo(target="board", fromPalette=fromPalette)
       elif id == "toggle-ui":
         drawing-view.toggleUI(target="board")
+      elif id == "theme-light" || id == "theme-dark" || id == "theme-auto":
+        chooseTheme(id == "theme-light" ? "light" : id == "theme-dark" ? "dark" : "auto")
       elif id == "zoom-100":
         drawing-view.zoom100(target="board")
       elif id == "zoom-fit":
@@ -674,7 +676,12 @@ component App:
   derive helpCommand = EditorCommand(id="help-shortcuts", group="Help", label=shortcutsTitle, keys="", enabled=editorAvailable)
   derive helpCommands = [helpCommand, EditorCommand(id="open-tour", group="Help", label=part(fileLabels, 8), keys="", enabled=editorAvailable)]
   derive enabledHelp = helpCommands.filter(item => item.enabled).map(item => item.id)
-  derive catalog = commands.concat(helpCommands)
+  derive themeCommands = [
+    EditorCommand(id="theme-light", group="View", label=`${part(themeLabels, 0)} · ${part(themeLabels, 2)}`, keys="", enabled=editorAvailable),
+    EditorCommand(id="theme-dark", group="View", label=`${part(themeLabels, 0)} · ${part(themeLabels, 3)}`, keys="", enabled=editorAvailable),
+    EditorCommand(id="theme-auto", group="View", label=`${part(themeLabels, 0)} · ${part(themeLabels, 1)}`, keys="", enabled=editorAvailable)
+  ].filter(item => themeLabels != "")
+  derive catalog = commands.concat(helpCommands).concat(themeCommands)
   derive searchEntries = catalog.map(item => `${item.id}|${item.label}`).join("\n")
   state rankedCommands = ""
   // Keep the last completed empty status mounted while the next query ranks.
@@ -756,7 +763,10 @@ component App:
     restoreDialogFocus()
   action chooseCommand(id: string):
     if paletteOpen && choices.includes(id):
-      if id == "help-shortcuts":
+      if themeCommands.map(item => item.id).includes(id):
+        dismissCommands()
+        runCommand(id, true)
+      elif id == "help-shortcuts":
         showingShortcuts = true
         focus("shortcuts-done")
       else:

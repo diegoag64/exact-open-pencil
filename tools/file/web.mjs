@@ -3601,6 +3601,44 @@ async function panelScale(browser, engine) {
   }
 }
 
+async function themeCommands(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", colorScheme: "light", viewport: { width: 1240, height: 780 } });
+  const byId = id => tab.getByTestId(id);
+  const panel = () => tab.locator(".shell").evaluate(el => getComputedStyle(el).backgroundColor);
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const light = await panel();
+    for (const value of ["dark", "light", "auto"]) {
+      await byId("commands").click();
+      await byId("command-search").fill("theme");
+      await byId("palette-theme-" + value).waitFor();
+      if (value === "dark") await byId("palette").screenshot({ path: capture + "/" + engine + "-theme-commands.png" });
+      await byId("palette-theme-" + value).press("Enter");
+      await tab.locator('[data-testid="commands"]:focus').waitFor();
+      assert.equal(await tab.evaluate(() => localStorage.getItem("open-pencil:theme")), value);
+      assert.equal(await panel() === light, value !== "dark");
+      await tab.locator('[data-revision="1"][data-dirty="true"]').waitFor();
+    }
+    await tab.locator("canvas").focus();
+    await tab.keyboard.press("Control+k");
+    await byId("command-search").fill("theme dark");
+    await byId("palette-theme-dark").waitFor();
+    await byId("command-search").press("Enter");
+    await tab.locator("canvas:focus").waitFor();
+    assert.notEqual(await panel(), light);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function themeSettings(browser, engine) {
   const tab = await browser.newPage({ locale: "en", colorScheme: "light", viewport: { width: 920, height: 780 } });
   const byId = id => tab.getByTestId(id);
@@ -5097,6 +5135,7 @@ async function localeSearch(browser, engine) {
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
   await mirrorSettings(browser, engine);
+  await themeCommands(browser, engine);
   await themeSettings(browser, engine);
   await motionSettings(browser, engine);
   await sizeSettings(browser, engine);
