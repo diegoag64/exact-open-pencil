@@ -95,4 +95,6 @@
 
 [Skip offscreen web images](../evidence/0205.md#skip-offscreen-web-images) checks three grid cameras and stroke overflow.
 
-Next in step 1, verify the AppKit raster limit.
+[Check the AppKit raster limit](../evidence/0205.md#check-the-appkit-raster-limit) keeps the original image on rejection.
+
+Next in step 1, skip offscreen images in AppKit.

@@ -1164,6 +1164,22 @@ extension Board {
           print("material selection passed")
           return
         }
+        if trial == "narrow-frame" {
+          guard let initial = state, let row = initial.rows.first, row.box.width == 160,
+                let (image, _) = pictures[row.id],
+                let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                cg.width == 8192, cg.height == 80 else { throw Failure("Missing edge raster") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          paneCommand("nextPage", index: 0)
+          try await settle()
+          guard notice.stringValue == "This page has unsupported layers.",
+                state?.page == initial.page, state?.selection == [row.id],
+                state?.revision == 0, state?.dirty == false, pictures[row.id]?.0 === image
+            else { throw Failure("Lost page at raster limit") }
+          print("narrow frame passed", cg.width, cg.height)
+          return
+        }
         if trial == "tall-frame" || trial == "section-cover" {
           guard let rows = state?.rows, let row = rows.last, row.frame == true, row.box.height == (trial == "tall-frame" ? 5230 : 5576),
                 pictures[row.id] != nil else { throw Failure("Tall frame not rendered") }
