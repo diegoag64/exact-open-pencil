@@ -116,7 +116,21 @@ final class Board: NSView, NSTextFieldDelegate {
   private let recentStore = UserDefaults.standard
   var limitChanged: ((String) -> Void)?
   private let pixelSnapKey = "pencil.snapToPixelGrid"
-  private var snapToPixels = true
+  private var snapToPixels = true {
+    didSet {
+      for menu in zoomMenus { menu.menu?.item(withTag: -2)?.state = snapToPixels ? .on : .off }
+    }
+  }
+  var pixelSnapLabel = "Snap to pixel grid" {
+    didSet {
+      for menu in zoomMenus { menu.menu?.item(withTag: -2)?.title = pixelSnapLabel }
+    }
+  }
+  @objc private func togglePixelSnap(_ sender: Any?) {
+    guard state?.tour == false, start == nil, resizing == nil else { return }
+    snapToPixels.toggle()
+    recentStore.set(snapToPixels ? "on" : "off", forKey: pixelSnapKey)
+  }
   private let limitKey = "pencil.recent.limit"
   private var recentLimit = 10
   private func parseLimit(_ value: String) -> Int? {
@@ -508,6 +522,12 @@ final class Board: NSView, NSTextFieldDelegate {
         item.tag = percent
         control.menu?.addItem(item)
       }
+      let snap = NSMenuItem(title: pixelSnapLabel, action: #selector(togglePixelSnap(_:)), keyEquivalent: "")
+      snap.target = self
+      snap.tag = -2
+      snap.state = snapToPixels ? .on : .off
+      control.menu?.addItem(.separator())
+      control.menu?.addItem(snap)
       addSubview(control)
     }
     for handle in handles {
@@ -1662,10 +1682,7 @@ final class Board: NSView, NSTextFieldDelegate {
         needsDisplay = true
       }
     } else if (flags == [.command, .shift] || flags == [.control, .shift]), event.keyCode == 39 {
-      if !event.isARepeat && start == nil && resizing == nil {
-        snapToPixels.toggle()
-        recentStore.set(snapToPixels ? "on" : "off", forKey: pixelSnapKey)
-      }
+      if !event.isARepeat { togglePixelSnap(nil) }
     } else if flags == [.shift], event.keyCode == 39 {
       if !event.isARepeat {
         if !hiddenGrids.insert(active).inserted { hiddenGrids.remove(active) }

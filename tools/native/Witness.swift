@@ -1148,6 +1148,17 @@ extension Board {
             fire(.leftMouseUp, 12.25, -5.5)
             try await settle()
             guard state?.selected?.box.origin == (first ? exact : rounded) else { throw Failure("Pixel snap commit") }
+            guard let menu = zoomMenus.first?.menu,
+                  let item = menu.item(withTitle: "Snap to pixel grid"),
+                  item.state == (first ? .off : .on) else { throw Failure("Pixel snap menu") }
+            let zoom = scale
+            menu.performActionForItem(at: menu.index(of: item))
+            guard item.state == (first ? .on : .off), !busy, scale == zoom,
+                  zoomMenus.allSatisfy({ $0.menu?.item(withTitle: item.title)?.state == item.state })
+              else { throw Failure("Pixel snap checkmarks") }
+            menu.performActionForItem(at: menu.index(of: item))
+            guard item.state == (first ? .off : .on), state?.revision == 1
+              else { throw Failure("Pixel snap restore") }
             print("pixel snap passed")
             return
           }

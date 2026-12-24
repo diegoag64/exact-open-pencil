@@ -66,6 +66,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.arabic = code == "ar"
     board.savePanel = .init(prompt: prompt, suffix: suffix, message: message)
     board.operationLabels = operations
+    if let label = module.forProperty("pixelSnapLabels")?.forProperty(code), label.isString {
+      board.pixelSnapLabel = label.toString()
+    }
     let names = module.forProperty("paneNames")
     board.paneNames = { path in
       names?.call(withArguments: [code, path])?.toDictionary() as? [String: String] ?? [:]

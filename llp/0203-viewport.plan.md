@@ -325,4 +325,6 @@
 
 [Toggle macOS pixel snapping by keyboard](../evidence/0203.md#toggle-macos-pixel-snapping-by-keyboard) checks fractional movement and persistence.
 
-Next in step 3, toggle pixel snapping in macOS Zoom.
+[Toggle pixel snapping in macOS Zoom](../evidence/0203.md#toggle-pixel-snapping-in-macos-zoom) checks the shared menu state.
+
+Next in step 3, pan with the macOS minimap.
