@@ -487,4 +487,6 @@
 
 [Cancel a one finger touch marquee](../evidence/0203.md#cancel-a-one-finger-touch-marquee) checks a blank canvas drag, cancellation and a second finger taking over for pinch.
 
-Next in step 3, check one finger marquee selection inside a section and an inactive pane.
+[Select section children and inactive panes by touch](../evidence/0203.md#select-section-children-and-inactive-panes-by-touch) checks that preview and cancellation leave selection and pane focus unchanged until release.
+
+Next in step 3, check section padding taps in an inactive pane during a coordinate edit.

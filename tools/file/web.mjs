@@ -6616,11 +6616,13 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       await board.waitFor();
     }
     // A cancelled marquee must neither commit its preview nor become a padding click.
-    const paddingPixel = () => canvas.evaluate(c => {
+    const readPadding = ([c, before]) => {
       const ctx = c.getContext("2d");
       const p = ctx.getTransform().transformPoint({ x: 270, y: 200 });
-      return [...ctx.getImageData(p.x, p.y, 1, 1).data].join(",");
-    });
+      const pixel = [...ctx.getImageData(p.x, p.y, 1, 1).data].join(",");
+      return before === undefined ? pixel : pixel !== before;
+    };
+    const paddingPixel = async () => tab.evaluate(readPadding, [await canvas.elementHandle()]);
     const clearPadding = await paddingPixel();
     for (const reason of ["escape", "blur", "pointercancel", "switch"]) {
       await tab.mouse.move(x + 30, y + 50);
@@ -6681,6 +6683,21 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
     if (engine === "chromium") {
       const session = await tab.context().newCDPSession(tab);
       try {
+        const send = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+        for (const finish of ["touchCancel", "touchEnd"]) {
+          await send("touchStart", [{ x: x + 30, y: y + 50, id: 1 }]);
+          await send("touchMove", [{ x: x + 500, y: y + 250, id: 1 }]);
+          await tab.waitForFunction(readPadding, [await canvas.elementHandle(), clearPadding]);
+          if (finish === "touchCancel")
+            await tab.screenshot({ path: capture + "/chromium-section-touch.png" });
+          assert.equal(await board.getAttribute("data-selection"), "");
+          await send(finish, []);
+          await board.waitFor();
+          assert.equal(await board.getAttribute("data-selection"), finish === "touchEnd" ? both : "");
+          assert.equal(await paddingPixel(), clearPadding, finish);
+        }
+        await canvas.press("Escape");
+        await board.waitFor();
         const first = { x: x + 610, y: y + 420, id: 0 };
         const second = { x: x + 700, y: y + 420, id: 1 };
         for (const [type, touchPoints] of [
@@ -9630,8 +9647,9 @@ async function selectBox(browser, engine) {
   }
 }
 
-async function splitBox(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+async function splitBox(browser, engine, touch = false) {
+  if (!touch && engine === "chromium") await splitBox(browser, engine, true);
+  const tab = await browser.newPage({ hasTouch: touch, locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
@@ -9660,15 +9678,27 @@ async function splitBox(browser, engine) {
     const read = () => canvas.evaluateAll(nodes => nodes.map(c => c.toDataURL()));
     const initial = await read();
     const { x, y } = await inactive.boundingBox();
-    for (const mode of ["escape", "blur", "release"]) {
-      await tab.mouse.move(x + 160, y + 160);
-      await tab.mouse.down();
-      await tab.mouse.move(x + 80, y + 80, { steps: 3 });
+    const session = touch ? await tab.context().newCDPSession(tab) : null;
+    const send = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+    for (const mode of touch ? ["cancel", "release"] : ["escape", "blur", "release"]) {
+      if (touch) {
+        await send("touchStart", [{ x: x + 160, y: y + 160, id: 1 }]);
+        await send("touchMove", [{ x: x + 80, y: y + 80, id: 1 }]);
+        await tab.waitForFunction(([el, before]) => el.toDataURL() !== before,
+          [await dest.elementHandle(), initial[index]]);
+        assert.equal(await board.getAttribute("data-selection"), "");
+        assert(await dest.evaluate(c => !c.matches("section.current canvas")));
+      } else {
+        await tab.mouse.move(x + 160, y + 160);
+        await tab.mouse.down();
+        await tab.mouse.move(x + 80, y + 80, { steps: 3 });
+      }
       const preview = await read();
       assert(preview[index] !== initial[index] && preview[1-index] === initial[1-index], engine + " preview");
       if (mode === "escape") await tab.keyboard.press("Escape");
       if (mode === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
-      await tab.mouse.up();
+      if (touch) await send(mode === "cancel" ? "touchCancel" : "touchEnd", []);
+      else await tab.mouse.up();
       await idle();
       if (mode !== "release") {
         assert((await read()).every((value, i) => value === initial[i]), engine + " " + mode);
