@@ -5201,6 +5201,104 @@ async function compactDrawer(browser, engine) {
   }
 }
 
+async function splitWheel(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const panes = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await panes.nth(1).waitFor();
+    const read = () => panes.evaluateAll(els => els.map(el => {
+      const m = el.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    }));
+    const before = await read();
+    const point = await panes.evaluateAll(([left, right]) => {
+      const box = left.getBoundingClientRect();
+      const clientX = Math.round(box.left + 89), clientY = Math.round(box.top + 70);
+      for (const [el, init] of [[right, { deltaX: 13 }], [left, { metaKey: true, deltaY: -100 }]]) {
+        if (el.dispatchEvent(new WheelEvent("wheel", { cancelable: true, clientX, clientY, ...init })))
+          throw Error("split wheel default");
+      }
+      return [clientX - box.left, clientY - box.top];
+    });
+    await tab.waitForFunction(() => {
+      const c = document.querySelector("[data-revision]").shadowRoot.querySelector("section.current canvas:focus");
+      return c && c.getContext("2d").getTransform().a > 1;
+    });
+    const [left, right] = await read();
+    assert.deepEqual(right, [1, before[1][1] - 26, before[1][2]], engine + " right pan");
+    assert(Math.abs(left[0] - Math.exp(0.5)) < 0.0001, engine + " left zoom");
+    point.forEach((anchor, i) => {
+      const world = anchor - before[0][i + 1];
+      assert(Math.abs(world * left[0] + left[i + 1] - anchor) < 0.01, engine + " split anchor");
+    });
+    // Switch panes again and press zoom before the worker reports activation.
+    await panes.nth(1).evaluate(el => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "zoomPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeWheel = () => post.call(this, message, ...args);
+      };
+      el.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaY: 10 }));
+    });
+    await tab.waitForFunction(() => !!window.resumeWheel);
+    await tab.keyboard.press("Control+=");
+    await tab.evaluate(() => window.resumeWheel());
+    await tab.waitForFunction(() => {
+      const c = document.querySelector("[data-revision]").shadowRoot.querySelector("section.current canvas:focus");
+      return c && c.getContext("2d").getTransform().a === 1.25;
+    });
+    assert.deepEqual((await read())[0], left, engine + " shortcut changed previous pane");
+    // A later explicit activation wins over a second queued wheel frame.
+    for (const target of [".activate", "canvas", "later wheel"]) {
+      await panes.evaluateAll(([left, right], target) => {
+        const post = Worker.prototype.postMessage;
+        const wheel = () => left.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaY: 5 }));
+        window.ops = [];
+        Worker.prototype.postMessage = function (message, ...args) {
+          window.ops.push(message.op);
+          if (window.ops.length === 1) {
+            wheel();
+            const el = target === "later wheel" ? right : right.closest("section").querySelector(target);
+            if (el === right)
+              el.dispatchEvent(new PointerEvent("pointerdown", { button: 0, cancelable: true }));
+            else el.click();
+            if (target === "later wheel")
+              right.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaY: 8 }));
+          }
+          return post.call(this, message, ...args);
+        };
+        window.restorePost = () => { Worker.prototype.postMessage = post; };
+        wheel();
+      }, target);
+      const expected = ["zoomPane", "focusPane"];
+      if (target === "later wheel") expected.push("zoomPane");
+      await tab.waitForFunction(n => window.ops.length >= n &&
+        document.querySelector('[data-revision][aria-busy="false"]'), expected.length);
+      const calls = await tab.evaluate(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        window.restorePost();
+        return window.ops;
+      });
+      assert.deepEqual(calls, expected, engine + " later " + target);
+      assert(await panes.nth(1).evaluate(c => c.matches("section.current canvas:focus")));
+    }
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
 async function wheelZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -5730,6 +5828,7 @@ async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
+  await splitWheel(browser, engine);
   await wheelPan(browser, engine);
   await dragCancellation(browser, engine);
   await workspaceAccessibility(browser, engine);

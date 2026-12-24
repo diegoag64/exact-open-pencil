@@ -31,4 +31,6 @@
 
 [Pointer centered web zoom](../evidence/0203.md#pointer-centered-web-zoom) checks zoom bounds and the point under the pointer.
 
-Next in step 1, check wheel navigation in split panes and keep inactive cameras independent.
+[Wheel navigation in split panes](../evidence/0203.md#wheel-navigation-in-split-panes) checks independent moves and wheel activation.
+
+Next in step 1, check web Space drag panning and cancellation.

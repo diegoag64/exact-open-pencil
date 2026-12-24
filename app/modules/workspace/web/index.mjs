@@ -142,7 +142,7 @@ class Workspace {
     this.previews = tabPreviews(this.tabs, root);
     this.panes = [...root.querySelectorAll("section")].map((section, index) => {
       const activate = section.querySelector(".activate");
-      activate.onclick = () => this.command("focusPane", { index });
+      activate.onclick = () => this.focusPane(index);
       section.querySelector(".close-pane").onclick = () => this.command("closePane", { index });
       const zoom = document.createElement("select");
       zoom.className = "zoom";
@@ -706,6 +706,11 @@ class Workspace {
       resize.disconnect();
     };
   }
+  focusPane(index) {
+    // Discard only movement older than this input, never on command replay.
+    this.cancelWheel();
+    this.command("focusPane", { index });
+  }
   command(name, args = {}) {
     if (name === "scrollTabs") return this.pageTabs();
     if (name === "setInterfaceScale") {
@@ -758,11 +763,6 @@ class Workspace {
       if (!this.loading) queueMicrotask(() => this.focusHome());
       return;
     }
-    if (["zoom100", "zoomFit", "zoomIn", "zoomOut"].includes(name) && this.state && !this.state.tour) {
-      const index = this.state.activePane ?? 0;
-      if (name === "zoomIn" || name === "zoomOut") return this.stepZoom(index, name === "zoomOut");
-      return this.command("zoomPane", { index, level: name === "zoomFit" ? null : 1 });
-    }
     // Preferences can be saved while the document worker commits an edit.
     if (name === "setRecentLimit" && !this.closed) {
       const count = parseLimit(args.value);
@@ -782,6 +782,11 @@ class Workspace {
       if (name === "choose") return this.file.click();
       this.afterEdit ??= [name, args];
       return;
+    }
+    if (["zoom100", "zoomFit", "zoomIn", "zoomOut"].includes(name) && this.state && !this.state.tour) {
+      const index = this.state.activePane ?? 0;
+      if (name === "zoomIn" || name === "zoomOut") return this.stepZoom(index, name === "zoomOut");
+      return this.command("zoomPane", { index, level: name === "zoomFit" ? null : 1 });
     }
     if (this.editing && (name === "undo" || name === "redo")) {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
@@ -935,8 +940,7 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
-      if (this.pendingWheel) cancelAnimationFrame(this.pendingWheel.frame);
-      this.pendingWheel = null;
+      this.cancelWheel();
       this.closeFileMenu();
       this.setDrawer("");
     }
@@ -1070,6 +1074,7 @@ class Workspace {
       else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
         delete tab.anchors[this.state.activePane ?? 0];
     }
+    if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
     this.update(state);
   }
   async save(id = this.active, middle = false) {
@@ -1261,6 +1266,7 @@ class Workspace {
     const tab = this.tabs.get(this.active);
     const key = JSON.stringify(this.state.layout);
     if (this.layoutTab !== this.active || this.layoutKey !== key) {
+      this.cancelWheel();
       this.layoutTab = this.active;
       this.layoutKey = key;
       // A detached divider may never receive lostpointercapture.
@@ -1504,15 +1510,23 @@ class Workspace {
       }
     }
   }
+  wheelFrames = new Map();
+  cancelWheel() {
+    cancelAnimationFrame(this.wheelFrame);
+    this.wheelFrame = undefined;
+    this.wheelFrames.clear();
+  }
+  scheduleWheel() {
+    if (this.wheelFrames.size)
+      this.wheelFrame ??= requestAnimationFrame(() => this.flushWheel());
+  }
   queueWheel(index, step, event) {
     const pane = this.panes[index];
-    if (!this.pendingWheel) {
-      this.pendingWheel = {
-        target: this.active, visit: this.state.visit, dx: 0, dy: 0, factor: 1,
-        frame: requestAnimationFrame(() => this.flushWheel(index)),
-      };
-    }
-    const pending = this.pendingWheel;
+    const pending = this.wheelFrames.get(index) ?? { dx: 0, dy: 0, factor: 1 };
+    // Process the most recently wheeled pane last so it ends up active.
+    this.wheelFrames.delete(index);
+    this.wheelFrames.set(index, pending);
+    this.scheduleWheel();
     if (step.kind === "zoom") {
       const box = pane.canvas.getBoundingClientRect();
       pending.point = { x: event.clientX - box.left, y: event.clientY - box.top };
@@ -1522,18 +1536,16 @@ class Workspace {
       pending.dy += step.dy;
     }
   }
-  flushWheel(index) {
-    const pending = this.pendingWheel;
-    this.pendingWheel = null;
+  flushWheel() {
+    this.wheelFrame = undefined;
+    if (this.closed || !this.state || this.drag || this.resizing || document.hidden ||
+        this.fields.includes(this.host.shadowRoot.activeElement)) return this.cancelWheel();
+    if (this.busy) return this.scheduleWheel();
+    const [index, pending] = this.wheelFrames.entries().next().value;
+    this.wheelFrames.delete(index);
+    this.scheduleWheel();
     const pane = this.panes[index];
-    if (!pending || this.closed || this.active !== pending.target || this.state?.visit !== pending.visit ||
-        this.state.layout || this.drag || this.resizing || document.hidden ||
-        this.fields.includes(this.host.shadowRoot.activeElement) || pane.scale < minZoom) return;
-    if (this.busy) {
-      this.pendingWheel = pending;
-      pending.frame = requestAnimationFrame(() => this.flushWheel(index));
-      return;
-    }
+    if (pane.scale < minZoom) return;
     const { dx, dy, point, factor } = pending;
     if (!point && !dx && !dy) return;
     const zoom = Math.max(minZoom, Math.min(256, pane.scale * factor));
@@ -1547,30 +1559,36 @@ class Workspace {
       y: center(pane.canvas.clientHeight, pane.top, dy, point?.y),
       zoom,
     };
-    this.run(() => this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision }), false, true);
+    this.run(async () => {
+      await this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision });
+      // Keep keyboard zoom and page shortcuts on the newly active canvas.
+      if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
+        pane.canvas.focus({ preventScroll: true });
+    }, false, true);
   }
   bindInput(c, index) {
     const pane = this.panes[index];
     const wheelStep = createWheelSteps();
     c.onwheel = event => {
       if (event.defaultPrevented || this.closed ||
-          !this.state || this.state.tour || this.state.layout || this.drag || this.resizing ||
+          !this.state || this.state.tour || this.drag || this.resizing ||
           this.fields.includes(this.host.shadowRoot.activeElement) || !(pane.scale >= minZoom)) return;
       event.preventDefault();
       this.queueWheel(index, wheelStep(event), event);
     };
     c.onfocus = () => {
       if (this.state?.paneSelections && index !== this.state.activePane)
-        this.command("focusPane", { index });
+        this.focusPane(index);
     };
     c.onpointerdown = (e) => {
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button !== 0) return;
+      this.cancelWheel();
       const x = (e.offsetX - pane.left) / pane.scale,
         y = (e.offsetY - pane.top) / pane.scale;
       const hit = [...(this.state.panePages?.[index] ?? this.state).rows]
         .reverse()
         .find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
-      if (this.state.paneSelections && index !== this.state.activePane) {
+      if (this.state.paneSelections && (index !== this.state.activePane || this.wheeling)) {
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
         e.preventDefault();
@@ -1621,13 +1639,13 @@ class Workspace {
       // Use the digit row even on layouts where Shift prints a symbol.
       if (mod !== e.shiftKey && (e.code === "Digit0" || e.code === "Digit1")) {
         e.preventDefault();
-        this.command("zoomPane", { index, level: e.code === "Digit0" ? 1 : null });
+        this.command(e.code === "Digit0" ? "zoom100" : "zoomFit");
       } else if ((mod || e.shiftKey) && (key === "=" || key === "+" || (e.shiftKey && e.code === "Equal"))) {
         e.preventDefault();
-        this.stepZoom(index, false);
+        this.command("zoomIn");
       } else if (!e.shiftKey && key === "-") {
         e.preventDefault();
-        this.stepZoom(index, true);
+        this.command("zoomOut");
       } else if (mod && !e.shiftKey && e.code === "Backslash" && !this.compact.matches) {
         e.preventDefault();
         if (!e.repeat) this.command("toggleUI");
@@ -1647,7 +1665,7 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
-    if (this.pendingWheel) cancelAnimationFrame(this.pendingWheel.frame);
+    this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();
