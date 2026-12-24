@@ -591,4 +591,6 @@
 
 [Check touch capture across Home on a reflected layer](../evidence/0203.md#check-touch-capture-across-home-on-a-reflected-layer) checks the selected ID and the restored camera after cancellation.
 
-Next in step 3, cancel a touch move before lift.
+[Cancel a touch move before lift](../evidence/0203.md#cancel-a-touch-move-before-lift) checks pixels, selection and history after late touch events.
+
+Next in step 3, check selection and navigation after cancelling a touch move in a split pane.

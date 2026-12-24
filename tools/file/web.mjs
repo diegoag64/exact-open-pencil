@@ -11374,7 +11374,7 @@ async function repeatedPress(browser, engine) {
 }
 
 async function dragCancellation(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const tab = await browser.newPage({ hasTouch: engine === "chromium", locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   const canvas = tab.locator("canvas[tabindex]:visible");
   tab.setDefaultTimeout(6000);
@@ -11404,6 +11404,42 @@ async function dragCancellation(browser, engine) {
         fields.slice(0, 2).map(field => field.value)), ["16", "20"], label);
     };
     await unchanged(engine + " initial");
+    if (engine === "chromium") {
+      const session = await tab.context().newCDPSession(tab);
+      const surface = await canvas.elementHandle();
+      const send = (type, dx = 0) => session.send("Input.dispatchTouchEvent", {
+        type, touchPoints: type === "touchStart" || type === "touchMove"
+          ? [{ x: start[0] + dx, y: start[1], id: 1 }] : [],
+      });
+      const captured = () => surface.evaluate(c => c.hasPointerCapture(+c.dataset.touchId));
+      for (const reason of ["touchcancel", "escape", "blur", "switch"]) {
+        await canvas.evaluate(c => c.addEventListener("pointerdown", e => {
+          c.dataset.touchId = e.pointerId;
+        }, { once: true }));
+        await send("touchStart");
+        await send("touchMove", 42);
+        await tab.waitForFunction(([c, original]) => c.toDataURL() !== original, [surface, initial]);
+        assert(await captured(), reason);
+        if (reason === "escape") await tab.keyboard.press("Escape");
+        if (reason === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+        if (reason === "switch") {
+          await byId("home").evaluate(button => button.click());
+          await byId("file-search").waitFor();
+        }
+        if (reason === "touchcancel") await send("touchCancel");
+        assert(!await captured(), reason + " release");
+        if (reason !== "touchcancel") {
+          await send("touchMove", 60);
+          await send("touchEnd");
+        }
+        if (reason === "switch") {
+          await byId(/^tab-/).click();
+          await tab.locator("canvas:focus").waitFor();
+        }
+        await unchanged(reason);
+        assert(await pixels() === initial, reason + " touch restore");
+      }
+    }
     for (const reason of ["window", "focus", "escape", "cancel", "release", "hidden", "switch", "commit"]) {
       const label = engine + " " + reason;
       await tab.mouse.move(...start);

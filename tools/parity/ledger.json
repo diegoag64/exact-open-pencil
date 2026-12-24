@@ -134,6 +134,27 @@
       "result": "matched"
     },
     {
+      "id": "touch.cancel.create",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/touch-cancel.spec.ts::touch cancellation discards a rectangle in progress",
+      "owner": "0204",
+      "expected": "Cancel rectangle creation before it changes layers or history, then create a rectangle",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "touch.cancel.marquee",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/canvas/touch-cancel.spec.ts::touch cancellation clears the selection marquee",
+      "owner": "0203",
+      "expected": "Chromium clears the marquee and releases capture on touch cancellation",
+      "evidence": "evidence/0203.md#cancel-a-touch-move-before-lift",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
       "id": "viewport.grid.zoom",
       "host": "web",
       "mode": "browser",
