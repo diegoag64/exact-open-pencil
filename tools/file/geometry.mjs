@@ -178,6 +178,9 @@ for (const [x, y, name] of [[150, 110, "Title"], [168, 110, "Title"], [169, 110,
                             [100, 60, "Board"], [150, 40, "Board"]])
   if (labels.hitTestDeep(x, y, labelPage, 3.5)?.name !== name)
     throw Error("Reference rotated text changed at " + x + "," + y);
+for (const [x, expected] of [[166, "Title"], [167, "Board"]])
+  if (labels.hitTestDeep(x, 110, labelPage, 3.5 / 2)?.name !== expected)
+    throw Error("Reference zoomed text changed");
 await Bun.write(process.env.GEOMETRY + ".turned-title.fig", (await figFormat.writeDocument(labels)).data);
 
 // Negative spacing overlaps adjacent cards. FIG preserves both first-on-top

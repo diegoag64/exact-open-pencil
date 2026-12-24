@@ -473,4 +473,6 @@
 
 [Hit rotated text in a clipped section frame](../evidence/0203.md#hit-rotated-text-in-a-clipped-section-frame) checks local text padding and parent clipping on both hosts.
 
-Next in step 3, check selection across rotated section children during zoom.
+[Keep rotated text padding constant on screen](../evidence/0203.md#keep-rotated-text-padding-constant-on-screen) checks a zoomed title edge and the selected layer across a camera change.
+
+Next in step 3, check marquee and secondary selection on diagonally rotated text.

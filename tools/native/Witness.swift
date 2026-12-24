@@ -1576,6 +1576,14 @@ extension Board {
               mouseUp(with: event(.leftMouseUp, x, y, [.command]))
               try await check([target])
             }
+            zoomActive(to: 2)
+            try await check([board.id])
+            guard scale == 2 else { throw Failure("Rotated text zoom") }
+            for (x, target) in [(CGFloat(166), title.id), (167, board.id)] {
+              mouseDown(with: event(.leftMouseDown, x, 110, [.command]))
+              mouseUp(with: event(.leftMouseUp, x, 110, [.command]))
+              try await check([target])
+            }
             print(trial + " passed")
             return
           }

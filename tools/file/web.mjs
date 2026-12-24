@@ -6252,6 +6252,32 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
         await press(100, 60, "Board");
         await press(150, 40, "Board");
       } finally { await tab.keyboard.up("Meta"); }
+      // Keep the right edge under the wheel pointer. Two screen pixels
+      // of padding still hit at 2x, four reach the painted board.
+      const [ax, ay, left, top] = await canvas.evaluate(el => {
+        const m = el.getContext("2d").getTransform(), b = el.getBoundingClientRect();
+        const clientX = Math.round(b.left + m.e + 165), clientY = Math.round(b.top + m.f + 110);
+        for (let i = 0; i < 10; ++i)
+          el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true,
+            deltaY: -5, clientX, clientY }));
+        return [clientX - b.left - m.e, clientY - b.top - m.f, m.e, m.f];
+      });
+      await tab.waitForFunction(() => {
+        const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas");
+        return Math.abs(c.getContext("2d").getTransform().a - 2) < 0.00001;
+      });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), ids.get("Board"));
+      const [tx, ty] = await canvas.evaluate(el => {
+        const m = el.getContext("2d").getTransform();
+        return [m.e, m.f];
+      });
+      assert(Math.hypot(tx + ax - left, ty + ay - top) < 0.01);
+      await tab.keyboard.down("Meta");
+      try {
+        await press(2 * 166 - ax, 2 * 110 - ay, "Title");
+        await press(2 * 167 - ax, 2 * 110 - ay, "Board");
+      } finally { await tab.keyboard.up("Meta"); }
       return;
     }
     if (scene === "mixed-marquee") {
