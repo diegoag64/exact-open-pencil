@@ -580,6 +580,22 @@ def verify_mirror_view(product, folder):
     verify_menu_actions(product, work)
 
 
+def verify_view_theme(product, folder):
+    work = folder / "view-appearance"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    shutil.copy(SOURCE / FIXTURE, work / "gold-preview.fig")
+    for value, label in [("dark", "Dark"), ("light", "Light"), ("auto", "Auto")]:
+        trial = "view-appearance-" + value
+        launch(product, work, trial, "wait:2600;press:view-menu;wait:450;press:theme-" + value +
+               ";wait:650;press:view-menu;wait:500", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1 and report["is_dark"] == (value == "dark"), trial
+        assert (work / "theme.txt").read_text() == value, trial
+        assert "✓  Theme · " + label in report["texts"], trial
+
+
 def verify_view_menu(product, folder):
     show = "press:view-menu;wait:400;"
     splits = "".join(show + "press:split-" + side + ";wait:650;" for side in ["right", "down", "right"])
@@ -1334,6 +1350,7 @@ def verify(product, folder, bun):
     assert dismissed["dialogs_open"] == 0 and dismissed["focused_test_id"] == "commands"
     verify_palette_focus(product, folder)
     verify_palette_history(product, folder)
+    verify_view_theme(product, folder)
     verify_view_menu(product, folder)
     verify_menu_keys(product, folder)
     verify_tour_command(product, folder)

@@ -3616,6 +3616,28 @@ async function themeCommands(browser, engine) {
     await byId("insert").click();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     const light = await panel();
+    await tab.setViewportSize({ width: 1090, height: 400 });
+    await byId("view-menu").press("Enter");
+    await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
+    await tab.keyboard.press("ArrowUp");
+    await tab.locator('[data-testid="split-down"]:focus').waitFor();
+    const last = await byId("split-down").boundingBox();
+    assert(last.height >= 32 && last.y >= 0 && last.y + last.height <= 400, engine);
+    assert(await byId("view-scroll").evaluate(el => el.scrollTop > 0), engine);
+    await tab.keyboard.press("Escape");
+    await tab.setViewportSize({ width: 1240, height: 780 });
+    for (const [previous, value] of [["auto", "dark"], ["dark", "light"], ["light", "auto"]]) {
+      await byId("view-menu").press("Enter");
+      const choices = tab.getByRole("menuitemradio");
+      await choices.first().waitFor();
+      assert.equal(await choices.count(), 3);
+      assert.equal(await byId("theme-" + previous).getAttribute("aria-checked"), "true");
+      assert.equal(await tab.getByRole("menuitemradio", { checked: true }).count(), 1);
+      await byId("theme-" + value).press("Enter");
+      await tab.locator('[data-testid="view-menu"]:focus').waitFor();
+      assert.equal(await tab.evaluate(() => localStorage.getItem("open-pencil:theme")), value);
+      assert.equal(await panel() === light, value !== "dark");
+    }
     for (const value of ["dark", "light", "auto"]) {
       await byId("commands").click();
       await byId("command-search").fill("theme");
@@ -5823,8 +5845,8 @@ async function commandPalette() {
 }
 
 async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
-  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "toggle-ui", "split-right", "split-down"];
-  const enabled = canSplit ? ids : ids.slice(0, 7);
+  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "theme-light", "theme-dark", "theme-auto", "toggle-ui", "split-right", "split-down"];
+  const enabled = canSplit ? ids : ids.slice(0, -2);
   await tab.getByTestId("view-menu").press("Enter");
   await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
   const items = tab.getByRole("menuitem");

@@ -317,7 +317,9 @@
 
 [Theme commands](../evidence/0201.md#theme-commands) covers palette actions for Light, Dark and Auto.
 
-Next in step 2, expose the theme choices from View with the current preference marked. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
+[View theme choices](../evidence/0201.md#view-theme-choices) covers checked View actions and menu navigation on short displays.
+
+Next in step 2, expose available local recent-file actions through a context menu. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac check whether holding Space on mirror reset activates the new toggle, and compare Tab access to both controls with Full Keyboard Access off.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

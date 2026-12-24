@@ -546,25 +546,29 @@ component App:
   action setViewLabels(value: string):
     viewLabels = value
   derive viewTitle = part(viewLabels, 0)
-  derive viewCommands = [
+  derive viewportCommands = [
     EditorCommand(id="zoom-100", group="View", label=part(viewLabels, 1), keys="Cmd + 0", enabled=editorAvailable),
     EditorCommand(id="zoom-fit", group="View", label=part(viewLabels, 2), keys="Shift + 1", enabled=editorAvailable),
     EditorCommand(id="zoom-in", group="View", label=part(viewLabels, 3), keys="Cmd + =", enabled=editorAvailable),
     EditorCommand(id="zoom-out", group="View", label=part(viewLabels, 4), keys="Cmd + −", enabled=editorAvailable),
     EditorCommand(id="previous-page", group="View", label=part(viewLabels, 7), keys="Page Up", enabled=editorAvailable),
-    EditorCommand(id="next-page", group="View", label=part(viewLabels, 8), keys="Page Down", enabled=editorAvailable),
+    EditorCommand(id="next-page", group="View", label=part(viewLabels, 8), keys="Page Down", enabled=editorAvailable)
+  ]
+  derive panelCommands = [
     EditorCommand(id="toggle-ui", group="View", label=toggleLabel, keys="Cmd + Backslash", enabled=editorAvailable && toggleAvailable),
     EditorCommand(id="split-right", group="View", label=part(viewLabels, 5), keys="Cmd + Shift + Backslash", enabled=editorAvailable && splitEnabled),
     EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
   ].filter(item => item.label != "")
+  derive viewCommands = viewportCommands.concat(panelCommands)
   derive commands = fileCommands.concat(editCommands).concat(viewCommands)
   derive enabledFiles = fileCommands.filter(item => item.enabled).map(item => item.id)
   derive enabledEdits = editCommands.filter(item => item.enabled).map(item => item.id)
-  derive enabledViews = viewCommands.filter(item => item.enabled).map(item => item.id)
+  derive viewItems = viewportCommands.concat(themeCommands).concat(panelCommands)
+  derive enabledViews = viewItems.filter(item => item.enabled).map(item => item.id)
   derive menus = [
     CommandMenu(id="file", title=part(fileLabels, 0), items=fileCommands, enabled=enabledFiles),
     CommandMenu(id="edit", title=part(fileLabels, 1), items=editCommands, enabled=enabledEdits),
-    CommandMenu(id="view", title=viewTitle, items=viewCommands, enabled=enabledViews),
+    CommandMenu(id="view", title=viewTitle, items=viewItems, enabled=enabledViews),
     CommandMenu(id="help", title=part(fileLabels, 2), items=helpCommands, enabled=enabledHelp)
   ]
   state focusedMenuItem = ""
@@ -596,6 +600,9 @@ component App:
       focus(match enabled.at(next) { case some(target) => `command-${target}`, case none => `${menu}-menu` })
       preventDefault()
   action chooseMenuItem(menu: string, id: string):
+    if menu == "view" && themeCommands.map(item => item.id).includes(id):
+      hidePopover("view-actions")
+      focus("view-menu")
     if menu == "file":
       hidePopover("file-actions")
       focus("file-menu")
@@ -997,9 +1004,14 @@ component App:
                 button(style=[Tool], id=`${menu.id}-menu`, focus=markToolbar(`${menu.id}-menu`), blur=markToolbar(""), testId=`${menu.id}-menu`, aria-haspopup="menu", popovertarget=`${menu.id}-actions`):
                   text(menu.title, white-space="nowrap")
                 column(id=`${menu.id}-actions`, cancel=cancelMenu(menu.id), keydown=shortcut(menu.id), testId=`${menu.id}-actions`, popover="auto", role="menu", tabindex=-1, autofocus=(menu.enabled.length == 0), aria-label=menu.title, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
-                  for item in menu.items key=item.id:
-                    button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
-                      text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                  column(testId=`${menu.id}-scroll`, max-height="calc(100vh - 84px)", overflow="auto", gap=2):
+                    for item in menu.items key=item.id:
+                      if item.id == "theme-light" || item.id == "theme-dark" || item.id == "theme-auto":
+                        button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-shrink=0, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitemradio", aria-checked=(item.id == `theme-${appearance}`), color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
+                          text(item.id == `theme-${appearance}` ? `✓  ${item.label}` : item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                      else:
+                        button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-shrink=0, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
+                          text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), id="toolbar-insert", focus=markToolbar("toolbar-insert"), blur=markToolbar(""), testId="insert"):
               text(`+ ${rectangleLabel}`, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
             for item in editCommands key=item.id:
