@@ -417,4 +417,6 @@
 
 [Measure text ink before checking the raster budget](../evidence/0203.md#measure-text-ink-before-checking-the-raster-budget) keeps exported artwork aligned with the fitted boxes.
 
-Next in step 3, replay the navigation traces on both large FIG covers.
+[Replay navigation across real FIG covers in browsers](../evidence/0203.md#replay-navigation-across-real-fig-covers-in-browsers) checks camera, layer identity and clean state on both files.
+
+Next in step 3, replay the same covers in the background macOS host.

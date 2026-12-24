@@ -6262,6 +6262,11 @@ async function navigationReversals(browser, engine, leaves = 0) {
   if (!leaves) {
     for (const size of [500, 2000]) await navigationReversals(browser, engine, size);
   }
+  // Pinned first-page IDs and union of top-level boxes from the FIG reader.
+  const fixture = {
+    material3: { ids: ["55870:2704"], bounds: [2150, -3033, 2028, 5576] },
+    nuxtui: { ids: ["3740:114479", "3724:67"], bounds: [-6283, 1086, 3560, 5230] },
+  }[leaves];
   const checkpoints = [];
   let events = 0;
   for (const name of ["momentum-pan", "pinch", "repeated-pinch"]) {
@@ -6271,7 +6276,7 @@ async function navigationReversals(browser, engine, leaves = 0) {
     const { viewportWidth, viewportHeight, devicePixelRatio } = environment;
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor: devicePixelRatio,
       viewport: { width: viewportWidth, height: viewportHeight } });
-    tab.setDefaultTimeout(leaves ? 30000 : 6000);
+    tab.setDefaultTimeout(fixture ? 120000 : leaves ? 30000 : 6000);
     try {
       await tab.route("**/*", localOnly);
       tab.on("pageerror", error => errors.push(error.message));
@@ -6280,7 +6285,9 @@ async function navigationReversals(browser, engine, leaves = 0) {
       if (leaves) {
         const pending = tab.waitForEvent("filechooser");
         await tab.getByTestId("home-open").click();
-        await (await pending).setFiles(capture + "/geometry.fig." + leaves + ".fig");
+        await (await pending).setFiles(fixture
+          ? resolve(source, "tests/fixtures/" + leaves + ".fig")
+          : capture + "/geometry.fig." + leaves + ".fig");
       } else {
         await tab.getByTestId("home-new-design").click();
         await tab.getByTestId("insert").click();
@@ -6288,7 +6295,8 @@ async function navigationReversals(browser, engine, leaves = 0) {
       const board = tab.locator(`[data-revision="${leaves ? 0 : 1}"][aria-busy="false"]`);
       await board.waitFor();
       const cards = (await board.getAttribute("data-children")).split(",");
-      assert.equal(cards.length, leaves ? leaves / 10 : 1);
+      if (fixture) assert.deepEqual(cards, fixture.ids);
+      else assert.equal(cards.length, leaves ? leaves / 10 : 1);
       if (leaves) {
         await tab.locator(".layers button").last().click();
         await board.waitFor();
@@ -6305,11 +6313,12 @@ async function navigationReversals(browser, engine, leaves = 0) {
       if (leaves) {
         // Pinned large-document.ts uses 240 by 236 cards with 32 point gaps.
         const columns = Math.ceil(Math.sqrt(cards.length));
-        const width = columns * 272 - 32, height = Math.ceil(cards.length / columns) * 268 - 32;
+        const [left, top, width, height] = fixture?.bounds ??
+          [0, 0, columns * 272 - 32, Math.ceil(cards.length / columns) * 268 - 32];
         const [w, h] = await canvas.evaluate(el => [el.clientWidth, el.clientHeight]);
         const fit = Math.min((w - 64) / width, (h - 80) / height);
-        assert(Math.abs(zoom - fit) < 0.00001 && x === Math.round((w - width * fit) / 2) &&
-          y === Math.round((h - height * fit) / 2), engine + " initial card fit " + leaves);
+        assert(Math.abs(zoom - fit) < 0.00001 && Math.abs(x + left * fit - Math.round((w - width * fit) / 2)) < 0.01 &&
+          Math.abs(y + top * fit - Math.round((h - height * fit) / 2)) < 0.01, engine + " initial card fit " + leaves);
       } else assert.deepEqual([zoom, x, y], [1, 32, 40]);
       // Pause at each reversal. Preserve the intervals within each burst.
       for (let i = 0; i < wheel.length;) {
@@ -6346,6 +6355,7 @@ async function navigationReversals(browser, engine, leaves = 0) {
         await board.waitFor();
         assert.equal(await board.getAttribute("data-selection"), selected, engine + " " + name + " event " + i);
         assert.equal(await board.getAttribute("data-undo"), leaves ? "" : "Create rectangle");
+        if (fixture) assert.equal(await board.getAttribute("data-dirty"), "false");
         const actual = await camera();
         assert(Math.abs(actual[0] - zoom) < 0.00001 && Math.hypot(actual[1] - x, actual[2] - y) < 0.01,
           engine + " settled camera " + leaves + " " + name + " event " + i);
@@ -9815,6 +9825,9 @@ async function localeSearch(browser, engine) {
   await largeCover(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await largeCover(browser, engine, true);
   await navigationReversals(browser, engine);
+  if (process.env.PENCIL_LARGE_FIG === "1") {
+    for (const fixture of ["material3", "nuxtui"]) await navigationReversals(browser, engine, fixture);
+  }
   await zoomSpeedSettings(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
