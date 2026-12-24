@@ -507,4 +507,6 @@
 
 [Include hidden members in group dimensions](../evidence/0203.md#include-hidden-members-in-group-dimensions) reads selected hidden bounds separately from painted outlines.
 
-Next in step 3, show the single layer size on macOS.
+[Draw a single size label in AppKit](../evidence/0203.md#draw-a-single-size-label-in-appkit) keeps the dimensions below an unrotated visible layer in screen points.
+
+Next in step 3, place web size labels along the readable edge of a rotated layer.

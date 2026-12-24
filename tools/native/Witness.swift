@@ -502,6 +502,10 @@ extension Board {
           print("zoom speed passed")
           return
         }
+        if trial == "grid-size" {
+          try await testGridSize()
+          return
+        }
         if trial == "grid-wheel" {
           let point = CGPoint(x: 400, y: 300)
           guard state?.rows.count == 200, bounds.contains(point), mapPoint(at: point) == nil,
@@ -3008,6 +3012,45 @@ extension Board {
       }
     }
     print("wheel reversals passed", total, pauses)
+  }
+
+  private func testGridSize() async throws {
+    guard let row = state?.rows.first, row.width == 50, row.height == 50,
+          sizeText(row.box.size) == "50 × 50",
+          sizeText(CGSize(width: 33.333, height: 0.126)) == "33.33 × 0.13"
+      else { throw Failure("Grid size format") }
+    let anchor = project(row.box)
+    let point = CGPoint(x: anchor.midX, y: anchor.maxY)
+    let patch = CGRect(x: point.x - 30, y: point.y, width: 60, height: 30)
+    @MainActor func sample() throws -> NSBitmapImageRep {
+      guard let rep = bitmapImageRepForCachingDisplay(in: patch) else { throw Failure("Missing grid size image") }
+      cacheDisplay(in: patch, to: rep)
+      return rep
+    }
+    for level: CGFloat in [1, 2, 0.2, 0.1] {
+      wheelInput(at: point, dx: 0, dy: 50 * log2(level / scale), flags: [.control])
+      try await settle()
+      let blank = try sample()
+      apply(["kind": "select", "ids": [row.id]])
+      try await settle()
+      let marked = try sample()
+      let ratio = marked.pixelsHigh / 30
+      var lines = 0
+      for y in (3 * ratio)..<marked.pixelsHigh {
+        var changed = 0
+        for x in 0..<marked.pixelsWide where marked.colorAt(x: x, y: y) != blank.colorAt(x: x, y: y) {
+          changed += 1
+        }
+        if changed > 15 * ratio { lines += 1 }
+      }
+      print("grid size", scale, ratio, lines)
+      guard ratio > 0, abs(scale - level) < 0.00001, lines == (level < 0.2 ? 0 : 18 * ratio),
+            state?.selection == [row.id], state?.revision == 0, state?.undo == nil
+        else { throw Failure("Grid size label") }
+      apply(["kind": "select", "ids": [String]()])
+      try await settle()
+    }
+    print("grid size passed")
   }
 
   private func testMarqueeBorder() async throws {

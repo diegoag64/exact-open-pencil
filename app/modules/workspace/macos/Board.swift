@@ -1145,6 +1145,32 @@ final class Board: NSView, NSTextFieldDelegate {
     if hoveredGuide != selectedGuide { mark(hoveredGuide) }
   }
 
+  // Core labels/selection.ts uses layer units for the text and screen
+  // points for the gap, font and background, independent of zoom.
+  private func sizeText(_ size: CGSize) -> String {
+    func number(_ value: CGFloat) -> String {
+      let rounded = floor(value * 100 + 0.5) / 100
+      return rounded == floor(rounded) ? String(format: "%.0f", Double(rounded)) : String(Double(rounded))
+    }
+    return number(size.width) + " × " + number(size.height)
+  }
+
+  private func drawSizeLabel(_ box: CGRect, in pane: Pane, delta: CGPoint) {
+    let projected = pane.project(box)
+    guard max(projected.width, projected.height) >= 10 else { return }
+    let text = sizeText(box.size) as NSString
+    let font = NSFont.systemFont(ofSize: 10)
+    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+    let width = text.size(withAttributes: attributes).width + 12
+    // Snap the screen anchor after including a live pan translation.
+    let x = floor(projected.midX + delta.x + 0.5) - delta.x
+    let y = floor(projected.maxY + delta.y + 0.5) - delta.y
+    let pill = CGRect(x: x - width / 2, y: y + 6, width: width, height: 18)
+    NSColor.controlAccentColor.setFill()
+    NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
+    text.draw(at: CGPoint(x: pill.minX + 6, y: pill.minY + 13 - font.ascender), withAttributes: attributes)
+  }
+
   private func drawRulers(in pane: Pane, delta: CGPoint, selection: CGRect) {
     let raw = 100 / pane.scale
     let magnitude = pow(10.0, floor(log10(Double(raw))))
@@ -1301,6 +1327,7 @@ final class Board: NSView, NSTextFieldDelegate {
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
+      var sizeBox: CGRect?
       var selectedBounds = CGRect.null
       for row in state.visibleLayers(in: index) {
         let targets = row.selectionRows
@@ -1309,6 +1336,7 @@ final class Board: NSView, NSTextFieldDelegate {
           guard highlighted || selection.contains(row.id) else { continue }
           let box = displayedBox(row)
           if selection.contains(row.id) {
+            if selection.count == 1 && row.axes == nil { sizeBox = box }
             selectedBounds = selectedBounds.union(row.localBox.applying(row.transform(at: box.origin)))
           }
           NSColor.controlAccentColor.setStroke()
@@ -1336,6 +1364,7 @@ final class Board: NSView, NSTextFieldDelegate {
           border.stroke()
         }
       }
+      if let sizeBox, !state.tour, boxDrag == nil { drawSizeLabel(sizeBox, in: pane, delta: delta) }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
       if let rect = zoomRect ?? boxDrag?.rect {
         let color = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
