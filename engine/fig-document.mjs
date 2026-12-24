@@ -4,8 +4,8 @@ import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getW
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
-import { paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
-import { createShaderEffect, readShaderPaints, shaderEffectChain, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { createStillPaint, paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
+import { readShaderPaints, shaderEffectChain, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -75,7 +75,8 @@ const rendered = new Set();
 // A shader can replace its PNG without changing its image key. The
 // headless renderer retains decoded images between layer exports.
 const dirtyFrames = new Set();
-const privateEffects = new Set();
+const privateFrames = new Set();
+const restoredPosters = new Set();
 // Patterns borrow pixels from outside the raster, including other pages.
 // Track only cached owners, even for unresolved or chained references.
 const patternOwners = new Set();
@@ -543,52 +544,89 @@ async function projection(index = chapter, prepared) {
 // Core draws effect inputs before calling the rasterizer. Bound that work
 // up front and avoid attaching a first canvas where it could reflow text
 // or auto-layout. Other pages still get input-free procedural fills.
-function effectInputs(page) {
-  const inputs = [];
+function canDrawEffects(page) {
+  let count = 0;
   for (const node of graph.getAllNodes()) {
     if (node.type === "TEXT" || node.layoutMode !== "NONE") return false;
     if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
     const chain = shaderEffectChain(node);
     if (!chain) continue;
     const [fill] = node.fills;
-    if (node.type !== "RECTANGLE" || node.childIds.length || inputs.length >= 16 ||
+    if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
         node.effects.length !== 1 || node.strokes.length || node.fills.length !== 1 ||
         !(fill.type === "SOLID" || (fill.type === "IMAGE" && !shaderOfPaint(node, fill) && graph.images.has(fill.imageHash))) ||
         JSON.stringify(chain.preset) !== '{"components":[{"type":"WaveDistortion"}]}') return false;
-    inputs.push({ id: node.id, image: chain.shader.image, before: graph.images.get(chain.shader.image) });
   }
-  return inputs.length ? inputs : null;
+  return count > 0;
 }
 
-// FIG deduplicates equal poster bytes. Core can see shared shaders on
-// loaded pages, but not pending pages or ordinary image fills. Give a
-// newly drawn effect its own key before the next page reads that poster.
-function isolateEffectFrames(inputs) {
-  for (const { id, image, before } of inputs) {
-    const bytes = graph.images.get(image);
-    if (!before || !bytes || bytes === before || privateEffects.has(image)) continue;
-    const node = graph.getNode(id);
-    const chain = node && shaderEffectChain(node);
-    if (chain?.shader.image !== image) continue;
-    const next = createShaderEffect(chain.preset).shader.image;
-    const effects = node.effects.map(effect => ({ ...effect, shader: { ...effect.shader, image: next } }));
-    const pluginData = withShaderPaints(node, node.fills, [{ ...chain.shader, image: next }], effects);
-    privateEffects.add(next);
-    graph.images.set(next, bytes);
-    graph.images.set(image, before);
-    graph.updateNode(id, { effects, pluginData });
+function moveShaderFrame(node, shader, bytes, poster) {
+  const { image } = shader;
+  const next = createStillPaint().image;
+  const rename = paint => paint.type === "IMAGE" && paint.imageHash === image
+    ? { ...paint, imageHash: next } : paint;
+  const fills = node.fills.map(rename);
+  const strokes = node.strokes.map(rename);
+  const effects = node.effects.map(effect => effect.shader?.image === image
+    ? { ...effect, shader: { ...effect.shader, image: next } } : effect);
+  const pluginData = withShaderPaints(node, [...fills, ...strokes], [{ ...shader, image: next }], effects);
+  privateFrames.add(next);
+  graph.images.set(next, bytes);
+  if (poster) {
+    restoredPosters.add(image);
+    graph.images.set(image, poster);
   }
+  graph.updateNode(node.id, { fills, strokes, effects, pluginData });
+}
+
+// FIG deduplicates equal poster bytes. Core sees shaders on loaded nodes
+// but not pending pages or ordinary image fills.
+function protectPosters(page) {
+  // Core remembers drawn fills by key, preset and size across page visits.
+  // A later fill under a restored key must start from its saved metadata.
+  if (restoredPosters.size) {
+    for (const node of graph.getAllNodes()) {
+      for (const shader of readShaderPaints(node)) {
+        if (!restoredPosters.has(shader.image) || !graph.isDescendant(node.id, page)) continue;
+        if (![...node.fills, ...node.strokes].some(p => p.type === "IMAGE" && p.imageHash === shader.image)) continue;
+        const bytes = graph.images.get(shader.image);
+        if (bytes) moveShaderFrame(node, shader, bytes);
+      }
+    }
+  }
+  // Restore each overwritten poster while Core stores the frame, before
+  // another input can sample it. The nested update sees the restored bytes.
+  const originals = new Map(graph.images);
+  return graph.emitter.on("node:updated", (id, changes) => {
+    if (!("pluginData" in changes)) return;
+    const node = graph.getNode(id);
+    if (!node) return;
+    for (const shader of readShaderPaints(node)) {
+      const { image } = shader;
+      const before = originals.get(image);
+      const bytes = graph.images.get(image);
+      if (before && bytes && before !== bytes && !privateFrames.has(image))
+        moveShaderFrame(node, shader, bytes, before);
+    }
+  });
 }
 
 async function drawPageFrames(page, rasterizer) {
-  const inputs = rasterizer?.effectInput && effectInputs(page);
-  if (!inputs) return session.drawPageFrames(page, rasterizer);
-  await withHeadlessExport(async (renderer, ck) => {
-    for (const image of dirtyFrames) renderer.forgetImage(image);
-    dirtyFrames.clear();
-    await session.drawPageFrames(page, rasterizer, renderer, ck);
-    isolateEffectFrames(inputs);
-  });
+  if (!rasterizer) return;
+  const release = protectPosters(page);
+  try {
+    if (!rasterizer.effectInput || !canDrawEffects(page)) {
+      await session.drawPageFrames(page, rasterizer);
+      return;
+    }
+    await withHeadlessExport(async (renderer, ck) => {
+      for (const image of dirtyFrames) renderer.forgetImage(image);
+      dirtyFrames.clear();
+      await session.drawPageFrames(page, rasterizer, renderer, ck);
+    });
+  } finally {
+    release();
+  }
 }
 
 async function render(rows) {

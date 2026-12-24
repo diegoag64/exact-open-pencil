@@ -13056,6 +13056,39 @@ function shaderSamples(canvas) {
   });
 }
 
+async function paintShared(browser, engine) {
+  await withPaintFixture(browser, engine, "shared", async (canvas, tab) => {
+    const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    const worker = tab.workers()[0];
+    const ids = await worker.evaluate(() => self.viewportTestGraph().getPages().map(page => page.id));
+    const sample = async index => {
+      await tab.locator('[data-page="' + ids[index] + '"][data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+      const key = await worker.evaluate(id => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(id)[0].fills[0].imageHash;
+      }, ids[index]);
+      const pixels = (await shaderSamples(canvas)).slice(0, 2);
+      console.log(engine, "shared", index, key, JSON.stringify(pixels));
+      return { key, pixels };
+    };
+    const before = await sample(0);
+    await canvas.press("PageDown");
+    const photo = await sample(1);
+    assert.deepEqual(photo.pixels, [[0, 255, 0, 255], [0, 0, 255, 255]]);
+    assert.equal(before.key === photo.key, !gpu);
+    if (gpu) assert.notDeepEqual(before.pixels, photo.pixels);
+    else assert.deepEqual(before.pixels, photo.pixels);
+    await canvas.press("PageDown");
+    const twin = await sample(2);
+    assert.deepEqual(twin.pixels, before.pixels);
+    assert.equal(twin.key === photo.key, !gpu);
+    await canvas.press("PageUp");
+    assert.deepEqual(await sample(1), photo);
+    await canvas.press("PageUp");
+    assert.deepEqual(await sample(0), before);
+  });
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -14264,6 +14297,7 @@ async function paintOverlap(browser, engine) {
   await paintShaderPages(browser, engine);
   await paintStaleFrame(browser, engine);
   await paintAurora(browser, engine);
+  await paintShared(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

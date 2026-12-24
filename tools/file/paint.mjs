@@ -850,6 +850,25 @@ const nextSky = aurora.createNode("RECTANGLE", secondWhite.id, {
 aurora.updateNode(nextSky.id, { pluginData: withShaderPaints(nextSky, nextSky.fills, [stale.shader]) });
 await Bun.write(path + "-aurora-pages.fig", (await figFormat.writeDocument(aurora)).data);
 
+const shared = new SceneGraph();
+const activeAurora = createShaderPaint(glow.shader.preset);
+shared.images.set(activeAurora.shader.image, posterBytes);
+const activeCard = shared.createNode("RECTANGLE", shared.getPages()[0].id, {
+  width: 40, height: 20, fills: [activeAurora.paint],
+});
+shared.updateNode(activeCard.id, { pluginData: withShaderPaints(activeCard, activeCard.fills, [activeAurora.shader]) });
+shared.images.set(posterHash, posterBytes);
+shared.createNode("RECTANGLE", shared.addPage("Photo").id, {
+  width: 40, height: 20, fills: [imageFill(posterHash)],
+});
+const twin = createShaderPaint(glow.shader.preset);
+shared.images.set(twin.shader.image, posterBytes);
+const twinCard = shared.createNode("RECTANGLE", shared.addPage("Twin").id, {
+  width: 40, height: 20, fills: [twin.paint],
+});
+shared.updateNode(twinCard.id, { pluginData: withShaderPaints(twinCard, twinCard.fills, [twin.shader]) });
+await Bun.write(path + "-shared.fig", (await figFormat.writeDocument(shared)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],
