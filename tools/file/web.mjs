@@ -6746,7 +6746,8 @@ async function largeCover(browser, engine, heavy = false, section = false) {
   }
 }
 
-async function navigationReversals(browser, engine, leaves = 0) {
+async function navigationReversals(browser, engine, leaves = 0, nestedMaterial = false) {
+  if (leaves === "material3" && !nestedMaterial) await navigationReversals(browser, engine, leaves, true);
   if (!leaves) {
     for (const size of [500, 2000, "diagonal-caption"]) await navigationReversals(browser, engine, size);
   }
@@ -6803,7 +6804,12 @@ async function navigationReversals(browser, engine, leaves = 0) {
         assert(Math.abs(zoom - fit) < 0.00001 && Math.abs(x + left * fit - Math.round((w - width * fit) / 2)) < 0.01 &&
           Math.abs(y + top * fit - Math.round((h - height * fit) / 2)) < 0.01, engine + " initial card fit " + leaves);
       } else assert.deepEqual([zoom, x, y], [1, 32, 40]);
-      if (caption) {
+      if (nestedMaterial) {
+        // The Overview copy text is near the lower right of Body.
+        await tab.mouse.click(box.x + x + (2150 + 1937) * zoom, box.y + y + (-3033 + 5538) * zoom);
+        await board.waitFor();
+        assert.equal(await tab.locator(".inspector #name").innerText(), "Overview copy");
+      } else if (caption) {
         await tab.mouse.click(box.x + x + 140 * zoom, box.y + y + 60 * zoom, { button: "right" });
         await board.waitFor();
         assert.equal(await tab.locator(".inspector #name").innerText(), "Caption");
@@ -6813,7 +6819,7 @@ async function navigationReversals(browser, engine, leaves = 0) {
       }
       const selected = await board.getAttribute("data-selection");
       if (caption) assert(selected && !cards.includes(selected) && !selected.includes(","));
-      else assert.equal(selected, cards.at(-1));
+      else assert.equal(selected, nestedMaterial ? "58956:9357" : cards.at(-1));
       assert.deepEqual(await camera(), [zoom, x, y], "selection changed the camera");
       // Pause at each reversal. Preserve the intervals within each burst.
       for (let i = 0; i < wheel.length;) {
@@ -6862,7 +6868,8 @@ async function navigationReversals(browser, engine, leaves = 0) {
   }
   assert.equal(events, 49);
   assert.equal(checkpoints.length, 10);
-  await writeFile(capture + "/" + engine + "-reversals-" + leaves + ".json", JSON.stringify(checkpoints, null, 2));
+  const scene = nestedMaterial ? "material3-copy" : leaves;
+  await writeFile(capture + "/" + engine + "-reversals-" + scene + ".json", JSON.stringify(checkpoints, null, 2));
 }
 
 async function zoomSpeedSettings(browser, engine) {

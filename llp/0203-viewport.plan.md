@@ -481,4 +481,6 @@
 
 [Preserve nested text selection across gesture reversals](../evidence/0203.md#preserve-nested-text-selection-across-gesture-reversals) replays momentum and pinch with a nested diagonal caption selected.
 
-Next in step 3, check real cover reversal traces with a nested selection.
+[Replay gestures on a selected Material text layer](../evidence/0203.md#replay-gestures-on-a-selected-material-text-layer) checks the nested Overview copy ID across the optional large-file replay.
+
+Next in step 3, measure the live marquee border at five percent zoom.

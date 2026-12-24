@@ -789,6 +789,7 @@ def verify_cover_reversals(product, work):
         if name == "material3":
             result = launch(product, case, "material-selection", "wait:30000", "light")
             assert "material selection passed" in result, result
+            assert "wheel reversals passed 49 10" in result, result
 
 
 def verify_page_visits(product, folder):
