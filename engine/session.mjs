@@ -54,7 +54,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
-    if (node.type !== "RECTANGLE" && node.type !== "FRAME") return false;
+    if (!["RECTANGLE", "FRAME", "TEXT"].includes(node.type)) return false;
     // Read-only drill-in follows plain frames only. Stop at a foreign
     // page, internal layer, broken link or cycle in imported ancestry.
     const seen = new Set([node.id]);
@@ -63,12 +63,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       const frame = graph.getNode(parent);
       if (frame?.type === "SECTION") {
         // Section navigation follows the same frame ancestry as page
-        // navigation. A rectangle must still belong to a frame.
+        // navigation. A leaf must still belong to a frame.
         return !frame.internalOnly && frame.parentId === page &&
           (node.type === "FRAME" || node.parentId !== parent);
       }
       if (frame?.type !== "FRAME" || frame.internalOnly) return false;
-      if (frame.parentId === page) return true;
+      if (frame.parentId === page) return node.type !== "TEXT";
       seen.add(parent);
       parent = frame.parentId;
     }

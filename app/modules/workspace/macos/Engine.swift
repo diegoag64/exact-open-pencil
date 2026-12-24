@@ -14,6 +14,13 @@ extension Array where Element == Layer {
     return nil
   }
 
+  func ancestors(of id: String) -> Set<String> {
+    var ids = Set<String>()
+    var current = id
+    while let parent = parentOf(current), ids.insert(parent.id).inserted { current = parent.id }
+    return ids
+  }
+
   func layer(_ id: String) -> Layer? {
     for row in self {
       if row.id == id { return row }
@@ -26,26 +33,26 @@ extension Array where Element == Layer {
 struct Layer: Decodable {
   let guides: [CanvasGuide]?
   let id, name: String
-  let hidden, unpainted, locked: Bool?
+  let hidden, unpainted, locked, textBox: Bool?
   let x, y, width, height: CGFloat
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
   let axes: [CGFloat]?
   let parts, contents: [Layer]?
   var selectionRows: [Layer] {
-    guard let parts else { return [self] }
-    return [self] + parts.flatMap { [$0] + ($0.contents ?? []) }
+    guard let children = parts ?? contents else { return [self] }
+    return [self] + children.flatMap { $0.selectionRows }
   }
 
   func parentOf(_ child: String) -> Layer? {
-    for part in parts ?? [] {
+    for part in parts ?? contents ?? [] {
       if part.id == child { return self }
-      if part.contents?.contains(where: { $0.id == child }) == true { return part }
+      if let parent = part.parentOf(child) { return parent }
     }
     return nil
   }
 
-  let nested, clip, frame, section, emptyFrame, hasPaint: Bool?
+  let nested, clip, frame, section, emptyFrame, hasPaint, ownsGaps, firstOnTop: Bool?
 
   struct Outline: Decodable {
     let cornerRadius: CGFloat
@@ -144,7 +151,33 @@ struct Layer: Decodable {
     return inside && hasPaint == true ? self : nil
   }
 
-  func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false, deep: Bool = false) -> Layer? {
+  // A plain press stops at a closed frame. Double-click opens one
+  // more level, while Command follows the entire painted path.
+  func sectionHit(at point: CGPoint, scale: CGFloat, secondary: Bool, guide: Bool,
+                  deep: Bool, drill: Bool, selected: [String]) -> Layer? {
+    guard secondary || locked != true else { return nil }
+    let candidate = hit(at: point, scale: scale, secondary: secondary, guide: guide)
+    guard frame == true else { return candidate }
+    if candidate == nil && clip == true { return nil }
+    if let contents {
+      let open = contents.contains { part in part.selectionRows.contains { selected.contains($0.id) } }
+      for i in contents.indices {
+        let child = contents[firstOnTop == true ? i : contents.count - 1 - i]
+        if let target = child.sectionHit(at: point, scale: scale, secondary: secondary,
+                                         guide: guide, deep: deep, drill: drill && open, selected: selected) {
+          return locked != true && (open || drill || deep) ? target : self
+        }
+      }
+      if candidate != nil && hasPaint == true && locked != true && (open || drill) && !deep,
+         let gap = contents.last(where: {
+           $0.frame == true && $0.hit(at: point, scale: scale, secondary: secondary) != nil
+         }) { return gap }
+    }
+    return hasPaint == true ? candidate : nil
+  }
+
+  func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
+           deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
     if let parts {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
@@ -154,16 +187,26 @@ struct Layer: Decodable {
         let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide)
         if section == true, secondary || child.locked != true, let contents = child.contents {
           if candidate != nil || child.clip != true {
-            for leaf in contents.reversed() {
-              if let hit = leaf.hit(at: point, scale: scale, secondary: secondary, guide: guide) {
+            for i in contents.indices {
+              let leaf = contents[child.firstOnTop == true ? i : contents.count - 1 - i]
+              if let hit = leaf.sectionHit(at: point, scale: scale, secondary: secondary, guide: guide,
+                                           deep: deep, drill: drill, selected: selected) {
                 return locked == true ? self : child.locked == true ? child : hit
               }
             }
+          }
+          if candidate != nil && (child.ownsGaps == true || child.hasPaint == true) {
+            if locked == true { return self }
+            if !deep && child.locked != true, let target = contents.last(where: {
+              $0.frame == true && $0.hit(at: point, scale: scale, secondary: secondary) != nil
+            }) { return target }
+            if child.ownsGaps == true { return child }
           }
           if candidate != nil && child.hasPaint != false && !secondary && !guide && !deep { return nil }
         }
         guard let hit = candidate else { continue }
         if section == true {
+          if hit.ownsGaps == true { return locked == true ? self : hit }
           if hit.hasPaint == false {
             if !deep && hasPaint == true && hit.contents == nil && empty == nil &&
                 point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY {
@@ -183,6 +226,11 @@ struct Layer: Decodable {
       }
       if let empty { return locked == true ? self : empty }
       guard secondary || guide || (deep && section == true), hasPaint == true else { return nil }
+    }
+    if textBox == true {
+      let pad = guide ? 0 : 3.5 / scale
+      return point.x >= box.minX - pad && point.x <= box.maxX + pad &&
+        point.y >= box.minY - pad && point.y <= box.maxY + pad ? self : nil
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
@@ -335,12 +383,13 @@ struct Snapshot: Decodable {
                 deep: Bool = false, drill: Bool = false) -> Layer? {
     // Double-click searches inside the plain hit. Only Command looks through it.
     for row in (panePages?[index].rows ?? rows).reversed() {
-      guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep) else {
+      let ids = paneSelections?[index] ?? selection
+      guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep,
+                              drill: drill, selected: ids) else {
         if row.section == true && row.marqueeScope(at: point, scale: scale) != nil { return nil }
         continue
       }
-      if hit.locked != true, let contents = hit.contents {
-        let ids = paneSelections?[index] ?? selection
+      if row.section != true, hit.locked != true, let contents = hit.contents {
         if deep || drill || contents.contains(where: { ids.contains($0.id) }) {
           for child in contents.reversed() {
             if let leaf = child.hit(at: point, scale: scale, secondary: secondary) { return leaf }

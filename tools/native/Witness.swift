@@ -1107,6 +1107,27 @@ extension Board {
           print(trial + " passed")
           return
         }
+        if trial == "material-selection" {
+          guard let window, let section = state?.rows.first, section.id == "55870:2704"
+            else { throw Failure("Missing Material section") }
+          let points: [(CGFloat, CGFloat, String, String)] = [
+            (1014, 2788, "54727:23604", "Introduction"), (1937, 5538, "58956:9357", "Overview copy"),
+          ]
+          for (x, y, id, name) in points {
+            let point = project(CGRect(x: section.x + x, y: section.y + y, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil), modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: event)
+            release(event)
+            try await settle()
+            guard state?.selection == [id], state?.selected?.name == name, !xField.isEnabled,
+                  state?.revision == 0, state?.dirty == false, state?.undo == nil
+              else { throw Failure("Material selection " + name) }
+          }
+          print("material selection passed")
+          return
+        }
         if trial == "tall-frame" || trial == "section-cover" {
           guard let rows = state?.rows, let row = rows.last, row.frame == true, row.box.height == (trial == "tall-frame" ? 5230 : 5576),
                 pictures[row.id] != nil else { throw Failure("Tall frame not rendered") }
@@ -1522,9 +1543,9 @@ extension Board {
           print("guide lines passed")
           return
         }
-        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass"].contains(trial) {
+        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack"].contains(trial) {
           guard let window, let section = state?.rows.first, let children = section.parts,
-                children.count == 2 else { throw Failure("Missing section frames") }
+                children.count == (["section-swatches", "section-order", "painted-parent", "painted-row", "text-stack"].contains(trial) ? 1 : 2) else { throw Failure("Missing section frames") }
           @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) -> NSEvent {
             let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
             return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: flags,
@@ -1543,6 +1564,111 @@ extension Board {
           @MainActor func click(_ x: CGFloat, _ y: CGFloat) {
             mouseDown(with: event(.leftMouseDown, x, y))
             mouseUp(with: event(.leftMouseUp, x, y))
+          }
+          if trial == "text-stack" {
+            guard let stack = children[0].contents?.first, let title = stack.contents?.first
+              else { throw Failure("Missing text stack") }
+            click(100, 110)
+            try await check([stack.id])
+            click(100, 110)
+            try await check([stack.id])
+            mouseDown(with: event(.leftMouseDown, 100, 60, [.command]))
+            mouseUp(with: event(.leftMouseUp, 100, 60, [.command]))
+            try await check([title.id])
+            click(100, 110)
+            try await check([stack.id])
+            print(trial + " passed")
+            return
+          }
+          if trial.hasPrefix("painted-") {
+            guard let first = children[0].contents?.first, let cards = first.contents, cards.count == 3
+              else { throw Failure("Missing cards") }
+            if trial == "painted-parent" {
+              click(170, 70)
+              try await check([first.id])
+              click(240, 280)
+              try await check([])
+              rightMouseDown(with: event(.rightMouseDown, 170, 70))
+              try await check([first.id])
+              mouseDown(with: event(.leftMouseDown, 170, 70, [.command]))
+              mouseUp(with: event(.leftMouseUp, 170, 70, [.command]))
+              try await check([children[0].id])
+            } else {
+              click(100, 70)
+              try await check([first.id])
+              mouseDown(with: event(.leftMouseDown, 100, 70, count: 2))
+              mouseUp(with: event(.leftMouseUp, 100, 70, count: 2))
+              try await check([cards[0].id])
+              click(240, 104)
+              try await check([cards[1].id])
+              mouseDown(with: event(.leftMouseDown, 240, 104, [.command]))
+              mouseUp(with: event(.leftMouseUp, 240, 104, [.command]))
+              try await check([first.id])
+            }
+            print(trial + " passed")
+            return
+          }
+          if trial == "section-order" {
+            guard let items = children.first?.contents, items.map({ $0.name }) == ["First", "Second", "Third"],
+                  window.makeFirstResponder(self) else { throw Failure("Strip order") }
+            click(135, 100)
+            try await check([items[0].id])
+            window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!)
+            try await check([items[2].id])
+            rightMouseDown(with: event(.rightMouseDown, 220, 100))
+            try await check([items[1].id])
+            click(135, 220)
+            try await check([items[0].id])
+            print(trial + " passed")
+            return
+          }
+          if trial == "section-swatches" {
+            @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ name: String, count: Int = 1) async throws {
+              mouseDown(with: event(.leftMouseDown, x, y, count: count))
+              mouseUp(with: event(.leftMouseUp, x, y, count: count))
+              try await settle()
+              guard let layer = state?.selected, layer.name == name else { throw Failure("Expected " + name) }
+              try await check([layer.id])
+            }
+            let gaps: [(CGFloat, CGFloat, String)] = [(170, 70, "Light Row 1"), (240, 130, "Rows"), (240, 104, "Light Row 1")]
+            for (x, y, target) in gaps {
+              try await press(x, y, target)
+              click(240, 280)
+              try await check([])
+              rightMouseDown(with: event(.rightMouseDown, x, y))
+              try await settle()
+              guard state?.selected?.name == target else { throw Failure("Secondary gap hit") }
+              click(240, 280)
+              try await check([])
+              mouseDown(with: event(.leftMouseDown, x, y, [.command]))
+              mouseUp(with: event(.leftMouseUp, x, y, [.command]))
+              try await check([children[0].id])
+              click(240, 280)
+              try await check([])
+            }
+            for name in ["Card 2", "Light Row 1 Card 2"] {
+              click(240, 70)
+              try await press(240, 70, name, count: 2)
+            }
+            click(20, 250)
+            try await check([])
+            click(20, 250)
+            try await check([section.id])
+            click(240, 280)
+            try await check([])
+            try await press(240, 70, "Light Row 1")
+            try await press(240, 70, "Card 2", count: 2)
+            try await press(240, 70, "Light Row 1 Card 2", count: 2)
+            try await press(380, 170, "Light Row 2")
+            try await press(100, 470, "Dark Row 2")
+            try await press(100, 470, "Card 1", count: 2)
+            try await press(100, 470, "Dark Row 2 Card 1", count: 2)
+            click(240, 280)
+            try await check([])
+            print(trial + " passed")
+            return
           }
           if trial.hasPrefix("over-") {
             guard let dark = state?.rows.last, let frame = dark.parts?.first, let chip = frame.contents?.first,

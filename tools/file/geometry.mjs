@@ -103,6 +103,69 @@ for (const transparent of [false, true]) {
     (await figFormat.writeDocument(pairs)).data);
 }
 
+const swatches = new SceneGraph();
+const { createSwatchRows } = await import("./tests/helpers/canvas/section-clicks/scene.ts");
+const swatchPage = swatches.getPages()[0].id;
+const sample = createSwatchRows(swatches, swatchPage);
+for (const [id, name] of [[sample.lightSwatch, "Light Row 1"], [sample.lightRowTwoSwatch, "Light Row 2"],
+    [sample.darkSwatch, "Dark Row 2"]]) {
+  const { x, y } = swatches.getAbsolutePosition(id);
+  const row = swatches.hitTestSelectable(x + 60, y + 30, swatchPage, new Set(), { pad: 3.5 });
+  if (row?.name !== name) throw Error("Unexpected swatch target " + row?.name);
+}
+for (const [x, y, target] of [[170, 70, "Light Row 1"], [240, 130, "Rows"], [240, 104, "Light Row 1"]]) {
+  if (swatches.hitTestSelectable(x, y, swatchPage, new Set(), { pad: 3.5 })?.name !== target ||
+      swatches.hitTestDeep(x, y, swatchPage, 3.5)?.name !== "Rows" ||
+      swatches.hitTestOpenContainer(x, y, swatchPage)) throw Error("Reference auto-layout gap changed");
+}
+await Bun.write(process.env.GEOMETRY + ".section-swatches.fig", (await figFormat.writeDocument(swatches)).data);
+
+const rowOne = swatches.getNode(swatches.getNode(sample.lightSwatch).parentId).parentId;
+const rowParent = swatches.getNode(rowOne).parentId;
+const white = [solid(1, 1, 1)];
+swatches.updateNode(rowParent, { layoutMode: "NONE", fills: white });
+for (const locked of [false, true])
+  if (swatches.hitTestSelectable(170, 70, swatchPage, new Set(), { pad: 3.5, locked })?.id !== rowOne)
+    throw Error("Reference painted parent gap changed");
+await Bun.write(process.env.GEOMETRY + ".painted-parent.fig", (await figFormat.writeDocument(swatches)).data);
+swatches.updateNode(rowOne, { fills: white });
+const cards = swatches.getChildren(rowOne);
+if (swatches.hitTestSelectable(240, 104, swatchPage, new Set([cards[0].id]), { pad: 3.5 })?.id !== cards[1].id)
+  throw Error("Reference open row gap changed");
+await Bun.write(process.env.GEOMETRY + ".painted-row.fig", (await figFormat.writeDocument(swatches)).data);
+
+const labels = new SceneGraph(), labelPage = labels.getPages()[0].id;
+const panel = labels.createNode("SECTION", labelPage, { width: 600, height: 400 });
+const boardFrame = labels.createNode("FRAME", panel.id, {
+  name: "Board", width: 500, height: 300, fills: white,
+});
+const stackFrame = labels.createNode("FRAME", boardFrame.id, {
+  name: "Stack", x: 50, y: 50, width: 300, height: 160, fills: [],
+});
+for (const [y, text] of [[0, "Title"], [100, "Copy"]])
+  labels.createNode("TEXT", stackFrame.id, { name: text, text, y, width: 200, height: 30, fills: [solid(0, 0, 0)] });
+for (const selected of [new Set(), new Set([stackFrame.id]), new Set([labels.getChildren(stackFrame.id)[0].id])])
+  if (labels.hitTestSelectable(100, 110, labelPage, selected, { pad: 3.5 })?.id !== stackFrame.id)
+    throw Error("Reference text stack gap changed");
+await Bun.write(process.env.GEOMETRY + ".text-stack.fig", (await figFormat.writeDocument(labels)).data);
+
+// Negative spacing overlaps adjacent cards. FIG preserves both first-on-top
+// and the section clipping flag, which Core ignores on sections.
+const layers = new SceneGraph(), layerPage = layers.getPages()[0].id;
+const band = layers.createNode("SECTION", layerPage, { width: 600, height: 200, clipsContent: true });
+const strip = layers.createNode("FRAME", band.id, {
+  name: "Strip", x: 40, y: 50, width: 320, height: 180,
+  layoutMode: "HORIZONTAL", itemReverseZIndex: true, itemSpacing: -40,
+});
+for (const [i, name] of ["First", "Second", "Third"].entries())
+  layers.createNode("RECTANGLE", strip.id, {
+    name, x: i * 80, width: 120, height: 180, fills: [solid(i / 2, 0.4, 1 - i / 2)],
+  });
+for (const [x, y, name] of [[135, 100, "First"], [135, 220, "First"], [220, 100, "Second"]])
+  if (layers.hitTestSelectable(x, y, layerPage, new Set(), { pad: 3.5 })?.name !== name)
+    throw Error("Reference first-on-top hit changed");
+await Bun.write(process.env.GEOMETRY + ".section-order.fig", (await figFormat.writeDocument(layers)).data);
+
 const cover = new SceneGraph();
 const section = cover.createNode("SECTION", cover.getPages()[0].id, {
   name: "Cover", clipsContent: false, width: 320, height: 5576, fills: [solid(0.2, 0.3, 0.9)],

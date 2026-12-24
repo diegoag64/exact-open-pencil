@@ -1,5 +1,6 @@
 import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getNodeLocalMatrix, getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
+import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { paintShows } from "@open-pencil/scene-graph/paints";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
@@ -151,7 +152,14 @@ let chapters;
 let chapter = 0;
 // Keep texture bytes and full paints on the worker. A rectangle's hit
 // outline needs only visible paint presence, stroke widths and placement.
-function hitRows(rows) {
+// Auto-layout exports already carry positions. Expose bounded, plain
+// frame trees for selection only, leaving their raster and edits at the root.
+function simpleFrame(c) {
+  return c.type === "FRAME" && c.visible && !c.isMask && !c.internalOnly &&
+    !c.rotation && !c.skew && !c.flipX && !c.flipY;
+}
+
+function hitRows(rows, sectionDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
     const { x, y } = panelPosition(n, graph);
@@ -164,25 +172,29 @@ function hitRows(rows) {
       // retain the atomic cover fallback and no section owns frame guides.
       if ((row !== rows[0] && !rows[0].section) || n.flipX || n.flipY || n.skew || n.layoutMode !== "NONE") continue;
       const frames = graph.getChildren(n.id);
-      if (!frames.length || !frames.every(c => c.type === "FRAME" && c.visible && !c.isMask &&
-          !c.internalOnly && !c.rotation && !c.skew && !c.flipX && !c.flipY && c.layoutMode === "NONE")) continue;
+      if (!frames.length || !frames.every(simpleFrame)) continue;
       row.section = true;
       row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
-      row.clip = n.clipsContent;
+      row.clip = clipsChildren(n);
       row.parts = frames.map(c => ({
-        id: c.id, name: c.name, nested: true, locked: c.locked, clip: c.clipsContent,
+        id: c.id, name: c.name, nested: true, locked: c.locked, clip: clipsChildren(c),
+        ownsGaps: c.layoutMode !== "NONE",
         x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
       }));
-      hitRows(row.parts);
+      hitRows(row.parts, 1);
       continue;
     }
-    if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
+    if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && (sectionDepth || n.layoutMode === "NONE")) {
+      // Keep contents in document order for Tab and Enter. Only the
+      // pointer search follows first-on-top stacking.
+      if (sectionDepth && n.layoutMode !== "NONE" && n.itemReverseZIndex) row.firstOnTop = true;
       const children = graph.getChildren(n.id);
-      // Nested frames start closed. Only expose their direct rectangle
-      // children for drill-in, with the frame still owning the clip.
+      // Up to three frame levels in a section (rows, row, card).
+      // Keep deeper or unsupported subtrees atomic.
       const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
-        (!row.nested && c.type === "FRAME" && c.visible && c.clipsContent && !c.rotation && !c.skew &&
-          !c.flipX && !c.flipY && c.layoutMode === "NONE"));
+        (sectionDepth && c.type === "TEXT" && !c.rotation && !c.skew) ||
+        (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
+          !row.nested && c.clipsContent && c.layoutMode === "NONE")));
       const supported = children.every(supportedChild);
       // Without child hit geometry, keep the frame atomic. Its visible
       // contents must not pass clicks to the layer behind it.
@@ -192,13 +204,22 @@ function hitRows(rows) {
           id: c.id, name: c.name, nested: true, locked: c.locked,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
         }));
-        if (row.nested) row.contents = parts;
+        if (row.nested) {
+          row.contents = parts;
+          if (sectionDepth) row.clip = clipsChildren(n);
+        }
         else {
-          row.clip = n.clipsContent;
+          row.clip = clipsChildren(n);
           row.parts = parts;
         }
-        hitRows(parts);
+        hitRows(parts, sectionDepth ? sectionDepth + 1 : 0);
       }
+    }
+    if (n.type === "TEXT") {
+      // Text uses its padded layout box, independent of glyph ink.
+      row.textBox = true;
+      row.hidden = !n.visible;
+      continue;
     }
     if (n.type !== "RECTANGLE") continue;
     if (!n.visible) {

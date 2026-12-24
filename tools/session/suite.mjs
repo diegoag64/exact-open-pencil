@@ -147,6 +147,8 @@ test("selection reaches swatches through section rows without granting edits", (
   const card = graph.createNode("FRAME", row.id, { layoutMode: "VERTICAL" });
   const chip = graph.createNode("RECTANGLE", card.id, {});
   const loose = graph.createNode("RECTANGLE", section.id, {});
+  const label = graph.createNode("TEXT", card.id, {});
+  const looseLabel = graph.createNode("TEXT", section.id, {});
   const group = graph.createNode("GROUP", row.id, {});
   const grouped = graph.createNode("FRAME", group.id, {});
   const hidden = graph.createNode("FRAME", card.id, { internalOnly: true });
@@ -155,7 +157,7 @@ test("selection reaches swatches through section rows without granting edits", (
   const session = bindDocument("swatch", graph);
   const a = session.attach("canvas"), b = session.attach("split", "read");
   equal(send(b, select(card.id)).selection, [card.id]);
-  for (const id of [row.id, card.id, chip.id]) {
+  for (const id of [row.id, card.id, chip.id, label.id]) {
     equal(send(a, select(id)).selection, [id]);
     reject(a, move(id, 10), "unknown-layer");
     reject(a, pick(id, 0.5), "unknown-layer");
@@ -163,7 +165,7 @@ test("selection reaches swatches through section rows without granting edits", (
     equal(a.beginDrag(id), null);
   }
   equal(send(a, select(chip.id, row.id)).selection, [row.id]);
-  for (const id of [loose.id, grouped.id, privateChip.id]) reject(a, select(id), "unknown-layer");
+  for (const id of [loose.id, looseLabel.id, grouped.id, privateChip.id]) reject(a, select(id), "unknown-layer");
   equal(b.snapshot().selection, [card.id]);
   equal(a.snapshot().revision, 0);
   equal(a.snapshot().dirty, false);

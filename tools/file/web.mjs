@@ -6207,7 +6207,7 @@ async function frameCards(browser, engine) {
 
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
-    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass"])
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack"])
       await sectionClicks(browser, engine, other);
   }
   const painted = scene === "section-painted";
@@ -6241,6 +6241,96 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene === "text-stack") {
+      await press(100, 110, "Stack");
+      await press(100, 110, "Stack");
+      await tab.keyboard.down("Meta");
+      try { await press(100, 60, "Title"); } finally { await tab.keyboard.up("Meta"); }
+      await press(100, 110, "Stack");
+      return;
+    }
+    if (scene === "painted-parent") {
+      await press(170, 70, "Light Row 1");
+      await press(240, 280, "");
+      await press(170, 70, "Light Row 1", "right");
+      await tab.keyboard.down("Meta");
+      try { await press(170, 70, "Rows"); } finally { await tab.keyboard.up("Meta"); }
+      return;
+    }
+    if (scene === "painted-row") {
+      await tab.mouse.dblclick(x + 100, y + 70);
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(), "Card 1");
+      await press(240, 104, "Card 2");
+      await tab.keyboard.down("Meta");
+      try { await press(240, 104, "Light Row 1"); } finally { await tab.keyboard.up("Meta"); }
+      return;
+    }
+    if (scene === "section-order") {
+      await press(135, 100, "First");
+      await canvas.press("Tab");
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(), "Third");
+      await press(220, 100, "Second", "right");
+      await press(135, 220, "First");
+      await tab.screenshot({ path: capture + "/" + engine + "-section-order.png" });
+      return;
+    }
+    if (scene === "section-swatches") {
+      async function drill(dx, dy, name) {
+        await tab.mouse.dblclick(x + dx, y + dy);
+        await board.waitFor();
+        assert.equal(await tab.locator(".inspector #name").innerText(), name);
+        assert(await tab.getByRole("spinbutton").first().isDisabled());
+      }
+      for (const [dx, dy, target] of [[170, 70, "Light Row 1"], [240, 130, "Rows"], [240, 104, "Light Row 1"]]) {
+        await press(dx, dy, target);
+        await press(240, 280, "");
+        await press(dx, dy, target, "right");
+        await press(240, 280, "");
+        for (const key of ["Meta", "Control"]) {
+          await tab.keyboard.down(key);
+          try { await press(dx, dy, "Rows"); } finally { await tab.keyboard.up(key); }
+          await press(240, 280, "");
+        }
+      }
+      // Deliver both clicks before the worker can acknowledge the first.
+      async function rapid(name) {
+        await canvas.evaluate((c, [x, y]) => {
+          for (const detail of [1, 2]) {
+            const options = { bubbles: true, cancelable: true, clientX: x, clientY: y,
+              detail, pointerId: 1, pointerType: "mouse", isPrimary: true };
+            c.dispatchEvent(new PointerEvent("pointerdown", { ...options, buttons: 1 }));
+            c.dispatchEvent(new MouseEvent("mousedown", { ...options, buttons: 1 }));
+            c.dispatchEvent(new PointerEvent("pointerup", options));
+            c.dispatchEvent(new MouseEvent("mouseup", options));
+          }
+        }, [x + 240, y + 70]);
+        await board.waitFor();
+        assert.equal(await tab.locator(".inspector #name").innerText(), name);
+      }
+      await rapid("Card 2");
+      await rapid("Light Row 1 Card 2");
+      await canvas.press("Shift+Enter");
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(), "Card 2");
+      await canvas.press("Tab");
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(), "Card 1");
+      await press(20, 250, "");
+      await press(20, 250, "Light");
+      await press(240, 280, "");
+      await press(240, 70, "Light Row 1");
+      await drill(240, 70, "Card 2");
+      await drill(240, 70, "Light Row 1 Card 2");
+      await press(380, 170, "Light Row 2");
+      await press(100, 470, "Dark Row 2");
+      await drill(100, 470, "Card 1");
+      await drill(100, 470, "Dark Row 2 Card 1");
+      await tab.screenshot({ path: capture + "/" + engine + "-swatches.png" });
+      await press(240, 280, "");
+      return;
     }
     if (scene.startsWith("over-")) {
       const transparent = scene === "over-glass";
@@ -6521,9 +6611,23 @@ async function largeCover(browser, engine, heavy = false, section = false) {
       assert.equal(await board.getAttribute("data-selection"), "");
       await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await board.waitFor();
-      assert.equal(await board.getAttribute("data-selection"), ids[0]);
+      assert.equal(await board.getAttribute("data-selection"), heavy ? "54727:23604" : ids[0]);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
-      if (heavy) await tab.screenshot({ path: capture + "/" + engine + "-material3.png" });
+      if (heavy) {
+        assert.equal(await tab.locator(".inspector #name").innerText(), "Introduction");
+        await tab.screenshot({ path: capture + "/" + engine + "-material3.png" });
+        // Overview copy is a text sibling in Body, near the bottom of the section.
+        const point = await canvas.evaluate(c => {
+          const m = c.getContext("2d").getTransform();
+          return [m.e + (2150 + 1937) * m.a, m.f + (-3033 + 5538) * m.d];
+        });
+        await tab.mouse.click(box.x + point[0], box.y + point[1]);
+        await board.waitFor();
+        assert.equal(await board.getAttribute("data-selection"), "58956:9357");
+        assert.equal(await tab.locator(".inspector #name").innerText(), "Overview copy");
+        assert(await tab.getByRole("spinbutton").first().isDisabled());
+        await tab.screenshot({ path: capture + "/" + engine + "-material3-text.png" });
+      }
     } else if (heavy) {
       await tab.screenshot({ path: capture + "/" + engine + "-nuxtui.png" });
     } else {

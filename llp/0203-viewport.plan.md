@@ -451,4 +451,16 @@
 
 [Select descendants of section rows without granting edits](../evidence/0203.md#select-descendants-of-section-rows-without-granting-edits) checks nested frame ancestry and edit refusal in two views.
 
-Next in step 3, check the pinned auto-layout swatch scene on the canvas.
+[Drill into rows and cards in sibling sections](../evidence/0203.md#drill-into-rows-and-cards-in-sibling-sections) checks successive double-clicks on the pinned auto-layout swatches.
+
+[Select auto layout gaps in section rows](../evidence/0203.md#select-auto-layout-gaps-in-section-rows) checks gaps between rows, cards and labels.
+
+[Respect first on top in auto layout sections](../evidence/0203.md#respect-first-on-top-in-auto-layout-sections) checks overlapping hits separately from Tab order.
+
+[Keep rapid swatch double clicks within their row](../evidence/0203.md#keep-rapid-swatch-double-clicks-within-their-row) checks selection before the first press is acknowledged.
+
+[Select the introduction and text on the Material cover](../evidence/0203.md#select-the-introduction-and-text-on-the-material-cover) checks read-only targets inside a real section with mixed children.
+
+[Reach clear cards inside painted rows](../evidence/0203.md#reach-clear-cards-inside-painted-rows) checks fallback to immediate child frames on painted gaps.
+
+Next in step 3, check mixed section navigation with hidden and locked siblings.

@@ -86,11 +86,12 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
 }
 
 function parentOf(rows, id) {
-  for (const frame of rows) {
-    for (const part of frame.parts ?? []) {
-      if (part.id === id) return frame;
-      if (part.contents?.some(child => child.id === id)) return part;
-    }
+  for (const row of rows) {
+    const children = row.parts ?? row.contents;
+    if (!children) continue;
+    if (children.some(child => child.id === id)) return row;
+    const parent = parentOf(children, id);
+    if (parent) return parent;
   }
 }
 
@@ -104,7 +105,8 @@ function findLayer(rows, id) {
 }
 
 function layerRows(row) {
-  return row.parts ? [row, ...row.parts.flatMap(part => [part, ...(part.contents ?? [])])] : [row];
+  const children = row.parts ?? row.contents;
+  return children ? [row, ...children.flatMap(layerRows)] : [row];
 }
 
 // Page guides apply to the whole moving selection. Nested layers are
@@ -1944,10 +1946,9 @@ class Workspace {
       const raster = this.images.get(row.id);
       if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
       if (selection.includes(row.id)) outlines.push({ x, y, row });
-      for (const child of row.parts ?? []) {
-        if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
-        for (const leaf of child.contents ?? []) {
-          if (!leaf.hidden && selection.includes(leaf.id)) outlines.push({ x: leaf.x, y: leaf.y, row: leaf });
+      if (row.parts && selection.length) {
+        for (const child of row.parts.flatMap(layerRows)) {
+          if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
         }
       }
     }
@@ -2044,6 +2045,7 @@ class Workspace {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) {
         const dx = x - r.x, dy = y - r.y;
+        if (r.textBox) return dx >= -pad && dy >= -pad && dx <= r.width + pad && dy <= r.height + pad;
         return dx >= 0 && dy >= 0 && (guide || (r.frame && (!r.parts || background))
           ? dx <= r.width && dy <= r.height
           : dx < r.width && dy < r.height);
@@ -2063,15 +2065,51 @@ class Workspace {
         // A frame in a section is already open. Its empty interior starts
         // a local marquee, while a secondary press selects the frame.
         if (row.section) {
+          const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+          // Find painted content first. A normal click stops at the first
+          // closed frame, a double-click enters just one more level.
+          const sectionHit = (parent, enter) => {
+            const children = parent.contents;
+            for (let k = 0; k < children.length; k++) {
+              const child = children[parent.firstOnTop ? k : children.length - 1 - k];
+              if (!child.frame) {
+                if (hits(child)) return child;
+                continue;
+              }
+              if (child.locked && !includeLocked) continue;
+              const inside = hits(child);
+              if (!inside && child.clip) continue;
+              const open = child.contents?.some(part => layerRows(part).some(item => selected.includes(item.id)));
+              const hit = child.contents && sectionHit(child, enter && open);
+              if (hit) return !child.locked && (open || enter || (!includeLocked && (e.metaKey || e.ctrlKey))) ? hit : child;
+              if (inside && child.hasPaint) {
+                if (!child.locked && (enter || open) && (includeLocked || !(e.metaKey || e.ctrlKey))) {
+                  const gap = child.contents?.findLast(item => item.frame && hits(item));
+                  if (gap) return gap;
+                }
+                return child;
+              }
+            }
+          };
           let fallback;
           for (let j = row.parts.length - 1; j >= 0; j--) {
             const frame = row.parts[j];
             const inside = hits(frame);
             if (frame.contents && (includeLocked || !frame.locked) && (inside || !frame.clip)) {
-              const leaf = frame.contents.findLast(hits);
+              const leaf = sectionHit(frame, drill);
               if (leaf) return row.locked ? row : frame.locked ? frame : leaf;
             }
             if (!inside) continue;
+            // A top-level auto-layout frame owns its gaps. On a plain
+            // press an immediate child frame can still take the point.
+            if (frame.ownsGaps || frame.hasPaint) {
+              if (row.locked) return row;
+              if (!frame.locked && (includeLocked || !(e.metaKey || e.ctrlKey))) {
+                const child = frame.contents?.findLast(item => item.frame && hits(item));
+                if (child) return child;
+              }
+              if (frame.ownsGaps) return frame;
+            }
             if (!frame.hasPaint) {
               if (!frame.contents) fallback ??= frame;
               continue;
@@ -2698,10 +2736,11 @@ class Workspace {
         // A nested selection has no move intent yet. Toggle it without
         // arming a top-level drag. Adding a child replaces its ancestor.
         if (hit.frame || hit.nested || selected.some(id => parentOf(rows, id))) {
-          const parent = parentOf(rows, hit.id);
-          const ancestor = parent && parentOf(rows, parent.id);
+          const ancestors = new Set();
+          for (let parent = parentOf(rows, hit.id); parent; parent = parentOf(rows, parent.id))
+            ancestors.add(parent.id);
           const ids = selected.includes(hit.id) ? selected.filter(id => id !== hit.id)
-            : [...selected.filter(id => !hit.nested || (id !== ancestor?.id && id !== parent?.id)), hit.id];
+            : [...selected.filter(id => !ancestors.has(id)), hit.id];
           e.preventDefault();
           this.fields.find(field => field.matches(":focus"))?.blur();
           return this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });

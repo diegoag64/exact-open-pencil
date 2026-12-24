@@ -2406,9 +2406,9 @@ final class Board: NSView, NSTextFieldDelegate {
       let ids: [String]
       if let hit, finishingEdit, !secondary, event.modifierFlags.contains(.shift) {
         let layers = state.panePages?[index].rows ?? state.rows
-        let parent = layers.parentOf(hit.id)
+        let ancestors = layers.ancestors(of: hit.id)
         ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
-          : selected.filter { hit.nested != true || ($0 != parent?.id && $0 != parent.flatMap { layers.parentOf($0.id)?.id }) } + [hit.id]
+          : selected.filter { !ancestors.contains($0) } + [hit.id]
       } else {
         ids = hit.map { (secondary || $0.nested == true) && selected.contains($0.id) ? selected : [$0.id] } ?? []
       }
@@ -2446,10 +2446,9 @@ final class Board: NSView, NSTextFieldDelegate {
     if let hit, event.modifierFlags.contains(.shift), !busy,
        rows.first?.parts != nil,
        hit.nested == true || selected.contains(where: { rows.parentOf($0) != nil }) {
-      let parent = rows.parentOf(hit.id)
-      let ancestor = parent.flatMap { rows.parentOf($0.id) }
+      let ancestors = rows.ancestors(of: hit.id)
       let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
-        : selected.filter { hit.nested != true || ($0 != ancestor?.id && $0 != parent?.id) } + [hit.id]
+        : selected.filter { !ancestors.contains($0) } + [hit.id]
       if state.activePane != nil {
         paneCommand("focusPane", index: index, ids: ids)
       } else {
