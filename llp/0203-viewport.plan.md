@@ -471,4 +471,6 @@
 
 [Filter hidden and locked frames from a section marquee](../evidence/0203.md#filter-hidden-and-locked-frames-from-a-section-marquee) compares mixed and entirely excluded marquee targets inside a painted board.
 
-Next in step 3, check rotated child hits inside section frames.
+[Hit rotated text in a clipped section frame](../evidence/0203.md#hit-rotated-text-in-a-clipped-section-frame) checks local text padding and parent clipping on both hosts.
+
+Next in step 3, check selection across rotated section children during zoom.

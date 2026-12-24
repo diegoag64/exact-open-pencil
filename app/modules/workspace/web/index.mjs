@@ -2045,7 +2045,10 @@ class Workspace {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) {
         const dx = x - r.x, dy = y - r.y;
-        if (r.textBox) return dx >= -pad && dy >= -pad && dx <= r.width + pad && dy <= r.height + pad;
+        if (r.textBox) {
+          const point = r.axes ? new DOMMatrix(r.axes).inverse().transformPoint({ x: dx, y: dy }) : { x: dx, y: dy };
+          return point.x >= -pad && point.y >= -pad && point.x <= r.width + pad && point.y <= r.height + pad;
+        }
         return dx >= 0 && dy >= 0 && (guide || (r.frame && (!r.parts || background))
           ? dx <= r.width && dy <= r.height
           : dx < r.width && dy < r.height);

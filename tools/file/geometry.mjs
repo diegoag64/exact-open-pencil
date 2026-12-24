@@ -172,6 +172,14 @@ for (const x of [20, 360])
     throw Error("Reference mixed marquee scope changed");
 await Bun.write(process.env.GEOMETRY + ".mixed-marquee.fig", (await figFormat.writeDocument(labels)).data);
 
+labels.updateNode(stackFrame.id, { clipsContent: true });
+labels.updateNode(labels.getChildren(stackFrame.id)[0].id, { rotation: 90, textAutoResize: "NONE" });
+for (const [x, y, name] of [[150, 110, "Title"], [168, 110, "Title"], [169, 110, "Board"],
+                            [100, 60, "Board"], [150, 40, "Board"]])
+  if (labels.hitTestDeep(x, y, labelPage, 3.5)?.name !== name)
+    throw Error("Reference rotated text changed at " + x + "," + y);
+await Bun.write(process.env.GEOMETRY + ".turned-title.fig", (await figFormat.writeDocument(labels)).data);
+
 // Negative spacing overlaps adjacent cards. FIG preserves both first-on-top
 // and the section clipping flag, which Core ignores on sections.
 const layers = new SceneGraph(), layerPage = layers.getPages()[0].id;

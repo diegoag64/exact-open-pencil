@@ -193,7 +193,7 @@ function hitRows(rows, sectionDepth = 0) {
       // Up to three frame levels in a section (rows, row, card).
       // Keep deeper or unsupported subtrees atomic.
       const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
-        (sectionDepth && c.type === "TEXT" && !c.rotation && !c.skew) ||
+        (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && !row.nested && c.clipsContent && c.layoutMode === "NONE")));
       const supported = children.every(supportedChild);
@@ -216,13 +216,7 @@ function hitRows(rows, sectionDepth = 0) {
         hitRows(parts, sectionDepth ? sectionDepth + 1 : 0);
       }
     }
-    if (n.type === "TEXT") {
-      // Text uses its padded layout box, independent of glyph ink.
-      row.textBox = true;
-      if (!n.visible) row.hidden = true;
-      continue;
-    }
-    if (n.type !== "RECTANGLE") continue;
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT") continue;
     if (!n.visible) {
       row.hidden = true;
       continue;
@@ -233,6 +227,11 @@ function hitRows(rows, sectionDepth = 0) {
       const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
       row.axes = [a, b, c, d, tx, ty];
       row.bounds = getNodeWorldBounds({ ...n, x: row.x, y: row.y });
+    }
+    if (n.type === "TEXT") {
+      // Text uses its padded layout box, independent of glyph ink.
+      row.textBox = true;
+      continue;
     }
     const visible = { visible: true, opacity: 1 };
     row.outline = {

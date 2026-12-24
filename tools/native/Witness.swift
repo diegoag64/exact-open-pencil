@@ -1543,9 +1543,9 @@ extension Board {
           print("guide lines passed")
           return
         }
-        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee"].contains(trial) {
+        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title"].contains(trial) {
           guard let window, let section = state?.rows.first, let children = section.parts,
-                children.count == (["section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee"].contains(trial) ? 1 : 2) else { throw Failure("Missing section frames") }
+                children.count == (["section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title"].contains(trial) ? 1 : 2) else { throw Failure("Missing section frames") }
           @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) -> NSEvent {
             let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
             return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: flags,
@@ -1564,6 +1564,20 @@ extension Board {
           @MainActor func click(_ x: CGFloat, _ y: CGFloat) {
             mouseDown(with: event(.leftMouseDown, x, y))
             mouseUp(with: event(.leftMouseUp, x, y))
+          }
+          if trial == "turned-title" {
+            let board = children[0]
+            guard let title = board.contents?.first?.contents?.first, title.axes != nil
+              else { throw Failure("Missing rotated title") }
+            let points: [(CGFloat, CGFloat, String)] = [(150, 110, title.id), (168, 110, title.id),
+              (169, 110, board.id), (100, 60, board.id), (150, 40, board.id)]
+            for (x, y, target) in points {
+              mouseDown(with: event(.leftMouseDown, x, y, [.command]))
+              mouseUp(with: event(.leftMouseUp, x, y, [.command]))
+              try await check([target])
+            }
+            print(trial + " passed")
+            return
           }
           if trial == "mixed-marquee" {
             guard let items = children[0].contents, items.count == 3,

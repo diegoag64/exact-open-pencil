@@ -228,13 +228,13 @@ struct Layer: Decodable {
       if let empty { return locked == true ? self : empty }
       guard secondary || guide || (deep && section == true), hasPaint == true else { return nil }
     }
-    if textBox == true {
-      let pad = guide ? 0 : 3.5 / scale
-      return point.x >= box.minX - pad && point.x <= box.maxX + pad &&
-        point.y >= box.minY - pad && point.y <= box.maxY + pad ? self : nil
-    }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
+    if textBox == true {
+      let pad = guide ? 0 : 3.5 / scale
+      return local.x >= -pad && local.x <= width + pad &&
+        local.y >= -pad && local.y <= height + pad ? self : nil
+    }
     if frame == true && outline == nil {
       return local.x >= 0 && local.y >= 0 && local.x <= box.width && local.y <= box.height ? self : nil
     }

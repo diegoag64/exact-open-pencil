@@ -6207,7 +6207,7 @@ async function frameCards(browser, engine) {
 
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
-    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee"])
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title"])
       await sectionClicks(browser, engine, other);
   }
   const painted = scene === "section-painted";
@@ -6241,6 +6241,18 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene === "turned-title") {
+      await tab.keyboard.down("Meta");
+      try {
+        await press(150, 110, "Title");
+        await tab.screenshot({ path: capture + "/" + engine + "-turned-title.png" });
+        await press(168, 110, "Title");
+        await press(169, 110, "Board");
+        await press(100, 60, "Board");
+        await press(150, 40, "Board");
+      } finally { await tab.keyboard.up("Meta"); }
+      return;
     }
     if (scene === "mixed-marquee") {
       for (const start of [20, 360]) {
