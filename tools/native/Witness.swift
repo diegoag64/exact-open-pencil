@@ -1093,7 +1093,7 @@ extension Board {
           print("selection keys passed")
           return
         }
-        if trial == "move-threshold" || trial == "first-move" || trial == "guide-snap" {
+        if trial == "move-threshold" || trial == "first-move" || trial == "guide-snap" || trial == "object-snap" {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
           @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false, bypass: Bool = false) {
             let box = project(row.box)
@@ -1106,6 +1106,37 @@ extension Board {
             case .leftMouseDragged: mouseDragged(with: event)
             default: mouseUp(with: event)
             }
+          }
+          if trial == "object-snap" {
+            guard state?.rows.last?.x == 160 else { throw Failure("Object target") }
+            apply(["kind": "select", "ids": [row.id]])
+            try await settle()
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 55, 5)
+            guard preview?.origin == CGPoint(x: 55, y: 5) else { throw Failure("Object threshold") }
+            fire(.leftMouseDragged, 57, 3)
+            guard preview?.origin == CGPoint(x: 60, y: 0) else { throw Failure("Object edges") }
+            fire(.leftMouseDragged, 57, 3, bypass: true)
+            guard preview?.origin == CGPoint(x: 57, y: 3) else { throw Failure("Object bypass") }
+            fire(.leftMouseDragged, 109, 98)
+            guard preview?.origin == CGPoint(x: 109, y: 100) else { throw Failure("Object anchors") }
+            fire(.leftMouseDragged, 57, 3)
+            fire(.leftMouseUp, 57, 3)
+            try await settle()
+            guard state?.selected?.box.origin == CGPoint(x: 60, y: 0) else { throw Failure("Object commit") }
+            history("undo")
+            try await settle()
+            apply(["kind": "addPageGuide", "axis": "x", "position": 155])
+            try await settle()
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 59, 3)
+            guard preview?.origin == CGPoint(x: 55, y: 0) else { throw Failure("Page guide precedence") }
+            cancelOperation(nil)
+            fire(.leftMouseUp, 59, 3)
+            try await settle()
+            guard state?.rows.first?.x == 0 else { throw Failure("Object cancellation") }
+            print("object snap passed")
+            return
           }
           if trial == "guide-snap" {
             let target = row.box.maxX + 20

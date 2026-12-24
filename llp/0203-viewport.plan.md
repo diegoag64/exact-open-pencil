@@ -313,4 +313,6 @@
 
 [Snap macOS moves to page guides](../evidence/0203.md#snap-macos-moves-to-page-guides) checks all three horizontal anchors, bypass and feedback.
 
-Next in step 3, align macOS moves with objects.
+[Align macOS moves with objects](../evidence/0203.md#align-macos-moves-with-objects) checks edge pairs, bypass and page guide precedence.
+
+Next in step 3, handle keys during macOS guide selection.

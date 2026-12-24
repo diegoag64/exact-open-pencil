@@ -794,6 +794,8 @@ def verify_page_visits(product, folder):
     rounded.mkdir()
     (rounded / "welcome.done").touch()
     (work / "geometry.fig.shapes.fig").rename(rounded / "gold-preview.fig")
+    result = launch(product, rounded, "object-snap", "wait:5000", "light")
+    assert "object snap passed" in result, result
     result = launch(product, rounded, "rounded-hover", "wait:5000", "light")
     assert "rounded hover passed" in result, result
     smooth = work / "smooth-hover"

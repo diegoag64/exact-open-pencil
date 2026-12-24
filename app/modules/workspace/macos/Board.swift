@@ -324,7 +324,14 @@ final class Board: NSView, NSTextFieldDelegate {
   private var movePane = 0
   private var moveBounds = CGRect.null
   private var moveGuides = [CanvasGuide]()
-  private var snapLines = [CanvasGuide]()
+  private var moveTargets = [CGRect]()
+  private struct SnapLine {
+    let axis: String
+    let position: CGFloat
+    var from: CGFloat
+    var to: CGFloat
+  }
+  private var snapLines = [SnapLine]()
   private var moveSelection = [String]()
   private var movable = [String]()
   private var removeOnClick: [String]?
@@ -1138,12 +1145,12 @@ final class Board: NSView, NSTextFieldDelegate {
           let line = NSBezierPath()
           if guide.axis == "x" {
             let x = pane.origin.x + guide.position * pane.scale
-            line.move(to: CGPoint(x: x, y: pane.bounds.minY))
-            line.line(to: CGPoint(x: x, y: pane.bounds.maxY))
+            line.move(to: CGPoint(x: x, y: pane.origin.y + guide.from * pane.scale))
+            line.line(to: CGPoint(x: x, y: pane.origin.y + guide.to * pane.scale))
           } else {
             let y = pane.origin.y + guide.position * pane.scale
-            line.move(to: CGPoint(x: pane.bounds.minX, y: y))
-            line.line(to: CGPoint(x: pane.bounds.maxX, y: y))
+            line.move(to: CGPoint(x: pane.origin.x + guide.from * pane.scale, y: y))
+            line.line(to: CGPoint(x: pane.origin.x + guide.to * pane.scale, y: y))
           }
           line.stroke()
         }
@@ -2106,6 +2113,8 @@ final class Board: NSView, NSTextFieldDelegate {
       movable = moveSelection.filter { !locked.contains($0) }
       movePane = index
       moveGuides = state.panePages?[index].guides ?? state.guides ?? []
+      let excluded = Set(moveSelection)
+      moveTargets = rows.compactMap { $0.hidden == true || excluded.contains($0.id) ? nil : $0.worldBox }
       let moving = Set(movable)
       moveBounds = candidates.reduce(CGRect.null) { moving.contains($1.id) ? $0.union($1.worldBox) : $0 }
       moveTarget = hit
@@ -2187,7 +2196,34 @@ final class Board: NSView, NSTextFieldDelegate {
           }
         }
         if let best {
-          snapLines.append(best)
+          snapLines.append(SnapLine(axis: axis, position: best.position, from: -1e6, to: 1e6))
+          return delta
+        }
+        // Match computeSnap's edge pairs and first correction on a tie.
+        // Equal-distance lines at the same position share one visible span.
+        let x = axis == "x"
+        var matches = [CGFloat: SnapLine]()
+        for target in moveTargets {
+          let low = x ? target.minX : target.minY
+          let high = x ? target.maxX : target.maxY
+          let middle = x ? target.midX : target.midY
+          for (anchor, at) in [(anchors[0], low), (anchors[0], high), (anchors[2], low),
+                               (anchors[2], high), (anchors[1], middle)] {
+            let diff = at - anchor
+            guard abs(diff) < 5 / moveScale, abs(diff) <= abs(delta) else { continue }
+            if abs(diff) < abs(delta) {
+              matches.removeAll(keepingCapacity: true)
+              delta = diff
+            }
+            let from = x ? min(box.minY, target.minY) : min(box.minX, target.minX)
+            let to = x ? max(box.maxY, target.maxY) : max(box.maxX, target.maxX)
+            matches[at] = SnapLine(axis: axis, position: at,
+                                   from: min(matches[at]?.from ?? from, from),
+                                   to: max(matches[at]?.to ?? to, to))
+          }
+        }
+        if !matches.isEmpty {
+          snapLines.append(contentsOf: matches.values)
           return delta
         }
         return floor(anchors[0] + 0.5) - anchors[0]
@@ -2305,6 +2341,7 @@ final class Board: NSView, NSTextFieldDelegate {
     marquee = nil
     moveTarget = nil
     moveGuides = []
+    moveTargets = []
     snapLines = []
     moveBounds = .null
     moveSelection = []
