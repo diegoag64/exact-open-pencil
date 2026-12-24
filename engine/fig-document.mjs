@@ -145,7 +145,7 @@ function hitRows(rows) {
     const visible = { visible: true, opacity: 1 };
     row.outline = {
       type: n.type, width: n.width, height: n.height, flipX: n.flipX, flipY: n.flipY,
-      cornerRadius: n.cornerRadius, independentCorners: n.independentCorners,
+      cornerRadius: n.cornerRadius, cornerSmoothing: n.cornerSmoothing, independentCorners: n.independentCorners,
       topLeftRadius: n.topLeftRadius, topRightRadius: n.topRightRadius,
       bottomLeftRadius: n.bottomLeftRadius, bottomRightRadius: n.bottomRightRadius,
       independentStrokeWeights: n.independentStrokeWeights, strokeWeight: n.strokeWeight,

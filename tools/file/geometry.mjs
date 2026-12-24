@@ -66,3 +66,9 @@ shapes.createNode("RECTANGLE", shapesPage.id, {
   strokes: [{ ...solid(0, 0, 1), weight: 12, align: "OUTSIDE" }],
 });
 await Bun.write(process.env.GEOMETRY + ".shapes.fig", (await figFormat.writeDocument(shapes)).data);
+
+const smooth = new SceneGraph();
+smooth.createNode("RECTANGLE", smooth.getPages()[0].id, {
+  width: 400, height: 400, cornerRadius: 96, cornerSmoothing: 1, fills: [solid(0, 1, 0)],
+});
+await Bun.write(process.env.GEOMETRY + ".smooth.fig", (await figFormat.writeDocument(smooth)).data);

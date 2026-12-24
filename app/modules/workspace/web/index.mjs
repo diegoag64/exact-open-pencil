@@ -1,4 +1,4 @@
-import { hitsShape, nodeCornerRadii, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
+import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
@@ -15,6 +15,19 @@ const grab = cursorFor(openHand, "grab");
 const grabbing = cursorFor(closedHand, "grabbing");
 const magnifyIn = cursorFor(zoomIn, "zoom-in");
 const magnifyOut = cursorFor(zoomOut, "zoom-out");
+
+// Keep document precision at high zoom. CanvasKit's arc flags map to
+// SVG large-arc and sweep as in core/io/formats/svg/paths.ts.
+function smoothOutline(node) {
+  const parts = [];
+  traceSmoothRect({
+    ...svgPathSink(parts, value => value),
+    arcToRotated(rx, ry, rotation, small, ccw, x, y) {
+      parts.push(`A${rx} ${ry} ${rotation} ${small ? 0 : 1} ${ccw ? 0 : 1} ${x} ${y}`);
+    },
+  }, node, { left: 0, top: 0, right: node.width, bottom: node.height });
+  return new Path2D(parts.join(""));
+}
 
 // Canvas2D counterpart of core/canvas/overlays/pixel-grid.sksl.
 // Fill the union once so intersections have the same alpha as each line.
@@ -1596,9 +1609,12 @@ class Workspace {
         ctx.save();
         ctx.translate(x + (outline.flipX ? width : 0), y + (outline.flipY ? height : 0));
         ctx.scale(outline.flipX ? -1 : 1, outline.flipY ? -1 : 1);
-        ctx.beginPath();
-        ctx.roundRect(0, 0, width, height, radii);
-        ctx.stroke();
+        if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
+        else {
+          ctx.beginPath();
+          ctx.roundRect(0, 0, width, height, radii);
+          ctx.stroke();
+        }
         ctx.restore();
       } else ctx.strokeRect(x, y, width, height);
     }

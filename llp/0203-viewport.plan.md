@@ -101,4 +101,6 @@
 
 [Web pixel grid](../evidence/0203.md#web-pixel-grid) checks device density, pan and the keyboard toggle.
 
-Next in step 2, check smoothed corners on the web hover outline.
+[Smoothed hover corners](../evidence/0203.md#smoothed-hover-corners) checks the smoothed path against a circular arc.
+
+Next in step 2, check hidden rectangle import and hit eligibility.
