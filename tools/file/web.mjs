@@ -12733,8 +12733,8 @@ async function paintImages(browser, engine) {
 async function paintDashes(browser, engine) {
   const rows = JSON.parse(await readFile(capture + "/overlap-dashes.json", "utf8"));
   assert.equal(rows.length, 6);
-  await withPaintFixture(browser, engine, "dashes", async canvas => {
-    for (const row of rows) {
+  await withPaintFixture(browser, engine, "dashes", async (canvas, tab) => {
+    async function check(row) {
       const samples = await canvas.evaluate((c, { x, y, alpha }) => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         if (a !== 1) throw Error("Expected 1× at 100%");
@@ -12745,6 +12745,23 @@ async function paintDashes(browser, engine) {
       // Use the pinned expectFigmaRow limits on each row independently.
       console.log(engine, row.name, "max", Math.max(...delta), "rms", rms);
       assert(Math.max(...delta) <= 10 && rms <= 3, engine + " dashed outline " + row.name);
+    }
+    for (const row of rows) await check(row);
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    for (const [index, field, other, value] of [
+      [0, "strokeCap", 1, "SQUARE"], [0, "strokeCap", 0, "ROUND"],
+      [3, "strokeJoin", 4, "BEVEL"], [3, "strokeJoin", 3, "ROUND"],
+    ]) {
+      await tab.locator(".layers button").first().click();
+      await idle.waitFor();
+      await tab.workers()[0].evaluate(({ index, field, value }) => {
+        const graph = self.viewportTestGraph();
+        const frame = graph.getChildren(graph.getPages()[0].id)[index];
+        graph.updateNode(graph.getChildren(frame.id)[0].id, { [field]: value });
+      }, { index, field, value });
+      await canvas.press("Escape");
+      await idle.waitFor();
+      await check({ ...rows[index], name: field + " " + value, alpha: rows[other].alpha });
     }
   });
 }
