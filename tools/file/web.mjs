@@ -7047,8 +7047,11 @@ async function largeCover(browser, engine, heavy = false, section = false) {
   }
 }
 
-async function navigationReversals(browser, engine, leaves = 0, nestedMaterial = false) {
-  if (leaves === "material3" && !nestedMaterial) await navigationReversals(browser, engine, leaves, true);
+async function navigationReversals(browser, engine, leaves = 0, nested = false) {
+  if (!nested && (leaves === "material3" || typeof leaves === "number" && leaves > 0))
+    await navigationReversals(browser, engine, leaves, true);
+  const label = nested && typeof leaves === "number"
+    ? await readFile(capture + "/geometry.fig." + leaves + ".label", "utf8") : null;
   if (!leaves) {
     for (const size of [500, 2000, "diagonal-caption"]) await navigationReversals(browser, engine, size);
   }
@@ -7106,7 +7109,11 @@ async function navigationReversals(browser, engine, leaves = 0, nestedMaterial =
         assert(Math.abs(zoom - fit) < 0.00001 && Math.abs(x + left * fit - Math.round((w - width * fit) / 2)) < 0.01 &&
           Math.abs(y + top * fit - Math.round((h - height * fit) / 2)) < 0.01, engine + " initial card fit " + leaves);
       } else assert.deepEqual([zoom, x, y], [1, 32, 40]);
-      if (nestedMaterial) {
+      if (label !== null) {
+        await tab.mouse.click(box.x + x + 392 * zoom, box.y + y + 217 * zoom);
+        await board.waitFor();
+        assert.equal(await tab.locator(".inspector #name").innerText(), "Label 1-9");
+      } else if (nested) {
         // The Overview copy text is near the lower right of Body.
         await tab.mouse.click(box.x + x + (2150 + 1937) * zoom, box.y + y + (-3033 + 5538) * zoom);
         await board.waitFor();
@@ -7121,7 +7128,7 @@ async function navigationReversals(browser, engine, leaves = 0, nestedMaterial =
       }
       const selected = await board.getAttribute("data-selection");
       if (caption) assert(selected && !cards.includes(selected) && !selected.includes(","));
-      else assert.equal(selected, nestedMaterial ? "58956:9357" : cards.at(-1));
+      else assert.equal(selected, label ?? (nested ? "58956:9357" : cards.at(-1)));
       assert.deepEqual(await camera(), [zoom, x, y], "selection changed the camera");
       // Pause at each reversal. Preserve the intervals within each burst.
       for (let i = 0; i < wheel.length;) {
@@ -7176,7 +7183,7 @@ async function navigationReversals(browser, engine, leaves = 0, nestedMaterial =
   }
   assert.equal(events, 49);
   assert.equal(checkpoints.length, 10);
-  const scene = nestedMaterial ? "material3-copy" : leaves;
+  const scene = label !== null ? leaves + "-label" : nested ? "material3-copy" : leaves;
   await writeFile(capture + "/" + engine + "-reversals-" + scene + ".json", JSON.stringify(checkpoints, null, 2));
 }
 
@@ -10059,6 +10066,55 @@ async function frameChild(browser, engine) {
   }
 }
 
+async function cardTap(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1280, height: 800 } });
+  tab.setDefaultTimeout(30000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.500.fig");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const label = await readFile(capture + "/geometry.fig.500.label", "utf8");
+    const point = await canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      const box = c.getBoundingClientRect();
+      return { x: box.x + m.e + 392 * m.a, y: box.y + m.f + 217 * m.d };
+    });
+    await canvas.evaluate(c => c.addEventListener("pointerdown", e => {
+      if (e.pointerType === "touch") c.dataset.cardTouch = e.pointerId;
+    }));
+    const released = () => canvas.evaluate(c => !!c.dataset.cardTouch && !c.hasPointerCapture(+c.dataset.cardTouch));
+    if (engine === "chromium") {
+      const session = await tab.context().newCDPSession(tab);
+      for (const reason of ["cancel", "escape", "blur"]) {
+        await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+        assert.equal(await released(), false);
+        if (reason === "escape") await tab.keyboard.press("Escape");
+        if (reason === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+        await session.send("Input.dispatchTouchEvent", {
+          type: reason === "cancel" ? "touchCancel" : "touchEnd", touchPoints: [],
+        });
+        await board.waitFor();
+        assert(await released(), reason);
+        assert.equal(await board.getAttribute("data-selection"), "", reason);
+      }
+    }
+    await tab.touchscreen.tap(point.x, point.y);
+    await board.waitFor();
+    assert(await released());
+    assert.equal(await board.getAttribute("data-selection"), label, engine);
+    assert.equal(await board.getAttribute("data-undo"), "");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function frameBox(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
@@ -11315,6 +11371,7 @@ async function viewportTests(browser, engine) {
   await childShift(browser, engine);
   await insideBox(browser, engine);
   await frameChild(browser, engine);
+  await cardTap(browser, engine);
   await frameBox(browser, engine);
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);

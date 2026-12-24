@@ -466,6 +466,12 @@ extension Board {
           print("temporary zoom passed")
           return
         }
+        if trial == "label-reversals" {
+          guard let window, let rows = state?.rows else { throw Failure("Missing label scene") }
+          let target = try await selectCardLabel(rows, window: window)
+          try await replayWheelReversals(window: window, target: target)
+          return
+        }
         if trial == "wheel-reversals" || trial == "caption-reversals" {
           guard let window, let row = state?.rows.first else { throw Failure("Missing reversal scene") }
           let target: String
@@ -2093,16 +2099,7 @@ extension Board {
           guard let window, let rows = state?.rows, rows.count == (trial == "frame-cards-500" ? 50 : 200)
             else { throw Failure("Expected all frame cards") }
           try profileCardHits(rows)
-          guard let label = rows[1].contents?.last, label.name == "Label 1-9"
-            else { throw Failure("Missing card label") }
-          let firstCard = project(rows[1].box)
-          let target = convert(CGPoint(x: firstCard.midX, y: firstCard.minY + 217 * singlePane.scale), to: nil)
-          mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: target, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-          try await settle()
-          guard state?.selection == [label.id], state?.revision == 0, !xField.isEnabled, !yField.isEnabled
-            else { throw Failure("Expected read-only label") }
+          _ = try await selectCardLabel(rows, window: window)
           for row in [rows[1], rows[rows.count - 1]] {
             let box = project(row.box)
             let point = convert(CGPoint(x: box.maxX - singlePane.scale, y: box.midY), to: nil)
@@ -3034,6 +3031,21 @@ extension Board {
         print("second-disposed", other.closed && other.state == nil)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func selectCardLabel(_ rows: [Layer], window: NSWindow) async throws -> String {
+    guard rows.count > 1 else { throw Failure("Missing second card") }
+    guard let label = rows[1].contents?.last, label.name == "Label 1-9"
+      else { throw Failure("Missing card label") }
+    let firstCard = project(rows[1].box)
+    let target = convert(CGPoint(x: firstCard.midX, y: firstCard.minY + 217 * singlePane.scale), to: nil)
+    mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: target, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+    try await settle()
+    guard state?.selection == [label.id], state?.revision == 0, !xField.isEnabled, !yField.isEnabled
+      else { throw Failure("Expected read-only label") }
+    return label.id
   }
 
   private func replayWheelReversals(window: NSWindow, target: String) async throws {

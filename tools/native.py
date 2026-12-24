@@ -808,6 +808,9 @@ def verify_page_visits(product, folder):
         result = launch(product, case, trial, "wait:12500", "light")
         assert trial + " passed" in result, result
         verify_card_reversals(product, case)
+        # Replay the same recordings with a nested selection.
+        result = launch(product, case, "label-reversals", "wait:12500", "light")
+        assert "wheel reversals passed 49 10" in result, result
     verify_card_profiles(work)
     if os.environ.get("PENCIL_LARGE_FIG") == "1":
         verify_cover_reversals(product, work)

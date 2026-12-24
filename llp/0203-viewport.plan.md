@@ -553,4 +553,6 @@
 
 [Select rendered card children](../evidence/0203.md#select-rendered-card-children) opens simple page-level auto-layout cards for read-only selection while retaining their padding.
 
-Next in step 3, replay reversals with a card label selected.
+[Replay navigation with card labels selected](../evidence/0203.md#replay-navigation-with-card-labels-selected) checks reversals, taps and cancellation against nested targets.
+
+Next in step 3, match the first hit on frames that resize to fit their contents.
