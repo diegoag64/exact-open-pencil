@@ -899,11 +899,11 @@ extension Board {
           print("turned rectangle passed")
           return
         }
-        if trial == "shift-move" {
+        if trial == "shift-move" || trial == "split-move" {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
           let first = rows[0], second = rows[1]
           let ids = [first.id, second.id]
-          let box = project(first.box)
+          var box = project(first.box)
           @MainActor func fire(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat = 0, shift: Bool = false) {
             let point = convert(CGPoint(x: box.minX + x, y: box.midY + y), to: nil)
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? [.shift] : [],
@@ -914,6 +914,42 @@ extension Board {
             case .leftMouseDragged: mouseDragged(with: event)
             default: mouseUp(with: event)
             }
+          }
+          if trial == "split-move" {
+            apply(["kind": "select", "ids": ids])
+            try await settle()
+            split(down: false)
+            try await settle()
+            zoomActive(to: 2)
+            try await settle()
+            guard panes.map({ $0.scale }) == [1, 2], state?.activePane == 1 else { throw Failure("Split move setup") }
+            box = panes[0].project(first.box)
+            fire(.leftMouseDown, 20)
+            fire(.leftMouseDragged, 38, 7)
+            guard preview?.minX == 18 else { throw Failure("Wrong inactive scale") }
+            fire(.leftMouseUp, 38, 7)
+            try await settle()
+            guard state?.activePane == 0, state?.paneSelections == [ids, []],
+                  state?.rows.map({ $0.x }) == [18, 58, 80],
+                  state?.rows.map({ $0.y }) == [7, 7, 0], state?.revision == 1
+              else { throw Failure("Inactive group move") }
+            box = panes[1].project(state!.rows[0].box)
+            fire(.leftMouseDown, 40)
+            fire(.leftMouseDragged, 60, -8)
+            fire(.leftMouseUp, 60, -8)
+            try await settle()
+            guard state?.activePane == 1, state?.paneSelections == [ids, [first.id]],
+                  state?.rows.map({ $0.x }) == [28, 58, 80],
+                  state?.rows.map({ $0.y }) == [3, 7, 0], state?.revision == 2
+              else { throw Failure("Inactive single move") }
+            box = panes[0].project(state!.rows[0].box)
+            fire(.leftMouseDown, 15, shift: true)
+            fire(.leftMouseUp, 15)
+            try await settle()
+            guard state?.activePane == 0, state?.paneSelections == [[second.id], [first.id]], state?.revision == 2
+              else { throw Failure("Inactive Shift click") }
+            print("split move passed")
+            return
           }
           fire(.leftMouseDown, 20)
           fire(.leftMouseUp, 20)
@@ -1699,6 +1735,7 @@ extension Board {
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
     mouseDown(with: click)
+    release(click)
     try await settle()
     guard state?.activePane == 1, state?.selected?.id == detail.id else { throw Failure("Inactive hit") }
     zoomActive(to: 2)

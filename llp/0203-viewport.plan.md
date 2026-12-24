@@ -259,4 +259,6 @@
 
 [Shift-select and move macOS rectangles](../evidence/0203.md#shift-select-and-move-macos-rectangles) checks active group movement, cancellation and Undo.
 
-Next in step 3, move rectangles on the first press in another macOS pane.
+[Move rectangles on the first press in another macOS pane](../evidence/0203.md#move-rectangles-on-the-first-press-in-another-macos-pane) checks two scales and selections while activating.
+
+Next in step 3, select macOS rectangles with a marquee.

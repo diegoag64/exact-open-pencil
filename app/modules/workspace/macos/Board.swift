@@ -296,6 +296,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   private var moveTarget: Layer?
+  private var moveScale: CGFloat = 1
   private var moveSelection = [String]()
   private var movable = [String]()
   private var removeOnClick: [String]?
@@ -1615,7 +1616,9 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       return
     }
-    if let current = state.activePane, index != current {
+    let activating = index != (state.activePane ?? 0)
+    if activating && (hit == nil || hit?.nested == true || hit?.frame == true ||
+                      busy || xField.currentEditor() != nil || yField.currentEditor() != nil) {
       paneCommand("focusPane", index: index, ids: hit.map { [$0.id] } ?? [])
       return
     }
@@ -1633,8 +1636,13 @@ final class Board: NSView, NSTextFieldDelegate {
         if shift { removeOnClick = selected.filter { $0 != hit.id } }
       } else {
         moveSelection = shift ? selected + [hit.id] : [hit.id]
+      }
+      if activating {
+        paneCommand("focusPane", index: index, ids: moveSelection)
+      } else if moveSelection != selected {
         apply(["kind": "select", "ids": moveSelection])
       }
+      moveScale = pane.scale
       let locked = Set(rectangles.filter { $0.locked == true }.map(\.id))
       movable = moveSelection.filter { !locked.contains($0) }
       moveTarget = hit
@@ -1667,7 +1675,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if event.modifierFlags.contains(.shift) {
       if abs(dx) >= abs(dy) { dy = 0 } else { dx = 0 }
     }
-    preview = row.box.offsetBy(dx: (dx / scale).rounded(), dy: (dy / scale).rounded())
+    preview = row.box.offsetBy(dx: (dx / moveScale).rounded(), dy: (dy / moveScale).rounded())
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
@@ -1691,7 +1699,13 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let box = preview, let row = moveTarget else {
       let ids = removeOnClick
       if start != nil { cancelOperation(nil) }
-      if let ids { apply(["kind": "select", "ids": ids]) }
+      if let ids {
+        if busy {
+          afterEdit = { [weak self] in self?.apply(["kind": "select", "ids": ids]) }
+        } else {
+          apply(["kind": "select", "ids": ids])
+        }
+      }
       return
     }
     let selected = moveSelection, ids = movable

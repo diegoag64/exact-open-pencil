@@ -815,6 +815,8 @@ def verify_page_visits(product, folder):
     locked.mkdir()
     (locked / "welcome.done").touch()
     (work / "geometry.fig.stack.fig").rename(locked / "gold-preview.fig")
+    result = launch(product, locked, "split-move", "wait:5000", "light")
+    assert "split move passed" in result, result
     result = launch(product, locked, "shift-move", "wait:5000", "light")
     assert "shift move passed" in result, result
     result = launch(product, locked, "locked-rectangles", "wait:4000", "light")
