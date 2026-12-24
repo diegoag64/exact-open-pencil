@@ -549,4 +549,6 @@
 
 [Use the flattened circle boundary for overlap](../evidence/0203.md#use-the-flattened-circle-boundary-for-overlap) tests two points at the same radius near a chord and a vertex.
 
-Next in step 3, isolate background viewport verification on macOS.
+[Run AppKit viewport checks independently](../evidence/0203.md#run-appkit-viewport-checks-independently) provides a focused signed background test command.
+
+Next in step 3, check direct label hits after card layout.

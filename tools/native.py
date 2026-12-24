@@ -1922,6 +1922,7 @@ def shadow(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -1937,11 +1938,18 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
+        if args.viewport:
+            target = Path(tmp) / "viewport-test"
         product = package(Path(tmp), target, not out)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
-            if args.check_panel:
+            if args.viewport:
+                verify_page_visits(product, folder)
+                print("Passed macOS page and viewport tests", flush=True)
+                if os.environ.get("PENCIL_LARGE_FIG") != "1":
+                    print("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)")
+            elif args.check_panel:
                 verify_panel(product, folder)
             else:
                 verify(product, folder, bun)
