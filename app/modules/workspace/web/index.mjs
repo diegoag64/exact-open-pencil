@@ -564,6 +564,9 @@ const mirrorKey = "pencil.mirrorInterface";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
 const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
+const fileKeys = {
+  KeyN: "new-design", KeyT: "new-tab", KeyO: "open", KeyS: "save-copy", KeyW: "close-tab", Comma: "settings",
+};
 const recentKey = "pencil.recent";
 const minZoom = 0.02;
 const recentViewKey = "open-pencil:home-files-view";
@@ -850,11 +853,20 @@ class Workspace {
       this.drops.push(...event.dataTransfer.files);
       this.openDrops();
     };
-    // Without this, Save behind a dialog offers to save the web page.
-    this.claimSave = event => {
-      if (event.key.toLowerCase() === "s" && event.metaKey !== event.ctrlKey && !event.altKey) event.preventDefault();
+    // Exact matches shortcuts by letter, which other scripts do not type. Use the
+    // key's position for those.
+    this.fileKeys = event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey === event.ctrlKey) return;
+      const latin = event.key.length !== 1 || event.key <= "~";
+      const save = latin ? event.key.toLowerCase() === "s" : event.code === "KeyS";
+      // Behind a dialog the browser would still offer to save the web page.
+      if (save) event.preventDefault();
+      const command = !latin && !event.shiftKey && (appleKeys ? event.metaKey : event.ctrlKey) && fileKeys[event.code];
+      if (!command || modal()) return;
+      event.preventDefault();
+      if (!event.repeat) this.events.emit("shortcut", command);
     };
-    window.addEventListener("keydown", this.claimSave);
+    window.addEventListener("keydown", this.fileKeys);
     window.addEventListener("dragover", this.dragFiles);
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
@@ -3661,7 +3673,7 @@ class Workspace {
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("keydown", this.refreshHover);
-    window.removeEventListener("keydown", this.claimSave);
+    window.removeEventListener("keydown", this.fileKeys);
     window.removeEventListener("keyup", this.refreshHover);
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();

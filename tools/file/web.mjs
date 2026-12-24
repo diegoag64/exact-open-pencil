@@ -2168,6 +2168,25 @@ async function fileShortcuts(browser, engine) {
       await tab.locator('[data-revision="2"][data-saved="2"][aria-busy="false"]').waitFor();
       assert.equal(await x.inputValue(), "91");
       await tab.locator("canvas:focus").waitFor();
+      // Russian and Arabic layouts type other letters on the same keys.
+      const typed = (key, code, repeat = false) => tab.evaluate(({ key, code, repeat, meta }) => {
+        const event = new KeyboardEvent("keydown", { key, code, repeat, metaKey: meta, ctrlKey: !meta,
+          bubbles: true, cancelable: true, composed: true });
+        document.activeElement.dispatchEvent(event);
+        return event.defaultPrevented;
+      }, { key, code, repeat, meta: mod === "Meta" });
+      await x.fill("92");
+      assert(await typed("ы", "KeyS"));
+      await tab.locator('[data-revision="3"][data-saved="3"][aria-busy="false"]').waitFor();
+      assert(await typed("б", "Comma"));
+      await byId("settings").waitFor();
+      assert(await typed("س", "KeyS"));
+      assert(!await typed("т", "KeyN"));
+      await tab.keyboard.press("Escape");
+      await byId("settings").waitFor({ state: "hidden" });
+      assert(await typed("т", "KeyN", true));
+      await settle();
+      assert.equal(await tabs.count(), 1);
       // A held key opens one tab, and an open menu closes.
       await byId("file-menu").click();
       await byId("file-new-tab").waitFor();
@@ -2185,7 +2204,7 @@ async function fileShortcuts(browser, engine) {
       for (const index of [0, 1, 2]) await reaches("Control+Tab", index);
       for (const index of [1, 0, 2]) await reaches("Control+Shift+Tab", index);
       await press("w");
-      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
       assert.equal(await tabs.count(), 1);
       const chosen = tab.waitForEvent("filechooser");
       await press("o");
@@ -2206,7 +2225,7 @@ async function fileShortcuts(browser, engine) {
       assert.equal(await tabs.count(), 2);
       assert(await byId("unsaved").isVisible());
       await byId("close-discard").click();
-      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
       assert.equal(await tabs.count(), 1);
     } catch (error) {
       throw new Error(`${platform}: ${error.message}`, { cause: error });

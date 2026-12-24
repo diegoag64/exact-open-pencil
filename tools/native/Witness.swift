@@ -4876,18 +4876,21 @@ extension Board {
   }
 
   private func verifyShortcuts(_ window: NSWindow) async throws {
-    func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async throws {
+    @discardableResult
+    func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async throws -> Bool {
       let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
       // A hidden test window never becomes key by itself. AppKit asks the key
       // window, then the menu bar, then types the key.
       window.becomeKey()
-      if !window.performKeyEquivalent(with: event), NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
+      let handled = window.performKeyEquivalent(with: event)
+      if !handled, NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
         window.sendEvent(event)
       }
       try await Task.sleep(nanoseconds: 350_000_000)
       try await settle()
+      return handled
     }
     func expect(_ value: Bool, _ label: String) throws {
       guard value else {
@@ -4931,9 +4934,12 @@ extension Board {
     try expect(active == document, "previous")
     try await press("\u{19}", 48, [.control, .shift])
     try expect(active.isEmpty, "previous reaches Home")
-    try await press("w", 13)
-    try expect(windowsClosed == 0 && order.count == 2, "close on Home keeps the window")
-    try await press("n", 45)
+    // A hidden window cannot close, so the app itself must take the key.
+    var kept = try await press("w", 13)
+    try expect(kept && windowsClosed == 0 && order.count == 2, "close on Home keeps the window")
+    kept = try await press("\u{446}", 13)
+    try expect(kept && windowsClosed == 0 && order.count == 2, "Russian close on Home keeps the window")
+    try await press("\u{442}", 45)
     try expect(order.count == 3 && state?.revision == 0, "new design")
     try await press("w", 13)
     try expect(windowsClosed == 0 && order.count == 2 && active == picker, "close design")

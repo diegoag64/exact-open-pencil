@@ -2335,12 +2335,19 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   var runShortcut: ((String) -> Void)?
+  // Exact matches shortcuts by character. The board gets the rest here, whatever
+  // has focus. Declining Cmd+W would let the menu bar close the window.
+  private func fileCommand(_ event: NSEvent) -> String? {
+    let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    // AppKit types Shift+Tab as a back-tab.
+    if event.keyCode == 48, flags == [.control, .shift] { return "previous-tab" }
+    // Other scripts type their own letters, so use the key's position.
+    guard flags == .command, let key = event.charactersIgnoringModifiers?.unicodeScalars.first, !key.isASCII else { return nil }
+    return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
+  }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    // AppKit types Shift+Tab as a back-tab, which Exact's key matching does not
-    // read as Tab. The board gets the key here whatever has focus.
-    if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.control, .shift],
-       !closed, window?.attachedSheet == nil {
-      runShortcut?("previous-tab")
+    if !closed, window?.attachedSheet == nil, let command = fileCommand(event) {
+      runShortcut?(command)
       return true
     }
     if viewShortcut(event) { return true }
