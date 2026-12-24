@@ -852,9 +852,18 @@ extension Board {
             }
             try await settle()
           }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
+          guard state?.selection == [frame.id] else { throw Failure("Missing guide preselection") }
           apply(["kind": "addPageGuide", "axis": "x", "position": frame.x - 30])
           try await settle()
+          guard state?.selection == [] else { throw Failure("Guide creation retained layers") }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
           try await drag(-25, 15, 80, cancel: true)
+          guard state?.selection == [] else { throw Failure("Guide press retained layers") }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
           guard state?.revision == 1 else { throw Failure("Cancelled transfer") }
           try await drag(-25, 15, 80)
           guard state?.guides?.isEmpty == true, state?.rows.first?.guides?.first?.position == 80
@@ -879,6 +888,32 @@ extension Board {
           history("undo")
           try await settle()
           guard state?.guides?.first?.position == frame.x + 340 else { throw Failure("Overshoot undo") }
+          guard window.makeFirstResponder(self) else { throw Failure("Guide keyboard focus") }
+          @MainActor func press(_ code: UInt16, repeatKey: Bool = false) async throws {
+            let text = code == 51 ? "\u{7f}" : "\u{f728}"
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeatKey, keyCode: code)!)
+            try await settle()
+          }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
+          try await drag(340, 15, 340)
+          guard state?.selection == [] else { throw Failure("Guide click retained layers") }
+          try await press(51, repeatKey: true)
+          guard state?.guides?.count == 1 else { throw Failure("Guide key repeat") }
+          try await press(51)
+          guard state?.guides?.isEmpty == true, state?.rows.first?.guides?.count == 1
+            else { throw Failure("Page guide Backspace") }
+          try await drag(95, 15, 140, copy: true)
+          try await press(117)
+          guard state?.rows.first?.guides?.map({ $0.position }) == [95]
+            else { throw Failure("Frame copy Delete") }
+          try await drag(95, 15, 95)
+          guard shortcut("G", code: 5, flags: [.shift]), shortcut("G", code: 5, flags: [.shift])
+            else { throw Failure("Guide visibility keys") }
+          try await press(51)
+          guard state?.rows.first?.guides?.count == 1 else { throw Failure("Stale guide key") }
           print("guide move passed")
           return
         }
@@ -895,15 +930,27 @@ extension Board {
               return data
             }
           }
+          guard window.makeFirstResponder(self) else { throw Failure("Guide focus") }
+          @MainActor func escapeGuide() {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+          }
           let blank = try patches()
           apply(["kind": "addPageGuide", "axis": "y", "position": frame.y + 75])
           try await settle()
+          let selectedPage = try patches()
+          escapeGuide()
           let page = try patches()
+          guard selectedPage[2] != page[2] else { throw Failure("Page guide selection") }
           guard page[0...1] == blank[0...1], page[2] != blank[2], page[3] != blank[3]
             else { throw Failure("Page guide line") }
           apply(["kind": "addFrameGuide", "id": frame.id, "axis": "x", "position": 80])
           try await settle()
+          let selectedFrame = try patches()
+          escapeGuide()
           let both = try patches()
+          guard selectedFrame[0] != both[0] else { throw Failure("Frame guide selection") }
           guard both[0] != page[0], both[1...] == page[1...], state?.revision == 2
             else { throw Failure("Frame guide segment") }
           guard window.makeFirstResponder(self), shortcut("G", code: 5, flags: [.shift]),

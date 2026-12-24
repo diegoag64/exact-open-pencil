@@ -661,6 +661,10 @@ final class Board: NSView, NSTextFieldDelegate {
     hoverArea = area
   }
 
+  private var selectedGuide: GuideHit? {
+    didSet { if oldValue != selectedGuide { needsDisplay = true } }
+  }
+  private var guideVisibility = 0
   private var hoveredGuide: GuideHit?
   private var guideCursorAxis: String? {
     didSet { if oldValue != guideCursorAxis { window?.invalidateCursorRects(for: self) } }
@@ -876,7 +880,8 @@ final class Board: NSView, NSTextFieldDelegate {
       if let drag = guideDrag, drag.index == index, drag.position != nil,
          let source = drag.source, source.owner == owner?.id, source.index == slot { continue }
       let highlighted = index == (state?.activePane ?? 0) && hoveredGuide?.owner == owner?.id && hoveredGuide?.index == slot
-      (highlighted ? hot : normal).setStroke()
+      let selected = index == (state?.activePane ?? 0) && selectedGuide?.owner == owner?.id && selectedGuide?.index == slot
+      (selected ? NSColor(srgbRed: 26/255, green: 115/255, blue: 242/255, alpha: 1) : highlighted ? hot : normal).setStroke()
       let offset = guide.position * pane.scale
       guard offset.isFinite else { continue }
       let path = NSBezierPath()
@@ -1181,6 +1186,10 @@ final class Board: NSView, NSTextFieldDelegate {
       }
     }
     pictures = cache
+    if replacing || state?.revision != next.revision || state?.page != next.page ||
+       state?.activePane != next.activePane || state?.selection != next.selection {
+      selectedGuide = nil
+    }
     state = next
     present(next)
   }
@@ -1267,6 +1276,7 @@ final class Board: NSView, NSTextFieldDelegate {
     resizing = nil
     anchors = tab?.anchors ?? [:]
     ratios = tab?.ratios ?? [:]
+    selectedGuide = nil
     state = tab?.state
     pictures = tab?.pictures ?? [:]
     filename = tab?.filename ?? ""
@@ -1484,18 +1494,35 @@ final class Board: NSView, NSTextFieldDelegate {
       remember(url)
     }
   }
-  private func submit(_ intent: [String: Any]) async throws {
+  private func submit(_ intent: [String: Any], visibility: Int? = nil) async throws {
     guard let state, let engine else { return }
     let result: Snapshot = try await engine.request(["op": "apply", "intent": intent,
       "revision": state.revision, "visit": state.visit, "requestId": UUID().uuidString])
     guard !closed else { return }
     try show(result)
+    selectedGuide = nil
+    if visibility == guideVisibility, !hiddenGuides.contains(active),
+       let kind = intent["kind"] as? String, ["addPageGuide", "addFrameGuide", "moveGuide"].contains(kind) {
+      let owner = intent[kind == "moveGuide" ? "to" : "id"] as? String
+      let guides = owner == nil ? result.guides : result.rows.first(where: { $0.id == owner })?.guides
+      let local = kind == "moveGuide" && (intent["from"] as? String) == owner
+      if let guides, let slot = local ? (intent["index"] as? Int) : guides.indices.last, guides.indices.contains(slot) {
+        selectedGuide = GuideHit(owner: owner, index: slot, axis: guides[slot].axis)
+      }
+    }
     if intent["kind"] as? String == "create" { window?.makeFirstResponder(self) }
   }
 
   private func apply(_ intent: [String: Any]) {
     guard state != nil else { return }
-    run { [self] in try await submit(intent) }
+    let visibility = guideVisibility
+    run { [self] in
+      if let kind = intent["kind"] as? String, ["addPageGuide", "addFrameGuide"].contains(kind),
+         state?.selection.isEmpty == false {
+        try await submit(["kind": "select", "ids": [String]()])
+      }
+      try await submit(intent, visibility: visibility)
+    }
   }
   func insert() {
     guard state?.tour != true else { return }
@@ -1547,6 +1574,8 @@ final class Board: NSView, NSTextFieldDelegate {
     if flags == [.shift], event.keyCode == 5 {
       if guideDrag != nil { cancelOperation(nil) }
       if !event.isARepeat {
+        guideVisibility += 1
+        selectedGuide = nil
         if !hiddenGuides.insert(active).inserted { hiddenGuides.remove(active) }
         clearHover()
         needsDisplay = true
@@ -1657,6 +1686,15 @@ final class Board: NSView, NSTextFieldDelegate {
     if traverseDividers(event, from: self) { return }
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
+    } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
+              !hiddenGuides.contains(active), start == nil, resizing == nil,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              [51, 117, 53].contains(event.keyCode) {
+      guard !busy, !event.isARepeat else { return }
+      if event.keyCode == 53 { selectedGuide = nil; return }
+      var intent: [String: Any] = ["kind": "removeGuide", "index": source.index]
+      if let owner = source.owner { intent["from"] = owner }
+      apply(intent)
     } else if !selectionKey(event) && !viewShortcut(event) {
       super.keyDown(with: event)
     }
@@ -1882,11 +1920,20 @@ final class Board: NSView, NSTextFieldDelegate {
     if !secondary, !busy, index == (state.activePane ?? 0), !hiddenGuides.contains(active),
        !state.framed || state.rows.first?.parts != nil, let source = guideHit(p, in: pane, state: state) {
       guard window?.makeFirstResponder(self) == true, !busy else { return }
+      if !state.selection.isEmpty {
+        let visibility = guideVisibility
+        run { [self] in
+          try await submit(["kind": "select", "ids": [String]()])
+          if visibility == guideVisibility { selectedGuide = source }
+        }
+      }
       start = p
+      selectedGuide = source
       guideDrag = GuideDrag(index: index, pane: pane, axis: source.axis,
                             source: event.modifierFlags.contains(.option) ? nil : source)
       return
     }
+    selectedGuide = nil
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
@@ -2071,6 +2118,18 @@ final class Board: NSView, NSTextFieldDelegate {
     if let drag = guideDrag {
       let point = convert(event.locationInWindow, from: nil)
       cancelOperation(nil)
+      // A fast drop can precede the reply clearing the layer selection.
+      func drop(_ intent: [String: Any]) {
+        if busy {
+          let visibility = guideVisibility
+          afterEdit = { [weak self] in
+            guard let self else { return }
+            self.run { try await self.submit(intent, visibility: visibility) }
+          }
+        } else {
+          apply(intent)
+        }
+      }
       let area = drag.pane.bounds
       func onCanvas(_ p: CGPoint) -> Bool {
         area.contains(p) && (!rulersVisible || (p.x >= area.minX + 20 && p.y >= area.minY + 20))
@@ -2082,7 +2141,7 @@ final class Board: NSView, NSTextFieldDelegate {
          pastRuler(last), pastRuler(point) {
         var intent: [String: Any] = ["kind": "removeGuide", "index": source.index]
         if let owner = source.owner { intent["from"] = owner }
-        apply(intent)
+        drop(intent)
         return
       }
       guard let position = drag.position, position.isFinite, let last = drag.lastPoint,
@@ -2091,11 +2150,11 @@ final class Board: NSView, NSTextFieldDelegate {
         var intent: [String: Any] = ["kind": "moveGuide", "index": source.index, "position": position]
         if let owner = source.owner { intent["from"] = owner }
         if let target = drag.owner { intent["to"] = target.id }
-        apply(intent)
+        drop(intent)
       } else if let frame = drag.owner {
-        apply(["kind": "addFrameGuide", "id": frame.id, "axis": drag.axis, "position": position])
+        drop(["kind": "addFrameGuide", "id": frame.id, "axis": drag.axis, "position": position])
       } else {
-        apply(["kind": "addPageGuide", "axis": drag.axis, "position": position])
+        drop(["kind": "addPageGuide", "axis": drag.axis, "position": position])
       }
       return
     }

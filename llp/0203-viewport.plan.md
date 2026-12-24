@@ -303,4 +303,8 @@
 
 [Remove guides dragged past macOS rulers](../evidence/0203.md#remove-guides-dragged-past-macos-rulers) checks deletion after overshoot and Undo.
 
-Next in step 3, select and delete macOS guides by key.
+[Select and delete macOS guides by key](../evidence/0203.md#select-and-delete-macos-guides-by-key) checks Escape, Backspace and Delete.
+
+[Clear macOS layers when selecting guides](../evidence/0203.md#clear-macos-layers-when-selecting-guides) checks guide presses and creation with an existing selection.
+
+Next in step 3, show macOS guide positions on rulers.
