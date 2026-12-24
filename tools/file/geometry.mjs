@@ -419,7 +419,8 @@ scope.updateNode(holder.id, { locked: false });
 const card = scope.createNode("FRAME", canvasPage.id, {
   x: 380, y: 30, width: 150, height: 200, fills: [solid(1, 0, 0)],
 });
-scope.createNode("RECTANGLE", card.id, { width: 100, height: 100, fills: [solid(0, 1, 0)] });
+// Keep this guide fixture atomic with an unsupported child shape.
+scope.createNode("ELLIPSE", card.id, { width: 100, height: 100, fills: [solid(0, 1, 0)] });
 await Bun.write(process.env.GEOMETRY + ".cards.fig", (await figFormat.writeDocument(scope)).data);
 
 // Run the pinned scene builder against a disposable graph before FIG export.

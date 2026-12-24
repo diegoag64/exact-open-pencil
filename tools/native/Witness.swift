@@ -3099,8 +3099,8 @@ extension Board {
     func location(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
       convert(project(CGRect(x: x, y: y, width: 0, height: 0)).origin, to: nil)
     }
-    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
-      NSEvent.mouseEvent(with: type, location: location(x, y), modifierFlags: [],
+    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+      NSEvent.mouseEvent(with: type, location: location(x, y), modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
     }
@@ -3123,6 +3123,35 @@ extension Board {
       guard state?.selection == [id], state?.revision == 0, state?.dirty == false
         else { throw Failure("Card gap selection") }
     }
+    guard let plain = state?.rows.last, plain.name == "Plain card",
+          let control = plain.contents?.last, control.name == "Plain card button",
+          window.makeFirstResponder(self) else { throw Failure("Missing plain card") }
+    mouseDown(with: event(.leftMouseDown, 500, 208))
+    mouseUp(with: event(.leftMouseUp, 500, 208))
+    try await settle()
+    guard state?.selection == [control.id] else { throw Failure("Plain button") }
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+    try await settle()
+    guard state?.selection == [plain.id] else { throw Failure("Plain parent") }
+    mouseDown(with: event(.leftMouseDown, 500, 300))
+    mouseUp(with: event(.leftMouseUp, 500, 300))
+    try await settle()
+    mouseMoved(with: event(.mouseMoved, 500, 300))
+    guard hover == nil, state?.selection == [] else { throw Failure("Plain background") }
+    mouseDown(with: event(.leftMouseDown, 500, 300))
+    mouseDragged(with: event(.leftMouseDragged, 560, 340))
+    mouseUp(with: event(.leftMouseUp, 560, 340))
+    try await settle()
+    guard state?.selection == [], state?.rows.last?.box == plain.box,
+          state?.revision == 0, state?.dirty == false, state?.undo == nil
+      else { throw Failure("Plain gap drag") }
+    mouseDown(with: event(.leftMouseDown, 500, 300, .command))
+    mouseUp(with: event(.leftMouseUp, 500, 300, .command))
+    try await settle()
+    guard state?.selection == [plain.id], state?.revision == 0, state?.dirty == false
+      else { throw Failure("Command plain gap") }
     print("click cards passed")
   }
 

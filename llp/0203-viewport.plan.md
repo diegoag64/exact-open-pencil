@@ -565,4 +565,6 @@
 
 [Highlight auto layout card padding](../evidence/0203.md#highlight-auto-layout-card-padding) shows the owning card on hover, clears it on exit and selects a child at its button.
 
-Next in step 3, match button and background hits on a plain sibling card.
+[Select a plain card button](../evidence/0203.md#select-a-plain-card-button) keeps plain padding available for a marquee while exposing rectangle children.
+
+Next in step 3, enter a nested board one frame at a time.

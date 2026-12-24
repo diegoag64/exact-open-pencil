@@ -2137,7 +2137,7 @@ class Workspace {
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (!guide && row.ownsGaps && row.contents && !row.hidden && (includeLocked || !row.locked) &&
+      if (!guide && row.contents && !row.hidden && (includeLocked || !row.locked) &&
           (row.clip ? hits(row) : !row.childrenInside ||
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
@@ -2237,6 +2237,11 @@ class Workspace {
         }
       }
       if (hits(row)) {
+        if (!guide && row.contents && !row.ownsGaps) {
+          if (!row.hasPaint) continue;
+          if (includeLocked || e.metaKey || e.ctrlKey) return row;
+          return background ? { ...row, parts: row.contents } : undefined;
+        }
         if (row.parts && (!background || !row.hasPaint)) continue;
         return row;
       }

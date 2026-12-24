@@ -10182,15 +10182,15 @@ async function clickCards(browser, engine) {
     const canvas = tab.locator("canvas[tabindex]:visible");
     const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
     await board.waitFor();
-    const [auto] = (await board.getAttribute("data-children")).split(",");
+    const [auto, plain] = (await board.getAttribute("data-children")).split(",");
     const at = (x, y) => canvas.evaluate((c, [x, y]) => {
       const m = c.getContext("2d").getTransform();
       return { x: m.e + x * m.a, y: m.f + y * m.d };
     }, [x, y]);
-    const edge = () => canvas.evaluate(c => {
+    const edge = (x = 100) => canvas.evaluate((c, x) => {
       const ctx = c.getContext("2d"), m = ctx.getTransform();
-      return Array.from(ctx.getImageData(m.e + 100 * m.a - 2, m.f + 300 * m.d, 5, 5).data);
-    });
+      return Array.from(ctx.getImageData(m.e + x * m.a - 2, m.f + 300 * m.d, 5, 5).data);
+    }, x);
     const before = await edge();
     const position = await at(200, 300);
     await canvas.hover({ position });
@@ -10204,6 +10204,35 @@ async function clickCards(browser, engine) {
     await canvas.click({ position: await at(200, 208) });
     await board.waitFor();
     assert.equal(await tab.locator("#name").textContent(), "Auto card button");
+    await canvas.click({ position: await at(500, 208) });
+    await board.waitFor();
+    assert.equal(await tab.locator("#name").textContent(), "Plain card button");
+    await canvas.press("Shift+Enter");
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), plain);
+    const gap = await at(500, 300);
+    await canvas.click({ position: gap });
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), "");
+    await canvas.hover({ position: await at(350, 300) });
+    const clean = await edge(400);
+    await canvas.hover({ position: gap });
+    assert.deepEqual(await edge(400), clean, engine + " plain gap hover");
+    const bounds = await canvas.boundingBox(), end = await at(560, 340);
+    await tab.mouse.down();
+    await tab.mouse.move(bounds.x + end.x, bounds.y + end.y, { steps: 4 });
+    await tab.mouse.up();
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), "");
+    await tab.screenshot({ path: capture + "/" + engine + "-plain-gap.png" });
+    for (const modifier of ["Meta", "Control"]) {
+      await canvas.click({ position: gap, modifiers: [modifier] });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), plain, engine + " " + modifier + " plain gap");
+      await canvas.click({ position: gap });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+    }
   } finally {
     await tab.close();
   }

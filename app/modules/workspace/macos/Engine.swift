@@ -148,7 +148,7 @@ struct Layer: Decodable {
   // A plain press on painted padding has no selectable layer, but it
   // stops the hit search and starts a marquee inside that container.
   func marqueeScope(at point: CGPoint, scale: CGFloat) -> Layer? {
-    guard let parts, hidden != true, locked != true else { return nil }
+    guard let parts = parts ?? contents, hidden != true, locked != true else { return nil }
     let inside = containsPoint(point)
     if section == true, inside || clip != true,
        let inner = parts.last(where: {
@@ -186,7 +186,7 @@ struct Layer: Decodable {
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
            deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
-    if !guide, nested != true, ownsGaps == true, let contents {
+    if !guide, nested != true, let contents {
       let pad = clip == true ? 0 : 3.5 / scale
       if (clip != true && childrenInside != true) ||
           (point.x >= box.minX - pad && point.x <= box.maxX + pad &&
@@ -198,6 +198,7 @@ struct Layer: Decodable {
           }
         }
       }
+      if ownsGaps != true && ((!secondary && !deep) || hasPaint != true) { return nil }
     }
     if let parts {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
@@ -429,10 +430,10 @@ struct Snapshot: Decodable {
       let ids = paneSelections?[index] ?? selection
       guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep,
                               drill: drill, selected: ids) else {
-        if row.section == true && row.marqueeScope(at: point, scale: scale) != nil { return nil }
+        if (row.section == true || row.contents != nil) && row.marqueeScope(at: point, scale: scale) != nil { return nil }
         continue
       }
-      if row.section != true, hit.ownsGaps != true, hit.locked != true, let contents = hit.contents {
+      if row.section != true, row.contents == nil, hit.locked != true, let contents = hit.contents {
         if deep || drill || contents.contains(where: { ids.contains($0.id) }) {
           for child in contents.reversed() {
             if let leaf = child.hit(at: point, scale: scale, secondary: secondary) { return leaf }

@@ -217,17 +217,20 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false) 
     }
     // A page-level auto-layout frame owns the gaps between its children.
     // Use rendered positions and retain document order for keyboard navigation.
-    if (!sectionDepth && !row.nested && simpleFrame(n) && n.layoutMode !== "NONE") {
+    // The leading plain frame uses parts below because it also owns guides.
+    if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
+      const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
       if (children.length && children.every(c => !c.internalOnly && !c.isMask &&
-          (c.type === "RECTANGLE" || (c.type === "TEXT" && !c.skew)))) {
+          (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)))) {
         row.clip = clipsChildren(n);
-        row.ownsGaps = true;
+        row.ownsGaps = auto;
+        if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
         // Skip whole cards on misses only when no paint can escape the box.
         row.childrenInside = children.every(c => !c.visible || (!c.rotation && !c.skew &&
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
-        row.firstOnTop = n.itemReverseZIndex;
+        row.firstOnTop = auto && n.itemReverseZIndex;
         row.contents = children.map(c => ({
           id: c.id, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
