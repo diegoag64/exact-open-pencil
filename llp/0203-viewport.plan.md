@@ -1,7 +1,8 @@
 # LLP 0203: Match input, selection and large-document navigation
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
+**Governs:** `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -19,3 +20,9 @@
 ## Verification
 
 3. Replay navigation recordings and nested rotated hit cases. Compare selected IDs, camera and zoom anchor at every pause. Cancel via Escape, touchcancel, blur and tab switch. No committed edit or retained capture may survive a cancellation. Run the 500 and 2,000 node profiles.
+
+## Proof
+
+[Cancel a web move](../evidence/0203.md#cancel-a-web-move) covers pointer capture and preview cleanup on blur, Escape and cancellation for an already selected rectangle.
+
+Next in step 1, check tab activation and hidden document cancellation during a drag.

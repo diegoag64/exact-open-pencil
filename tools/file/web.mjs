@@ -5201,6 +5201,70 @@ async function compactDrawer(browser, engine) {
   }
 }
 
+async function dragCancellation(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    // Blank design at 100%, 32 × 40 margin, rectangle at (16, 20).
+    const start = [x + 32 + 16 + 40, y + 40 + 20 + 30];
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const initial = await pixels();
+    for (const reason of ["window", "focus", "escape", "cancel", "release", "commit"]) {
+      const label = engine + " " + reason;
+      await tab.mouse.move(...start);
+      await canvas.evaluate(c => c.addEventListener("pointerdown", e => c.dataset.pointer = e.pointerId, { once: true }));
+      await tab.mouse.down();
+      await tab.mouse.move(start[0] + 42, start[1] + 12, { steps: 4 });
+      const captured = () => canvas.evaluate(c => c.hasPointerCapture(Number(c.dataset.pointer)));
+      assert(await captured(), label + " capture");
+      assert(await pixels() !== initial, label + " preview");
+      if (reason === "commit") {
+        await canvas.evaluate(c => {
+          c.dispatchEvent(new PointerEvent("pointercancel", { pointerId: Number(c.dataset.pointer) + 1 }));
+          c.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true }));
+        });
+        assert(await captured(), label + " ignore unrelated cancellation");
+      }
+      if (reason === "window") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+      if (reason === "focus") await byId("commands").focus();
+      if (reason === "escape") await tab.keyboard.press("Escape");
+      if (reason === "cancel") await canvas.evaluate(c =>
+        c.dispatchEvent(new PointerEvent("pointercancel", { pointerId: Number(c.dataset.pointer) })));
+      if (reason === "release") {
+        await canvas.evaluate(c => c.releasePointerCapture(Number(c.dataset.pointer)));
+        await tab.mouse.move(start[0] + 44, start[1] + 12);
+      }
+      if (reason !== "commit") {
+        assert(!await captured(), label + " release");
+        assert(await pixels() === initial, label + " restore");
+      }
+      await tab.mouse.move(start[0] + 60, start[1] + 20);
+      await tab.mouse.up();
+      if (reason !== "commit") {
+        assert(await pixels() === initial, label + " late move");
+        assert.equal(await board.getAttribute("data-revision"), "1", label);
+      }
+    }
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.equal(await board.getAttribute("data-undo"), "Move");
+    assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "76");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function workspaceAccessibility(browser, engine) {
   for (const touch of [false, true]) {
     const tab = await browser.newPage({ locale: touch ? "ar" : "en", hasTouch: touch,
@@ -5539,6 +5603,7 @@ async function pageWorker(browser, engine) {
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
+  await dragCancellation(browser, engine);
   await workspaceAccessibility(browser, engine);
   await workspaceScenario(browser, engine);
   await compactDrawer(browser, engine);

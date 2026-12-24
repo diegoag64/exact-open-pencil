@@ -310,6 +310,14 @@ class Workspace {
       }
     };
     window.addEventListener("beforeunload", this.beforeUnload);
+    this.cancelMove = () => {
+      if (!this.drag) return;
+      const { canvas, pointer } = this.drag;
+      this.drag = null;
+      if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+      this.paint();
+    };
+    window.addEventListener("blur", this.cancelMove);
     this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
     const demo = /^\/demo\/?$/.test(location.pathname);
     queueMicrotask(() => {
@@ -1504,32 +1512,30 @@ class Workspace {
         return;
       }
       c.setPointerCapture(e.pointerId);
-      this.drag = { ...hit, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      this.drag = { ...hit, canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
     };
     c.onpointermove = (e) => {
-      if (this.drag?.pointer !== e.pointerId) return;
+      if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       const row = this.selected();
       this.drag.x = row.x + Math.round((e.clientX - this.drag.startX) / pane.scale);
       this.drag.y = row.y + Math.round((e.clientY - this.drag.startY) / pane.scale);
       this.paint();
     };
     c.onpointerup = (e) => {
-      if (this.drag?.pointer !== e.pointerId) return;
+      if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       c.onpointermove(e);
       const { x, y, id } = this.drag;
       this.drag = null;
       this.apply({ kind: "move", id, x, y });
     };
-    const cancel = () => {
-      if (!this.drag) return;
-      const { pointer } = this.drag;
-      this.drag = null;
-      if (c.hasPointerCapture(pointer)) c.releasePointerCapture(pointer);
-      this.paint();
+    c.onblur = () => {
+      if (this.drag?.canvas === c) this.cancelMove();
     };
-    c.onpointercancel = c.onlostpointercapture = cancel;
+    c.onpointercancel = c.onlostpointercapture = e => {
+      if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) this.cancelMove();
+    };
     c.onkeydown = (e) => {
-      if (e.key === "Escape") cancel();
+      if (e.key === "Escape" && !e.isComposing) this.cancelMove();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
@@ -1568,6 +1574,8 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
+    window.removeEventListener("blur", this.cancelMove);
+    this.cancelMove();
     this.closed = true;
     this.stopObservingTabs?.();
     this.previews.destroy();
