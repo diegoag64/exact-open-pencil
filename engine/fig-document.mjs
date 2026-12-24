@@ -316,12 +316,10 @@ function savedCircle(node) {
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
-    // The web blend pass currently uses an sRGB surface. Leave P3 page
-    // paint on the host background until the scene can preserve its gamut.
+    // Native blend modes and web patch operators currently assume sRGB.
     if (graph.documentColorSpace === "srgb" && compositeModes.has(n.blendMode))
       row.blendMode = n.blendMode;
-    // The tab cover can request a Display P3 surface. Keep this separate
-    // from the sRGB blend path used by the board and native views.
+    // The web compositor implements these modes on a separate P3 surface.
     if (graph.documentColorSpace === "display-p3" && ["SCREEN", "MULTIPLY"].includes(n.blendMode))
       row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);

@@ -12773,7 +12773,7 @@ async function paintRoots(browser, engine) {
     assert.deepEqual(pixels, [blue, blue, [255, 0, 0, 255], blue, blue]);
     await tab.screenshot({ path: capture + "/" + engine + "-cover-stroke.png" });
   });
-  await withPaintFixture(browser, engine, "separate", async (_, tab) => {
+  await withPaintFixture(browser, engine, "separate", async (canvas, tab) => {
     await tab.getByTestId(/^tab-/).first().hover();
     const cover = tab.getByTestId("tabbar-preview").locator("img");
     const reference = JSON.parse(await readFile(capture + "/overlap-muted.json", "utf8"));
@@ -12788,24 +12788,64 @@ async function paintRoots(browser, engine) {
     });
     console.log(engine, "separate P3", pixels);
     const map = tab.locator(".minimap:visible canvas");
-    const colors = await map.evaluate(c => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      return [40, 120].map(x => [...ctx.getImageData(e + x * a, f + 40 * a, 1, 1).data]);
-    });
-    console.log(engine, "P3 map", colors);
-    assert(colors.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));
-    assert(pixels.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));
+    for (const view of [canvas, map]) {
+      const colors = await view.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [40, 120].map(x => [...ctx.getImageData(e + x * a, f + 40 * a, 1, 1).data]);
+      });
+      console.log(engine, view === canvas ? "P3 board" : "P3 map", colors);
+      assert(colors.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));
+      assert(pixels.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));
+    }
   });
-  await withPaintFixture(browser, engine, "rounded-page", async (_, tab) => {
+  await withPaintFixture(browser, engine, "rounded-page", async (canvas, tab) => {
     const reference = JSON.parse(await readFile(capture + "/overlap-rounded-page.json", "utf8"));
-    const [corner, center] = await tab.locator(".minimap:visible canvas").evaluate(c => {
+    for (const view of [canvas, tab.locator(".minimap:visible canvas")]) {
+      const [corner, center] = await view.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [30, 320].map(x => [...ctx.getImageData(e + x * a, f + x * a, 1, 1).data]);
+      });
+      console.log(engine, view === canvas ? "P3 board coverage" : "P3 map coverage", corner, center, reference);
+      assert.equal(corner[3], 0);
+      assert.equal(center[3], 255);
+      assert(reference.every((v, i) => Math.abs(v - center[i]) <= 3));
+    }
+    const seam = (c, cached) => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      return [30, 320].map(x => [...ctx.getImageData(e + x * a, f + x * a, 1, 1).data]);
+      if (a !== 1) throw Error("Expected unit scale");
+      const x = cached ? e + 512 : Math.round((e + 320) / 512) * 512;
+      if (x <= e + 10 || x >= e + 630) throw Error("No interior join");
+      return [x - 1, x].map(px => [...ctx.getImageData(px, f + 320, 1, 1).data]);
+    };
+    const direct = await canvas.evaluate(seam, false);
+    // Keep the requested grid under the 12-tile cache limit.
+    await tab.setViewportSize({ width: 1600, height: 1080 });
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await tab.locator(".layers button").first().click();
+    await idle.waitFor();
+    await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), draw = ctx.drawImage;
+      c.tiles = 0;
+      ctx.drawImage = function (image) {
+        if (image instanceof ImageBitmap && image.width === 512 && image.height === 512) c.tiles++;
+        return draw.apply(this, arguments);
+      };
     });
-    console.log(engine, "P3 map coverage", corner, center, reference);
-    assert.equal(corner[3], 0);
-    assert.equal(center[3], 255);
-    assert(reference.every((v, i) => Math.abs(v - center[i]) <= 3));
+    await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), page = graph.getPages()[0];
+      for (let i = 0; i < 63; i++) graph.createNode("RECTANGLE", page.id, {
+        x: i * 4, y: 0, width: 2, height: 2, fills: graph.getChildren(page.id)[0].fills,
+      });
+    });
+    await canvas.press("Escape");
+    await idle.waitFor();
+    assert(await canvas.evaluate(c => c.tiles > 0));
+    const cached = await canvas.evaluate(seam, true);
+    console.log(engine, "P3 joins", direct, cached);
+    for (const pixel of [...direct, ...cached]) {
+      assert.equal(pixel[3], 255);
+      assert(reference.every((v, i) => Math.abs(v - pixel[i]) <= 3));
+    }
   });
   // Leave unpainted pixels
   // transparent over the wide-gamut CSS page in both views.

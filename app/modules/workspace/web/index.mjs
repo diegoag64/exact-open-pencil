@@ -84,7 +84,13 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
   ctx.setTransform(fit.scale * ratio, 0, 0, fit.scale * ratio, fit.offsetX * ratio, fit.offsetY * ratio);
   ctx.imageSmoothingQuality = "high";
   if (color && rows.some(row => row.p3Blend)) {
-    drawWideMap(ctx, rows, images, color);
+    const layers = [];
+    for (const row of rows) {
+      const image = images.get(row.id);
+      if (image) layers.push({ bitmap: image.bitmap, x: row.x + image.dx, y: row.y + image.dy,
+        blendMode: row.p3Blend });
+    }
+    drawWideLayers(ctx, layers, color);
     return;
   }
   paintBackdrop(ctx, rows, color);
@@ -94,36 +100,61 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
   }
 }
 
-// Blend over the page in P3. Retain the CSS page in uncovered pixels,
-// including holes inside layer images. Only read back the small overview.
-function drawWideMap(ctx, rows, images, color) {
-  const surface = document.createElement("canvas");
-  const width = surface.width = ctx.canvas.width;
-  const height = surface.height = ctx.canvas.height;
-  if (!width || !height) return;
-  const wide = surface.getContext("2d", { colorSpace: "display-p3" });
+// Bound the P3 intermediate and its coverage mask even on a Retina board.
+// Work in device pixels so adjoining patches sample identical world positions.
+function drawWideLayers(ctx, layers, color) {
+  const { a, e, f } = ctx.getTransform();
+  const width = Math.min(512, ctx.canvas.width), height = Math.min(512, ctx.canvas.height);
+  if (!width || !height || !layers.length) return;
+  const surface = space => {
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const g = c.getContext("2d", { colorSpace: space, willReadFrequently: space === "srgb" });
+    g.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
+    g.imageSmoothingQuality = ctx.imageSmoothingQuality;
+    return g;
+  };
+  const wide = surface("display-p3"), mask = surface("srgb");
   wide.fillStyle = color;
-  wide.fillRect(0, 0, width, height);
-  wide.setTransform(ctx.getTransform());
-  wide.imageSmoothingQuality = ctx.imageSmoothingQuality;
-  for (const row of rows) {
-    const raster = images.get(row.id);
-    if (!raster) continue;
-    const x = row.x + raster.dx, y = row.y + raster.dy;
-    ctx.drawImage(raster.bitmap, x, y);
-    drawRaster(wide, { blendMode: row.p3Blend }, raster.bitmap, x, y);
-  }
-  // The result already includes partial coverage against the page.
-  const mask = ctx.getImageData(0, 0, width, height);
-  for (let i = 3; i < mask.data.length; i += 4) {
-    if (mask.data[i]) mask.data[i] = 255;
-  }
-  ctx.putImageData(mask, 0, 0);
   ctx.save();
-  ctx.resetTransform();
-  ctx.globalCompositeOperation = "source-in";
-  ctx.drawImage(surface, 0, 0);
-  ctx.restore();
+  try {
+    ctx.resetTransform();
+    for (let top = 0; top < ctx.canvas.height; top += height) {
+      for (let left = 0; left < ctx.canvas.width; left += width) {
+        let started = false;
+        for (const layer of layers) {
+          const { bitmap, x, y } = layer;
+          if (x * a + e >= left + width || y * a + f >= top + height ||
+              (x + bitmap.width) * a + e <= left || (y + bitmap.height) * a + f <= top) continue;
+          if (!started) {
+            started = true;
+            wide.resetTransform();
+            wide.fillRect(0, 0, width, height);
+            mask.resetTransform();
+            mask.clearRect(0, 0, width, height);
+            wide.setTransform(a, 0, 0, a, e - left, f - top);
+            mask.setTransform(wide.getTransform());
+          }
+          mask.drawImage(bitmap, x, y);
+          drawRaster(wide, layer, bitmap, x, y);
+        }
+        if (!started) continue;
+        // The mixed result already includes partial coverage against the page.
+        const coverage = mask.getImageData(0, 0, width, height);
+        for (let i = 3; i < coverage.data.length; i += 4)
+          if (coverage.data[i]) coverage.data[i] = 255;
+        mask.putImageData(coverage, 0, 0);
+        mask.resetTransform();
+        mask.globalCompositeOperation = "source-in";
+        mask.drawImage(wide.canvas, 0, 0);
+        mask.globalCompositeOperation = "source-over";
+        ctx.drawImage(mask.canvas, left, top);
+      }
+    }
+  } finally {
+    ctx.restore();
+  }
 }
 
 function parentOf(rows, id) {
@@ -220,7 +251,7 @@ function paintTiles(pane, ctx, snapshot, rows, images, moving, selection) {
       const tile = surface.getContext("2d");
       tile.setTransform(1, 0, 0, 1, -x, -y);
       paintBackdrop(tile, rows, ctx.canvas.style.backgroundColor);
-      drawScene(tile, snapshot, rows, images, null, []);
+      drawScene(tile, snapshot, rows, images, null, [], ctx.canvas.style.backgroundColor);
       if (tile.isContextLost?.()) {
         releaseTiles(pane);
         return false;
@@ -237,7 +268,8 @@ function paintTiles(pane, ctx, snapshot, rows, images, moving, selection) {
 
 // Collect overlay placements alongside the bitmaps so a later sibling
 // cannot cover the outline of an earlier selection.
-function drawScene(ctx, snapshot, rows, images, moving, selection) {
+function drawScene(ctx, snapshot, rows, images, moving, selection, color) {
+  const layers = color && rows.some(row => row.p3Blend) ? [] : null;
   // The pane camera is a positive uniform scale and translation.
   // Cull the exported ink, including overflow, independently of overlays.
   const { a, e, f } = ctx.getTransform();
@@ -254,8 +286,10 @@ function drawScene(ctx, snapshot, rows, images, moving, selection) {
     if (raster) {
       const { bitmap, dx, dy } = raster;
       const u = x + dx, v = y + dy;
-      if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top)
-        drawRaster(ctx, row, bitmap, u, v);
+      if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top) {
+        if (layers) layers.push({ bitmap, x: u, y: v, blendMode: row.p3Blend });
+        else drawRaster(ctx, row, bitmap, u, v);
+      }
     }
     if (selection.includes(row.id)) outlines.push({ x, y, row });
     const children = row.parts ?? row.contents;
@@ -265,6 +299,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection) {
       }
     }
   }
+  if (layers) drawWideLayers(ctx, layers, color);
   return outlines;
 }
 
@@ -2210,7 +2245,7 @@ class Workspace {
     let outlines = [];
     if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
-      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection);
+      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, canvas.style.backgroundColor);
     }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);

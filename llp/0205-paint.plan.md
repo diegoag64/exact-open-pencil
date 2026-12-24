@@ -195,4 +195,6 @@
 
 [Blend P3 artwork inside the web minimap](../evidence/0205.md#blend-p3-artwork-inside-the-web-minimap) checks two separate blends and partial coverage.
 
-Next in step 1, blend separate P3 layers on the web board.
+[Blend separate P3 layers on the web board](../evidence/0205.md#blend-separate-p3-layers-on-the-web-board) checks direct and tiled P3 output.
+
+Next in step 1, check six separate P3 blend modes on the board, minimap and cover.
