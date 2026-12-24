@@ -1093,12 +1093,12 @@ extension Board {
           print("selection keys passed")
           return
         }
-        if trial == "move-threshold" || trial == "first-move" {
+        if trial == "move-threshold" || trial == "first-move" || trial == "guide-snap" {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
-          @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false) {
+          @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false, bypass: Bool = false) {
             let box = project(row.box)
             let point = convert(CGPoint(x: box.midX + dx, y: box.midY + dy), to: nil)
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? [.shift] : [],
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? [.shift] : bypass ? [.control] : [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             switch type {
@@ -1106,6 +1106,41 @@ extension Board {
             case .leftMouseDragged: mouseDragged(with: event)
             default: mouseUp(with: event)
             }
+          }
+          if trial == "guide-snap" {
+            let target = row.box.maxX + 20
+            apply(["kind": "addPageGuide", "axis": "x", "position": target])
+            try await settle()
+            apply(["kind": "select", "ids": [row.id]])
+            try await settle()
+            @MainActor func strip() throws -> Data {
+              let at = project(row.box).maxX + 20
+              let area = CGRect(x: at - 3, y: project(row.box).maxY + 25, width: 6, height: 10)
+              guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Guide snap image") }
+              cacheDisplay(in: area, to: rep)
+              return rep.representation(using: .png, properties: [:])!
+            }
+            let idle = try strip()
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 15, 0)
+            guard preview?.minX == row.x + 15, try strip() == idle else { throw Failure("Guide snap threshold") }
+            fire(.leftMouseDragged, 17, 0)
+            guard preview?.maxX == target else { throw Failure("Guide snap edge") }
+            guard try strip() != idle else { throw Failure("Guide snap feedback") }
+            fire(.leftMouseDragged, 17, 0, bypass: true)
+            guard preview?.minX == row.x + 17, try strip() == idle else { throw Failure("Guide snap bypass") }
+            fire(.leftMouseDragged, 17 + row.box.width, 0)
+            guard preview?.minX == target else { throw Failure("Guide snap start") }
+            fire(.leftMouseDragged, 17 + row.box.width / 2, 0)
+            guard preview?.midX == target else { throw Failure("Guide snap center") }
+            fire(.leftMouseUp, 17 + row.box.width / 2, 0)
+            try await settle()
+            guard state?.selected?.box.midX == target, try strip() == idle else { throw Failure("Guide snap commit") }
+            history("undo")
+            try await settle()
+            guard state?.rows.first?.x == row.x else { throw Failure("Guide snap undo") }
+            print("guide snap passed")
+            return
           }
           if trial == "first-move" {
             for mode in ["cancel", "fast", "slow"] {

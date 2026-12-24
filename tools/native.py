@@ -758,6 +758,8 @@ def verify_page_visits(product, folder):
     assert "space pan passed" in result, result
     result = launch(product, work / "hidden", "split-pan", "wait:5000", "light")
     assert "split pan passed" in result, result
+    result = launch(product, work / "hidden", "guide-snap", "wait:5000", "light")
+    assert "guide snap passed" in result, result
     result = launch(product, work / "hidden", "first-move", "wait:5000", "light")
     assert "first move passed" in result, result
     result = launch(product, work / "hidden", "move-threshold", "wait:5000", "light")

@@ -321,6 +321,10 @@ final class Board: NSView, NSTextFieldDelegate {
   private var marquee: Marquee?
   private var moveTarget: Layer?
   private var moveScale: CGFloat = 1
+  private var movePane = 0
+  private var moveBounds = CGRect.null
+  private var moveGuides = [CanvasGuide]()
+  private var snapLines = [CanvasGuide]()
   private var moveSelection = [String]()
   private var movable = [String]()
   private var removeOnClick: [String]?
@@ -1126,6 +1130,22 @@ final class Board: NSView, NSTextFieldDelegate {
           border.close()
           border.lineWidth = highlighted ? 1 : 2
           border.stroke()
+        }
+      }
+      if index == movePane && !snapLines.isEmpty {
+        NSColor(srgbRed: 1, green: 0, blue: 143/255, alpha: 1).setStroke()
+        for guide in snapLines {
+          let line = NSBezierPath()
+          if guide.axis == "x" {
+            let x = pane.origin.x + guide.position * pane.scale
+            line.move(to: CGPoint(x: x, y: pane.bounds.minY))
+            line.line(to: CGPoint(x: x, y: pane.bounds.maxY))
+          } else {
+            let y = pane.origin.y + guide.position * pane.scale
+            line.move(to: CGPoint(x: pane.bounds.minX, y: y))
+            line.line(to: CGPoint(x: pane.bounds.maxX, y: y))
+          }
+          line.stroke()
         }
       }
       if let rect = boxDrag?.rect {
@@ -2084,6 +2104,10 @@ final class Board: NSView, NSTextFieldDelegate {
       moveScale = pane.scale
       let locked = Set(candidates.filter { $0.locked == true }.map(\.id))
       movable = moveSelection.filter { !locked.contains($0) }
+      movePane = index
+      moveGuides = state.panePages?[index].guides ?? state.guides ?? []
+      let moving = Set(movable)
+      moveBounds = candidates.reduce(CGRect.null) { moving.contains($1.id) ? $0.union($1.worldBox) : $0 }
       moveTarget = hit
       start = p
     } else {
@@ -2148,7 +2172,33 @@ final class Board: NSView, NSTextFieldDelegate {
     if event.modifierFlags.contains(.shift) {
       if abs(dx) >= abs(dy) { dy = 0 } else { dx = 0 }
     }
-    preview = row.box.offsetBy(dx: (dx / moveScale).rounded(), dy: (dy / moveScale).rounded())
+    dx /= moveScale
+    dy /= moveScale
+    snapLines.removeAll(keepingCapacity: true)
+    if !event.modifierFlags.contains(.control), !moveBounds.isNull {
+      let box = moveBounds.offsetBy(dx: dx, dy: dy)
+      func correction(_ axis: String, _ anchors: [CGFloat]) -> CGFloat {
+        var best: CanvasGuide?
+        var delta = 5 / moveScale
+        for guide in moveGuides where guide.axis == axis {
+          for anchor in anchors {
+            let diff = guide.position - anchor
+            if abs(diff) < abs(delta) { delta = diff; best = guide }
+          }
+        }
+        if let best {
+          snapLines.append(best)
+          return delta
+        }
+        return floor(anchors[0] + 0.5) - anchors[0]
+      }
+      dx += correction("x", [box.minX, box.midX, box.maxX])
+      dy += correction("y", [box.minY, box.midY, box.maxY])
+      if event.modifierFlags.contains(.shift) {
+        if abs(dx) >= abs(dy) { dy = 0 } else { dx = 0 }
+      }
+    }
+    preview = row.box.offsetBy(dx: dx, dy: dy)
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
@@ -2254,6 +2304,9 @@ final class Board: NSView, NSTextFieldDelegate {
     guideDrag = nil
     marquee = nil
     moveTarget = nil
+    moveGuides = []
+    snapLines = []
+    moveBounds = .null
     moveSelection = []
     movable = []
     removeOnClick = nil

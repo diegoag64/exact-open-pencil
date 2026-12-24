@@ -311,4 +311,6 @@
 
 [Show macOS guide positions on rulers](../evidence/0203.md#show-macos-guide-positions-on-rulers) checks selected and hovered guide labels.
 
-Next in step 3, snap macOS moves to page guides.
+[Snap macOS moves to page guides](../evidence/0203.md#snap-macos-moves-to-page-guides) checks all three horizontal anchors, bypass and feedback.
+
+Next in step 3, align macOS moves with objects.
