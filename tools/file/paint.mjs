@@ -589,3 +589,30 @@ for (const [index, paint] of [
   customGraph.createNode("RECTANGLE", customPage, { x: index * 8, width: 4, height: 4, fills: [], ...paint });
 }
 await Bun.write(path + "-custom.fig", (await figFormat.writeDocument(customGraph)).data);
+
+// The CPU export path should not bake screen grain into a reusable layer.
+const glowGraph = new SceneGraph();
+const glowGround = 30 / 255;
+const glowFrame = glowGraph.createNode("FRAME", glowGraph.getPages()[0].id, {
+  width: 400, height: 400, fills: [ink(glowGround, glowGround, glowGround)],
+});
+const glowEffect = (radius, a) => ({
+  type: "DROP_SHADOW", radius, spread: 0, offset: { x: 0, y: 0 },
+  color: { r: 1, g: 0.75, b: 0.56, a }, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
+});
+glowGraph.createNode("RECTANGLE", glowFrame.id, {
+  x: 100, y: 30, width: 200, height: 20, fills: [ink(1, 1, 1)],
+  effects: [glowEffect(16, 0.16), glowEffect(8, 0.1), glowEffect(4, 0.08)],
+});
+glowGraph.createNode("RECTANGLE", glowFrame.id, {
+  x: 50, y: 140, width: 300, height: 40, fills: [{
+    ...ink(1, 1, 1), type: "GRADIENT_LINEAR", gradientTransform: horizontal.gradientTransform,
+    gradientStops: [0.1, 0].map((a, position) => ({ position, color: { r: 1, g: 1, b: 1, a } })),
+  }],
+});
+glowGraph.createNode("ELLIPSE", glowFrame.id, {
+  x: 100, y: 180, width: 200, height: 200,
+  arcData: { startingAngle: 0, endingAngle: Math.PI, innerRadius: 0 },
+  fills: [ink(1, 1, 1)], effects: [glowEffect(16, 0.16)],
+});
+await Bun.write(path + "-grain.fig", (await figFormat.writeDocument(glowGraph)).data);

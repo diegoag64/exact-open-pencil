@@ -12681,6 +12681,26 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintGrain(browser, engine) {
+  await withPaintFixture(browser, engine, "grain", async canvas => {
+    const stats = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      const { data } = ctx.getImageData(e, f, 400, 400);
+      const red = (x, y) => data[(y * 400 + x) * 4];
+      const rows = Array.from({ length: 14 }, (_, y) =>
+        new Set(Array.from({ length: 140 }, (_, x) => red(x + 130, y + 14))));
+      const cols = Array.from({ length: 280 }, (_, x) =>
+        new Set(Array.from({ length: 30 }, (_, y) => red(x + 60, y + 145))));
+      return [rows.filter(s => s.size > 1).length, cols.filter(s => s.size > 1).length,
+        red(200, 27) - red(200, 14), red(60, 160) - red(339, 160)];
+    });
+    console.log(engine, "grain", stats);
+    assert.deepEqual(stats.slice(0, 2), [0, 0]);
+    assert(stats[2] > 0 && stats[3] > 0);
+  });
+}
+
 async function paintCustom(browser, engine) {
   await withPaintFixture(browser, engine, "custom", async (canvas, tab) => {
     const refs = await tab.workers()[0].evaluate(() => {
@@ -13168,6 +13188,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintGrain(browser, engine);
   await paintCustom(browser, engine);
   await paintPosters(browser, engine);
   await paintTexture(browser, engine);
