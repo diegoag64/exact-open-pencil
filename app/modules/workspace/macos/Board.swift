@@ -800,7 +800,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private var rulersVisible: Bool { state?.tour == false && !hiddenRulers.contains(active) }
 
-  private func drawRulers(in pane: Pane, delta: CGPoint) {
+  private func drawRulers(in pane: Pane, delta: CGPoint, selection: CGRect) {
     let raw = 100 / pane.scale
     let magnitude = pow(10.0, floor(log10(Double(raw))))
     let step = CGFloat(magnitude * ([1.0, 2, 5, 10].first { Double(raw) <= $0 * magnitude } ?? 10))
@@ -821,6 +821,7 @@ final class Board: NSView, NSTextFieldDelegate {
     for vertical in [false, true] {
       let extent = vertical ? area.height : area.width
       let offset = vertical ? pane.origin.y + delta.y - area.minY : pane.origin.x + delta.x - area.minX
+      let marked = vertical ? [selection.minY, selection.maxY] : [selection.minX, selection.maxX]
       let start = ceil((20 - offset) / spacing)
       for i in 0...Int(ceil(extent / spacing)) {
         let index = start + CGFloat(i)
@@ -832,7 +833,8 @@ final class Board: NSView, NSTextFieldDelegate {
         let tick = vertical ? CGRect(x: 20 - size, y: floor(at), width: size, height: 1)
                             : CGRect(x: floor(at), y: 20 - size, width: 1, height: size)
         tick.fill()
-        guard major else { continue }
+        guard major, selection.isNull || !marked.contains(where: { abs($0 * pane.scale + offset - at) < 30 })
+          else { continue }
         let label = String(format: "%.0f", Double(floor(index * step / 5 + 0.5))) as NSString
         NSGraphicsContext.saveGraphicsState()
         let context = NSGraphicsContext.current?.cgContext
@@ -843,6 +845,37 @@ final class Board: NSView, NSTextFieldDelegate {
           context?.translateBy(x: at + 2, y: 4)
         }
         label.draw(at: .zero, withAttributes: attributes)
+        NSGraphicsContext.restoreGraphicsState()
+      }
+      guard !selection.isNull else { continue }
+      let values = vertical ? [selection.minY, selection.maxY] : [selection.minX, selection.maxX]
+      let edges = values.map { $0 * pane.scale + offset }
+      guard edges[1] >= 20 && edges[0] <= extent else { continue }
+      let near = max(20, edges[0]), far = min(extent, edges[1])
+      let blue = NSColor(srgbRed: 40/255, green: 93/255, blue: 246/255, alpha: 1)
+      blue.withAlphaComponent(0.3).setFill()
+      let band = vertical ? CGRect(x: 0, y: near, width: 20, height: far - near)
+                          : CGRect(x: near, y: 0, width: far - near, height: 20)
+      band.fill()
+      var text = attributes
+      text[.foregroundColor] = NSColor.white
+      let labels = values.map { value -> NSString in
+        let n = floor(value * 1000 + 0.5) / 1000
+        return (n == floor(n) ? String(format: "%.0f", Double(n)) : String(Double(n))) as NSString
+      }
+      let widths = labels.map { $0.size(withAttributes: text).width + 6 }
+      let separation = (widths[0] + widths[1]) / 2 + 2
+      let gap = max(0, separation - (edges[1] - near))
+      let first = max(20 + widths[0] / 2, near - gap / 2)
+      for (i, at) in [first, max(first + separation, edges[1] + gap / 2)].enumerated() where at <= extent {
+        NSGraphicsContext.saveGraphicsState()
+        let context = NSGraphicsContext.current?.cgContext
+        context?.translateBy(x: vertical ? 10 : at, y: vertical ? at : 10)
+        if vertical { context?.rotate(by: -.pi / 2) }
+        let box = CGRect(x: -widths[i] / 2, y: -7, width: widths[i], height: 14)
+        blue.setFill()
+        NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill()
+        labels[i].draw(at: CGPoint(x: box.minX + 3, y: -6), withAttributes: text)
         NSGraphicsContext.restoreGraphicsState()
       }
     }
@@ -922,12 +955,16 @@ final class Board: NSView, NSTextFieldDelegate {
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
+      var selectedBounds = CGRect.null
       for row in state.visibleLayers(in: index) {
         let targets = [row] + (row.parts ?? [])
         for row in targets where row.hidden != true {
           let highlighted = hover?.index == index && hover?.id == row.id
           guard highlighted || selection.contains(row.id) else { continue }
           let box = displayedBox(row)
+          if selection.contains(row.id) {
+            selectedBounds = selectedBounds.union(row.localBox.applying(row.transform(at: box.origin)))
+          }
           NSColor.controlAccentColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
@@ -962,7 +999,7 @@ final class Board: NSView, NSTextFieldDelegate {
         border.lineWidth = 1
         border.stroke()
       }
-      if rulersVisible { drawRulers(in: pane, delta: delta) }
+      if rulersVisible { drawRulers(in: pane, delta: delta, selection: selectedBounds) }
       NSGraphicsContext.restoreGraphicsState()
     }
     if panelsHidden || state.tour {

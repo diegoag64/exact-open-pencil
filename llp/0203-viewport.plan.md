@@ -285,4 +285,6 @@
 
 [Keep rulers clear of initial artwork](../evidence/0203.md#keep-rulers-clear-of-initial-artwork) checks negative X, strip hover and activation.
 
-Next in step 3, show macOS selection edges on the rulers.
+[Show macOS selection edges on the rulers](../evidence/0203.md#show-macos-selection-edges-on-the-rulers) checks selection bands during a cancelled drag.
+
+Next in step 3, display page and frame guides on macOS.

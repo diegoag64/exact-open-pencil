@@ -547,6 +547,25 @@ extension Board {
           guard shortcut("R", code: 15, flags: [.shift]), try strips() != both,
                 shortcut("R", code: 15, flags: [.shift]), try strips() == both, state?.revision == 2
             else { throw Failure("Ruler toggle") }
+          guard let row = state?.rows.first else { throw Failure("Missing ruler layer") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          let marked = try strips()
+          guard marked[0] != both[0], marked[1] != both[1] else { throw Failure("Missing selection bands") }
+          let box = project(row.box)
+          @MainActor func pointer(_ type: NSEvent.EventType, _ dx: CGFloat) -> NSEvent {
+            let point = convert(CGPoint(x: box.midX + dx, y: box.midY), to: nil)
+            return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          }
+          mouseDown(with: pointer(.leftMouseDown, 0))
+          mouseDragged(with: pointer(.leftMouseDragged, 48))
+          let moved = try strips()
+          guard moved[0] != marked[0], moved[1] == marked[1] else { throw Failure("Ruler preview") }
+          cancelOperation(nil)
+          mouseUp(with: pointer(.leftMouseUp, 48))
+          guard try strips() == marked, state?.revision == 2 else { throw Failure("Ruler cancel") }
           print("ruler ticks passed")
           return
         }
