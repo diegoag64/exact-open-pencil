@@ -97,4 +97,6 @@
 
 [Check the AppKit raster limit](../evidence/0205.md#check-the-appkit-raster-limit) keeps the original image on rejection.
 
-Next in step 1, skip offscreen images in AppKit.
+[Skip offscreen AppKit images](../evidence/0205.md#skip-offscreen-appkit-images) checks pan translation and image bounds.
+
+Next in step 1, index web images in paint order.

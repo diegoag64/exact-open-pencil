@@ -570,6 +570,14 @@ final class Board: NSView, NSTextFieldDelegate {
       CGRect(x: origin.x + box.minX * scale, y: origin.y + box.minY * scale,
              width: box.width * scale, height: box.height * scale)
     }
+
+    // The graphics context already includes the live pan translation.
+    func visibleRaster(_ raster: CGRect, delta: CGPoint) -> CGRect? {
+      let target = project(raster)
+      let moved = target.offsetBy(dx: delta.x, dy: delta.y)
+      return moved.maxX > bounds.minX && moved.minX < bounds.maxX &&
+        moved.maxY > bounds.minY && moved.minY < bounds.maxY ? target : nil
+    }
   }
   private struct OverviewFit {
     let tab: String
@@ -1361,7 +1369,8 @@ final class Board: NSView, NSTextFieldDelegate {
         let box = displayedBox(row)
         if let (image, offset) = pictures[row.id] {
           let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
-          image.draw(in: pane.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
+          guard let target = pane.visibleRaster(raster, delta: delta) else { continue }
+          image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
                      respectFlipped: true, hints: nil)
         }
       }

@@ -543,6 +543,16 @@ extension Board {
               else { throw Failure("Stale grid raster") }
             print("grid empty", empty, pictures.count)
           }
+          // A clipped subpane with an off-screen layer. Only overflow
+          // and the live pan can bring the raster back into view.
+          let sample = Pane(bounds: CGRect(x: 100, y: 40, width: 200, height: 100),
+                            origin: CGPoint(x: 100, y: 40), scale: 2)
+          let edge = CGRect(x: -50, y: 0, width: 50, height: 50)
+          guard sample.visibleRaster(edge, delta: .zero) == nil,
+                sample.visibleRaster(edge.insetBy(dx: -2, dy: -2), delta: .zero) != nil,
+                sample.visibleRaster(edge, delta: CGPoint(x: 1, y: 0)) == sample.project(edge),
+                sample.visibleRaster(edge, delta: CGPoint(x: 1, y: 100)) == nil
+            else { throw Failure("Raster edge during pan") }
           var expected = origin
           var level = scale
           @MainActor func checkpoint(_ factor: CGFloat) async throws {
@@ -550,6 +560,11 @@ extension Board {
             expected.y = point.y + (expected.y - point.y) * factor
             level *= factor
             try await settle()
+            let visible = state?.rows.filter { row in
+              singlePane.visibleRaster(row.box, delta: .zero) != nil
+            }.count ?? 0
+            guard visible > 0, visible < count else { throw Failure("Grid raster culling") }
+            print("grid visible", visible)
             print("grid camera", scale, origin.x, origin.y)
             guard abs(scale - level) < 0.00001,
                   hypot(origin.x - expected.x, origin.y - expected.y) < 0.01,
