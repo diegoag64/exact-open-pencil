@@ -6557,6 +6557,19 @@ async function minimapFit(browser, engine) {
       const scale = Math.min(139 / area.width, 104 / area.height);
       assert(Math.abs(marker.width - scale * area.width) < 0.1);
       assert(Math.abs(marker.height - scale * area.height) < 0.1);
+      // A pan away and back widens the world until the camera settles.
+      const center = area.x + area.width / 2;
+      await tab.mouse.move(center, area.y + 120);
+      await tab.mouse.down({ button: "middle" });
+      await tab.mouse.move(center, area.y + 320);
+      await tab.mouse.move(center, area.y + 120);
+      const viewport = map.locator("div");
+      assert((await viewport.boundingBox()).width < marker.width - 5, engine + " retained extent");
+      await tab.mouse.up({ button: "middle" });
+      await tab.waitForFunction(w => {
+        const root = document.querySelector("[data-revision]").shadowRoot;
+        return Math.abs(root.querySelector(".minimap > div").getBoundingClientRect().width - w) < 0.1;
+      }, marker.width);
       await tab.getByTestId("undo").click();
       await map.waitFor({ state: "hidden" });
       await tab.getByTestId("redo").click();

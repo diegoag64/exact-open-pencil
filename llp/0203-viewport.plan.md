@@ -167,4 +167,6 @@
 
 [Fit a web minimap per pane](../evidence/0203.md#fit-a-web-minimap-per-pane) checks shape, viewport and backing pixels.
 
-Next in step 2, keep the minimap stable during camera motion.
+[Settle the minimap after camera motion](../evidence/0203.md#settle-the-minimap-after-camera-motion) checks expansion and refitting.
+
+Next in step 2, navigate by pressing and dragging the minimap.

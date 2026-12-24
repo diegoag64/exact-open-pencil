@@ -30,16 +30,35 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
+function resetMinimap(pane) {
+  clearTimeout(pane.overview?.timer);
+  pane.overview = null;
+}
+
 // Reuse the page rasters, including their overflow, without selection chrome.
-function drawMinimap(map, rows, images, content, view, width, height, color) {
+function drawMinimap(pane, rows, images, content, view, width, height, color, page, repaint) {
+  const { map } = pane;
   const size = minimapSize(content);
   // Stay inside the editing surface, clear of pane controls and rulers.
   if (size.width + 32 > width || size.height + 32 > height) {
     map.hidden = true;
+    resetMinimap(pane);
     return;
   }
   const viewport = viewportBounds(view, width, height);
-  const world = minimapWorld(content, viewport, null, true);
+  if (pane.overview?.page !== page) resetMinimap(pane);
+  const overview = pane.overview ??= { page };
+  const last = overview.viewport;
+  if (last && (last.minX !== viewport.minX || last.minY !== viewport.minY ||
+      last.maxX !== viewport.maxX || last.maxY !== viewport.maxY)) {
+    clearTimeout(overview.timer);
+    overview.timer = setTimeout(() => {
+      overview.timer = null;
+      repaint();
+    }, 400);
+  }
+  overview.viewport = viewport;
+  const world = overview.world = minimapWorld(content, viewport, overview.world, !overview.timer);
   const fit = fitMinimap(world, size);
   const box = boundsOnMinimap(fit, viewport);
   map.style.width = size.width + "px";
@@ -1212,6 +1231,7 @@ class Workspace {
       this.update(tab.state);
       if (!focusTab) requestAnimationFrame(() => { if (!this.closed && this.active === id) this.activeCanvas().focus(); });
     } else {
+      this.panes.forEach(resetMinimap);
       this.worker = this.state = this.filename = undefined;
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
@@ -1543,6 +1563,7 @@ class Workspace {
     const key = JSON.stringify(this.state.layout);
     if (this.layoutTab !== this.active || this.layoutKey !== key) {
       this.cancelWheel();
+      this.panes.forEach(resetMinimap);
       this.layoutTab = this.active;
       this.layoutKey = key;
       // A detached divider may never receive lostpointercapture.
@@ -1801,10 +1822,11 @@ class Workspace {
     }
     pane.map.hidden = !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
-    if (!pane.map.hidden) {
-      drawMinimap(pane.map, rows, this.images, { minX: x, minY: y, maxX: x + w, maxY: y + h },
+    if (pane.map.hidden) resetMinimap(pane);
+    else {
+      drawMinimap(pane, rows, this.images, { minX: x, minY: y, maxX: x + w, maxY: y + h },
         { panX: preview?.left ?? left, panY: preview?.top ?? top, zoom: displayScale },
-        width, height, canvas.style.backgroundColor);
+        width, height, canvas.style.backgroundColor, page.page, () => this.paintPane(pane, index));
     }
     const guidesHidden = this.state.tour || this.tabs.get(this.active)?.hideGuides;
     if (guidesHidden || index !== (this.state.activePane ?? 0)) delete canvas.dataset.guideAxis;
@@ -2663,6 +2685,7 @@ class Workspace {
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();
     this.closed = true;
+    this.panes.forEach(resetMinimap);
     this.stopObservingTabs?.();
     this.previews.destroy();
     document.removeEventListener("mousedown", this.middleClose);
