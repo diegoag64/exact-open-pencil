@@ -1923,6 +1923,18 @@ class Workspace {
       }
       this.cancelWheel();
       const hit = this.canvasHit(index, e);
+      if (!hit && e.pointerType === "mouse" && !this.busy) {
+        // Preserve the focused view until release, as for a pan preview.
+        e.preventDefault();
+        this.activeCanvas().focus();
+        if (!this.busy) {
+          c.setPointerCapture(e.pointerId);
+          const { left, top, scale } = pane;
+          this.drag = { canvas: c, pointer: e.pointerId, boxIds: [], pressView: { left, top, scale },
+            startX: (e.offsetX - left) / scale, startY: (e.offsetY - top) / scale };
+          return this.paintPane(pane, index);
+        }
+      }
       if (this.state.paneSelections && (index !== this.state.activePane || this.navigating)) {
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
@@ -1947,13 +1959,6 @@ class Workspace {
       c.focus();
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
-      if (!hit && e.pointerType === "mouse" && !this.busy) {
-        c.setPointerCapture(e.pointerId);
-        const { left, top, scale } = pane;
-        this.drag = { canvas: c, pointer: e.pointerId, boxIds: [], pressView: { left, top, scale },
-          startX: (e.offsetX - left) / scale, startY: (e.offsetY - top) / scale };
-        return this.paintPane(pane, index);
-      }
       if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
       if (!hit || (e.pointerType === "touch" && hit !== this.selected()) || (this.state.framed && hit === this.state.rows[0])) {
         const ids = hit ? [hit.id] : [];
@@ -1988,9 +1993,10 @@ class Workspace {
         const x = Math.min(startX, cx), y = Math.min(startY, cy);
         const width = Math.abs(cx - startX), height = Math.abs(cy - startY);
         this.drag.marquee = { x, y, width, height };
-        this.drag.boxIds = this.state.rows.filter((row, i) => {
+        const page = this.state.panePages?.[index] ?? this.state;
+        this.drag.boxIds = page.rows.filter((row, i) => {
           if (row.locked) return false;
-          if (this.state.framed && i === 0)
+          if (page.framed && i === 0)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
         }).map(row => row.id);
@@ -2023,6 +2029,7 @@ class Workspace {
         const ids = this.drag.boxIds;
         this.drag = null;
         this.paintPane(pane, index);
+        if (index !== (this.state.activePane ?? 0)) return this.command("focusPane", { index, ids });
         return this.apply({ kind: "select", ids });
       }
       // Layer moves commit the last preview, including its axis lock.
@@ -2073,7 +2080,7 @@ class Workspace {
       if (this.hand === c) this.releaseHand();
       // A preceding zoom reply can transfer focus during the next press.
       if (this.drag?.zoomTool && this.drag.canvas === e.relatedTarget) return;
-      if (this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool) this.cancelMove();
+      if (this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds) this.cancelMove();
     };
     // Losing the pointer ends the preview. Only key-up or focus loss ends
     // a held tool, so the next press cannot become an unintended layer edit.

@@ -73,4 +73,6 @@
 
 [Marquee from empty canvas](../evidence/0203.md#marquee-from-empty-canvas) checks partial intersection, cancellation and multiple selection.
 
-Next in step 1, check starting a marquee in an inactive view.
+[Marquee in a different pane](../evidence/0203.md#marquee-in-a-different-pane) checks a local preview and cancellation before activation.
+
+Next in step 1, check Shift selection of individual rectangles.

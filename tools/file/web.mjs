@@ -6303,6 +6303,61 @@ async function selectBox(browser, engine) {
   }
 }
 
+async function splitBox(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const id = await board.getAttribute("data-selection");
+    const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    const right = canvas.nth(1);
+    await right.waitFor();
+    const active = tab.locator("section.current canvas");
+    const inactive = tab.locator("section:not(.current) canvas:visible");
+    const index = await canvas.first().evaluate(c => c.matches("section.current canvas")) ? 1 : 0;
+    const dest = canvas.nth(index);
+    await active.click({ position: { x: 210, y: 210 } });
+    await tab.locator('[aria-busy="false"][data-selection=""]').waitFor();
+    const read = () => canvas.evaluateAll(nodes => nodes.map(c => c.toDataURL()));
+    const initial = await read();
+    const { x, y } = await inactive.boundingBox();
+    for (const mode of ["escape", "blur", "release"]) {
+      await tab.mouse.move(x + 160, y + 160);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 80, y + 80, { steps: 3 });
+      const preview = await read();
+      assert(preview[index] !== initial[index] && preview[1-index] === initial[1-index], engine + " preview");
+      if (mode === "escape") await tab.keyboard.press("Escape");
+      if (mode === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await tab.mouse.up();
+      await idle();
+      if (mode !== "release") {
+        assert((await read()).every((value, i) => value === initial[i]), engine + " " + mode);
+        assert.equal(await board.getAttribute("data-selection"), "");
+        assert(await inactive.evaluate(el => !el.matches(":focus")));
+      }
+    }
+    await dest.and(tab.locator("section.current canvas:focus")).waitFor();
+    assert.equal(await board.getAttribute("data-selection"), id);
+    assert.equal(await board.getAttribute("data-revision"), "1");
+    assert((await read()).every((value, i) => value === initial[i]));
+  } finally {
+    await tab.close();
+  }
+}
+
 async function splitMove(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7043,6 +7098,7 @@ async function localeSearch(browser, engine) {
   await firstMove(browser, engine);
   await splitMove(browser, engine);
   await selectBox(browser, engine);
+  await splitBox(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);
