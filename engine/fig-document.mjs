@@ -184,6 +184,16 @@ function containedFrame(frame, levels) {
       (c.type === "RECTANGLE" || containedFrame(c, levels - 1)));
 }
 
+function outlineShape(n) {
+  return {
+    type: n.type, width: n.width, height: n.height, flipX: n.flipX, flipY: n.flipY,
+    rotation: n.rotation, skew: n.skew,
+    cornerRadius: n.cornerRadius, cornerSmoothing: n.cornerSmoothing, independentCorners: n.independentCorners,
+    topLeftRadius: n.topLeftRadius, topRightRadius: n.topRightRadius,
+    bottomLeftRadius: n.bottomLeftRadius, bottomRightRadius: n.bottomRightRadius,
+  };
+}
+
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
@@ -193,6 +203,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
+    // Frame padding uses rectangular hits even outside a painted corner.
+    // Keep the drawing path separate from rectangle hit geometry.
+    if (n.type === "FRAME" && (n.cornerRadius > 0 || n.independentCorners))
+      row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
     // The snapshot precedes export. Hug sizing can change the frame itself
     // as well as its children, so fit and clipping need the resolved box.
     if (!row.nested && n.type === "FRAME" && n.layoutMode !== "NONE") {
@@ -313,11 +327,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     const visible = { visible: true, opacity: 1 };
     row.outline = {
-      type: n.type, width: n.width, height: n.height, flipX: n.flipX, flipY: n.flipY,
-      rotation: n.rotation, skew: n.skew,
-      cornerRadius: n.cornerRadius, cornerSmoothing: n.cornerSmoothing, independentCorners: n.independentCorners,
-      topLeftRadius: n.topLeftRadius, topRightRadius: n.topRightRadius,
-      bottomLeftRadius: n.bottomLeftRadius, bottomRightRadius: n.bottomRightRadius,
+      ...outlineShape(n),
       independentStrokeWeights: n.independentStrokeWeights, strokeWeight: n.strokeWeight,
       borderTopWeight: n.borderTopWeight, borderRightWeight: n.borderRightWeight,
       borderBottomWeight: n.borderBottomWeight, borderLeftWeight: n.borderLeftWeight,

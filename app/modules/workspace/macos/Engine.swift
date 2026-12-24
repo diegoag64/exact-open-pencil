@@ -71,11 +71,11 @@ struct Layer: Decodable {
     let independentStrokeWeights: Bool?
     let borderTopWeight, borderRightWeight, borderBottomWeight, borderLeftWeight: CGFloat?
   }
-  let outline: Outline?
+  let outline, hoverOutline: Outline?
 
   // OpenPencil paints smoothed corners but hit-tests circular ones.
   var hoverPath: CGPath? {
-    guard let o = outline, let steps = o.smoothPath else { return roundedPath }
+    guard let o = hoverOutline ?? outline, let steps = o.smoothPath else { return roundedPath }
     let path = CGMutablePath()
     for step in steps {
       switch step.count {
@@ -108,7 +108,7 @@ struct Layer: Decodable {
 
   // Fit each corner to its two adjacent edges, as in scene-graph/corners.ts.
   private var fittedRadii: [CGFloat]? {
-    guard let o = outline else { return nil }
+    guard let o = hoverOutline ?? outline else { return nil }
     var r = o.independentCorners
       ? [o.topLeftRadius, o.topRightRadius, o.bottomRightRadius, o.bottomLeftRadius]
       : Array(repeating: o.cornerRadius, count: 4)

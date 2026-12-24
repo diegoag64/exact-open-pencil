@@ -583,9 +583,12 @@ for (const fx of [false, true]) for (const fy of [false, true]) {
 
 import { createClickDepthCards, createNestedBoard } from "./tests/helpers/canvas/click-depth/scene.ts";
 const depthCards = new SceneGraph();
-createClickDepthCards(depthCards, depthCards.getPages()[0].id);
+const { auto: roundCard } = createClickDepthCards(depthCards, depthCards.getPages()[0].id);
 await Bun.write(process.env.GEOMETRY + ".click-cards.fig", (await figFormat.writeDocument(depthCards)).data);
 
 const deepBoard = new SceneGraph();
 createNestedBoard(deepBoard, deepBoard.getPages()[0].id);
 await Bun.write(process.env.GEOMETRY + ".nested-board.fig", (await figFormat.writeDocument(deepBoard)).data);
+
+depthCards.updateNode(roundCard, { cornerRadius: 24 });
+await Bun.write(process.env.GEOMETRY + ".round-card.fig", (await figFormat.writeDocument(depthCards)).data);

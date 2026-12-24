@@ -2056,7 +2056,8 @@ class Workspace {
       if (members.length === selection.length) drawSelectionSize(ctx, members, displayScale, ratio);
     }
     if (this.hover?.index === index && this.hover.row) {
-      const { x, y, width, height, outline, axes } = this.hover.row;
+      const { x, y, width, height, axes } = this.hover.row;
+      const outline = this.hover.row.hoverOutline ?? this.hover.row.outline;
       ctx.lineWidth = 1 / scale;
       ctx.strokeStyle = "#285df6";
       const radii = outline && nodeCornerRadii(outline);

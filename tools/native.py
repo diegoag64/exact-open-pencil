@@ -813,6 +813,12 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.nested-board.fig").rename(depth / "gold-preview.fig")
     result = launch(product, depth, "nested-board", "wait:5000", "light")
     assert "nested board passed" in result, result
+    round_card = work / "round-card"
+    round_card.mkdir()
+    (round_card / "welcome.done").touch()
+    (work / "geometry.fig.round-card.fig").rename(round_card / "gold-preview.fig")
+    result = launch(product, round_card, "round-card", "wait:5000", "light")
+    assert "round card passed" in result, result
     clicks = work / "click-cards"
     clicks.mkdir()
     (clicks / "welcome.done").touch()

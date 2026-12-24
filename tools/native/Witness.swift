@@ -2103,8 +2103,8 @@ extension Board {
           try await checkNestedBoard()
           return
         }
-        if trial == "click-cards" {
-          try await checkCardHover()
+        if trial == "click-cards" || trial == "round-card" {
+          try await checkCardHover(rounded: trial == "round-card")
           return
         }
         if trial == "stacked-cards" {
@@ -3162,7 +3162,7 @@ extension Board {
     print("nested board passed")
   }
 
-  private func checkCardHover() async throws {
+  private func checkCardHover(rounded: Bool) async throws {
     guard let window, let frame = state?.rows.first, frame.name == "Auto card",
           let button = frame.contents?.last, button.name == "Auto card button"
       else { throw Failure("Missing click cards") }
@@ -3174,12 +3174,25 @@ extension Board {
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
     }
-    func edge() throws -> Data {
-      let area = project(CGRect(x: 98, y: 300, width: 5, height: 5))
+    func edge(_ x: CGFloat = 98, _ y: CGFloat = 300) throws -> Data {
+      let area = project(CGRect(x: x, y: y, width: 5, height: 5))
       guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing card edge") }
       cacheDisplay(in: area, to: rep)
       guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Card pixels") }
       return data
+    }
+    if rounded {
+      let corner = try edge(98, 98), arc = try edge(105, 105)
+      mouseMoved(with: event(.mouseMoved, 101, 101))
+      guard hover?.id == frame.id, try edge(98, 98) == corner, try edge(105, 105) != arc
+        else { throw Failure("Rounded hover") }
+      mouseDown(with: event(.leftMouseDown, 101, 101))
+      mouseUp(with: event(.leftMouseUp, 101, 101))
+      try await settle()
+      guard state?.selection == [frame.id], state?.revision == 0, state?.dirty == false
+        else { throw Failure("Rounded frame hit") }
+      print("round card passed")
+      return
     }
     let clean = try edge()
     mouseMoved(with: event(.mouseMoved, 200, 300))

@@ -10239,6 +10239,43 @@ async function nestedBoard(browser, engine) {
   }
 }
 
+async function roundCard(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.round-card.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const [auto] = (await board.getAttribute("data-children")).split(",");
+    const at = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + x * m.a, y: m.f + y * m.d };
+    }, [x, y]);
+    const sample = d => canvas.evaluate((c, d) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return Array.from(ctx.getImageData(m.e + d * m.a - 2, m.f + d * m.d - 2, 5, 5).data);
+    }, d);
+    const corner = await sample(100), arc = await sample(107);
+    const position = await at(101, 101);
+    await canvas.hover({ position });
+    assert.deepEqual(await sample(100), corner, engine + " no square corner");
+    assert.notDeepEqual(await sample(107), arc, engine + " radius 24 arc");
+    await tab.screenshot({ path: capture + "/" + engine + "-round-card.png" });
+    await canvas.click({ position });
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), auto, engine + " frame hit stays rectangular");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function clickCards(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(8000);
@@ -11642,6 +11679,7 @@ async function viewportTests(browser, engine) {
   await cardTap(browser, engine);
   await reflectedSection(browser, engine);
   await nestedBoard(browser, engine);
+  await roundCard(browser, engine);
   await clickCards(browser, engine);
   await stackedCards(browser, engine);
   await hugCard(browser, engine);

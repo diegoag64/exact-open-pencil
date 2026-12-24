@@ -23,7 +23,7 @@ function traceRows(rows) {
   for (const row of rows ?? []) {
     if (row.parts) traceRows(row.parts);
     if (row.contents) traceRows(row.contents);
-    const node = row.outline;
+    const node = row.hoverOutline ?? row.outline;
     if (!(node?.cornerSmoothing > 0)) continue;
     const path = [];
     if (traceSmoothRect({

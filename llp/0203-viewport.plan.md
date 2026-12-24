@@ -573,4 +573,6 @@
 
 [Refresh nested hover on Command](../evidence/0203.md#refresh-nested-hover-on-command) retests a stationary pointer when the modifier changes and records the click-depth cases.
 
-Next in step 3, follow rounded frame corners on hover.
+[Follow rounded frame corners on hover](../evidence/0203.md#follow-rounded-frame-corners-on-hover) uses a separate drawing path while preserving rectangular frame hits.
+
+Next in step 3, select the leading painted frame with a modified padding press.
