@@ -409,6 +409,8 @@ component App:
   state focusedTab = ""
   action markTab(id: string):
     focusedTab = id
+    if id != "":
+      revealTabButton(id)
   state dialogTab = ""
   derive destinationTab = active == "" ? "home" : active
   derive canFocusSearch = browsing && focusedTab != destinationTab && welcomeMode == "" && !closePromptOpen
@@ -455,6 +457,8 @@ component App:
     tabs = tabs.filter(t => t.id != value)
     if value != active && !paletteOpen && !settingsOpen && !closePromptOpen:
       focusActiveTab(active)
+  action revealDismiss(id: string):
+    scrollIntoView(`dismiss-${id}`, block="nearest", inline="nearest")
   action closeInactive(id: string):
     drawing-view.closeInactive(target="board", key=id)
   // The Mac host does not report Tab and first-responder changes on buttons.
@@ -774,8 +778,8 @@ component App:
   state toolbarFocus = ""
   action markToolbar(value: string):
     toolbarFocus = value
-    if value == "toolbar-save":
-      scrollIntoView("toolbar-save", block="nearest", inline="nearest")
+    if value != "":
+      scrollIntoView(value, block="nearest", inline="nearest")
   state paletteOpener = ""
   state returnToCommands = false
   action openCommands(fromButton: bool):
@@ -1021,9 +1025,9 @@ component App:
               text(welcomeMode == "demo" ? part(welcomeLabels, 2) : part(welcomeLabels, 1))
       row(inert=covered, testId="toolbar", resize=resizeToolbar, height=58, overflow="auto", background-color="panel", color="surface"):
         row(flex-direction=(mirrored ? "row-reverse" : "row"), min-width="100%", flex-shrink=0, box-sizing="border-box", height=58, align-items="center", padding-left=18, padding-right=18, gap=10):
-          button(style=[Tool], press=activateTab(""), keydown=navigateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", id="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
+          button(tabindex=0, style=[Tool], press=activateTab(""), keydown=navigateTab(""), focus=markTab("home"), blur=markTab(""), testId="home", id="home", aria-pressed=(active == ""), background-color=(active == "" ? "primary" : "panel.field"), color=(active == "" ? "on.primary" : "surface")):
             text(homeTabLabel, white-space="nowrap")
-          button(style=[Tool], press=chooseFile, id="toolbar-open", focus=markToolbar("toolbar-open"), blur=markToolbar(""), testId="open"):
+          button(tabindex=0, style=[Tool], press=chooseFile, id="toolbar-open", focus=markToolbar("toolbar-open"), blur=markToolbar(""), testId="open"):
             text(homeOpenLabel, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
           row(flex=1, width=0, height=54, min-width=(tabs.length > 0 ? 160 : 0), overflow="auto"):
             row(id="workspace-tabs", flex-direction=(mirrored ? "row-reverse" : "row"), min-width="100%", flex-shrink=0, gap=6, align-items="center"):
@@ -1031,30 +1035,30 @@ component App:
                 text(part(tabLabels, 3), testId="document", font-size=13, color="muted")
               for tab in tabs key=tab.id:
                 row(id=`workspace-tab-${tab.id}`, flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", flex-shrink=0):
-                  button(style=[Tool], press=activateTab(tab.id), keydown=navigateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
+                  button(tabindex=0, style=[Tool], press=activateTab(tab.id), keydown=navigateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
                     text(tab.picker ? pickerTitle : tabTitle(tab.label, tab.status, tabLabels), testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
                   if active != tab.id && (tab.picker || tab.status == "saved" || tab.status == "dirty" || tab.status == "tour"):
-                    button(style=[Tool], press=closeInactive(tab.id), testId=`dismiss-${tab.id}`, aria-label=`${closeTabLabel} · ${tab.picker ? pickerTitle : tab.label}`, width=30, padding-left=0, padding-right=0):
+                    button(tabindex=0, style=[Tool], press=closeInactive(tab.id), focus=revealDismiss(tab.id), id=`dismiss-${tab.id}`, testId=`dismiss-${tab.id}`, aria-label=`${closeTabLabel} · ${tab.picker ? pickerTitle : tab.label}`, width=30, padding-left=0, padding-right=0):
                       text("×", font-size=16)
           if tabOverflow != "":
             button(style=[Tool], press=pageTabs, justify-content="center", tabindex=-1, retainFocus=true, aria-hidden=true, testId="tabbar-scroll", width=32, padding-left=0, padding-right=0):
               text(tabOverflow == "right" ? "›" : "‹", font-size=22)
-          button(style=[Tool], press=newTab, id="toolbar-tabbar-new", focus=markToolbar("toolbar-tabbar-new"), blur=markToolbar(""), testId="tabbar-new", aria-label=pickerTitle):
+          button(tabindex=0, style=[Tool], press=newTab, id="toolbar-tabbar-new", focus=markToolbar("toolbar-tabbar-new"), blur=markToolbar(""), testId="tabbar-new", aria-label=pickerTitle):
             text("+", font-size=20)
-          button(style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), id="toolbar-close", focus=markToolbar("toolbar-close"), blur=markToolbar(""), testId="close"):
+          button(tabindex=0, style=[Tool], press=closeActive, disabled=(active == ""), background-color=(active == "" ? "panel" : "panel.field"), color=(active == "" ? "muted" : "surface"), id="toolbar-close", focus=markToolbar("toolbar-close"), blur=markToolbar(""), testId="close"):
             text(closeTabLabel, white-space="nowrap")
           if historyState == "tour":
             text(part(tourLabels, 0), testId="tour-read-only", white-space="nowrap", color="muted", font-size=13)
-            button(style=[Tool], press=previousChapter, id="tour-prev", focus=markToolbar("tour-prev"), blur=markToolbar(""), testId="tour-prev"):
+            button(tabindex=0, style=[Tool], press=previousChapter, id="tour-prev", focus=markToolbar("tour-prev"), blur=markToolbar(""), testId="tour-prev"):
               text(part(tourLabels, 1), white-space="nowrap")
-            button(style=[Primary], press=nextChapter, id="tour-next", focus=markToolbar("tour-next"), blur=markToolbar(""), testId="tour-next"):
+            button(tabindex=0, style=[Primary], press=nextChapter, id="tour-next", focus=markToolbar("tour-next"), blur=markToolbar(""), testId="tour-next"):
               text(part(tourLabels, 2), white-space="nowrap")
           else:
             if editorAvailable:
-              button(style=[Tool], id="commands", testId="commands", focus=markToolbar("commands"), blur=markToolbar(""), aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
+              button(tabindex=0, style=[Tool], id="commands", testId="commands", focus=markToolbar("commands"), blur=markToolbar(""), aria-keyshortcuts="Control+k Meta+k", aria-haspopup="dialog", press=openCommands(true)):
                 text(commandsLabel, white-space="nowrap")
               for menu in menus key=menu.id:
-                button(style=[Tool], id=`${menu.id}-menu`, focus=markToolbar(`${menu.id}-menu`), blur=markToolbar(""), testId=`${menu.id}-menu`, aria-haspopup="menu", popovertarget=`${menu.id}-actions`):
+                button(tabindex=0, style=[Tool], id=`${menu.id}-menu`, focus=markToolbar(`${menu.id}-menu`), blur=markToolbar(""), testId=`${menu.id}-menu`, aria-haspopup="menu", popovertarget=`${menu.id}-actions`):
                   text(menu.title, white-space="nowrap")
                 column(id=`${menu.id}-actions`, cancel=cancelMenu(menu.id), keydown=shortcut(menu.id), testId=`${menu.id}-actions`, popover="auto", role="menu", tabindex=-1, autofocus=(menu.enabled.length == 0), aria-label=menu.title, position-area="bottom", margin="6px 0 0", padding=5, gap=2, border-width=1, border-style="solid", border-color="border", border-radius=10, background-color="panel", box-shadow="0 6px 20px rgba(0,0,0,0.20)"):
                   column(testId=`${menu.id}-scroll`, max-height="calc(100vh - 84px)", overflow="auto", gap=2):
@@ -1065,12 +1069,12 @@ component App:
                       else:
                         button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-shrink=0, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
                           text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
-            button(style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), id="toolbar-insert", focus=markToolbar("toolbar-insert"), blur=markToolbar(""), testId="insert"):
+            button(tabindex=0, style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), id="toolbar-insert", focus=markToolbar("toolbar-insert"), blur=markToolbar(""), testId="insert"):
               text(`+ ${rectangleLabel}`, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
             for item in editCommands key=item.id:
-              button(style=[Tool], press=runCommand(item.id, false), keydown=guardActivationRepeat, disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), id=`toolbar-${item.id}`, focus=markToolbar(`toolbar-${item.id}`), blur=markToolbar(""), testId=item.id):
+              button(tabindex=0, style=[Tool], press=runCommand(item.id, false), keydown=guardActivationRepeat, disabled=(!item.enabled), background-color=(item.enabled ? "panel.field" : "panel"), color=(item.enabled ? "surface" : "muted"), id=`toolbar-${item.id}`, focus=markToolbar(`toolbar-${item.id}`), blur=markToolbar(""), testId=item.id):
                 text(item.label, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
-            button(style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), id="toolbar-save", focus=markToolbar("toolbar-save"), blur=markToolbar(""), testId="save"):
+            button(tabindex=0, style=[Primary], press=save, disabled=browsing, background-color=(browsing ? "panel" : "primary"), color=(browsing ? "muted" : "on.primary"), id="toolbar-save", focus=markToolbar("toolbar-save"), blur=markToolbar(""), testId="save"):
               text(saveCopyLabel, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
       if browsing:
         column(id="recent-actions", testId="recent-actions", role="menu", position-area="bottom", aria-label=recentHeading, popover="auto", cancel=cancelRecent, padding=5, background-color="panel", border-width=1, border-style="solid", border-color="border", border-radius=10):

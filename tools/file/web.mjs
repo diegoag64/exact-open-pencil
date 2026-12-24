@@ -3946,6 +3946,56 @@ async function motionSettings(browser, engine) {
   }
 }
 
+async function toolbarTraversal(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 900, height: 660 } });
+  tab.setDefaultTimeout(6000);
+  const byId = id => tab.getByTestId(id);
+  async function traverse(ids) {
+    await byId(ids[0]).focus();
+    for (const [key, targets] of [["Tab", ids.slice(1)], ["Shift+Tab", ids.slice(0, -1).reverse()]]) {
+      for (const id of targets) {
+        await tab.keyboard.press(key);
+        assert.equal(await tab.evaluate(() => document.activeElement.dataset.testid), id, engine + " " + key + " " + id);
+        await tab.waitForFunction(id => {
+          const button = document.activeElement;
+          if (button.dataset.testid !== id) return false;
+          const box = button.getBoundingClientRect();
+          const strip = button.closest("#workspace-tabs")?.parentElement.getBoundingClientRect();
+          return box.left >= Math.max(0, strip?.left ?? 0) - 1 &&
+            box.right <= Math.min(innerWidth, strip?.right ?? innerWidth) + 1;
+        }, id).catch(error => { throw new Error(engine + " " + key + " clipped " + id, { cause: error }); });
+      }
+    }
+  }
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const active = () => tab.locator('button[data-testid^="tab-"][aria-pressed="true"]').getAttribute("data-testid");
+    const design = await active();
+    await traverse(["home", "open", design, "tabbar-new", "close", "commands",
+      "file-menu", "edit-menu", "view-menu", "help-menu", "insert", "save"]);
+    await byId("insert").press("Enter");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await traverse(["insert", "undo", "save"]);
+    await byId("undo").press("Enter");
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await traverse(["insert", "redo", "save"]);
+    await byId("help-menu").press("Enter");
+    await byId("open-tour").press("Enter");
+    await byId("tour-next").waitFor();
+    await tab.setViewportSize({ width: 420, height: 660 });
+    await byId("tabbar-scroll").waitFor();
+    await traverse(["home", "open", design, design.replace(/^tab-/, "dismiss-"), await active(),
+      "tabbar-new", "close", "tour-prev", "tour-next"]);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function dialogTraversal(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1050, height: 680 } });
   tab.setDefaultTimeout(6000);
@@ -5404,6 +5454,7 @@ async function localeSearch(browser, engine) {
   await mirrorCommands(browser, engine);
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
+  await toolbarTraversal(browser, engine);
   await dialogTraversal(browser, engine);
   await settingsTraversal(browser, engine);
   await mirrorSettings(browser, engine);

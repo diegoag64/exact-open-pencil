@@ -341,7 +341,9 @@
 
 [Workspace menu availability](../evidence/0201.md#workspace-menu-availability) checks File and Edit through split, undo, cancel and discard.
 
-Next in step 2, check Tab navigation through the workspace toolbar and tour controls. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
+[Toolbar keyboard access](../evidence/0201.md#toolbar-keyboard-access) covers the tab strip, command buttons, history and tour controls.
+
+Next in step 2, check Arabic punctuation in Open, the Home hint and the recent file limit error. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

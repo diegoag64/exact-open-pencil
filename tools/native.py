@@ -841,6 +841,26 @@ def verify_mirror_toolbar(product, folder):
     assert any("2 · Slots" in label for label in report["texts"])
 
 
+def verify_toolbar_traversal(product, folder):
+    work = folder / "toolbar-tabs"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    shutil.copy(folder / "gold-preview.fig", work / "gold-preview.fig")
+    for name, before, start, target in [
+        ("home", "", "home", "open"),
+        ("close", "", "close", "commands"),
+        ("commands", "", "commands", "file-menu"),
+        ("insert", "", "insert", "save"),
+        ("undo", "press:insert;wait:800;", "insert", "undo"),
+        ("tour", "press:help-menu;wait:500;press:open-tour;wait:4500;", "tour-prev", "tour-next"),
+    ]:
+        trial = "tab-" + name
+        launch(product, work, trial, f"wait:2600;{before}focus:{start};wait:350;tab;wait:450", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["focused_test_id"] == target, (trial, report["focused_test_id"])
+
+
 def verify_tab_keys(product, folder):
     work = folder / "tab-keys"
     work.mkdir()
@@ -1432,6 +1452,7 @@ def verify(product, folder, bun):
         else:
             assert not (work / "closed.fig").exists()
     assert "inactive true" in launch(product, folder, "inactive", "wait:6000", "light")
+    verify_toolbar_traversal(product, folder)
     verify_tab_keys(product, folder)
     verify_clear_search(product, folder)
     verify_settings_opener(product, folder)
