@@ -463,4 +463,6 @@
 
 [Reach clear cards inside painted rows](../evidence/0203.md#reach-clear-cards-inside-painted-rows) checks fallback to immediate child frames on painted gaps.
 
-Next in step 3, check mixed section navigation with hidden and locked siblings.
+[Skip hidden cards without blocking visible siblings](../evidence/0203.md#skip-hidden-cards-without-blocking-visible-siblings) checks deep, plain and secondary presses in mixed swatch rows.
+
+Next in step 3, check keyboard selection through hidden section children.

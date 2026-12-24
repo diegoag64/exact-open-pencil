@@ -120,6 +120,18 @@ for (const [x, y, target] of [[170, 70, "Light Row 1"], [240, 130, "Rows"], [240
 }
 await Bun.write(process.env.GEOMETRY + ".section-swatches.fig", (await figFormat.writeDocument(swatches)).data);
 
+const mixed = new SceneGraph(), mixedPage = mixed.getPages()[0].id;
+const samples = createSwatchRows(mixed, mixedPage);
+mixed.updateNode(mixed.getNode(samples.lightSwatch).parentId, { visible: false, clipsContent: false });
+mixed.updateNode(mixed.getNode(samples.darkSwatch).parentId, { locked: true });
+for (const [x, y, expected] of [[240, 70, "Light Row 1"], [100, 470, "Dark Row 2"]]) {
+  for (const locked of [true, false])
+    if (mixed.hitTestSelectable(x, y, mixedPage, new Set(), { pad: 3.5, locked })?.name !== expected)
+      throw Error("Reference inaccessible swatch changed");
+  if (mixed.hitTestDeep(x, y, mixedPage, 3.5)?.name !== "Rows") throw Error("Reference deep row changed");
+}
+await Bun.write(process.env.GEOMETRY + ".mixed-row.fig", (await figFormat.writeDocument(mixed)).data);
+
 const rowOne = swatches.getNode(swatches.getNode(sample.lightSwatch).parentId).parentId;
 const rowParent = swatches.getNode(rowOne).parentId;
 const white = [solid(1, 1, 1)];

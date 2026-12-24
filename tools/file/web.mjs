@@ -6207,7 +6207,7 @@ async function frameCards(browser, engine) {
 
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
-    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack"])
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row"])
       await sectionClicks(browser, engine, other);
   }
   const painted = scene === "section-painted";
@@ -6241,6 +6241,19 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene === "mixed-row") {
+      for (const [dx, dy, row] of [[240, 70, "Light Row 1"], [100, 470, "Dark Row 2"]]) {
+        ids.delete("Rows"); // Each section has its own Rows frame.
+        await press(dx, dy, row);
+        await press(240, 280, "");
+        await press(dx, dy, row, "right");
+        await tab.keyboard.down("Meta");
+        try { await press(dx, dy, "Rows"); } finally { await tab.keyboard.up("Meta"); }
+      }
+      await tab.keyboard.down("Meta");
+      try { await press(100, 70, "Light Row 1 Card 1"); } finally { await tab.keyboard.up("Meta"); }
+      return;
     }
     if (scene === "text-stack") {
       await press(100, 110, "Stack");

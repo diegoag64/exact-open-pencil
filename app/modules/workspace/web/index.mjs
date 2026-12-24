@@ -2076,7 +2076,7 @@ class Workspace {
                 if (hits(child)) return child;
                 continue;
               }
-              if (child.locked && !includeLocked) continue;
+              if (child.hidden || (child.locked && !includeLocked)) continue;
               const inside = hits(child);
               if (!inside && child.clip) continue;
               const open = child.contents?.some(part => layerRows(part).some(item => selected.includes(item.id)));
@@ -2094,6 +2094,7 @@ class Workspace {
           let fallback;
           for (let j = row.parts.length - 1; j >= 0; j--) {
             const frame = row.parts[j];
+            if (frame.hidden) continue;
             const inside = hits(frame);
             if (frame.contents && (includeLocked || !frame.locked) && (inside || !frame.clip)) {
               const leaf = sectionHit(frame, drill);

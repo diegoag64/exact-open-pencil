@@ -155,7 +155,7 @@ let chapter = 0;
 // Auto-layout exports already carry positions. Expose bounded, plain
 // frame trees for selection only, leaving their raster and edits at the root.
 function simpleFrame(c) {
-  return c.type === "FRAME" && c.visible && !c.isMask && !c.internalOnly &&
+  return c.type === "FRAME" && !c.isMask && !c.internalOnly &&
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
@@ -166,6 +166,7 @@ function hitRows(rows, sectionDepth = 0) {
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
     // A leading frame owns guide navigation. On section pages expose
     // each simple section for read-only navigation.
+    if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
     if (n.type === "SECTION") {
       // Open a simple frame row for navigation only. More complex sections
@@ -194,14 +195,14 @@ function hitRows(rows, sectionDepth = 0) {
       const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
         (sectionDepth && c.type === "TEXT" && !c.rotation && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
-          !row.nested && c.clipsContent && c.layoutMode === "NONE")));
+          c.visible && !row.nested && c.clipsContent && c.layoutMode === "NONE")));
       const supported = children.every(supportedChild);
       // Without child hit geometry, keep the frame atomic. Its visible
       // contents must not pass clicks to the layer behind it.
       row.hasPaint = !supported || n.fills.some(paintShows) || n.strokes.some(paintShows);
       if (children.length && supported) {
         const parts = children.map(c => ({
-          id: c.id, name: c.name, nested: true, locked: c.locked,
+          id: c.id, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
         }));
         if (row.nested) {
@@ -218,7 +219,7 @@ function hitRows(rows, sectionDepth = 0) {
     if (n.type === "TEXT") {
       // Text uses its padded layout box, independent of glyph ink.
       row.textBox = true;
-      row.hidden = !n.visible;
+      if (!n.visible) row.hidden = true;
       continue;
     }
     if (n.type !== "RECTANGLE") continue;

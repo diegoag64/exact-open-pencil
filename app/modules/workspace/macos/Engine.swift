@@ -155,7 +155,7 @@ struct Layer: Decodable {
   // more level, while Command follows the entire painted path.
   func sectionHit(at point: CGPoint, scale: CGFloat, secondary: Bool, guide: Bool,
                   deep: Bool, drill: Bool, selected: [String]) -> Layer? {
-    guard secondary || locked != true else { return nil }
+    guard hidden != true, secondary || locked != true else { return nil }
     let candidate = hit(at: point, scale: scale, secondary: secondary, guide: guide)
     guard frame == true else { return candidate }
     if candidate == nil && clip == true { return nil }
@@ -183,7 +183,7 @@ struct Layer: Decodable {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
                              point.y >= box.minY && point.y <= box.maxY) else { return nil }
       var empty: Layer?
-      for child in parts.reversed() {
+      for child in parts.reversed() where child.hidden != true {
         let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide)
         if section == true, secondary || child.locked != true, let contents = child.contents {
           if candidate != nil || child.clip != true {
