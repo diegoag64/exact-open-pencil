@@ -170,10 +170,10 @@ function hitRows(rows) {
       row.hasPaint = true;
       row.clip = n.clipsContent;
       row.parts = frames.map(c => ({
-        id: c.id, name: c.name, nested: true, locked: c.locked, frame: true, hasPaint: true,
+        id: c.id, name: c.name, nested: true, locked: c.locked, clip: c.clipsContent,
         x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
-        panel: { x: panelNumber(c.x), y: panelNumber(c.y), dx: 0, dy: 0 },
       }));
+      hitRows(row.parts);
       continue;
     }
     if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {

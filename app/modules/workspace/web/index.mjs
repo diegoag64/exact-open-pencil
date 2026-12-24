@@ -2052,6 +2052,31 @@ class Workspace {
       const row = rows[i];
       if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
           (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
+        // A frame in a section is already open. Its empty interior starts
+        // a local marquee, while a secondary press selects the frame.
+        if (row.section) {
+          let fallback;
+          for (let j = row.parts.length - 1; j >= 0; j--) {
+            const frame = row.parts[j];
+            const inside = hits(frame);
+            if (frame.contents && (includeLocked || !frame.locked) && (inside || !frame.clip)) {
+              const leaf = frame.contents.findLast(hits);
+              if (leaf) return row.locked ? row : frame.locked ? frame : leaf;
+            }
+            if (!inside) continue;
+            if (!frame.hasPaint) {
+              if (!frame.contents) fallback ??= frame;
+              continue;
+            }
+            if (row.locked) return row;
+            if (frame.contents && !includeLocked && !guide && !drill && !e.metaKey && !e.ctrlKey)
+              return background ? { ...frame, parts: frame.contents } : undefined;
+            return frame;
+          }
+          if (fallback) return row.locked ? row : fallback;
+          if (background && hits(row)) return row;
+          continue;
+        }
         // A clear frame's empty area is a fallback behind painted siblings.
         let empty;
         const child = row.parts.findLast(part => {

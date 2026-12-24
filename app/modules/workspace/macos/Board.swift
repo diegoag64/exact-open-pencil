@@ -2436,10 +2436,13 @@ final class Board: NSView, NSTextFieldDelegate {
         $0.locked != true && $0.hidden != true &&
         world.x >= $0.box.minX && world.x <= $0.box.maxX &&
         world.y >= $0.box.minY && world.y <= $0.box.maxY }
+      let inner = container?.section == true ? container?.parts?.last(where: {
+        $0.contents != nil && $0.hasPaint != false && $0.hit(at: world, scale: pane.scale) != nil
+      }) : nil
       start = p
-      marquee = Marquee(index: index, pane: pane, rows: container?.parts ?? rows, nested: container != nil,
-                        section: container?.section == true)
-      if let container, container.section == true && selected.isEmpty { marquee?.ids = [container.id] }
+      marquee = Marquee(index: index, pane: pane, rows: inner?.contents ?? container?.parts ?? rows,
+                        nested: container != nil, section: inner == nil && container?.section == true)
+      if let container, inner == nil && container.section == true && selected.isEmpty { marquee?.ids = [container.id] }
       needsDisplay = true
       return
     }

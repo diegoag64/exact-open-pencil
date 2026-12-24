@@ -6205,7 +6205,12 @@ async function frameCards(browser, engine) {
   assert(large.pathMs <= Math.max(small.pathMs * ratio * 2, 10), engine + " replay scaling");
 }
 
-async function sectionClicks(browser, engine) {
+async function sectionClicks(browser, engine, scene = "section-clicks") {
+  if (scene === "section-clicks") {
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked"])
+      await sectionClicks(browser, engine, other);
+  }
+  const painted = scene === "section-painted";
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1600, height: 960 } });
   tab.setDefaultTimeout(8000);
   try {
@@ -6215,7 +6220,7 @@ async function sectionClicks(browser, engine) {
     await tab.getByTestId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
     await tab.getByTestId("home-open").click();
-    await (await pending).setFiles(capture + "/geometry.fig.section-clicks.fig");
+    await (await pending).setFiles(capture + "/geometry.fig." + scene + ".fig");
     const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
     await board.waitFor();
     const canvas = tab.locator("canvas[tabindex]:visible");
@@ -6236,6 +6241,55 @@ async function sectionClicks(browser, engine) {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene.startsWith("stack-")) {
+      const clip = scene === "stack-clip";
+      await press(200, 305, "Stack");
+      await press(200, 305, "");
+      await press(200, 305, "Stack", "right");
+      await press(200, 305, "");
+      await tab.mouse.move(x + 200, y + 305);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 120, y + 220, { steps: 5 });
+      await tab.mouse.up();
+      await board.waitFor();
+      assert.equal(await tab.locator(".inspector #name").innerText(),
+        scene === "stack-locked" ? "Base" : "Base, Clear");
+      await canvas.press("Escape");
+      await board.waitFor();
+      for (const button of ["left", "right"]) {
+        const front = scene === "stack-locked" ? (button === "right" ? "Clear" : "Back") : "Front";
+        await press(190, 180, "Back", button);
+        await press(260, 180, front, button);
+        await press(300, 180, front, button);
+        await press(335, 180, clip ? "Back" : front, button);
+      }
+      assert.equal(await board.getAttribute("data-undo"), "");
+      await tab.screenshot({ path: capture + "/" + engine + "-" + scene + ".png" });
+      return;
+    }
+    for (const key of ["Meta", "Control"]) {
+      await tab.keyboard.down(key);
+      try { await press(450, 180, "Full"); } finally { await tab.keyboard.up(key); }
+      await press(450, 180, "");
+    }
+    // Only Full's direct child is in scope, even when the drag crosses Empty.
+    await tab.mouse.move(x + 450, y + 180);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 140, y + 85, { steps: 5 });
+    await tab.mouse.up();
+    await board.waitFor();
+    assert.equal(await tab.locator(".inspector #name").innerText(), "Child");
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    await press(450, 180, "");
+    await press(330, 110, painted ? "Child" : "");
+    if (painted) {
+      await tab.screenshot({ path: capture + "/" + engine + "-section-child.png" });
+      await press(450, 180, "");
+      await press(330, 110, "Child", "right");
+      await press(450, 180, "");
+      assert.equal(await board.getAttribute("data-undo"), "");
+      return;
     }
     await press(700, 400, "Section");
     await canvas.press("Escape");

@@ -45,6 +45,10 @@ const { createSectionClickScene } = await import("./tests/helpers/canvas/section
 createSectionClickScene(clickScene, clickScene.getPages()[0].id);
 await Bun.write(process.env.GEOMETRY + ".section-clicks.fig", (await figFormat.writeDocument(clickScene)).data);
 
+const swatch = [...clickScene.nodes.values()].find(node => node.name === "Child");
+clickScene.updateNode(swatch.id, { fills: [solid(0.1, 0.4, 0.8)] });
+await Bun.write(process.env.GEOMETRY + ".section-painted.fig", (await figFormat.writeDocument(clickScene)).data);
+
 const cover = new SceneGraph();
 const section = cover.createNode("SECTION", cover.getPages()[0].id, {
   name: "Cover", clipsContent: false, width: 320, height: 5576, fills: [solid(0.2, 0.3, 0.9)],
@@ -234,3 +238,48 @@ sides.createNode("RECTANGLE", sides.getPages()[0].id, {
   strokes: [{ ...solid(0, 0, 1), weight: 1, align: "OUTSIDE" }],
 });
 await Bun.write(process.env.GEOMETRY + ".sides.fig", (await figFormat.writeDocument(sides)).data);
+
+function sectionStack(clip) {
+  const graph = new SceneGraph();
+  const parent = graph.createNode("SECTION", graph.getPages()[0].id, {
+    name: "Stack", width: 700, height: 420, fills: [solid(1, 1, 1)],
+  });
+  const bottom = graph.createNode("FRAME", parent.id, {
+    name: "Base", x: 60, y: 80, width: 420, height: 220, fills: [solid(0.9, 0.9, 0.9)],
+  });
+  graph.createNode("RECTANGLE", bottom.id, {
+    name: "Back", x: 60, y: 30, width: 300, height: 140, fills: [solid(0.2, 0.6, 1)],
+  });
+  const top = graph.createNode("FRAME", parent.id, {
+    name: "Clear", x: 160, y: 90, width: 140, height: 220, clipsContent: clip, fills: [],
+  });
+  graph.createNode("RECTANGLE", top.id, {
+    name: "Front", x: 80, y: 60, width: 120, height: 60, fills: [solid(1, 0.4, 0.2)],
+  });
+  return graph;
+}
+for (const clip of [true, false]) {
+  const stack = sectionStack(clip);
+  const scope = stack.getPages()[0].id;
+  for (const [x, expected] of [[190, "Back"], [260, "Front"], [300, "Front"], [335, clip ? "Back" : "Front"]]) {
+    for (const locked of [true, false]) {
+      if (stack.hitTestSelectable(x, 180, scope, new Set(), { pad: 3.5, locked })?.name !== expected)
+        throw Error("Reference section hit changed");
+    }
+  }
+  await Bun.write(process.env.GEOMETRY + (clip ? ".stack-clip.fig" : ".stack-open.fig"),
+    (await figFormat.writeDocument(stack)).data);
+}
+
+const lockedStack = sectionStack(false);
+const lockedClearFrame = [...lockedStack.nodes.values()].find(node => node.name === "Clear");
+lockedStack.updateNode(lockedClearFrame.id, { locked: true });
+for (const locked of [false, true]) {
+  for (const x of [190, 260, 300, 335]) {
+    const expected = locked && x !== 190 ? "Clear" : "Back";
+    const id = lockedStack.getPages()[0].id;
+    if (lockedStack.hitTestSelectable(x, 180, id, new Set(), { pad: 3.5, locked })?.name !== expected)
+      throw Error("Reference locked section hit changed");
+  }
+}
+await Bun.write(process.env.GEOMETRY + ".stack-locked.fig", (await figFormat.writeDocument(lockedStack)).data);

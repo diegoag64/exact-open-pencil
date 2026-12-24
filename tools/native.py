@@ -919,6 +919,19 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.section-clicks.fig").rename(clicks / "gold-preview.fig")
     result = launch(product, clicks, "section-clicks", "wait:5000", "light")
     assert "section clicks passed" in result, result
+    painted = work / "section-painted"
+    painted.mkdir()
+    (painted / "welcome.done").touch()
+    (work / "geometry.fig.section-painted.fig").rename(painted / "gold-preview.fig")
+    result = launch(product, painted, "section-painted", "wait:5000", "light")
+    assert "section painted passed" in result, result
+    for trial in ("stack-clip", "stack-open", "stack-locked"):
+        stack = work / trial
+        stack.mkdir()
+        (stack / "welcome.done").touch()
+        (work / f"geometry.fig.{trial}.fig").rename(stack / "gold-preview.fig")
+        result = launch(product, stack, trial, "wait:5000", "light")
+        assert trial + " passed" in result, result
     turned = work / "nested-turn"
     turned.mkdir()
     (turned / "welcome.done").touch()

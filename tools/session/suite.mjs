@@ -123,7 +123,10 @@ test("direct section frames can be selected without gaining edit rights", () => 
   const a = session.attach("canvas"), b = session.attach("split", "read");
   equal(send(b, select(frame.id)).selection, [frame.id]);
   equal(a.snapshot().selection, []);
-  reject(a, select(leaf.id), "unknown-layer");
+  equal(send(a, select(leaf.id)).selection, [leaf.id]);
+  reject(a, move(leaf.id, 10), "unknown-layer");
+  reject(a, { kind: "delete", id: leaf.id }, "unknown-layer");
+  equal(a.beginDrag(leaf.id), null);
   reject(a, move(frame.id, 10), "unknown-layer");
   reject(a, { kind: "delete", id: frame.id }, "unknown-layer");
   equal(a.beginDrag(frame.id), null);
@@ -131,6 +134,7 @@ test("direct section frames can be selected without gaining edit rights", () => 
   equal(a.snapshot().dirty, false);
   send(b, { kind: "page", id: other.id });
   reject(b, select(frame.id), "unknown-layer");
+  reject(b, select(leaf.id), "unknown-layer");
   session.close();
 });
 

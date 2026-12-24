@@ -431,4 +431,12 @@
 
 [Select frames and drag inside a section](../evidence/0203.md#select-frames-and-drag-inside-a-section) checks padding clicks, secondary clicks and a marquee inside a simple section.
 
-Next in step 3, check plain hits inside a populated section frame.
+[Reach painted rectangles in section frames](../evidence/0203.md#reach-painted-rectangles-in-section-frames) checks plain hits and marquee scope within Full.
+
+[Keep tiny marquees inside a section frame](../evidence/0203.md#keep-tiny-marquees-inside-a-section-frame) limits the padding click threshold to the section itself.
+
+[Look through transparent section frames](../evidence/0203.md#look-through-transparent-section-frames) checks painted overlap and clipping with ordinary and secondary presses.
+
+[Keep locked artwork and deep section hits distinct](../evidence/0203.md#keep-locked-artwork-and-deep-section-hits-distinct) checks the locked parent and deep clicks on painted frames.
+
+Next in step 3, check section marquee cancellation after a drag returns to its starting point.

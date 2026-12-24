@@ -115,14 +115,32 @@ struct Layer: Decodable {
     return path
   }
 
-  func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false) -> Layer? {
+  func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false, deep: Bool = false) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
     if let parts {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
                              point.y >= box.minY && point.y <= box.maxY) else { return nil }
       var empty: Layer?
       for child in parts.reversed() {
-        guard let hit = child.hit(at: point, scale: scale, secondary: secondary, guide: guide) else { continue }
+        let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide)
+        if section == true, secondary || child.locked != true, let contents = child.contents {
+          if candidate != nil || child.clip != true {
+            for leaf in contents.reversed() {
+              if let hit = leaf.hit(at: point, scale: scale, secondary: secondary, guide: guide) {
+                return locked == true ? self : child.locked == true ? child : hit
+              }
+            }
+          }
+          if candidate != nil && child.hasPaint != false && !secondary && !guide && !deep { return nil }
+        }
+        guard let hit = candidate else { continue }
+        if section == true {
+          if hit.hasPaint == false {
+            if hit.contents == nil && empty == nil { empty = hit }
+            continue
+          }
+          return locked == true ? self : hit
+        }
         if hit.frame == true && hit.hasPaint == false && hit.contents?.contains(where: {
           $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil
         }) != true {
@@ -284,7 +302,7 @@ struct Snapshot: Decodable {
   func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false,
                 deep: Bool = false) -> Layer? {
     for row in (panePages?[index].rows ?? rows).reversed() {
-      guard let hit = row.hit(at: point, scale: scale, secondary: secondary) else { continue }
+      guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep) else { continue }
       if hit.locked != true, let contents = hit.contents {
         let ids = paneSelections?[index] ?? selection
         if deep || contents.contains(where: { ids.contains($0.id) }) {

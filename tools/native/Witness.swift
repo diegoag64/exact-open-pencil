@@ -1522,12 +1522,12 @@ extension Board {
           print("guide lines passed")
           return
         }
-        if trial == "section-clicks" {
+        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked"].contains(trial) {
           guard let window, let section = state?.rows.first, let children = section.parts,
-                children.map({ $0.name }) == ["Empty", "Full"] else { throw Failure("Missing section frames") }
-          @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+                children.count == 2 else { throw Failure("Missing section frames") }
+          @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
             let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
-            return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: [],
+            return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
           }
@@ -1540,6 +1540,51 @@ extension Board {
             mouseDown(with: event(.leftMouseDown, 700, 400))
             mouseUp(with: event(.leftMouseUp, 700, 400))
           }
+          @MainActor func click(_ x: CGFloat, _ y: CGFloat) {
+            mouseDown(with: event(.leftMouseDown, x, y))
+            mouseUp(with: event(.leftMouseUp, x, y))
+          }
+          if trial.hasPrefix("stack-") {
+            guard let back = children[0].contents?.first, let front = children[1].contents?.first,
+                  back.name == "Back", front.name == "Front" else { throw Failure("Missing stack") }
+            for right in [false, true] {
+              let top = trial == "stack-locked" ? (right ? children[1].id : back.id) : front.id
+              let points: [(CGFloat, String)] = [(190, back.id), (260, top), (300, top),
+                (335, trial == "stack-clip" ? back.id : top)]
+              for (x, expected) in points {
+                if right { rightMouseDown(with: event(.rightMouseDown, x, 180)) }
+                else { click(x, 180) }
+                try await check([expected])
+              }
+            }
+            print(trial + " passed")
+            return
+          }
+          guard children.map({ $0.name }) == ["Empty", "Full"] else { throw Failure("Section order") }
+          mouseDown(with: event(.leftMouseDown, 450, 180, [.command]))
+          mouseUp(with: event(.leftMouseUp, 450, 180, [.command]))
+          try await check([children[1].id])
+          click(450, 180)
+          try await check([])
+          click(330, 110)
+          if trial == "section-painted" {
+            guard let leaf = children[1].contents?.first else { throw Failure("Missing painted rectangle") }
+            try await check([leaf.id])
+            click(450, 180)
+            try await check([])
+            rightMouseDown(with: event(.rightMouseDown, 330, 110))
+            try await check([leaf.id])
+            print("section painted passed")
+            return
+          }
+          try await check([])
+          guard let unpainted = children[1].contents?.first else { throw Failure("Missing unpainted rectangle") }
+          mouseDown(with: event(.leftMouseDown, 330, 110))
+          mouseDragged(with: event(.leftMouseDragged, 331, 111))
+          mouseUp(with: event(.leftMouseUp, 331, 111))
+          try await check([unpainted.id])
+          click(450, 180)
+          try await check([])
           padding()
           try await check([section.id])
           rightMouseDown(with: event(.rightMouseDown, 450, 180))
