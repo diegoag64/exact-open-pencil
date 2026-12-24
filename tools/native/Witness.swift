@@ -12,8 +12,10 @@ private final class TestRecents {
   private var homeView: URL { marker.deletingLastPathComponent().appendingPathComponent("home-view.txt") }
   private var motion: URL { marker.deletingLastPathComponent().appendingPathComponent("motion.txt") }
   private var mirror: URL { marker.deletingLastPathComponent().appendingPathComponent("mirror.txt") }
+  private var pixelSnap: URL { marker.deletingLastPathComponent().appendingPathComponent("pixel-snap.txt") }
   private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
   func string(forKey key: String) -> String? {
+    if key == "pencil.snapToPixelGrid" { return try? String(contentsOf: pixelSnap, encoding: .utf8) }
     if key == "open-pencil:home-files-view" { return try? String(contentsOf: homeView, encoding: .utf8) }
     if key == "open-pencil:theme" { return try? String(contentsOf: theme, encoding: .utf8) }
     if key == "pencil.animations" { return try? String(contentsOf: motion, encoding: .utf8) }
@@ -21,7 +23,7 @@ private final class TestRecents {
     if key == "open-pencil-locale" { return (try? String(contentsOf: language, encoding: .utf8)) ?? ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
     return try? String(contentsOf: preference, encoding: .utf8)
   }
-  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? {
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
@@ -1114,7 +1116,7 @@ extension Board {
           print("selection keys passed")
           return
         }
-        if trial == "move-threshold" || trial == "first-move" || trial == "guide-snap" || trial == "object-snap" {
+        if trial == "move-threshold" || trial == "first-move" || trial == "guide-snap" || trial == "object-snap" || trial.hasPrefix("pixel-snap-") {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
           @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false, bypass: Bool = false) {
             let box = project(row.box)
@@ -1127,6 +1129,27 @@ extension Board {
             case .leftMouseDragged: mouseDragged(with: event)
             default: mouseUp(with: event)
             }
+          }
+          if trial.hasPrefix("pixel-snap-") {
+            guard window.makeFirstResponder(self) else { throw Failure("Pixel snap focus") }
+            apply(["kind": "select", "ids": [row.id]])
+            try await settle()
+            let first = trial == "pixel-snap-disable"
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 12.25, -5.5)
+            let rounded = CGPoint(x: 12, y: -5)
+            let exact = CGPoint(x: 12.25, y: -5.5)
+            guard preview?.origin == (first ? rounded : exact) else { throw Failure("Pixel snap preference") }
+            cancelOperation(nil)
+            guard shortcut("'", code: 39, flags: first ? [.command, .shift] : [.control, .shift])
+              else { throw Failure("Pixel snap shortcut") }
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 12.25, -5.5)
+            fire(.leftMouseUp, 12.25, -5.5)
+            try await settle()
+            guard state?.selected?.box.origin == (first ? exact : rounded) else { throw Failure("Pixel snap commit") }
+            print("pixel snap passed")
+            return
           }
           if trial == "object-snap" {
             guard state?.rows.last?.x == 160 else { throw Failure("Object target") }

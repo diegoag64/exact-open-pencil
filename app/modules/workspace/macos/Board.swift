@@ -115,6 +115,8 @@ final class Board: NSView, NSTextFieldDelegate {
   var recents: ((String) -> Void)?
   private let recentStore = UserDefaults.standard
   var limitChanged: ((String) -> Void)?
+  private let pixelSnapKey = "pencil.snapToPixelGrid"
+  private var snapToPixels = true
   private let limitKey = "pencil.recent.limit"
   private var recentLimit = 10
   private func parseLimit(_ value: String) -> Int? {
@@ -137,6 +139,7 @@ final class Board: NSView, NSTextFieldDelegate {
   func startRecents() {
     guard !started else { return }
     started = true
+    snapToPixels = recentStore.string(forKey: pixelSnapKey) != "off"
     recentLimit = parseLimit(recentStore.string(forKey: limitKey) ?? "") ?? 10
     recentFiles = (recentStore.stringArray(forKey: recentKey) ?? []).prefix(1000).map { (UUID().uuidString, $0) }
     DispatchQueue.main.async { [weak self] in
@@ -1658,6 +1661,11 @@ final class Board: NSView, NSTextFieldDelegate {
         clearHover()
         needsDisplay = true
       }
+    } else if (flags == [.command, .shift] || flags == [.control, .shift]), event.keyCode == 39 {
+      if !event.isARepeat && start == nil && resizing == nil {
+        snapToPixels.toggle()
+        recentStore.set(snapToPixels ? "on" : "off", forKey: pixelSnapKey)
+      }
     } else if flags == [.shift], event.keyCode == 39 {
       if !event.isARepeat {
         if !hiddenGrids.insert(active).inserted { hiddenGrids.remove(active) }
@@ -2237,7 +2245,7 @@ final class Board: NSView, NSTextFieldDelegate {
           snapLines.append(contentsOf: matches.values)
           return delta
         }
-        return floor(anchors[0] + 0.5) - anchors[0]
+        return snapToPixels ? floor(anchors[0] + 0.5) - anchors[0] : 0
       }
       dx += correction("x", [box.minX, box.midX, box.maxX])
       dy += correction("y", [box.minY, box.midY, box.maxY])

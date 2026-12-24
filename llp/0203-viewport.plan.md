@@ -323,4 +323,6 @@
 
 [Preserve web history order during guide selection](../evidence/0203.md#preserve-web-history-order-during-guide-selection) checks Redo followed by Backspace.
 
-Next in step 3, toggle macOS pixel snapping by keyboard.
+[Toggle macOS pixel snapping by keyboard](../evidence/0203.md#toggle-macos-pixel-snapping-by-keyboard) checks fractional movement and persistence.
+
+Next in step 3, toggle pixel snapping in macOS Zoom.
