@@ -25,6 +25,14 @@ def bundle_palette(destination, native=False):
                    input=(ROOT / "engine/palette.mjs").read_bytes())
 
 
+def bundle_web_helpers(folder):
+    bundle_palette(folder / "palette.mjs")
+    # Tree shaking keeps the wheel step calculator without the Vue event bindings.
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(folder / "wheel.mjs")], cwd=SOURCE, check=True,
+                   input=b'export { createWheelSteps } from "./packages/vue/src/shared/input/wheel.ts";')
+
+
 def palette_notices(folder):
     shutil.copyfile(SOURCE / "LICENSE", folder / "OpenPencil-LICENSE.txt")
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
@@ -32,7 +40,7 @@ def palette_notices(folder):
 
 def build(work, dist, fixed):
     app = shutil.copytree(ROOT / "app", work / "app")
-    bundle_palette(app / "modules/workspace/web/palette.mjs")
+    bundle_web_helpers(app / "modules/workspace/web")
     if dist.exists():
         sys.exit("Choose a new output directory")
     for command in [["check", "app.contract"], ["check", "web"], ["test"],

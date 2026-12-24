@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
+**Governs:** `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -27,4 +27,6 @@
 
 [Leave the canvas](../evidence/0203.md#leave-the-canvas) covers document visibility and switching to Home while moving a rectangle.
 
-Next in step 1, check wheel panning in a single web canvas and preserve the camera through the session.
+[Web wheel pan](../evidence/0203.md#web-wheel-pan) checks the pinned direction reversal and camera persistence.
+
+Next in step 1, zoom around the web pointer with Ctrl or Meta wheel and check clamping.

@@ -1,3 +1,4 @@
+import { createWheelSteps } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -493,7 +494,7 @@ class Workspace {
     }
     output.scrollTop = 0;
   }
-  async run(action, editing = false) {
+  async run(action, editing = false, wheel = false) {
     if (this.busy || this.closed) return;
     let followUp;
     this.busy = true;
@@ -501,10 +502,13 @@ class Workspace {
     if (!editing) {
       for (const field of this.fields) field.disabled = true;
     }
+    this.wheeling = wheel;
     this.editing = editing;
     this.host.setAttribute("aria-busy", "true");
-    this.notice(operationLabels[this.language].working);
-    this.showingWorking = true;
+    if (!wheel) {
+      this.notice(operationLabels[this.language].working);
+      this.showingWorking = true;
+    }
     try {
       await action();
       followUp = this.afterEdit;
@@ -513,7 +517,7 @@ class Workspace {
     } finally {
       this.pendingEdits.length = 0;
       this.afterEdit = undefined;
-      this.editing = this.busy = false;
+      this.wheeling = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
     }
@@ -772,6 +776,13 @@ class Workspace {
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
+    // Keep the next command while a wheel frame owns the worker. Camera
+    // changes must not trigger the unsaved-edit guard.
+    if (this.wheeling && !this.closed) {
+      if (name === "choose") return this.file.click();
+      this.afterEdit ??= [name, args];
+      return;
+    }
     if (this.editing && (name === "undo" || name === "redo")) {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
@@ -924,6 +935,8 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
+      if (this.wheelPan) cancelAnimationFrame(this.wheelPan.frame);
+      this.wheelPan = null;
       this.closeFileMenu();
       this.setDrawer("");
     }
@@ -1192,7 +1205,7 @@ class Workspace {
       }),
     );
     if (focused) (restore || this.activeCanvas()).focus();
-    this.showRevision();
+    if (!this.wheeling) this.showRevision();
     this.inspect();
     this.paint();
   }
@@ -1491,8 +1504,49 @@ class Workspace {
       }
     }
   }
+  panWheel(index, step) {
+    if (this.wheelPan) {
+      this.wheelPan.dx += step.dx;
+      this.wheelPan.dy += step.dy;
+      return;
+    }
+    const pane = this.panes[index];
+    const target = this.active;
+    const visit = this.state.visit;
+    const flush = () => {
+      const pending = this.wheelPan;
+      if (this.closed || this.active !== target || this.state?.visit !== visit ||
+          this.state.layout || this.drag || this.resizing || document.hidden ||
+          this.fields.includes(this.host.shadowRoot.activeElement) || pane.scale < minZoom) {
+        this.wheelPan = null;
+        return;
+      }
+      if (this.busy) {
+        pending.frame = requestAnimationFrame(flush);
+        return;
+      }
+      this.wheelPan = null;
+      const { dx, dy } = pending;
+      if (!dx && !dy) return;
+      const camera = {
+        x: (pane.canvas.clientWidth / 2 - pane.left + dx) / pane.scale,
+        y: (pane.canvas.clientHeight / 2 - pane.top + dy) / pane.scale,
+        zoom: pane.scale,
+      };
+      this.run(() => this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision }), false, true);
+    };
+    this.wheelPan = { dx: step.dx, dy: step.dy, frame: requestAnimationFrame(flush) };
+  }
   bindInput(c, index) {
     const pane = this.panes[index];
+    const wheelStep = createWheelSteps();
+    c.onwheel = event => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || this.closed ||
+          !this.state || this.state.tour || this.state.layout || this.drag || this.resizing ||
+          this.fields.includes(this.host.shadowRoot.activeElement) || !(pane.scale >= minZoom)) return;
+      event.preventDefault();
+      this.panWheel(index, wheelStep(event));
+    };
     c.onfocus = () => {
       if (this.state?.paneSelections && index !== this.state.activePane)
         this.command("focusPane", { index });
@@ -1581,6 +1635,7 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
+    if (this.wheelPan) cancelAnimationFrame(this.wheelPan.frame);
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();

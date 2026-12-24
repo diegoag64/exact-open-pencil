@@ -17,7 +17,7 @@ def package(work, out, test):
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
     bundle(work, assets, test, "mac-host.mjs", "engine.js")
-    web.bundle_palette(app / "modules/workspace/web/palette.mjs")
+    web.bundle_web_helpers(app / "modules/workspace/web")
     web.bundle_palette(assets / "palette.js", native=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", module.parent / "web/locale.mjs",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",

@@ -5201,6 +5201,66 @@ async function compactDrawer(browser, engine) {
   }
 }
 
+async function wheelPan(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  const fixturePath = "tests/fixtures/navigation/gestures/synthetic-momentum-pan-reversal.json";
+  const { wheel } = JSON.parse(await readFile(resolve(source, fixturePath), "utf8"));
+  const pan = events => canvas.evaluate((el, events) => events.map(init =>
+    el.dispatchEvent(new WheelEvent("wheel", { cancelable: true, ...init }))), events);
+  const originAt = async (x, y) => {
+    await tab.waitForFunction(([x, y]) => {
+      const el = document.querySelector("[data-revision]")?.shadowRoot?.querySelector("canvas");
+      if (!el) return false;
+      const m = el.getContext("2d").getTransform();
+      return m.a === 1 && m.e === x && m.f === y;
+    }, [x, y]);
+  };
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await board.waitFor();
+    await originAt(32, 40);
+    await canvas.focus();
+    assert.deepEqual(await pan(wheel), wheel.map(() => false), engine + " wheel default");
+    // The fixture sums to (61.5, 98.5) before OpenPencil's 2x pan multiplier.
+    await originAt(-91, -157);
+    await pan([{ deltaY: -1, deltaMode: 1, shiftKey: true }, { deltaY: -1000 }, { deltaY: -41 }]);
+    await originAt(-11, 45);
+    await byId("home").click();
+    await byId("file-search").waitFor();
+    await byId(/^tab-/).click();
+    await tab.locator("canvas:focus").waitFor();
+    await originAt(-11, 45);
+    assert.equal(await board.getAttribute("data-undo"), "Create rectangle");
+    // Hold one camera request so the shortcut always lands during the pan.
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "zoomPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumePan = () => post.call(this, message, ...args);
+      };
+    });
+    await pan([{ deltaX: 5 }]);
+    await tab.waitForFunction(() => !!window.resumePan);
+    await tab.keyboard.press("Control+z");
+    await tab.evaluate(() => window.resumePan());
+    await tab.locator('[data-revision="2"][data-redo="Create rectangle"]').waitFor();
+    await originAt(-21, 45);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function dragCancellation(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -5621,6 +5681,7 @@ async function pageWorker(browser, engine) {
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
+  await wheelPan(browser, engine);
   await dragCancellation(browser, engine);
   await workspaceAccessibility(browser, engine);
   await workspaceScenario(browser, engine);
