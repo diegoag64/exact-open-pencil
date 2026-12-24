@@ -2730,9 +2730,10 @@ class Workspace {
       const target = this.canvasHit(index, e, false, true);
       const scope = target?.parts;
       const prior = this.state.paneSelections?.[index] ?? this.state.selection;
-      // Non-mouse padding presses use the normal tap path. A second
-      // contact can still cancel a deferred touch selection.
-      const tapSection = target?.section && e.pointerType !== "mouse" && !prior.length;
+      // A pen tap still uses the normal selection path. A second touch
+      // can replace a live marquee with a pinch before selection commits.
+      const canMarquee = e.pointerType === "mouse" || e.pointerType === "touch";
+      const tapSection = target?.section && !canMarquee && !prior.length;
       const deepSection = target?.section && (e.metaKey || e.ctrlKey);
       const hit = scope && !tapSection && !deepSection ? null : target;
       // A plain press on a selected child keeps the rest of the selection.
@@ -2753,7 +2754,7 @@ class Workspace {
           return this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
         }
       }
-      if (!hit && e.pointerType === "mouse" && !this.busy) {
+      if (!hit && canMarquee && !this.busy) {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();
         const draft = this.draft;
@@ -2764,7 +2765,7 @@ class Workspace {
         c.setPointerCapture(e.pointerId);
         const { left, top, scale } = pane;
         this.drag = { canvas: c, pointer: e.pointerId,
-          boxIds: [], sectionOnClick: target?.section && !prior.length ? target.id : null,
+          touch: e.pointerType === "touch", boxIds: [], sectionOnClick: target?.section && !prior.length ? target.id : null,
           scope, edit, pressView: { left, top, scale },
           startX: (e.offsetX - left) / scale, startY: (e.offsetY - top) / scale };
         return this.paintPane(pane, index);
@@ -2795,7 +2796,6 @@ class Workspace {
       c.focus();
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
-      if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
       if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || hit.frame) {
         const ids = pressIds;
         // A second contact may turn the first press into a pinch. Leave the

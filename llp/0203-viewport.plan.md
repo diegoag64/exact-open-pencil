@@ -485,4 +485,6 @@
 
 [Measure the live marquee at five percent zoom](../evidence/0203.md#measure-the-live-marquee-at-five-percent-zoom) checks a one screen pixel border with a selected rectangle.
 
-Next in step 3, check live marquee cleanup when a touch is cancelled.
+[Cancel a one finger touch marquee](../evidence/0203.md#cancel-a-one-finger-touch-marquee) checks a blank canvas drag, cancellation and a second finger taking over for pinch.
+
+Next in step 3, check one finger marquee selection inside a section and an inactive pane.

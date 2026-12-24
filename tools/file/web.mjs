@@ -5707,6 +5707,27 @@ async function touchPinch(browser, engine) {
     const before = await transform();
     const session = engine === "chromium" ? await tab.context().newCDPSession(tab) : null;
     let box = await canvas.boundingBox();
+    if (session) {
+      // Replay touch-cancel.spec.ts with a real touch pointer and its capture.
+      const send = (type, points) => session.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+      const point = (x, y) => ({ x: box.x + x, y: box.y + y, id: 1 });
+      const pixels = () => canvas.evaluate(c => c.toDataURL());
+      const initial = await pixels();
+      await canvas.evaluate(c => c.addEventListener("pointerdown", e => {
+        c.dataset.touchId = String(e.pointerId);
+      }, { once: true }));
+      await send("touchStart", [point(160, 140)]);
+      await send("touchMove", [point(260, 230)]);
+      assert(await pixels() !== initial, "touch marquee missing");
+      await tab.screenshot({ path: capture + "/chromium-touch-marquee.png" });
+      await send("touchCancel", []);
+      assert.equal(await pixels() === initial, true, "stale touch marquee");
+      assert(await canvas.evaluate(c => !!c.dataset.touchId && !c.hasPointerCapture(+c.dataset.touchId)));
+      const clean = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+      await clean.waitFor();
+      assert.equal(await clean.getAttribute("data-selection"), "");
+      assert.equal(await clean.getAttribute("data-undo"), "");
+    }
     const pinch = async (type, offset = 0) => {
       const xs = type === "Start" ? [80, 160] : type === "Move" ? [60, 220] : [];
       const touchPoints = xs.map((x, id) => ({ x: box.x + x + offset, y: box.y + 100, id }));
@@ -5724,6 +5745,30 @@ async function touchPinch(browser, engine) {
     await board.waitFor();
     const selection = await board.getAttribute("data-selection");
     assert(selection);
+    if (session) {
+      // A cancelled preview must not suppress the next one-finger selection.
+      await canvas.tap({ position: { x: 210, y: 100 } });
+      await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+      const point = (x, y, id = 1) => ({ x: box.x + x, y: box.y + y, id });
+      const send = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+      for (const finish of ["cancel", "pinch", "release"]) {
+        await send("touchStart", [point(240, 190)]);
+        await send("touchMove", [point(50, 60)]);
+        if (finish === "pinch") {
+          await send("touchStart", [point(50, 60), point(150, 60, 2)]);
+          await send("touchMove", [point(50, 60), point(250, 60, 2)]);
+          await tab.waitForFunction(() => {
+            const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas[tabindex]");
+            return c.getContext("2d").getTransform().a === 2;
+          });
+        }
+        await send(finish === "release" ? "touchEnd" : "touchCancel", []);
+        await board.waitFor();
+        assert.deepEqual(await transform(), before);
+        assert.equal(await board.getAttribute("data-selection"), finish === "release" ? selection : "");
+        assert.equal(await board.getAttribute("data-undo"), "Create rectangle");
+      }
+    }
     for (const end of ["Cancel", "End"]) {
       await pinch("Start", 120);
       await pinch("Move", 120);
