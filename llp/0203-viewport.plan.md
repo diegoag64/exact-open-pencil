@@ -59,4 +59,6 @@
 
 [Layer list and split hover](../evidence/0203.md#layer-list-and-split-hover) checks row backgrounds and pane-local selection.
 
-Next in step 1, check secondary-click selection on the web canvas.
+[Secondary click selection](../evidence/0203.md#secondary-click-selection) checks rectangle hits, misses and split activation.
+
+Next in step 1, check repeated presses and click counts on the web canvas.

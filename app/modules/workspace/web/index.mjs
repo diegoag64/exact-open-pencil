@@ -816,7 +816,7 @@ class Workspace {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
     }
-    if (this.editing && ["openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -824,6 +824,11 @@ class Workspace {
     if (this.drag && name === "activate" && args.key !== this.active &&
         (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
     if (this.busy || this.drag || this.resizing || this.closed) return;
+    if (name === "contextSelect") {
+      this.activeCanvas().focus();
+      if (args.ids !== this.state.selection) this.apply({ kind: "select", ids: args.ids });
+      return;
+    }
     if (name === "newTab") {
       const id = crypto.randomUUID();
       this.tabs.set(id, { picker: true });
@@ -1842,9 +1847,20 @@ class Workspace {
     c.onpointerleave = () => {
       if (this.hover?.index === index) this.clearHover();
     };
+    c.oncontextmenu = e => {
+      if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
+      this.cancelWheel();
+      const hit = this.canvasHit(index, e);
+      const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+      const ids = !hit ? [] : selected.includes(hit.id) ? selected : [hit.id];
+      this.fields.find(field => field.matches(":focus"))?.blur();
+      this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+    };
     c.onpointerdown = (e) => {
       this.clearHover();
       if (this.fling) this.cancelWheel();
+      // Let contextmenu switch pane and selection in a single worker request.
+      if (e.button === 2) e.preventDefault();
       if (e.pointerType === "touch" && !e.isPrimary) return;
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
       if (e.button === 0 && this.zoomKey) {

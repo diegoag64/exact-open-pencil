@@ -6085,6 +6085,45 @@ async function wheelPan(browser, engine) {
   }
 }
 
+async function secondarySelection(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const id = await board.getAttribute("data-selection");
+    assert(id);
+    const secondary = async (target, hit) => {
+      await target.click({ button: "right", position: hit ? { x: 80, y: 80 } : { x: 195, y: 180 } });
+      await tab.locator(`[data-selection="${hit ? id : ""}"][aria-busy="false"]`).waitFor();
+      await target.and(tab.locator("canvas:focus")).waitFor();
+      assert.equal(await board.getAttribute("data-revision"), "1");
+    };
+    await secondary(canvas, false);
+    await secondary(canvas, true);
+    await secondary(canvas, true);
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    const right = canvas.nth(1);
+    await right.waitFor();
+    await secondary(right, false);
+    await secondary(canvas.first(), true);
+    await secondary(right, true);
+    await secondary(canvas.first(), false);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function splitHover(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6634,6 +6673,7 @@ async function localeSearch(browser, engine) {
   await heldZoom(browser, engine);
   await layerHover(browser, engine);
   await splitHover(browser, engine);
+  await secondarySelection(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);
