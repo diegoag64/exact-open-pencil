@@ -371,4 +371,6 @@
 
 [Select deeper frame descendants in a session](../evidence/0203.md#select-deeper-frame-descendants-in-a-session) checks frame chains and read-only ownership in Bun and Chromium.
 
-Next in step 3, check rapid sibling presses on macOS.
+[Keep rapid macOS sibling input on the canvas](../evidence/0203.md#keep-rapid-macos-sibling-input-on-the-canvas) checks two immediate Tab presses with and without dividers.
+
+Next in step 3, check the zoom speed preference.

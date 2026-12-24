@@ -1423,6 +1423,20 @@ extension Board {
               isARepeat: false, keyCode: code)!)
             try await settle()
           }
+          @MainActor func rapidTabs() async throws {
+            for _ in 0..<2 {
+              window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!)
+            }
+            guard busy, window.firstResponder === self else { throw Failure("Sibling Tab lost focus") }
+            try await settle()
+          }
+          apply(["kind": "select", "ids": [parts[0].id]])
+          try await settle()
+          try await rapidTabs()
+          guard state?.selection == [parts[3].id], window.firstResponder === self
+            else { throw Failure("Single pane pending Tab") }
           apply(["kind": "select", "ids": [parts[0].id]])
           try await settle()
           for (shift, index) in [(false, 3), (false, 2), (true, 3), (true, 0)] {
@@ -1473,6 +1487,16 @@ extension Board {
           split(down: false)
           try await settle()
           guard panes.count == 2, state?.activePane == 1 else { throw Failure("Missing key split") }
+          apply(["kind": "select", "ids": [frame.id]])
+          try await settle()
+          try await rapidTabs()
+          guard state?.paneSelections == [[], [sibling.id]] else { throw Failure("Pending sibling step") }
+          try await press(48, shift: true)
+          guard state?.selection == [frame.id] else { throw Failure("Stale sibling guard") }
+          try await press(53)
+          try await press(48)
+          guard window.firstResponder === handles.first, window.makeFirstResponder(self)
+            else { throw Failure("Missing divider traversal") }
           apply(["kind": "select", "ids": [frame.id]])
           try await settle()
           let left = CGPoint(x: panes[0].bounds.midX, y: panes[0].bounds.midY)

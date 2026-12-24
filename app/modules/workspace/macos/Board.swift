@@ -1501,6 +1501,7 @@ final class Board: NSView, NSTextFieldDelegate {
         if !closed { showNotice(error.localizedDescription) }
       }
       busy = false
+      steppingSibling = false
       activatingMap = nil
       pendingPosition = nil
       editingPosition = false
@@ -1901,7 +1902,13 @@ final class Board: NSView, NSTextFieldDelegate {
     return true
   }
 
+  private var steppingSibling = false
+
   private func selectionKey(_ event: NSEvent) -> Bool {
+    // Don't let a second Tab fall through to the split divider before
+    // the worker acknowledges the first step.
+    if steppingSibling, event.keyCode == 48, window?.firstResponder === self,
+       event.modifierFlags.isDisjoint(with: [.command, .control, .option]) { return true }
     guard window?.firstResponder === self, let state, !state.tour,
           !state.selection.isEmpty, (!busy || sendingWheel), start == nil, resizing == nil else { return false }
     func select(_ ids: [String]) {
@@ -1914,6 +1921,7 @@ final class Board: NSView, NSTextFieldDelegate {
         } else {
           self.apply(["kind": "select", "ids": ids])
         }
+        if event.keyCode == 48 && self.busy { self.steppingSibling = true }
       }
     }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
