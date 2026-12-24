@@ -7704,6 +7704,19 @@ async function gridWheel(browser, engine) {
     assert(repainted >= draws + count);
     assert.equal(await canvas.evaluate(c => c.toDataURL()) === clean, true);
     console.log(engine, "tiles reused", count, repainted - draws);
+    const layers = await tab.evaluate(() => window.liveBitmaps());
+    await tab.getByTestId("home").click();
+    await tab.getByTestId("home-new-design").waitFor();
+    assert.equal((await tileStats())[1], 0);
+    assert.equal(await tab.evaluate(() => window.liveBitmaps()), layers);
+    await tab.getByTestId(/^tab-/).first().click();
+    await board.waitFor();
+    await tab.waitForFunction(n => window.tileStats()[1] === n, count);
+    assert.equal((await tileStats())[1], count);
+    assert.equal(await canvas.evaluate(c => c.toDataURL()) === clean, true);
+    const [restored] = await tileStats();
+    assert(restored >= made + count);
+    console.log(engine, "tiles after Home", count, layers);
     await tab.evaluate(() => { window.tileAttempts = 0; window.failTile = true; });
     await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
     await board.waitFor();
@@ -7718,7 +7731,7 @@ async function gridWheel(browser, engine) {
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     assert.equal((await tileStats())[1], 0);
     assert(await tab.evaluate(() => window.tileAttempts >= 2));
-    assert.equal((await tileStats())[0], made + 1);
+    assert.equal((await tileStats())[0], restored + 1);
     await tab.evaluate(() => { window.failTile = false; });
     console.log(engine, "direct fallback matched");
     await tileJoin();

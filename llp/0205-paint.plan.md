@@ -109,4 +109,6 @@
 
 [Cache unit scale web tiles](../evidence/0205.md#cache-unit-scale-web-tiles) checks seams, reuse and partial failure.
 
-Next in step 1, check tile release on web tab switches.
+[Release web tiles on Home](../evidence/0205.md#release-web-tiles-on-home) checks tile lifetime independently of layer images.
+
+Next in step 1, check tile eviction during web pan and cancellation.
