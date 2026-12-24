@@ -237,4 +237,6 @@
 
 [Refresh default Aurora fills on web page entry](../evidence/0205.md#refresh-default-aurora-fills-on-web-page-entry) checks a current and a stale frame.
 
-Next in step 1, verify Aurora page switches and save generated frames.
+[Keep a generated Aurora frame through a page switch and save](../evidence/0205.md#keep-a-generated-aurora-frame-through-a-page-switch-and-save) checks the downloaded second page with WebGPU disabled.
+
+Next in step 1, deliver a late shader reply during a second page visit.

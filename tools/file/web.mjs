@@ -13880,7 +13880,67 @@ async function paintStaleFrame(browser, engine) {
   });
 }
 
+async function paintShaderPages(browser, engine) {
+  const saved = engine + "-aurora-saved";
+  let expected, expectedPixels;
+  for (const name of ["aurora-pages", saved]) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const worker = tab.workers()[0];
+      const ids = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+      assert.equal(ids.length, 2);
+      if (name === saved) {
+        // A deterministic redraw could mask a missing PNG in the download.
+        await tab.evaluate(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
+        assert.equal(await worker.evaluate(() => {
+          const graph = self.viewportTestGraph();
+          return graph.getChildren(graph.getPages()[0].id).length;
+        }), 2);
+      }
+      const adapter = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const page = index => tab.locator('[data-page="' + ids[index] + '"][data-dirty="false"][aria-busy="false"]');
+      const pixels = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+        return [...ctx.getImageData(e, f, 40, 20).data];
+      });
+      const frame = () => worker.evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const owner = graph.getChildren(graph.getPages()[1].id)[0];
+        const [card] = graph.getChildren(owner.id);
+        return [...graph.images.get(card.fills[0].imageHash)];
+      });
+      await page(0).waitFor();
+      const original = await pixels();
+      await canvas.press("PageDown");
+      await page(1).waitFor();
+      const drawn = await pixels();
+      const bytes = await frame();
+      console.log(engine, "Aurora visit", name, adapter, bytes.length);
+      if (name === saved) {
+        assert.equal(adapter, false);
+        assert.deepEqual(bytes, expected);
+        assert.deepEqual(drawn, expectedPixels);
+        return;
+      }
+      if (adapter) assert.notDeepEqual(drawn, original);
+      else assert.deepEqual(drawn, original);
+      expected = bytes;
+      expectedPixels = drawn;
+      await canvas.press("PageUp");
+      await page(0).waitFor();
+      assert.deepEqual(await pixels(), original);
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintOverlap(browser, engine) {
+  await paintShaderPages(browser, engine);
   await paintStaleFrame(browser, engine);
   await paintAurora(browser, engine);
   await paintShader(browser, engine);

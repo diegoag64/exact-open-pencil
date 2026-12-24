@@ -811,3 +811,15 @@ import { stillContentKey } from "@open-pencil/scene-graph/paints";
 glow.shader.frame = { width: 40, height: 20, preset: stillContentKey(glow.shader.preset) };
 aurora.updateNode(sky.id, { pluginData: withShaderPaints(sky, sky.fills, [glow.shader]) });
 await Bun.write(path + "-aurora.fig", (await figFormat.writeDocument(aurora)).data);
+
+const secondSky = aurora.addPage("Aurora");
+const secondWhite = aurora.createNode("FRAME", secondSky.id, {
+  width: 40, height: 20, fills: [ink(1, 1, 1)],
+});
+const stale = createShaderPaint(glow.shader.preset);
+aurora.images.set(stale.shader.image, posterBytes);
+const nextSky = aurora.createNode("RECTANGLE", secondWhite.id, {
+  width: 40, height: 20, fills: [stale.paint],
+});
+aurora.updateNode(nextSky.id, { pluginData: withShaderPaints(nextSky, nextSky.fills, [stale.shader]) });
+await Bun.write(path + "-aurora-pages.fig", (await figFormat.writeDocument(aurora)).data);
