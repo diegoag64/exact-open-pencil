@@ -1524,6 +1524,10 @@ extension Board {
         default:
           break
         }
+        if trial == "low-zoom" {
+          try await testMarqueeBorder()
+          return
+        }
         if trial == "frame-box" {
           guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
                 children.count == 4 else { throw Failure("Expected scoped marquee scene") }
@@ -2974,6 +2978,44 @@ extension Board {
       }
     }
     print("wheel reversals passed", total, pauses)
+  }
+
+  private func testMarqueeBorder() async throws {
+    guard let window, let row = state?.rows.first, row.name == "Large" else { throw Failure("Missing Large") }
+    zoomActive(to: 0.05)
+    try await settle()
+    let layer = project(row.box)
+    // Center a one-point stroke on a pixel at 1x and between pixels at 2x.
+    let offset: CGFloat = window.backingScaleFactor == 1 ? 0.5 : 0
+    let from = CGPoint(x: floor(layer.minX) - 40 + offset, y: floor(layer.minY) - 40 + offset)
+    let to = CGPoint(x: ceil(layer.maxX) + 40, y: ceil(layer.maxY) + 40)
+    guard abs(scale - 0.05) < 0.00001, singlePane.bounds.contains(from), singlePane.bounds.contains(to)
+      else { throw Failure("Low zoom camera") }
+    @MainActor func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+      NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    mouseDown(with: event(.leftMouseDown, from))
+    mouseDragged(with: event(.leftMouseDragged, to))
+    let area = CGRect(x: floor(from.x) - 10, y: floor(from.y) + 20, width: 20, height: 10)
+    guard marquee?.ids == [row.id], let rep = bitmapImageRepForCachingDisplay(in: area)
+      else { throw Failure("Missing low zoom marquee") }
+    cacheDisplay(in: area, to: rep)
+    var pixels = 0
+    for x in 0..<rep.pixelsWide {
+      guard let c = rep.colorAt(x: x, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+        else { throw Failure("Missing marquee pixel") }
+      if (c.blueComponent - c.redComponent) * c.alphaComponent > 0.31 { pixels += 1 }
+    }
+    let ratio = CGFloat(rep.pixelsWide) / area.width
+    print("marquee border", pixels, ratio)
+    guard CGFloat(pixels) == ratio else { throw Failure("Low zoom border width") }
+    mouseUp(with: event(.leftMouseUp, to))
+    try await settle()
+    guard marquee == nil, state?.selection == [row.id], state?.revision == 0, state?.dirty == false,
+          state?.undo == nil else { throw Failure("Low zoom release") }
+    print("low zoom passed")
   }
 
   private func testSectionSelection(frameCount: Int) async throws {

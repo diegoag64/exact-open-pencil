@@ -937,6 +937,12 @@ def verify_page_visits(product, folder):
         result = launch(product, stack, trial, "wait:5000", "light")
         assert trial + " passed" in result, result
     verify_card_reversals(product, work / "diagonal-caption", caption=True)
+    low = work / "low-zoom"
+    low.mkdir()
+    (low / "welcome.done").touch()
+    (work / "geometry.fig.low-zoom.fig").rename(low / "gold-preview.fig")
+    result = launch(product, low, "low-zoom", "wait:7500", "light")
+    assert "low zoom passed" in result, result
     turned = work / "nested-turn"
     turned.mkdir()
     (turned / "welcome.done").touch()

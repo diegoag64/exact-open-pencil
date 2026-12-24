@@ -483,4 +483,6 @@
 
 [Replay gestures on a selected Material text layer](../evidence/0203.md#replay-gestures-on-a-selected-material-text-layer) checks the nested Overview copy ID across the optional large-file replay.
 
-Next in step 3, measure the live marquee border at five percent zoom.
+[Measure the live marquee at five percent zoom](../evidence/0203.md#measure-the-live-marquee-at-five-percent-zoom) checks a one screen pixel border with a selected rectangle.
+
+Next in step 3, check live marquee cleanup when a touch is cancelled.

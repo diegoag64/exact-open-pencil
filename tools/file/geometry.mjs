@@ -3,6 +3,14 @@ import { setPageBackgrounds } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { createMarqueeScene } from "./tests/helpers/canvas/marquee/scene.ts";
+
+const smallZoom = new SceneGraph();
+const { layer } = createMarqueeScene(smallZoom, smallZoom.getPages()[0].id);
+// Keep the reference origin and color, reducing only the far edges to fit
+// the single-layer raster limit. The drag still catches the layer.
+smallZoom.updateNode(layer, { width: 3000, height: 2000 });
+await Bun.write(process.env.GEOMETRY + ".low-zoom.fig", (await figFormat.writeDocument(smallZoom)).data);
 
 const graph = new SceneGraph();
 const page = graph.getPages()[0];

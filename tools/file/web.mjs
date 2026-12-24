@@ -9474,6 +9474,63 @@ async function groupDrag(browser, engine) {
   }
 }
 
+async function lowZoomMarquee(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", deviceScaleFactor: 2, viewport: { width: 1400, height: 900 } });
+  tab.setDefaultTimeout(12000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.low-zoom.fig");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const box = await canvas.boundingBox();
+    await canvas.evaluate(el => {
+      const b = el.getBoundingClientRect();
+      const zoom = el.getContext("2d").getTransform().a / devicePixelRatio;
+      for (let i = 0; i < 10; ++i)
+        el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true,
+          clientX: b.left + 32, clientY: b.top + 40, ctrlKey: true, deltaY: 5 * Math.log2(zoom / 0.05) }));
+    });
+    await tab.waitForFunction(() => {
+      const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas[tabindex]");
+      return Math.abs(c.getContext("2d").getTransform().a / devicePixelRatio - 0.05) < 0.00001;
+    });
+    await board.waitFor();
+    await tab.mouse.move(box.x + 60, box.y + 60);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + 450, box.y + 350, { steps: 10 });
+    // The pinned DPR 2 snapshot has two blue pixels along each edge.
+    // Sample away from the selected object, rulers and handles.
+    const edges = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const m = ctx.getTransform();
+      const left = Math.round(m.e + 2000 * m.a);
+      const middle = Math.round(m.f + 3000 * m.d);
+      return [[100, 150, 40, 1], [150, 100, 1, 40], [left - 5, middle, 10, 1]].map(rect => {
+        const bytes = ctx.getImageData(...rect).data;
+        const blue = [];
+        for (let i = 0; i < bytes.length; i += 4)
+          if ((bytes[i + 2] - bytes[i]) * bytes[i + 3] / 255 > 80) blue.push(i / 4);
+        return blue;
+      });
+    });
+    assert.deepEqual(edges.slice(0, 2), [[19, 20], [19, 20]], engine + " marquee at 5%");
+    assert(edges[2].length > 0, engine + " missing live selection outline");
+    await tab.screenshot({ path: capture + "/" + engine + "-low-marquee.png" });
+    await tab.mouse.up();
+    await board.waitFor();
+    assert.equal(await tab.locator(".inspector #name").innerText(), "Large");
+    assert.equal(await board.getAttribute("data-selection"), await board.getAttribute("data-children"));
+  } finally {
+    await tab.close();
+  }
+}
+
 async function selectBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -10358,6 +10415,7 @@ async function localeSearch(browser, engine) {
   await axisMove(browser, engine);
   await firstMove(browser, engine);
   await splitMove(browser, engine);
+  await lowZoomMarquee(browser, engine);
   await selectBox(browser, engine);
   await draftBox(browser, engine);
   await shiftPick(browser, engine);
