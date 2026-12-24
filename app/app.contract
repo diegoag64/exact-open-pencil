@@ -310,7 +310,10 @@ component App:
       if focusedMenuItem != "":
         scrollIntoView(enabledHelp.includes(focusedMenuItem) ? "help-menu" : enabledFiles.includes(focusedMenuItem) ? "file-menu" : enabledEdits.includes(focusedMenuItem) ? "edit-menu" : "view-menu", block="nearest", inline="center")
       else:
-        revealTabButton(focusedTab == "" ? destinationTab : focusedTab)
+        if focusedDismiss != "":
+          revealDismiss(focusedDismiss)
+        else:
+          revealTabButton(focusedTab == "" ? destinationTab : focusedTab)
         if toolbarFocus != "":
           scrollIntoView(toolbarFocus, block="nearest", inline="nearest")
   action revealTabButton(id: string):
@@ -469,11 +472,19 @@ component App:
     else:
       scrollIntoView("home", block="nearest", inline="nearest")
   action forgetTab(value: string):
+    if focusedDismiss == value:
+      focusedDismiss = ""
     tabs = tabs.filter(t => t.id != value)
   action removeTab(value: string):
     forgetTab(value)
     if value != active && !paletteOpen && !settingsOpen && !closePromptOpen:
       focusActiveTab(active)
+  // Resizing keeps the focused close button in view, not the active tab.
+  state focusedDismiss = ""
+  action markDismiss(id: string):
+    focusedDismiss = id
+    if id != "":
+      revealDismiss(id)
   action revealDismiss(id: string):
     scrollIntoView(`dismiss-${id}`, block="nearest", inline="nearest")
   action closeInactive(id: string):
@@ -1085,7 +1096,7 @@ component App:
                   button(tabindex=0, style=[Tool], press=activateTab(tab.id), keydown=navigateTab(tab.id), focus=markTab(tab.id), blur=markTab(""), id=`tab-${tab.id}`, testId=`tab-${tab.id}`, aria-pressed=(active == tab.id), background-color=(active == tab.id ? "primary" : "panel.field"), color=(active == tab.id ? "on.primary" : "surface")):
                     text(tab.picker ? pickerTitle : tabTitle(tab.label, tab.status, tabLabels), testId=(active == tab.id ? "document" : `label-${tab.id}`), white-space="nowrap", font-size=13)
                   if active != tab.id && (tab.picker || tab.status == "saved" || tab.status == "dirty" || tab.status == "tour"):
-                    button(tabindex=0, style=[Tool], press=closeInactive(tab.id), focus=revealDismiss(tab.id), id=`dismiss-${tab.id}`, testId=`dismiss-${tab.id}`, aria-label=`${closeTabLabel} · ${tab.picker ? pickerTitle : tab.label}`, width=30, padding-left=0, padding-right=0):
+                    button(tabindex=0, style=[Tool], press=closeInactive(tab.id), focus=markDismiss(tab.id), blur=markDismiss(""), id=`dismiss-${tab.id}`, testId=`dismiss-${tab.id}`, aria-label=`${closeTabLabel} · ${tab.picker ? pickerTitle : tab.label}`, width=30, padding-left=0, padding-right=0):
                       text("×", font-size=16)
           if tabOverflow != "":
             button(style=[Tool], press=pageTabs, justify-content="center", tabindex=-1, retainFocus=true, aria-hidden=true, testId="tabbar-scroll", width=32, padding-left=0, padding-right=0):

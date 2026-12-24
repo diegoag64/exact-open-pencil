@@ -368,3 +368,9 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 [Wait for canvas focus before editing after a tab switch](../evidence/0201.md#wait-for-canvas-focus-before-editing-after-a-tab-switch) reproduces the later WebKit timeout at revision 13 by holding the focus frame.
 
 [Keep commands made before the workspace starts](../evidence/0201.md#keep-commands-made-before-the-workspace-starts) fixes a web page that stayed busy after a click during loading.
+
+[Keep a focused close button in view](../evidence/0201.md#keep-a-focused-close-button-in-view) covers toolbar resizing in English and Arabic.
+
+[Start the tour behind an opening design](../evidence/0201.md#start-the-tour-behind-an-opening-design) covers a first visit on a slow connection.
+
+[Interface text contrast](../evidence/0201.md#interface-text-contrast) checks the web screens in both themes.

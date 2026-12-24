@@ -1140,6 +1140,8 @@ class Workspace {
       await action();
       followUp = this.afterEdit;
     } catch (error) {
+      // Welcome disables its tour button until the tour opens or fails.
+      if (this.afterEdit?.[0] === "tour") followUp = this.afterEdit;
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
       this.pendingEdits.length = 0;
@@ -1447,6 +1449,12 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
+    // Welcome can cover a design that is still opening. A tour already on
+    // its way closes Welcome itself.
+    if (this.busy && !this.closed && !this.openingTour && name === "tour" && document.getElementById("welcome")?.open) {
+      this.afterEdit ??= [name, args];
+      return;
+    }
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
@@ -1586,6 +1594,7 @@ class Workspace {
     if (file && !file.name.toLowerCase().endsWith(".fig"))
       throw new DocumentFailure("unsupported");
     let next;
+    this.openingTour = tour;
     try {
       // A fast worker failure would be lost if we awaited the file before attaching onerror.
       const data = file ? await file.arrayBuffer() : undefined;
@@ -1620,6 +1629,7 @@ class Workspace {
       throw new DocumentFailure("open", error);
     } finally {
       this.loading = null;
+      this.openingTour = false;
     }
   }
   activate(id, focusTab = false) {

@@ -860,8 +860,56 @@ async function earlyClicks(browser, engine) {
   }
 }
 
+// Welcome opens over a design requested before startup. Its tour waits.
+async function tourBehindOpen(browser, engine) {
+  for (const [early, fails] of [["home-new-design", false], ["home-new-design", true], ["home-tour", false], ["home-tour", true]]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    tab.setDefaultTimeout(6000);
+    // A wrongly queued tour starts only after the first request finishes.
+    const settled = async () => {
+      await tab.evaluate(() => new Promise(done => setTimeout(done, 600)));
+      await tab.locator('[aria-busy="false"]').waitFor({ state: "attached" });
+    };
+    tab.on("pageerror", error => errors.push(error.message));
+    try {
+      await tab.route("**/*", localOnly);
+      await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+        await byId(early).click();
+        await route.continue();
+      }, { times: 1 });
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await tab.route("**/engine/worker.js", async route => {
+        await held;
+        await (fails ? route.abort() : route.continue());
+      }, { times: 1 });
+      await tab.goto(origin);
+      await byId("welcome").waitFor();
+      await byId("welcome-tour").click();
+      assert(await byId("welcome-tour").isDisabled());
+      release();
+      if (early === "home-tour" && fails) {
+        // One failed tour offers a retry instead of opening behind the error.
+        await byId("welcome-error").waitFor();
+        await settled();
+        assert.equal(await byId(/^tab-/).count(), 0, [engine, early, "tabs behind the error"].join(" "));
+        await byId("welcome-tour").click();
+      }
+      await byId("tour-next").waitFor();
+      await byId("welcome").waitFor({ state: "hidden" });
+      await settled();
+      assert.equal(await byId(/^tab-/).count(), early === "home-new-design" && !fails ? 2 : 1,
+        [engine, early, fails, "tabs"].join(" "));
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function startupRaces(browser, engine) {
   await earlyClicks(browser, engine);
+  await tourBehindOpen(browser, engine);
   const tab = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   tab.setDefaultTimeout(6000);
@@ -4138,7 +4186,176 @@ async function motionSettings(browser, engine) {
   }
 }
 
+// Text contrast against the nearest painted ancestor, including shadow roots.
+const lowContrast = tab => tab.evaluate(() => {
+  const canvas = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+  const rgba = color => {
+    canvas.clearRect(0, 0, 1, 1);
+    canvas.fillStyle = color;
+    canvas.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const over = (top, under) => top.slice(0, 3).map((c, i) => c * top[3] + under[i] * (1 - top[3]));
+  const light = rgb => {
+    const [r, g, b] = rgb.map(c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const parent = el => el.assignedSlot ?? el.parentElement ?? el.getRootNode().host;
+  const painted = el => {
+    const layers = [];
+    for (let at = el; at; at = parent(at)) {
+      const color = rgba(getComputedStyle(at).backgroundColor);
+      if (color[3]) layers.push(color);
+      if (color[3] === 1) break;
+      if (at.matches("dialog,[popover]") && !layers.length) break;
+    }
+    const base = getComputedStyle(document.documentElement).colorScheme.includes("dark") &&
+      (matchMedia("(prefers-color-scheme: dark)").matches || !getComputedStyle(document.documentElement).colorScheme.includes("light"))
+      ? [18, 18, 18] : [255, 255, 255];
+    return layers.reduceRight((under, layer) => over(layer, under), base);
+  };
+  const modal = [...document.querySelectorAll("dialog:modal")].at(-1);
+  const found = [];
+  let checked = 0;
+  const visit = root => {
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) visit(el.shadowRoot);
+      const text = el.matches("input,select") ? el.value || el.placeholder
+        : [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join("").trim();
+      if (!text || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      if (el.matches("option,script,style,title") || el.closest(":disabled,[aria-disabled=true],[aria-hidden=true]")) continue;
+      if (modal && !modal.contains(el)) continue;
+      const box = el.getBoundingClientRect(), style = getComputedStyle(el);
+      if (!box.width || !box.height) continue;
+      const placeholder = el.matches("input") && !el.value;
+      const back = painted(el), front = over(rgba((placeholder ? getComputedStyle(el, "::placeholder") : style).color), back);
+      const [a, b] = [light(front), light(back)].sort((x, y) => y - x);
+      const size = parseFloat(style.fontSize), large = size >= 24 || size >= 18.66 && style.fontWeight >= 700;
+      checked++;
+      const ratio = (a + 0.05) / (b + 0.05);
+      if (ratio < (large ? 3 : 4.5))
+        found.push([text.slice(0, 40), +ratio.toFixed(2), front.map(Math.round).join(), back.map(Math.round).join()]);
+    }
+  };
+  visit(document);
+  return { checked, found };
+});
+
+async function interfaceContrast(browser, engine) {
+  for (const colorScheme of ["light", "dark"]) {
+    const tab = await browser.newPage({ locale: "en", colorScheme, reducedMotion: "reduce", viewport: { width: 1280, height: 860 } });
+    const byId = id => tab.getByTestId(id);
+    tab.setDefaultTimeout(6000);
+    const failures = [];
+    const check = async stage => {
+      const { checked, found } = await lowContrast(tab);
+      assert(checked > 3, engine + " " + stage + " checked " + checked);
+      failures.push(...found.map(row => [stage, ...row]));
+    };
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome").waitFor();
+      await check("welcome");
+      await byId("welcome-skip").click();
+      await check("home");
+      await byId("settings-open").click();
+      await byId("custom-limit").fill("0");
+      await byId("custom-limit").press("Enter");
+      await check("settings");
+      await byId("custom-limit").fill("10");
+      await byId("app-settings-done").click();
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await check("editor");
+      for (const menu of ["file", "edit", "view", "help"]) {
+        await byId(menu + "-menu").press("Enter");
+        await check(menu);
+        await tab.keyboard.press("Escape");
+      }
+      await byId("commands").click();
+      await check("commands");
+      await byId("command-search").fill("no such command");
+      await check("no commands");
+      await tab.keyboard.press("Escape");
+      await byId("close").click();
+      await byId("unsaved").waitFor();
+      await check("unsaved");
+      await byId("close-cancel").click();
+      await byId("help-menu").press("Enter");
+      await byId("open-tour").press("Enter");
+      await byId("tour-next").waitFor();
+      await check("tour");
+      await byId("tabbar-new").click();
+      await byId("file-search").fill("none");
+      await check("no files");
+      assert.deepEqual(failures, [], engine + " " + colorScheme + " contrast");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
+// Hold focus on an inactive tab's close button while the strip shrinks.
+async function dismissResize(browser, engine) {
+  for (const locale of ["en", "ar"]) {
+    const tab = await browser.newPage({ locale, reducedMotion: "reduce", viewport: { width: 900, height: 660 } });
+    const byId = id => tab.getByTestId(id);
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      for (let count = 1; count <= 3; count++) {
+        await byId("home-new-design").click();
+        await tab.locator("canvas:focus").waitFor();
+        if (count < 3) await byId("tabbar-new").click();
+      }
+      await byId("help-menu").press("Enter");
+      await byId("open-tour").press("Enter");
+      await byId("tour-next").waitFor();
+      const dismiss = byId(/^dismiss-/).first();
+      await dismiss.focus();
+      for (const width of [420, 900, 420, 380]) {
+        await tab.setViewportSize({ width, height: 660 });
+        if (width < 900) await byId("tabbar-scroll").waitFor();
+        // Check after the arrow has taken its space and layout has settled.
+        await tab.evaluate(() => new Promise(done => setTimeout(done, 200)));
+        const [left, right, start, end] = await dismiss.evaluate(button => {
+          const box = button.getBoundingClientRect();
+          const strip = button.closest("#workspace-tabs").parentElement.getBoundingClientRect();
+          return [box.left, box.right, Math.max(0, strip.left), Math.min(innerWidth, strip.right)];
+        });
+        assert(await dismiss.evaluate(el => el.matches(":focus")));
+        assert(left >= start - 1 && right <= end + 1, [engine, locale, width, "clipped", left, right, start, end].join(" "));
+      }
+      // After leaving the button, the next resize reveals the active tab.
+      await tab.setViewportSize({ width: 900, height: 660 });
+      await dismiss.focus();
+      await byId("tour-next").focus();
+      await tab.setViewportSize({ width: 420, height: 660 });
+      await tab.waitForFunction(() => {
+        const button = document.querySelector('[data-testid^="tab-"][aria-pressed="true"]');
+        const box = button.getBoundingClientRect();
+        const strip = button.closest("#workspace-tabs").parentElement.getBoundingClientRect();
+        return box.left >= strip.left - 1 && box.right <= strip.right + 1;
+      }).catch(cause => { throw new Error(engine + " " + locale + " active tab clipped", { cause }); });
+      await dismiss.press("Enter");
+      await tab.waitForFunction(() => document.querySelectorAll('[data-testid^="dismiss-"]').length === 2);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function toolbarTraversal(browser, engine) {
+  await interfaceContrast(browser, engine);
+  await dismissResize(browser, engine);
   const tab = await browser.newPage({ locale: "en", viewport: { width: 900, height: 660 } });
   tab.setDefaultTimeout(6000);
   const byId = id => tab.getByTestId(id);
