@@ -333,4 +333,6 @@
 
 [Delay macOS minimap refits](../evidence/0203.md#delay-macos-minimap-refits) checks the moving and settled map after a pan.
 
-Next in step 3, zoom from the macOS minimap.
+[Zoom from the macOS minimap](../evidence/0203.md#zoom-from-the-macos-minimap) checks three successive anchors and horizontal input.
+
+Next in step 3, fit the page from the macOS minimap.

@@ -786,6 +786,8 @@ def verify_page_visits(product, folder):
     assert (work / "hidden/minimap.txt").read_text() == "off"
     result = launch(product, work / "hidden", "minimap-menu", "wait:5000", "light")
     assert "minimap menu passed" in result, result
+    result = launch(product, work / "hidden", "minimap-line", "wait:5000", "light")
+    assert "minimap line passed" in result, result
     result = launch(product, work / "hidden", "minimap", "wait:5000", "light")
     assert "minimap passed" in result, result
     verify_minimap_marker(work / "hidden")

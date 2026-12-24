@@ -1933,6 +1933,7 @@ final class Board: NSView, NSTextFieldDelegate {
     var delta = CGPoint.zero
     var anchor: CGPoint?
     var factor: CGFloat = 1
+    var mapZoom: [(point: CGPoint, factor: CGFloat)] = []
   }
   private var wheelSteps: [WheelStep] = []
   private var pendingPan: WheelStep?
@@ -1945,14 +1946,35 @@ final class Board: NSView, NSTextFieldDelegate {
   private var sendingWheel = false
 
   override func scrollWheel(with event: NSEvent) {
-    guard event.hasPreciseScrollingDeltas else { return super.scrollWheel(with: event) }
-    wheelInput(at: convert(event.locationInWindow, from: nil), dx: event.scrollingDeltaX,
-               dy: event.scrollingDeltaY, flags: event.modifierFlags)
+    let point = convert(event.locationInWindow, from: nil)
+    if !event.hasPreciseScrollingDeltas {
+      guard mapPoint(at: point) != nil else { return super.scrollWheel(with: event) }
+      // AppKit reports lines on a conventional wheel. Use wheel.ts's
+      // 40 points per line before applying the minimap zoom limits.
+      wheelInput(at: point, dx: 0, dy: 40 * event.scrollingDeltaY, flags: event.modifierFlags)
+      return
+    }
+    wheelInput(at: point, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, flags: event.modifierFlags)
+  }
+
+  private func mapPoint(at point: CGPoint) -> CGPoint? {
+    guard showMinimap, let state else { return nil }
+    layoutSubtreeIfNeeded()
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let i = surfaces.firstIndex(where: { $0.bounds.contains(point) }) else { return nil }
+    let area = surfaces[i].bounds
+    guard point.y >= area.maxY - 132, point.x >= area.maxX - 172 || point.x <= area.minX + 180,
+          let map = overview(surfaces[i], i, state)?.map, map.bounds.contains(point) else { return nil }
+    return CGPoint(x: (point.x - map.origin.x) / map.scale, y: (point.y - map.origin.y) / map.scale)
   }
 
   private func wheelInput(at point: CGPoint, dx: CGFloat, dy: CGFloat, flags: NSEvent.ModifierFlags) {
     guard dx.isFinite, dy.isFinite, dx != 0 || dy != 0 else { return }
     // AppKit reports content motion, opposite DOM wheel deltas.
+    if let world = mapPoint(at: point) {
+      if dy != 0 { queueNavigation(at: point, zoom: min(1.25, max(0.75, exp(dy / 50))), world: world) }
+      return
+    }
     if !flags.intersection([.control, .command]).isEmpty {
       let exponent = flags.contains(.control) ? log(2.0) / 50 : 0.005
       let factor = exp(min(log(10.0), max(-log(10.0), Double(dy) * exponent)))
@@ -1976,7 +1998,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func queueNavigation(at point: CGPoint, dx: CGFloat = 0, dy: CGFloat = 0,
-                               shift: Bool = false, zoom: CGFloat? = nil) {
+                               shift: Bool = false, zoom: CGFloat? = nil, world: CGPoint? = nil) {
     guard !closed, state?.tour == false, start == nil, resizing == nil,
           !busy || (sendingWheel && afterEdit == nil),
           xField.currentEditor() == nil, yField.currentEditor() == nil else { return }
@@ -1985,10 +2007,13 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
           surfaces[index].scale >= minZoom else { return }
     var step = WheelStep(index: index)
-    if let slot = wheelSteps.firstIndex(where: { $0.index == index }) {
+    if let slot = wheelSteps.lastIndex(where: { $0.index == index }),
+       wheelSteps[slot].mapZoom.isEmpty == (world == nil) {
       step = wheelSteps.remove(at: slot)
     }
-    if let zoom {
+    if let world, let zoom {
+      step.mapZoom.append((world, zoom))
+    } else if let zoom {
       step.factor *= zoom
       step.anchor = point
     } else {
@@ -2008,15 +2033,23 @@ final class Board: NSView, NSTextFieldDelegate {
     let step = wheelSteps.removeFirst()
     let index = step.index
     let pane = panes.isEmpty ? singlePane : panes[index]
-    let zoom = min(256, max(minZoom, pane.scale * step.factor))
+    var zoom = min(256, max(minZoom, pane.scale * step.factor))
     // As on web, zoom takes precedence over pan in a mixed batch.
     func center(_ middle: CGFloat, _ offset: CGFloat, _ delta: CGFloat, _ anchor: CGFloat?) -> CGFloat {
       guard let anchor else { return (middle - offset - delta) / pane.scale }
       return (anchor - offset) / pane.scale + (middle - anchor) / zoom
     }
-    let camera = ["x": center(pane.bounds.midX, pane.origin.x, step.delta.x, step.anchor?.x),
-                  "y": center(pane.bounds.midY, pane.origin.y, step.delta.y, step.anchor?.y),
-                  "zoom": zoom]
+    var x = center(pane.bounds.midX, pane.origin.x, step.delta.x, step.anchor?.x)
+    var y = center(pane.bounds.midY, pane.origin.y, step.delta.y, step.anchor?.y)
+    // Resolve against the camera returned by the previous request, keeping
+    // the world anchor seen by each event even if the map refits.
+    for (point, factor) in step.mapZoom {
+      let next = min(256, max(minZoom, zoom * factor))
+      x = point.x + (x - point.x) * zoom / next
+      y = point.y + (y - point.y) * zoom / next
+      zoom = next
+    }
+    let camera = ["x": x, "y": y, "zoom": zoom]
     clearHover()
     sendingWheel = true
     run { [self] in

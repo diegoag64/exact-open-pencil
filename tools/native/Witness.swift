@@ -596,6 +596,28 @@ extension Board {
           print("minimap menu passed")
           return
         }
+        if trial == "minimap-line" {
+          guard let window else { throw Failure("Missing line window") }
+          let point = CGPoint(x: singlePane.bounds.maxX - 72, y: singlePane.bounds.maxY - 72)
+          let seed = NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!
+          let wheel = seed.cgEvent!
+          wheel.type = .scrollWheel
+          wheel.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+          wheel.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: 1)
+          wheel.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 1)
+          guard let event = NSEvent(cgEvent: wheel), !event.hasPreciseScrollingDeltas,
+                event.scrollingDeltaY == 1, mapPoint(at: convert(event.locationInWindow, from: nil)) != nil
+            else { throw Failure("Missing line event") }
+          let level = scale
+          scrollWheel(with: event)
+          try await settle()
+          guard abs(scale - level * 1.25) < 0.00001, state?.revision == 0, state?.dirty == false
+            else { throw Failure("Minimap wheel line scale") }
+          print("minimap line passed")
+          return
+        }
         if trial == "minimap" {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Minimap scene") }
           let pane = singlePane
@@ -647,6 +669,27 @@ extension Board {
           try await Task.sleep(for: .milliseconds(500))
           guard let after = overview(singlePane, 0, shifted), after.map.scale > during.map.scale
             else { throw Failure("Missing minimap refit") }
+          let initial = singlePane
+          var expected = initial.origin
+          var level = initial.scale
+          for (dx, dy, multiplier) in [(CGFloat(15), CGFloat(40), CGFloat(1.25)), (-12, -40, 0.75), (6, 5, CGFloat(exp(0.1 as Double)))] {
+            let at = CGPoint(x: middle.x + dx, y: middle.y - 8)
+            let anchor = CGPoint(x: (at.x - after.map.origin.x) / after.map.scale,
+                                 y: (at.y - after.map.origin.y) / after.map.scale)
+            let next = level * multiplier
+            expected.x += anchor.x * (level - next)
+            expected.y += anchor.y * (level - next)
+            level = next
+            wheelInput(at: at, dx: 0, dy: dy, flags: [])
+          }
+          try await settle()
+          guard abs(scale - level) < 0.0001, abs(origin.x - expected.x) < 0.001,
+                abs(origin.y - expected.y) < 0.001, state?.selection == [row.id],
+                state?.revision == 0, state?.dirty == false else { throw Failure("Minimap wheel anchor") }
+          let magnified = singlePane
+          wheelInput(at: middle, dx: 15, dy: 0, flags: [.shift])
+          try await settle()
+          guard singlePane == magnified else { throw Failure("Horizontal minimap wheel") }
           print("minimap passed")
           return
         }
