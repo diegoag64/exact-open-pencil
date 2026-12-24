@@ -1585,6 +1585,23 @@ extension Board {
             mouseDown(with: event(.leftMouseDown, 100, 70, [.command]))
             mouseUp(with: event(.leftMouseUp, 100, 70, [.command]))
             try await check([chip.id])
+            guard let cards = first.contents, cards.count == 3, let pair = cards[1].contents,
+                  pair.count == 2, pair.allSatisfy({ $0.hidden == true }), window.makeFirstResponder(self)
+              else { throw Failure("Missing hidden children") }
+            @MainActor func step(_ code: UInt16, _ ids: [String], shift: Bool = false) async throws {
+              let value = code == 48 ? "\t" : "\r"
+              window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false, keyCode: code)!)
+              try await check(ids)
+            }
+            try await step(36, [cards[0].id], shift: true)
+            try await step(48, [cards[2].id])
+            try await step(48, [cards[1].id])
+            try await step(36, pair.map(\.id))
+            try await step(48, pair.reversed().map(\.id))
+            try await step(36, [cards[1].id], shift: true)
+            try await step(48, [cards[0].id])
             print(trial + " passed")
             return
           }

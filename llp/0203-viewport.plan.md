@@ -465,4 +465,6 @@
 
 [Skip hidden cards without blocking visible siblings](../evidence/0203.md#skip-hidden-cards-without-blocking-visible-siblings) checks deep, plain and secondary presses in mixed swatch rows.
 
-Next in step 3, check keyboard selection through hidden section children.
+[Traverse hidden cards from the keyboard](../evidence/0203.md#traverse-hidden-cards-from-the-keyboard) checks document order, multi-selection and the return to a visible sibling.
+
+Next in step 3, check section marquee selection across hidden and locked frames.

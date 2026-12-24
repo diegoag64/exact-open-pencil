@@ -6253,6 +6253,27 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       }
       await tab.keyboard.down("Meta");
       try { await press(100, 70, "Light Row 1 Card 1"); } finally { await tab.keyboard.up("Meta"); }
+      // Keyboard traversal follows the layer list, including hidden cards.
+      async function step(key, name) {
+        await canvas.press(key);
+        await board.waitFor();
+        const selected = (await board.getAttribute("data-selection")).split(",");
+        assert(selected.every(Boolean));
+        if (name) {
+          assert.equal(selected.length, 1);
+          assert.equal(await tab.locator(".inspector #name").innerText(), name);
+        }
+        return selected;
+      }
+      const card = await step("Shift+Enter", "Card 1");
+      await step("Tab", "Card 3");
+      const hidden = await step("Tab", "Card 2");
+      const pair = await step("Enter");
+      assert.equal(new Set(pair).size, 2);
+      assert.deepEqual(await step("Tab"), [...pair].reverse());
+      assert.deepEqual(await step("Shift+Enter", "Card 2"), hidden);
+      assert.deepEqual(await step("Tab", "Card 1"), card);
+      await tab.screenshot({ path: capture + "/" + engine + "-mixed-card.png" });
       return;
     }
     if (scene === "text-stack") {
