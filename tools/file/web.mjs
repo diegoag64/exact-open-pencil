@@ -6513,34 +6513,40 @@ async function turnedHit(browser, engine) {
 }
 
 async function clearScope(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
-  const byId = id => tab.getByTestId(id);
-  const canvas = tab.locator("canvas:visible");
-  tab.setDefaultTimeout(6000);
-  try {
-    await tab.route("**/*", localOnly);
-    tab.on("pageerror", error => errors.push(error.message));
-    await tab.goto(origin);
-    await byId("welcome-skip").click();
-    const pending = tab.waitForEvent("filechooser");
-    await byId("home-open").click();
-    await (await pending).setFiles(capture + "/geometry.fig.clearscope.fig");
-    await canvas.waitFor();
-    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
-    await board.waitFor();
-    const { x, y, width, height } = await canvas.boundingBox();
-    const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
-    const [, sibling] = (await board.getAttribute("data-children")).split(",");
-    assert(sibling);
-    await tab.mouse.move(left + 15, top + 15);
-    await tab.mouse.down();
-    await tab.mouse.move(left + 315, top + 210);
-    await tab.mouse.up();
-    assert.equal(await board.getAttribute("data-selection"), sibling, engine + " page scope");
-    await tab.mouse.click(left + 15, top + 15, { button: "right" });
-    assert.equal(await board.getAttribute("data-selection"), "", engine + " clear background");
-  } finally {
-    await tab.close();
+  for (const file of ["clearscope", "lockedclear"]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    const canvas = tab.locator("canvas:visible");
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles(capture + `/geometry.fig.${file}.fig`);
+      await canvas.waitFor();
+      const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await board.waitFor();
+      const { x, y, width, height } = await canvas.boundingBox();
+      const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
+      const [frame, sibling] = (await board.getAttribute("data-children")).split(",");
+      assert(sibling);
+      await tab.mouse.move(left + 15, top + 15);
+      await tab.mouse.down();
+      await tab.mouse.move(left + 315, top + 210);
+      await tab.mouse.up();
+      assert.equal(await board.getAttribute("data-selection"), sibling, engine + " page scope");
+      await tab.mouse.click(left + 15, top + 15, { button: "right" });
+      assert.equal(await board.getAttribute("data-selection"), "", engine + " clear background");
+      if (file === "lockedclear") {
+        await tab.mouse.click(left + 55, top + 55, { button: "right" });
+        assert.equal(await board.getAttribute("data-selection"), frame, engine + " locked parent owns child");
+      }
+    } finally {
+      await tab.close();
+    }
   }
 }
 

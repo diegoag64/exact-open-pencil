@@ -125,4 +125,6 @@
 
 [Canvas keyboard selection in frames](../evidence/0203.md#canvas-keyboard-selection-in-frames) checks opening a selection and returning to its parent.
 
-Next in step 2, check secondary presses on locked clear frames.
+[Locked clear frame backgrounds](../evidence/0203.md#locked-clear-frame-backgrounds) checks secondary hits through empty areas.
+
+Next in step 2, check rotated children and clipping.

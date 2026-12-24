@@ -1686,13 +1686,13 @@ class Workspace {
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (row.parts && !row.locked && (!row.clip ||
+      if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
           (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
         const child = row.parts.findLast(hits);
-        if (child) return child;
+        if (child) return row.locked ? row : child;
       }
       if (hits(row)) {
-        if (row.parts && !row.locked && (!background || !row.hasPaint)) continue;
+        if (row.parts && (!background || !row.hasPaint)) continue;
         return row;
       }
     }

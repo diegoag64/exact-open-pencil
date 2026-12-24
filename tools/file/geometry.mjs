@@ -133,3 +133,5 @@ scope.createNode("RECTANGLE", canvasPage.id, {
 await Bun.write(process.env.GEOMETRY + ".scope.fig", (await figFormat.writeDocument(scope)).data);
 scope.updateNode(holder.id, { fills: [] });
 await Bun.write(process.env.GEOMETRY + ".clearscope.fig", (await figFormat.writeDocument(scope)).data);
+scope.updateNode(holder.id, { locked: true });
+await Bun.write(process.env.GEOMETRY + ".lockedclear.fig", (await figFormat.writeDocument(scope)).data);
