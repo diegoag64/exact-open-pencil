@@ -2141,6 +2141,14 @@ final class Board: NSView, NSTextFieldDelegate {
     flushWheel()
   }
 
+  private func minimapMenu(at point: CGPoint) -> NSMenu? {
+    guard mapPoint(at: point) != nil else { return nil }
+    let menu = NSMenu()
+    let hide = menu.addItem(withTitle: minimapLabels[1], action: #selector(toggleMinimap(_:)), keyEquivalent: "")
+    hide.target = self
+    return menu
+  }
+
   override func rightMouseDown(with event: NSEvent) {
     canvasPress(event, secondary: true)
   }
@@ -2174,12 +2182,16 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
     if let view = overview(pane, index, state), view.map.bounds.contains(p) {
-      if !secondary && event.clickCount == 2 {
+      if secondary {
+        if let menu = minimapMenu(at: p) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+        return
+      }
+      if event.clickCount == 2 {
         // The first click outside the marker may still be centring the pane.
         paneCommand("zoomPane", index: index)
         return
       }
-      guard !secondary, !busy, pane.scale >= minZoom, start == nil,
+      guard !busy, pane.scale >= minZoom, start == nil,
             window?.makeFirstResponder(self) == true, !busy else { return }
       let marker = view.map.project(view.viewport)
       let inside = p.x >= marker.minX && p.x <= marker.maxX && p.y >= marker.minY && p.y <= marker.maxY

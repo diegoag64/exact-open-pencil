@@ -593,6 +593,14 @@ extension Board {
           menu.performActionForItem(at: menu.index(of: item))
           guard overview(singlePane, 0, state) != nil, item.title == "Hide minimap", !busy,
                 state.revision == 0 else { throw Failure("Minimap menu restore") }
+          let hit = CGPoint(x: singlePane.bounds.maxX - 72, y: singlePane.bounds.maxY - 72)
+          guard let context = minimapMenu(at: hit), context.items.map(\.title) == ["Hide minimap"],
+                minimapMenu(at: .zero) == nil else { throw Failure("Minimap context") }
+          context.performActionForItem(at: 0)
+          guard minimapMenu(at: hit) == nil, item.title == "Minimap" else {
+            throw Failure("Minimap context hide")
+          }
+          menu.performActionForItem(at: menu.index(of: item))
           print("minimap menu passed")
           return
         }

@@ -337,4 +337,6 @@
 
 [Fit the page from the macOS minimap](../evidence/0203.md#fit-the-page-from-the-macos-minimap) checks double click while centring is pending.
 
-Next in step 3, hide the macOS minimap from its context menu.
+[Hide the macOS minimap from its context menu](../evidence/0203.md#hide-the-macos-minimap-from-its-context-menu) checks the English action and hidden hit area.
+
+Next in step 3, replay wheel reversals on macOS.
