@@ -12583,6 +12583,14 @@ async function paintModes(browser, engine) {
       return delta;
     });
     assert(Math.max(...errors) <= 2);
+    const swatches = JSON.parse(await readFile(capture + "/overlap-swatches.json", "utf8"));
+    const differences = await canvas.evaluate((c, points) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return points.map(({ x, y, rgba }) => Math.max(...[...ctx.getImageData(
+        e + x * a, f + y * a, 1, 1).data].map((v, i) => Math.abs(v - rgba[i]))));
+    }, swatches);
+    console.log(engine, "blend swatches", differences.length, Math.max(...differences), differences);
+    assert(Math.max(...differences) <= 2);
     const seam = JSON.parse(await readFile(capture + "/overlap-seam.json", "utf8"));
     const actual = await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();

@@ -77,6 +77,7 @@ const compositeModes = new Set([
   "DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN", "COLOR_DODGE",
   "OVERLAY", "HARD_LIGHT", "DIFFERENCE", "EXCLUSION",
   "HUE", "SATURATION", "COLOR", "LUMINOSITY", "LINEAR_DODGE", "LINEAR_BURN",
+  "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const rasterFields = new Set([
   "width", "height", "rotation", "skew", "flipX", "flipY",

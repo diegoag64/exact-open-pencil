@@ -191,14 +191,14 @@ await Bun.write(path + "-p3-roots.fig", (await figFormat.writeDocument(roots)).d
 // Cross a colored sibling and the page with one translucent strip per mode.
 const modes = ["DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN",
   "COLOR_DODGE", "OVERLAY", "HARD_LIGHT", "DIFFERENCE",
-  "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY", "LINEAR_DODGE", "LINEAR_BURN"];
+  "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY", "LINEAR_DODGE", "LINEAR_BURN", "COLOR_BURN", "SOFT_LIGHT"];
 const strips = new SceneGraph();
 const stripPage = strips.getPages()[0];
 const ink = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
 const ground = ink(0.24, 0.48, 0.72);
 setPageBackgrounds(strips, stripPage, [ground]);
 strips.createNode("RECTANGLE", stripPage.id, {
-  x: 0, y: 0, width: 750, height: 100, fills: [ink(0.87, 0.43, 0.19)],
+  x: 0, y: 0, width: 850, height: 100, fills: [ink(0.87, 0.43, 0.19)],
 });
 for (const [index, blendMode] of modes.entries()) {
   strips.createNode("RECTANGLE", stripPage.id, {
@@ -211,10 +211,30 @@ strips.createNode("RECTANGLE", stripPage.id, {
   x: 0, y: 200, width: 610, height: 32, opacity: 0.7, blendMode: "LINEAR_BURN",
   fills: [ink(0.33, 0.21, 0.92)],
 });
+// Exercise the dark curve, neutral pivot, white backdrop and zero divisor.
+const swatches = [];
+for (const [index, [back, source]] of [
+  [16, 0], [16, 112], [32, 96], [48, 96], [64, 0], [128, 0], [128, 64],
+  [192, 32], [4, 255], [64, 255], [128, 255], [192, 208], [224, 160],
+  [12, 176], [40, 240], [8, 144], [255, 0], [128, 128], [0, 255],
+].entries()) {
+  const grey = v => ink(v / 255, v / 255, v / 255);
+  const x = index * 32;
+  strips.createNode("RECTANGLE", stripPage.id, {
+    x, y: 240, width: 32, height: 96, fills: [grey(back)],
+  });
+  for (const [j, blendMode] of ["SOFT_LIGHT", "SOFT_LIGHT", "COLOR_BURN"].entries()) {
+    const y = 240 + j * 32;
+    strips.createNode("RECTANGLE", stripPage.id, {
+      x, y, width: 32, height: 32, opacity: j === 1 ? 0.2 : 1, blendMode, fills: [grey(source)],
+    });
+    swatches.push({ x: x + 16, y: y + 16, blendMode });
+  }
+}
 await Bun.write(path + "-modes.fig", (await figFormat.writeDocument(strips)).data);
-const modeView = new SkiaRenderer(ck, ck.MakeSurface(750, 240));
+const modeView = new SkiaRenderer(ck, ck.MakeSurface(850, 340));
 try {
-  Object.assign(modeView, { viewportWidth: 750, viewportHeight: 240, dpr: 1,
+  Object.assign(modeView, { viewportWidth: 850, viewportHeight: 340, dpr: 1,
     pageId: stripPage.id, pageColor: ground.color, showRulers: false });
   // The tiled renderer can return a background-only first frame.
   const sceneCanvas = modeView.surface.getCanvas();
@@ -223,6 +243,13 @@ try {
   modeView.surface.flush();
   const image = modeView.surface.makeImageSnapshot();
   try {
+    for (const point of swatches) {
+      point.rgba = Array.from(image.readPixels(point.x, point.y, {
+        width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+      }));
+    }
+    await Bun.write(path + "-swatches.json", JSON.stringify(swatches));
     const rows = modes.map((mode, i) => ({
       mode, x: i * 50 + 25, pixels: [60, 140].map(y =>
         Array.from(image.readPixels(i * 50 + 25, y, {
