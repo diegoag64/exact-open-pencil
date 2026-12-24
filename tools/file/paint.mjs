@@ -777,7 +777,7 @@ for (let i = 0; i < 64; i++) cycles.createNode("RECTANGLE", cyclePage, {
 await Bun.write(path + "-cycles.fig", (await figFormat.writeDocument(cycles)).data);
 
 // The stored frame replaces the original red layer. Its twin has no frame.
-import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { createShaderEffect, createShaderPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 const shaders = new SceneGraph();
 const shaderFrame = shaders.createNode("FRAME", shaders.getPages()[0].id, {
   width: 100, height: 20, fills: [],
@@ -795,3 +795,15 @@ await Bun.write(path + "-shader.fig", (await figFormat.writeDocument(shaders)).d
 const replacement = posterPixels.slice();
 for (let i = 0; i < replacement.length; i += 4) replacement[i] = 255;
 await Bun.write(path + "-next.png", encodeImage(ck, { width: 40, height: 20, pixels: replacement }));
+
+const aurora = new SceneGraph();
+const white = aurora.createNode("FRAME", aurora.getPages()[0].id, {
+  width: 40, height: 20, fills: [ink(1, 1, 1)],
+});
+const glow = createShaderPaint({ components: [{ type: "Aurora" }] });
+aurora.images.set(glow.shader.image, posterBytes);
+const sky = aurora.createNode("RECTANGLE", white.id, {
+  width: 40, height: 20, fills: [glow.paint],
+});
+aurora.updateNode(sky.id, { pluginData: withShaderPaints(sky, sky.fills, [glow.shader]) });
+await Bun.write(path + "-aurora.fig", (await figFormat.writeDocument(aurora)).data);

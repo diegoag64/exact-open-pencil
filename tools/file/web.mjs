@@ -13782,7 +13782,75 @@ async function paintCycles(browser, engine) {
   }
 }
 
+async function paintAurora(browser, engine) {
+  const { build } = await import(source + "/node_modules/esbuild/lib/main.js");
+  const { outputFiles } = await build({
+    entryPoints: [source + "/packages/vue/src/canvas/surface/shader/rasterizer.ts"],
+    bundle: true, format: "iife", globalName: "testRasterizer", write: false,
+  });
+  await withPaintFixture(browser, engine, "aurora", async (canvas, tab) => {
+    const read = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected 1× shader surface");
+      return [...ctx.getImageData(e, f, 40, 20).data];
+    });
+    const before = await read();
+    assert.deepEqual(before.slice(0, 4), [0, 255, 0, 255]);
+    assert.deepEqual(before.slice(-4), [0, 0, 255, 255]);
+    await tab.addScriptTag({ content: outputFiles[0].text });
+    // Exercise only the pinned, input-free preset. Never execute imported code.
+    const adapter = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    const frame = await tab.evaluate(async () => {
+      const raster = testRasterizer.createShaderRasterizer();
+      if (!raster) return null;
+      try {
+        const bytes = await raster.render({ components: [{ type: "Aurora" }] }, { width: 40, height: 20 });
+        if (!bytes) return null;
+        const bitmap = await createImageBitmap(new Blob([bytes]));
+        const ref = document.createElement("canvas");
+        ref.width = 40;
+        ref.height = 20;
+        const ctx = ref.getContext("2d");
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, 40, 20);
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        return { bytes: [...bytes], pixels: [...ctx.getImageData(0, 0, 40, 20).data] };
+      } finally {
+        raster.destroy();
+      }
+    });
+    if (!frame) {
+      assert.deepEqual(await read(), before);
+      assert.equal(adapter, false, "Aurora returned no frame with an available adapter");
+      console.log(engine, "Aurora skipped, no WebGPU adapter");
+      return;
+    }
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await tab.locator(".layers button").first().click();
+    await idle.waitFor();
+    await tab.workers()[0].evaluate(bytes => {
+      const graph = self.viewportTestGraph();
+      const owner = graph.getChildren(graph.getPages()[0].id)[0];
+      const [card] = graph.getChildren(owner.id);
+      graph.images.set(card.fills[0].imageHash, new Uint8Array(bytes));
+      graph.updateNode(card.id, { pluginData: structuredClone(card.pluginData) });
+    }, frame.bytes);
+    await canvas.press("Escape");
+    await idle.waitFor();
+    const after = await read();
+    const max = Math.max(...after.map((value, i) => Math.abs(value - frame.pixels[i])));
+    console.log(engine, "Aurora bytes and max", frame.bytes.length, max);
+    assert.notDeepEqual(after, before);
+    assert.ok(after.some(value => value < 200));
+    assert.equal(max, 0);
+    await writeFile(capture + "/" + engine + "-aurora-frame.png", Buffer.from(frame.bytes));
+    await tab.screenshot({ path: capture + "/" + engine + "-aurora-rendered.png" });
+  });
+}
+
 async function paintOverlap(browser, engine) {
+  await paintAurora(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);
