@@ -908,6 +908,14 @@ def verify_paint(product, work):
             print(filename, "swatches", y, deltas)
             errors.extend(deltas)
     assert max(errors) <= 2, errors
+    web.boolean_matrix(runtime(), work)
+    matrix = work / "boolean"
+    matrix.mkdir()
+    (matrix / "welcome.done").touch()
+    (work / "overlap-boolean.fig").rename(matrix / "gold-preview.fig")
+    (work / "overlap-boolean-export.png").rename(matrix / "reference.png")
+    result = launch(product, matrix, "paint-boolean", "wait:5000", "light")
+    assert "paint boolean passed 3456000" in result, result
     ramps = work / "ramps"
     ramps.mkdir()
     (ramps / "welcome.done").touch()

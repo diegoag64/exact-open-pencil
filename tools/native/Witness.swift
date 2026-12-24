@@ -543,6 +543,10 @@ extension Board {
           print("paint roots passed")
           return
         }
+        if trial == "paint-boolean" {
+          try testBooleanMatrix()
+          return
+        }
         if trial == "paint-ramps" {
           try testGradientImages()
           return
@@ -3550,6 +3554,27 @@ extension Board {
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
     print(hidden ? "hidden size passed" : "group size passed")
+  }
+
+  private func testBooleanMatrix() throws {
+    guard let rows = state?.rows, rows.count == 1,
+          let (image, offset) = pictures[rows[0].id], offset == .zero,
+          let actual = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          let expected = NSBitmapImageRep(data: try Data(contentsOf: folder.appendingPathComponent("reference.png")))?.cgImage,
+          let space = CGColorSpace(name: CGColorSpace.sRGB)
+      else { throw Failure("Missing Boolean matrix") }
+    func pixels(_ input: CGImage) throws -> Data {
+      guard input.width == 720, input.height == 1200,
+            let context = CGContext(data: nil, width: 720, height: 1200,
+              bitsPerComponent: 8, bytesPerRow: 2880, space: space,
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let storage = context.data else { throw Failure("Boolean matrix dimensions") }
+      context.draw(input, in: CGRect(x: 0, y: 0, width: 720, height: 1200))
+      return withExtendedLifetime(context) { Data(bytes: storage, count: 2880 * 1200) }
+    }
+    let target = try pixels(actual)
+    guard try target == pixels(expected) else { throw Failure("Boolean matrix pixels") }
+    print("paint boolean passed", target.count)
   }
 
   private func testGradientImages() throws {

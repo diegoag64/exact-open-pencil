@@ -223,4 +223,6 @@
 
 [Distinguish stored and missing shader frames](../evidence/0205.md#distinguish-stored-and-missing-shader-frames) checks both cards in the same imported frame.
 
-Next in step 1, compare the decoded Boolean matrix on AppKit.
+[Compare the decoded Boolean matrix on AppKit](../evidence/0205.md#compare-the-decoded-boolean-matrix-on-appkit) checks all 3,456,000 decoded bytes.
+
+Next in step 1, replace a shader frame under the same image key.
