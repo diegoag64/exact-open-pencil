@@ -1196,6 +1196,8 @@ extension Board {
             try await press(235, 125, [children[2].id])
             try await press(231, 142, [children[2].id])
             try await press(254, 119, [children[1].id])
+            try await press(223, 119, [children[1].id])
+            try await press(247, 119, [children[2].id])
             try await press(250, 141, [children[1].id])
             try await press(224, 114, [children[1].id])
             guard let layers = children[0].contents, layers.count == 2 else { throw Failure("Turn layers") }

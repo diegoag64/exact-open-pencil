@@ -9331,6 +9331,9 @@ async function nestedFrame(browser, engine, turned = false) {
       const clear = await click(235, 125, "Clear");
       assert.equal(await click(231, 142, "Clear"), clear, "tile stays atomic");
       const topId = await click(254, 119, "Top");
+      // Equal distance from the centre, different distances from the flattened edge.
+      assert.equal(await click(223, 119, "Top"), topId, "beyond the chord");
+      assert.equal(await click(247, 119, "Clear"), clear, "near a vertex");
       assert.equal(await click(250, 141, "Top"), topId, "hidden dot");
       assert.equal(await click(224, 114, "Top"), topId, "outside padded circle");
       await tab.keyboard.down("Meta");

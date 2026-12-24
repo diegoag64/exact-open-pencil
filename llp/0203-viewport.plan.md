@@ -547,4 +547,6 @@
 
 [Accept direct card labels for inspection](../evidence/0203.md#accept-direct-card-labels-for-inspection) allows direct text selection in top-level auto-layout frames without granting edits.
 
-Next in step 3, check hits beside the flattened outline of a circle.
+[Use the flattened circle boundary for overlap](../evidence/0203.md#use-the-flattened-circle-boundary-for-overlap) tests two points at the same radius near a chord and a vertex.
+
+Next in step 3, isolate background viewport verification on macOS.

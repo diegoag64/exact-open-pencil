@@ -38,11 +38,7 @@ struct Layer: Decodable {
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
   let axes, sizeAnchor: [CGFloat]?
-  struct Circle: Decodable {
-    let x, y, radius: CGFloat
-    let locked: Bool
-  }
-  let circles: [Circle]?
+  let circleStart: CGFloat?
   let parts, contents, coverage: [Layer]?
   var selectionRows: [Layer] {
     guard let children = parts ?? contents else { return [self] }
@@ -222,9 +218,7 @@ struct Layer: Decodable {
           }
           return locked == true ? self : hit
         }
-        if hit.frame == true && hit.hasPaint == false && hit.circles?.contains(where: {
-          (secondary || !$0.locked) && hypot(point.x - $0.x, point.y - $0.y) <= $0.radius + (guide ? 0 : 3.5 / scale)
-        }) != true && (hit.contents ?? hit.coverage)?.contains(where: {
+        if hit.frame == true && hit.hasPaint == false && (hit.contents ?? hit.coverage)?.contains(where: {
           $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil
         }) != true {
           if empty == nil { empty = hit }
@@ -250,6 +244,9 @@ struct Layer: Decodable {
     // Core LAYER_HIT_PAD is in screen points. Keep container clipping
     // exact. Match the web bounds check, then probe in local coordinates.
     let pad = guide ? 0 : 3.5 / scale
+    if let circleStart {
+      return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
+    }
     if outline.independentStrokeWeights == true && !outline.strokes.isEmpty {
       var weights = [outline.borderTopWeight ?? 0, outline.borderRightWeight ?? 0,
                      outline.borderBottomWeight ?? 0, outline.borderLeftWeight ?? 0]
@@ -318,6 +315,27 @@ struct Layer: Decodable {
     if along <= radius && inward <= along { return abs(hypot(radius - along, radius - inward) - radius) }
     let tip = radius * (1 - 1 / sqrt(2))
     return hypot(along - tip, inward - tip)
+  }
+
+  // Match scene-graph outline/flatten.ts arcPoints for a full turn.
+  // Rotate the point into the sector of its nearest chord. Beyond the
+  // chord's endpoint, padding is measured to the vertex instead.
+  private func circleHit(_ point: CGPoint, start: CGFloat, pad: CGFloat) -> Bool {
+    let r = width / 2
+    let dx = point.x - r, dy = point.y - r
+    let distance = hypot(dx, dy)
+    guard distance <= r + pad else { return false }
+    let tolerance: CGFloat = pad > 0 ? min(0.25, pad / 4) : 0.25
+    let step = r > tolerance ? 2 * acos(1 - tolerance / r) : CGFloat.pi / 2
+    let turn = 2 * CGFloat.pi
+    // arcPoints subtracts the starting angle after adding a turn.
+    // Preserve its rounding before taking the ceiling.
+    let sides = ceil(((start + turn) - start) / max(step, 0.001))
+    let half = CGFloat.pi / sides
+    let angle = (atan2(dy, dx) - start - half).remainder(dividingBy: 2 * half)
+    let normal = distance * cos(angle) - r * cos(half)
+    let beyond = distance * abs(sin(angle)) - r * sin(half)
+    return normal <= 0 || hypot(normal, max(0, beyond)) <= pad
   }
 
   // Negative inside. A widened CGPath can leave holes when the padding

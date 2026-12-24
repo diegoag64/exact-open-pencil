@@ -161,7 +161,7 @@ function simpleFrame(c) {
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
-function hitRows(rows, sectionDepth = 0) {
+function hitRows(rows, sectionDepth = 0, coverage = false) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
     const { x, y } = panelPosition(n, graph);
@@ -207,17 +207,11 @@ function hitRows(rows, sectionDepth = 0) {
       // outside the tree used by Tab, Enter and double-click.
       if (!supported && row.nested && !sectionDepth && children.every(c =>
         !c.isMask && !c.internalOnly && (!c.visible || c.type === "RECTANGLE" || (isWholeEllipse(c) &&
-          c.width === c.height && c.width > 0 && !c.skew && !c.strokes.some(paintShows))))) {
-        row.circles = children.filter(c => c.visible && c.type === "ELLIPSE" && c.fills.some(paintShows)).map(c => ({
-          x: row.x + c.x + c.width / 2, y: row.y + c.y + c.height / 2, radius: c.width / 2, locked: c.locked,
-        }));
-        const rectangles = children.filter(c => c.visible && c.type === "RECTANGLE").map(part);
-        if (rectangles.length) {
-          hitRows(rectangles);
-          row.coverage = rectangles;
-        }
+          c.width === c.height && c.width > 0 && !c.skew && !c.fillGeometry.length && !c.strokes.some(paintShows))))) {
+        row.coverage = children.filter(c => c.visible).map(part);
+        hitRows(row.coverage, 0, true);
       }
-      row.hasPaint = (!supported && !row.circles) || n.fills.some(paintShows) || n.strokes.some(paintShows);
+      row.hasPaint = (!supported && !row.coverage) || n.fills.some(paintShows) || n.strokes.some(paintShows);
       if (children.length && supported) {
         const parts = children.map(part);
         if (row.nested) {
@@ -231,8 +225,9 @@ function hitRows(rows, sectionDepth = 0) {
         hitRows(parts, sectionDepth ? sectionDepth + 1 : 0);
       }
     }
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT") continue;
-    if (n.rotation || n.skew) {
+    const circle = coverage && n.type === "ELLIPSE";
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && !circle) continue;
+    if (n.rotation || n.skew || (circle && (n.flipX || n.flipY))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
@@ -265,6 +260,11 @@ function hitRows(rows, sectionDepth = 0) {
       fills: n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
+    if (circle) {
+      row.outline.arcData = n.arcData;
+      row.outline.fillGeometry = [];
+      row.circleStart = n.arcData?.startingAngle ?? 0;
+    }
     if (!row.outline.fills.length && !row.outline.strokes.length) row.unpainted = true;
   }
 }

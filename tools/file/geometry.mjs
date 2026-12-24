@@ -383,7 +383,8 @@ depth.createNode("ELLIPSE", clearFrame.id, {
 depth.createNode("RECTANGLE", clearFrame.id, {
   name: "Tile", x: 6, y: 57, width: 10, height: 10, fills: [solid(0.2, 0.55, 0.9)],
 });
-for (const [x, y, expected] of [[235, 125, "Clear"], [231, 142, "Clear"], [254, 119, "Top"], [250, 141, "Top"], [224, 114, "Top"]]) {
+for (const [x, y, expected] of [[235, 125, "Clear"], [231, 142, "Clear"],
+  [223, 119, "Top"], [247, 119, "Clear"], [254, 119, "Top"], [250, 141, "Top"], [224, 114, "Top"]]) {
   const hit = depth.hitTestSelectable(50 + x, 30 + y, depth.getPages()[0].id, new Set(), { pad: 3.5 });
   if (hit?.name !== expected) throw Error("Reference overlap " + [x, y, hit?.name, expected]);
 }
