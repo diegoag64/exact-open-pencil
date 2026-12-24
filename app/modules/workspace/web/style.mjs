@@ -68,9 +68,10 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 .pair {display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--tracks)}
 .pair.stacked {grid-template-columns:minmax(0,1fr);grid-template-rows:var(--tracks)}
 .stacked > .divider {cursor:row-resize}
-section {overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
+section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section canvas {flex:1;min-height:0}
+.rulers {position:absolute;bottom:0;left:0;width:100%;pointer-events:none;fill:var(--muted);font:10px system-ui;direction:ltr}
 .divider {cursor:col-resize;touch-action:none;background:var(--border)}
 .divider:hover,.divider:focus-visible {background:var(--primary)}
 .pane-bar {display:flex;align-items:center;padding:4px 8px;gap:4px;background:var(--secondary);border-bottom:2px solid var(--border)}

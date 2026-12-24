@@ -6249,6 +6249,55 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function rulerTicks(browser, engine) {
+  for (const deviceScaleFactor of [1, 2]) {
+    const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      await tab.getByTestId("home-new-design").click();
+      const canvas = tab.locator("canvas:visible");
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await idle.waitFor();
+      const ruler = tab.locator("svg.rulers");
+      const labels = () => ruler.locator("text:not([transform])").evaluateAll(nodes =>
+        nodes.map(node => [Number(node.textContent), Number(node.getAttribute("x"))]));
+      await canvas.focus();
+      const initial = await labels();
+      assert(initial.length >= 3, engine + " horizontal scale");
+      assert.equal(initial[1][0] - initial[0][0], 100);
+      assert.equal(initial[1][1] - initial[0][1], 100);
+      assert(await ruler.locator("text[transform]").count() >= 2);
+      const box = await canvas.boundingBox();
+      await tab.mouse.move(box.x + 90, box.y + 90);
+      await tab.mouse.down({ button: "middle" });
+      await tab.mouse.move(box.x + 101, box.y + 95);
+      const shifted = await labels();
+      const [value, x] = initial[1];
+      assert.equal(shifted.find(([v]) => v === value)[1], x + 11);
+      await tab.mouse.up({ button: "middle" });
+      await idle.waitFor();
+      assert.deepEqual(await labels(), shifted);
+      await tab.keyboard.press("Shift+r");
+      assert(await ruler.isHidden());
+      await tab.keyboard.press("Shift+r");
+      assert.deepEqual(await labels(), shifted);
+      await tab.keyboard.down("z");
+      await canvas.click({ position: { x: 90, y: 90 } });
+      await tab.keyboard.up("z");
+      await idle.waitFor();
+      const zoomed = await labels();
+      assert.equal(zoomed[1][0] - zoomed[0][0], 50);
+      assert.equal(zoomed[1][1] - zoomed[0][1], 100);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function pixelGrid(browser, engine) {
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
@@ -8179,6 +8228,7 @@ async function localeSearch(browser, engine) {
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
+  await rulerTicks(browser, engine);
   await pixelGrid(browser, engine);
   await smoothHover(browser, engine);
   await roundedHover(browser, engine);

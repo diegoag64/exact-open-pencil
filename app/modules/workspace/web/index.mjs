@@ -29,6 +29,42 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
+// The rulers follow the display camera, including transient pan and zoom.
+// Use bounded screen steps so large world coordinates cannot stall a loop.
+function drawRulers(svg, width, height, scale, left, top, visible) {
+  svg.style.display = visible ? "block" : "none";
+  if (!visible) return;
+  const key = [width, height, scale, left, top].join(",");
+  if (svg.dataset.camera === key) return;
+  svg.dataset.camera = key;
+  svg.setAttribute("height", height);
+  const raw = 100 / scale;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const step = magnitude * [1, 2, 5, 10].find(n => raw / magnitude <= n);
+  const ticks = [], labels = [];
+  for (const vertical of [false, true]) {
+    const offset = vertical ? top : left;
+    const extent = vertical ? height : width;
+    const spacing = step * scale / 5;
+    const start = Math.ceil((20 - offset) / spacing);
+    for (let i = 0; i <= Math.ceil(extent / spacing); i++) {
+      const index = start + i;
+      const at = index * spacing + offset;
+      if (at < 20 || at > extent) continue;
+      const major = index % 5 === 0;
+      const size = major ? 10 : 5;
+      ticks.push(vertical ? `M20 ${at}h-${size}` : `M${at} 20v-${size}`);
+      if (!major) continue;
+      const placement = vertical ? `transform="translate(13 ${at - 2}) rotate(-90)" y="3"`
+        : `x="${at + 2}" y="13"`;
+      labels.push(`<text ${placement}>${Math.round(index / 5 * step)}</text>`);
+    }
+  }
+  svg.innerHTML = `<path fill="var(--panel)" d="M0 0H${width}V20H20V${height}H0Z"/>
+    <path stroke="var(--border)" d="M0 19.5H${width}M19.5 0V${height}"/>
+    <path stroke="var(--muted)" d="${ticks.join("")}"/>${labels.join("")}`;
+}
+
 // Canvas2D counterpart of core/canvas/overlays/pixel-grid.sksl.
 // Fill the union once so intersections have the same alpha as each line.
 function drawPixelGrid(ctx, step, left, top, page) {
@@ -167,6 +203,7 @@ class Workspace {
                 <button class="close-pane">×</button>
               </div>
               <canvas tabindex="0"></canvas>
+              <svg class="rulers" aria-hidden="true"></svg>
             </section>`).join("")}
         </main>
         <div class="drawer">
@@ -1594,6 +1631,8 @@ class Workspace {
     const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
     const preview = this.drag?.canvas === canvas && this.drag.pan;
     const displayScale = preview?.zoom ?? scale;
+    drawRulers(canvas.nextElementSibling, width, height, displayScale, preview?.left ?? left, preview?.top ?? top,
+      !this.state.tour && !this.tabs.get(this.active)?.hideRulers);
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
     const moving = this.drag ?? this.pendingMove;
@@ -2296,11 +2335,12 @@ class Workspace {
           }
         }
       }
-      if (!mod && e.shiftKey && e.code === "Quote") {
+      if (!mod && e.shiftKey && (e.code === "Quote" || e.code === "KeyR")) {
         e.preventDefault();
         const tab = this.tabs.get(this.active);
         if (tab && !e.repeat) {
-          tab.hidePixelGrid = !tab.hidePixelGrid;
+          if (e.code === "KeyR") tab.hideRulers = !tab.hideRulers;
+          else tab.hidePixelGrid = !tab.hidePixelGrid;
           this.paint();
         }
         return;
