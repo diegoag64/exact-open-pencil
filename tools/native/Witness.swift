@@ -2095,8 +2095,8 @@ extension Board {
           print("card inspector passed")
           return
         }
-        if trial == "reflected-section" {
-          try await checkReflectedSection()
+        if trial == "reflected-section" || trial == "reflected-reversals" {
+          try await checkReflectedSection(replay: trial == "reflected-reversals")
           return
         }
         if trial == "nested-board" {
@@ -3067,7 +3067,7 @@ extension Board {
     }
   }
 
-  private func checkReflectedSection() async throws {
+  private func checkReflectedSection(replay: Bool) async throws {
     guard let window, let frame = state?.rows.first?.parts?.first,
           let ink = frame.contents?.first, ink.name == "Ink", ink.axes != nil
       else { throw Failure("Missing transformed target") }
@@ -3088,6 +3088,10 @@ extension Board {
       try await settle()
       guard state?.selection == (id.isEmpty ? [] : [id]), state?.dirty == false,
             state?.revision == 0, state?.undo == nil else { throw Failure("Reflected hit") }
+      if replay {
+        try await replayWheelReversals(window: window, target: ink.id)
+        return
+      }
       if !id.isEmpty {
         apply(["kind": "select", "ids": []])
         try await settle()

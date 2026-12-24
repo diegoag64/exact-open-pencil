@@ -768,12 +768,12 @@ def verify_card_profiles(work):
     assert large["pathMs"] <= max(10, small["pathMs"] * ratio * 2), profiles
 
 
-def verify_card_reversals(product, case, children=None, *, caption=False):
+def verify_card_reversals(product, case, children=None, *, trial="wheel-reversals"):
     gestures = SOURCE / "tests/fixtures/navigation/gestures"
     for trace, name in (("momentum-pan", "momentum"), ("pinch", "pinch"), ("repeated-pinch", "repeated-pinch")):
         shutil.copy(gestures / f"synthetic-{trace}-reversal.json", case / f"{name}.json")
     wait = "wait:30000" if children else "wait:12500"
-    result = launch(product, case, "caption-reversals" if caption else "wheel-reversals", wait, "light")
+    result = launch(product, case, trial, wait, "light")
     if children:
         assert f'"children":"{children}"' in result, result
     assert "wheel reversals passed 49 10" in result, result
@@ -807,6 +807,7 @@ def verify_page_visits(product, folder):
         (work / f"geometry.fig.reflect-{flags}.json").rename(target / "targets.json")
         result = launch(product, target, "reflected-section", "wait:5000", "light")
         assert "reflected section passed" in result, result
+    verify_card_reversals(product, work / "reflect-11", trial="reflected-reversals")
     depth = work / "nested-board"
     depth.mkdir()
     (depth / "welcome.done").touch()
@@ -983,7 +984,7 @@ def verify_page_visits(product, folder):
         (work / f"geometry.fig.{trial}.fig").rename(stack / "gold-preview.fig")
         result = launch(product, stack, trial, "wait:5000", "light")
         assert trial + " passed" in result, result
-    verify_card_reversals(product, work / "diagonal-caption", caption=True)
+    verify_card_reversals(product, work / "diagonal-caption", trial="caption-reversals")
     grid = work / "grid-wheel"
     grid.mkdir()
     (grid / "welcome.done").touch()

@@ -581,4 +581,6 @@
 
 [Advance nested clicks during a pending AppKit pan](../evidence/0203.md#advance-nested-clicks-during-a-pending-appkit-pan) retains the pending level for a third press during a camera reply.
 
-Next in step 3, replay reflected navigation in background AppKit.
+[Replay reflected navigation on AppKit](../evidence/0203.md#replay-reflected-navigation-on-appkit) checks the selected Ink ID and camera at ten pauses.
+
+Next in step 3, check marquee bounds in a reflected section.
