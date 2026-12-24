@@ -1441,7 +1441,7 @@ extension Board {
           print("selection keys passed")
           return
         }
-        if trial == "move-threshold" || trial == "first-move" || trial == "guide-snap" || trial == "object-snap" || trial.hasPrefix("pixel-snap-") {
+        if trial == "move-threshold" || trial == "switch-move" || trial == "first-move" || trial == "guide-snap" || trial == "object-snap" || trial.hasPrefix("pixel-snap-") {
           guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
           @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false, bypass: Bool = false) {
             let box = project(row.box)
@@ -1556,6 +1556,33 @@ extension Board {
             try await settle()
             guard state?.rows.first?.x == row.x else { throw Failure("Guide snap undo") }
             print("guide snap passed")
+            return
+          }
+          if trial == "switch-move" {
+            let id = active
+            apply(["kind": "select", "ids": [row.id]])
+            try await settle()
+            let initial = singlePane
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 18, 0)
+            guard preview?.minX == row.x + 18 else { throw Failure("Missing switch preview") }
+            activate(id)
+            guard preview != nil else { throw Failure("Same tab cancelled move") }
+            activate("")
+            guard active.isEmpty, start == nil, preview == nil else { throw Failure("Tab switch during move") }
+            activate(id)
+            try await settle()
+            fire(.leftMouseUp, 18, 0)
+            try await settle()
+            guard active == id, singlePane == initial, state?.selection == [row.id],
+                  state?.revision == 0, state?.selected?.x == row.x, state?.dirty == false,
+                  state?.undo == nil else { throw Failure("Move leaked after switching") }
+            fire(.leftMouseDown, 0, 0)
+            fire(.leftMouseDragged, 8, 0)
+            fire(.leftMouseUp, 8, 0)
+            try await settle()
+            guard state?.revision == 1, state?.selected?.x == row.x + 8 else { throw Failure("Move after switch") }
+            print("switch move passed")
             return
           }
           if trial == "first-move" {

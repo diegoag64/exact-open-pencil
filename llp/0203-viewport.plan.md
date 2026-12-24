@@ -353,4 +353,6 @@
 
 [Check macOS cursor shadows](../evidence/0203.md#check-macos-cursor-shadows) checks the four rendered cursor images.
 
-Next in step 3, cancel macOS moves when switching tabs.
+[Cancel macOS moves when switching tabs](../evidence/0203.md#cancel-macos-moves-when-switching-tabs) checks same-tab presses, switching to Home and a delayed release.
+
+Next in step 3, profile web canvas paints.

@@ -1521,7 +1521,14 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func activate(_ id: String, focusTab: Bool = false) {
-    guard !busy, !closed, start == nil, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
+    guard !busy, !closed, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
+    // A delayed mouse-up belongs to the outgoing document. Cancel
+    // before parking it, even when the board keeps first responder.
+    wheelSteps.removeAll()
+    hand = false
+    zoomKey = nil
+    clearHover()
+    cancelOperation(nil)
     park()
     let tab = tabs.removeValue(forKey: id)
     active = id
