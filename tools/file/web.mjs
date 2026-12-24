@@ -6910,6 +6910,26 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
     await press(330, 110, painted ? "Child" : "");
     if (painted) {
       await tab.screenshot({ path: capture + "/" + engine + "-section-child.png" });
+      // A nested fill is baked into the section raster. Changing only
+      // the child's paint must invalidate the cached ancestor.
+      const [worker] = tab.workers();
+      const childPixel = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+        return [...ctx.getImageData(e + 330, f + 110, 1, 1).data];
+      });
+      const original = await childPixel();
+      const fills = await worker.evaluate(id => {
+        const graph = self.viewportTestGraph();
+        const saved = graph.getNode(id).fills;
+        graph.updateNode(id, { fills: [] });
+        return saved;
+      }, ids.get("Child"));
+      await press(450, 180, "");
+      assert.deepEqual(await childPixel(), [255, 255, 255, 255]);
+      await worker.evaluate(({ id, fills }) => self.viewportTestGraph().updateNode(id, { fills }),
+        { id: ids.get("Child"), fills });
+      await press(450, 180, "Full", "right");
+      assert.deepEqual(await childPixel(), original);
       await press(450, 180, "");
       await press(330, 110, "Child", "right");
       await press(450, 180, "");

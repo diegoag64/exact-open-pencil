@@ -156,10 +156,12 @@ async function open({ name, data }) {
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles and pages starting with a frame or section");
   }
-  // A new fill can change the pixels without changing the layer ID.
-  // Drop only that layer's cache entry for the next projection.
+  // A nested layer's pixels belong to its top-level raster. Invalidate
+  // the cached owner while leaving unrelated siblings intact.
   graph.emitter.on("node:updated", (id, changes) => {
-    if (changes.fills) rendered.delete(id);
+    if (!changes.fills) return;
+    const owner = graph.closest(id, node => rendered.has(node.id));
+    if (owner) rendered.delete(owner.id);
   });
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
