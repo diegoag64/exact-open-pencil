@@ -317,4 +317,6 @@
 
 [Delete web guides during layer clearing](../evidence/0203.md#delete-web-guides-during-layer-clearing) checks a delayed worker reply.
 
-Next in step 3, handle keys during macOS guide selection.
+[Handle keys during macOS guide selection](../evidence/0203.md#handle-keys-during-macos-guide-selection) checks immediate Escape and forward Delete.
+
+Next in step 3, draw macOS snap feedback above guides.

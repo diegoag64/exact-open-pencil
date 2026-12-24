@@ -914,6 +914,27 @@ extension Board {
             else { throw Failure("Guide visibility keys") }
           try await press(51)
           guard state?.rows.first?.guides?.count == 1 else { throw Failure("Stale guide key") }
+          for key: UInt16 in [53, 117] {
+            apply(["kind": "select", "ids": [frame.id]])
+            try await settle()
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+              let at = CGPoint(x: box.minX + 95, y: box.minY + 15)
+              let e = NSEvent.mouseEvent(with: type, location: convert(at, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              if type == .leftMouseDown { mouseDown(with: e) } else { mouseUp(with: e) }
+            }
+            guard busy else { throw Failure("Missing pending layer clear") }
+            try await press(key)
+            if key == 53 {
+              try await press(51)
+              guard state?.rows.first?.guides?.count == 1 else { throw Failure("Lost immediate Escape") }
+            } else {
+              // Empty frame guide lists are omitted by session.mjs.
+              guard state?.revision == 13, state?.rows.first?.id == frame.id,
+                    state?.rows.first?.guides == nil else { throw Failure("Lost immediate Delete") }
+            }
+          }
           print("guide move passed")
           return
         }

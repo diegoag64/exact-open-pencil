@@ -676,6 +676,7 @@ final class Board: NSView, NSTextFieldDelegate {
     didSet { if oldValue != selectedGuide { needsDisplay = true } }
   }
   private var guideVisibility = 0
+  private var clearingGuideLayers = false
   private var hoveredGuide: GuideHit?
   private var guideCursorAxis: String? {
     didSet { if oldValue != guideCursorAxis { window?.invalidateCursorRects(for: self) } }
@@ -1760,7 +1761,15 @@ final class Board: NSView, NSTextFieldDelegate {
               !hiddenGuides.contains(active), start == nil, resizing == nil,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
               [51, 117, 53].contains(event.keyCode) {
-      guard !busy, !event.isARepeat else { return }
+      guard !event.isARepeat else { return }
+      if busy {
+        guard clearingGuideLayers, afterEdit == nil else { return }
+        afterEdit = { [weak self] in
+          guard let self, self.selectedGuide == source, self.window?.firstResponder === self else { return }
+          self.keyDown(with: event)
+        }
+        return
+      }
       if event.keyCode == 53 { selectedGuide = nil; return }
       var intent: [String: Any] = ["kind": "removeGuide", "index": source.index]
       if let owner = source.owner { intent["from"] = owner }
@@ -1992,7 +2001,9 @@ final class Board: NSView, NSTextFieldDelegate {
       guard window?.makeFirstResponder(self) == true, !busy else { return }
       if !state.selection.isEmpty {
         let visibility = guideVisibility
+        clearingGuideLayers = true
         run { [self] in
+          defer { clearingGuideLayers = false }
           try await submit(["kind": "select", "ids": [String]()])
           if visibility == guideVisibility { selectedGuide = source }
         }
