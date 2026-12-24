@@ -239,4 +239,6 @@
 
 [Keep macOS hit padding at extreme zoom](../evidence/0203.md#keep-macos-hit-padding-at-extreme-zoom) checks tiny shapes, sharp corners and thick strokes.
 
-Next in step 3, check macOS independent border weights.
+[Hit independent macOS rectangle borders](../evidence/0203.md#hit-independent-macos-rectangle-borders) checks different side weights on an imported FIG.
+
+Next in step 3, pan the macOS canvas with the middle button.

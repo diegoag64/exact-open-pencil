@@ -781,7 +781,7 @@ extension Board {
           print("locked rectangles passed")
           return
         }
-        if trial == "rounded-hover" || trial == "smooth-hover" {
+        if ["rounded-hover", "smooth-hover", "sides-hover"].contains(trial) {
           guard let window, let row = state?.rows.first else { throw Failure("Missing rounded rectangle") }
           var box = project(row.box)
           @MainActor func move(_ x: CGFloat, _ y: CGFloat) {
@@ -796,6 +796,21 @@ extension Board {
             cacheDisplay(in: area, to: rep)
             guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing crop data") }
             return data
+          }
+          if trial == "sides-hover" {
+            guard row.outline?.independentStrokeWeights == true else { throw Failure("Missing side weights") }
+            let samples: [(CGFloat, CGFloat, Bool)] = [
+              (50, 50, false), (50, -15, true), (50, -16, false),
+              (100, 50, false), (50, 107, true), (50, 108, false),
+              (-11, 50, true), (-12, 50, false), (50, 4, false),
+              (94, 6, true), (99, 14, false)
+            ]
+            for (x, y, expected) in samples {
+              move(x, y)
+              guard (hover?.id == row.id) == expected else { throw Failure("Side hit mismatch at \(x), \(y)") }
+            }
+            print("sides hover passed")
+            return
           }
           if trial == "smooth-hover" {
             guard let path = row.hoverPath, !path.contains(CGPoint(x: 72, y: 4)),

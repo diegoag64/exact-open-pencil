@@ -25,6 +25,7 @@ struct Layer: Decodable {
     let strokes: [Stroke]
     let strokeWeight: CGFloat?
     let independentStrokeWeights: Bool?
+    let borderTopWeight, borderRightWeight, borderBottomWeight, borderLeftWeight: CGFloat?
   }
   let outline: Outline?
 
@@ -107,11 +108,42 @@ struct Layer: Decodable {
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
-    guard let outline, scale > 0, outline.strokes.isEmpty || outline.independentStrokeWeights != true
+    guard let outline, scale > 0
       else { return localBox.contains(local) ? self : nil }
     // Core LAYER_HIT_PAD is in screen points. Keep container clipping
     // exact. Match the web bounds check, then probe in local coordinates.
     let pad = 3.5 / scale
+    if outline.independentStrokeWeights == true && !outline.strokes.isEmpty {
+      var weights = [outline.borderTopWeight ?? 0, outline.borderRightWeight ?? 0,
+                     outline.borderBottomWeight ?? 0, outline.borderLeftWeight ?? 0]
+      if axes == nil {
+        if outline.flipX { weights.swapAt(1, 3) }
+        if outline.flipY { weights.swapAt(0, 2) }
+      }
+      let reach = pad + (weights.max() ?? 0)
+      guard inBounds(point, reach) else { return nil }
+      let distance = edgeDistance(local)
+      if !outline.fills.isEmpty && distance <= pad { return self }
+      let radii = fittedRadii ?? [0, 0, 0, 0]
+      let offsets = [local.y, width - local.x, height - local.y, local.x]
+      for i in 0..<4 where weights[i] > 0 {
+        let start = offsets[(i + 3) % 4], end = offsets[(i + 1) % 4]
+        let a = radii[i], b = radii[(i + 1) % 4]
+        let line = hypot(max(0, a - start, b - end), offsets[i])
+        let gap = min(line, halfCornerGap(start, offsets[i], a),
+                      halfCornerGap(end, offsets[i], b))
+        for stroke in outline.strokes {
+          let band: CGFloat
+          switch stroke.align {
+          case "INSIDE": band = distance <= 0 ? weights[i] : 0
+          case "OUTSIDE": band = distance > 0 ? weights[i] : 0
+          default: band = weights[i] / 2
+          }
+          if gap <= band + pad { return self }
+        }
+      }
+      return nil
+    }
     var inner: CGFloat = 0, outer: CGFloat = 0
     for stroke in outline.strokes {
       let weight = stroke.weight ?? outline.strokeWeight ?? 0
@@ -126,12 +158,23 @@ struct Layer: Decodable {
     }
     guard !outline.fills.isEmpty || inner > 0 || outer > 0 else { return nil }
     let reach = pad + max(inner, outer)
-    let bounds = worldBox.insetBy(dx: -reach, dy: -reach)
-    guard point.x >= bounds.minX, point.x <= bounds.maxX,
-          point.y >= bounds.minY, point.y <= bounds.maxY else { return nil }
+    guard inBounds(point, reach) else { return nil }
     let distance = edgeDistance(local)
     if distance <= 0 && !outline.fills.isEmpty { return self }
     return distance >= -(inner + pad) && distance <= outer + pad ? self : nil
+  }
+
+  private func inBounds(_ point: CGPoint, _ reach: CGFloat) -> Bool {
+    let bounds = worldBox.insetBy(dx: -reach, dy: -reach)
+    return point.x >= bounds.minX && point.x <= bounds.maxX &&
+           point.y >= bounds.minY && point.y <= bounds.maxY
+  }
+
+  // Each side owns the arc up to the corner bisector (rectangleSides).
+  private func halfCornerGap(_ along: CGFloat, _ inward: CGFloat, _ radius: CGFloat) -> CGFloat {
+    if along <= radius && inward <= along { return abs(hypot(radius - along, radius - inward) - radius) }
+    let tip = radius * (1 - 1 / sqrt(2))
+    return hypot(along - tip, inward - tip)
   }
 
   // Negative inside. A widened CGPath can leave holes when the padding

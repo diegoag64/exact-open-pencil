@@ -160,3 +160,12 @@ for (const count of [500, 2000]) {
   if (profile.nodeCount !== count) throw Error("Unexpected navigation scene size");
   await Bun.write(process.env.GEOMETRY + "." + count + ".fig", (await figFormat.writeDocument(cards)).data);
 }
+
+const sides = new SceneGraph();
+sides.createNode("RECTANGLE", sides.getPages()[0].id, {
+  width: 100, height: 100, cornerRadius: 20, fills: [],
+  independentStrokeWeights: true, borderTopWeight: 12, borderRightWeight: 0,
+  borderBottomWeight: 4, borderLeftWeight: 8,
+  strokes: [{ ...solid(0, 0, 1), weight: 1, align: "OUTSIDE" }],
+});
+await Bun.write(process.env.GEOMETRY + ".sides.fig", (await figFormat.writeDocument(sides)).data);
