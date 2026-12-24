@@ -343,6 +343,16 @@ extension Board {
           mouseDown(with: click)
           try await settle()
           guard state?.selection == [row.id], state?.revision == 0 else { throw Failure("Rotated hit") }
+          guard xField.doubleValue == 60, yField.doubleValue == -60 else { throw Failure("Turned position") }
+          try type("76.126", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          guard let moved = state?.selected, abs(moved.x - 16.126) < 0.000001,
+                xField.doubleValue == 76.13, yField.doubleValue == -60 else { throw Failure("Panel move") }
+          try type("76.13", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          guard state?.revision == 1, state?.selected?.x == moved.x else { throw Failure("Rounded stored value") }
           print("turned rectangle passed")
           return
         }

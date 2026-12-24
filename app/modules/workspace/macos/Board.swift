@@ -770,7 +770,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private func inspect() {
     let row = state?.selected
     title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
-    for (field, value) in [(xField, row?.x), (yField, row?.y)] {
+    for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
       field.isEnabled = !busy && (state?.framed != true || row?.id != state?.rows.first?.id) && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
@@ -810,7 +810,7 @@ final class Board: NSView, NSTextFieldDelegate {
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
     if let value = Double(field.stringValue), value.isFinite,
-       value != (field === xField ? row.x : row.y) {
+       value != (field === xField ? row.panel?.x ?? row.x : row.panel?.y ?? row.y) {
       historyState?("undo")
     } else {
       publishHistory(state)
@@ -1135,7 +1135,11 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     // Tab can commit the other axis before the previous move returns.
     var point = pendingPosition ?? row.box.origin
-    if field === xField { point.x = number } else { point.y = number }
+    if field === xField {
+      point.x = CGFloat(number) == row.panel?.x ? row.x : number + (row.panel?.dx ?? 0)
+    } else {
+      point.y = CGFloat(number) == row.panel?.y ? row.y : number + (row.panel?.dy ?? 0)
+    }
     if editingPosition {
       pendingPosition = point
       return

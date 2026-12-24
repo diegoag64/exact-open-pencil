@@ -119,4 +119,6 @@
 
 [Frame background paint and secondary presses](../evidence/0203.md#frame-background-paint-and-secondary-presses) checks the page boundary.
 
+[Inspector positions in layer coordinates](../evidence/0203.md#inspector-positions-in-layer-coordinates) checks frame-relative values and editing a turned rectangle.
+
 Next in step 2, check Shift clicks with a child selected.

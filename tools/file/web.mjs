@@ -6493,8 +6493,20 @@ async function turnedHit(browser, engine) {
     await tab.mouse.up();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     const fields = tab.getByRole("spinbutton");
-    assert(Math.abs(Number(await fields.first().inputValue()) - 10) < 1e-6);
-    assert(Math.abs(Number(await fields.last().inputValue()) - 20) < 1e-6);
+    assert.equal(await fields.first().inputValue(), "70");
+    assert.equal(await fields.last().inputValue(), "-40");
+    await fields.first().fill("76.126");
+    await fields.first().press("Tab");
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.equal(await fields.first().inputValue(), "76.13");
+    assert.equal(await fields.last().inputValue(), "-40");
+    await fields.first().focus();
+    await fields.first().press("Tab");
+    await canvas.focus();
+    assert.equal(await tab.locator("[data-revision]").getAttribute("data-revision"), "2");
+    await tab.keyboard.press("Control+z");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.equal(await fields.first().inputValue(), "70");
   } finally {
     await tab.close();
   }
@@ -6886,6 +6898,8 @@ async function frameChild(browser, engine) {
       const child = await click(170);
       assert(child && child !== frame, engine + " frame child");
       assert.equal(await tab.locator("#name").textContent(), "Inner");
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "150");
+      assert.equal(await tab.getByRole("spinbutton").last().inputValue(), "60");
       assert(await tab.getByRole("spinbutton").first().isDisabled());
       const border = await canvas.evaluate((c, [x, y]) =>
         [...c.getContext("2d").getImageData(x, y, 1, 1).data], [left + 150, top + 80]);

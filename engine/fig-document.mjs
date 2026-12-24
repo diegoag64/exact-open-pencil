@@ -1,3 +1,4 @@
+import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getNodeLocalMatrix, getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { paintShows } from "@open-pencil/scene-graph/paints";
 import demo from "./demo.fig";
@@ -142,6 +143,8 @@ let chapter = 0;
 function hitRows(rows) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
+    const { x, y } = panelPosition(n, graph);
+    row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
     if (n.type === "FRAME" && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
       const children = graph.getChildren(n.id);
       if (children.length && children.every(c => c.type === "RECTANGLE" && !c.isMask && !c.internalOnly)) {

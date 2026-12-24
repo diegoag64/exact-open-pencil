@@ -45,6 +45,13 @@ function drawPixelGrid(ctx, step, left, top, page) {
   ctx.restore();
 }
 
+// Top-level inspector edits translate the displayed bounding box.
+// Keep the exact stored coordinate if its rounded text didn't change.
+function coordinate(row, axis, value) {
+  if (!row?.panel || !Number.isFinite(value)) return value;
+  return row.panel[axis] === value ? row[axis] : value + row.panel["d" + axis];
+}
+
 const layoutKey = "open-pencil:editor-layout";
 const widthsKey = "open-pencil:editor-sidebar-widths";
 function readLayout() {
@@ -295,14 +302,14 @@ class Workspace {
       // while that move is pending so the click can queue behind it.
       field.oninput = () => {
         const row = this.selected();
-        const value = field.valueAsNumber;
+        const value = coordinate(row, axis, field.valueAsNumber);
         this.draft = { field, id: row?.id };
         this.publishHistory(row && Number.isFinite(value) && value !== (index ? row.y : row.x));
       };
       field.onchange = () => {
         this.draft = null;
         const row = this.selected();
-        const value = field.valueAsNumber;
+        const value = coordinate(row, axis, field.valueAsNumber);
         if (!row || !Number.isFinite(value)) return this.inspect();
         if (this.editing) {
           this.pendingEdits.push({ id: row.id, axis, value });
@@ -1319,7 +1326,8 @@ class Workspace {
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
       const axis = index ? "y" : "x";
       const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
-      field.value = pending?.value ?? row?.[axis] ?? "";
+      field.value = pending ? pending.value - (row?.panel?.["d" + axis] ?? 0)
+        : row?.panel?.[axis] ?? row?.[axis] ?? "";
     });
   }
   activeCanvas() {
@@ -2058,7 +2066,7 @@ class Workspace {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();
         const draft = this.draft;
-        const value = draft?.field.valueAsNumber;
+        const value = coordinate(this.selected(), draft?.field === this.fields[0] ? "x" : "y", draft?.field.valueAsNumber);
         this.activeCanvas().focus();
         const edit = this.editing && Number.isFinite(value)
           ? { id: draft.id, axis: draft.field === this.fields[0] ? "x" : "y", value } : null;
@@ -2091,7 +2099,7 @@ class Workspace {
       // Focusing the canvas can submit an inspector coordinate. Start
       // the drag from that coordinate even if the worker has yet to reply.
       const field = this.draft?.field;
-      const value = field?.valueAsNumber;
+      const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
       c.focus();
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;

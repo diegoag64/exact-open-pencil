@@ -5,6 +5,8 @@ struct Layer: Decodable {
   let id, name: String
   let hidden, unpainted, locked: Bool?
   let x, y, width, height: CGFloat
+  struct Panel: Decodable { let x, y, dx, dy: CGFloat }
+  let panel: Panel?
   let axes: [CGFloat]?
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
   func transform(at origin: CGPoint) -> CGAffineTransform {
