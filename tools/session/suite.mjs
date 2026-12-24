@@ -74,6 +74,43 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(session.ready().reason, "closed");
 });
 
+test("selection can reach a frame child without granting nested edits", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, {});
+  const child = graph.createNode("RECTANGLE", frame.id, {});
+  const sibling = graph.createNode("RECTANGLE", page.id, {});
+  const other = graph.addPage("Elsewhere");
+  const foreign = graph.createNode("FRAME", other.id, {});
+  const remote = graph.createNode("RECTANGLE", foreign.id, {});
+  const session = bindDocument("nested", graph);
+  const a = session.attach("canvas"), b = session.attach("split", "read");
+  equal(send(b, select(child.id)).selection, [child.id]);
+  equal(a.snapshot().selection, []);
+  equal(b.snapshot().revision, 0);
+  equal(b.snapshot().dirty, false);
+  reject(a, select(child.id, remote.id), "unknown-layer");
+  reject(a, select(page.id), "unknown-layer");
+  reject(a, move(child.id, 6), "unknown-layer");
+  reject(a, pick(child.id, 0.5), "unknown-layer");
+  reject(a, { kind: "delete", id: child.id }, "unknown-layer");
+  equal(a.beginDrag(child.id), null);
+  send(a, select(child.id));
+  send(a, move(sibling.id, 12));
+  equal(a.snapshot().selection, [child.id]);
+  equal(b.sync(0).selection, [child.id]);
+  send(a, { kind: "delete", id: frame.id });
+  equal(b.sync(1).selection, []);
+  send(a, undo);
+  equal(b.snapshot().selection, []);
+  equal(send(b, select(child.id)).selection, [child.id]);
+  send(b, { kind: "page", id: other.id });
+  equal(b.snapshot().selection, []);
+  reject(b, select(child.id), "unknown-layer");
+  equal(send(b, select(remote.id)).selection, [remote.id]);
+  session.close();
+});
+
 test("page visits are local, history and saves are shared", () => {
   const graph = new SceneGraph(ids());
   const [first] = graph.getPages();
@@ -511,6 +548,6 @@ test("in-memory replay remaps repeated move objects independently", () => {
   doc.close();
 });
 
-if (passed.length !== 12) throw Error("incomplete session suite");
+if (passed.length !== 13) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

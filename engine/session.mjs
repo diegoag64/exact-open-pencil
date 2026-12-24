@@ -47,6 +47,16 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   const cursor = () => history.peekUndo()?.id ?? floor;
   const rows = (page) => graph.getChildren(page).map(row);
   const live = (page, id) => graph.getNode(id)?.parentId === page;
+  // A frame child can be selected without becoming a top-level edit target.
+  // Its parent still owns the raster and the document delta.
+  function selectable(page, id) {
+    const node = graph.getNode(id);
+    if (!node || node.internalOnly) return false;
+    if (node.parentId === page) return true;
+    if (node.type !== "RECTANGLE" || !node.parentId) return false;
+    const frame = graph.getNode(node.parentId);
+    return frame?.type === "FRAME" && !frame.internalOnly && frame.parentId === page;
+  }
   const header = () => ({ doc, incarnation, revision, sequence });
   const refuse = (reason) => ({ ...header(), reason });
 
@@ -82,7 +92,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           ? null
           : "invalid";
       case "select":
-        return Array.isArray(intent.ids) && intent.ids.every(id => live(page, id)) ? null : "unknown-layer";
+        return Array.isArray(intent.ids) && intent.ids.every(id => selectable(page, id)) ? null : "unknown-layer";
       case "camera":
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
       case "move":
@@ -215,7 +225,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         history.redo();
         break;
     }
-    view.selection = [...editor.state.selectedIds].filter(id => live(page, id));
+    view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
       if ((kind === "move" || kind === "batch") && history.peekUndo()) {
         moveOwners.set(history.peekUndo(), view.token);
@@ -238,7 +248,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       });
       delta = { page, changed, removed: [...old.keys()], order: current.map((r) => r.id) };
       for (const other of views.values()) {
-        other.selection = other.selection.filter(id => live(other.page, id));
+        other.selection = other.selection.filter(id => selectable(other.page, id));
         other.draft = null;
       }
     }
