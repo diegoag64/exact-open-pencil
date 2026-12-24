@@ -3090,8 +3090,8 @@ class Workspace {
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
-      // WebKit can navigate back on a repeat after the guide is gone.
-      if (!mod && !e.shiftKey && e.code === "Backspace") e.preventDefault();
+      // Keep Backspace repeats on the canvas, including Shift for forward history.
+      if (!mod && e.code === "Backspace") e.preventDefault();
       // Ignore another sibling step until the worker returns the new
       // selection. Keep normal Tab traversal during unrelated requests.
       if (!mod && e.key === "Tab" && this.steppingCanvas === c) return e.preventDefault();
@@ -3133,7 +3133,7 @@ class Workspace {
           }
         }
       }
-      if (!mod && !e.shiftKey && !this.drag && !e.repeat &&
+      if (!mod && !this.drag && !e.repeat &&
           index === (this.state.activePane ?? 0) && ["Backspace", "Delete"].includes(e.code)) {
         const tab = this.tabs.get(this.active);
         const selected = !tab?.hideGuides && tab?.selectedGuide;

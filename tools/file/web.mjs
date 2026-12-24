@@ -8117,6 +8117,85 @@ async function pageGuideSnap(browser, engine) {
   }
 }
 
+async function shiftGuideDelete(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1200, height: 800 } });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  const byId = id => tab.getByTestId(id);
+  const idle = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  tab.setDefaultTimeout(6500);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await idle(0);
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const { x, y } = await canvas.boundingBox();
+    const lines = tab.locator(".guides line");
+    const positions = () => lines.evaluateAll(rows => rows.map(line => [
+      line.getAttribute("data-axis"), Number(line.getAttribute("data-position"))
+    ]));
+    // Leave same-document history in both directions for WebKit Backspace.
+    await tab.evaluate(() => {
+      history.pushState(null, "", "#canvas");
+      history.pushState(null, "", "#forward");
+      history.back();
+    });
+    await tab.waitForFunction(() => location.hash === "#canvas");
+    for (const [dx, dy] of [[172, 140], [240, 140]]) {
+      await tab.mouse.move(x + 10, y + 100);
+      await tab.mouse.down();
+      await tab.mouse.move(x + dx, y + dy);
+      await tab.mouse.up();
+      await idle(dx === 172 ? 1 : 2);
+    }
+    const both = [["x", 140], ["x", 208]];
+    assert.deepEqual(await positions(), both);
+    await canvas.evaluate(c => {
+      window.shiftBackspaces = [];
+      c.addEventListener("keydown", event => {
+        if (event.code === "Backspace" && event.shiftKey)
+          window.shiftBackspaces.push([event.repeat, event.defaultPrevented]);
+      });
+    });
+    let revision = 2;
+    for (const key of ["Backspace", "Delete"]) {
+      await tab.mouse.click(x + 172, y + 210);
+      await tab.keyboard.down("Shift");
+      await tab.keyboard.down(key);
+      await tab.keyboard.down(key);
+      await tab.keyboard.up(key);
+      await tab.keyboard.up("Shift");
+      await idle(++revision);
+      assert.deepEqual(await positions(), [both[1]], engine + " Shift+" + key);
+      await tab.keyboard.press("Control+z");
+      await idle(++revision);
+      assert.deepEqual(await positions(), both);
+      assert.equal(await tab.evaluate(() => location.hash), "#canvas");
+      await tab.mouse.click(x + 172, y + 210);
+      await tab.keyboard.press("Shift+g");
+      await tab.keyboard.press("Shift+" + key);
+      await tab.keyboard.press("Shift+g");
+      await idle(revision);
+      assert.deepEqual(await positions(), both);
+    }
+    await byId("insert").click();
+    await idle(++revision);
+    const field = tab.getByRole("spinbutton", { name: "X", exact: true });
+    await field.fill("123");
+    await field.press("End");
+    await field.press("Shift+Backspace");
+    assert.equal(await field.inputValue(), "12");
+    assert.deepEqual(await tab.evaluate(() => window.shiftBackspaces),
+      [[false, true], [true, true], [false, true]], engine + " Shift+Backspace stays on canvas");
+    assert.deepEqual(await positions(), both);
+    assert.equal(await tab.evaluate(() => location.hash), "#canvas");
+  } finally {
+    await profile.close();
+  }
+}
+
 async function pageGuide(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1200, height: 800 } });
   const tab = profile.pages()[0] ?? await profile.newPage();
@@ -10947,6 +11026,7 @@ async function localeSearch(browser, engine) {
   await pixelSnap(browser, engine);
   await objectSnap(browser, engine);
   await pageGuideSnap(browser, engine);
+  await shiftGuideDelete(browser, engine);
   await pageGuide(browser, engine);
   await minimapOptions(browser, engine);
   await minimapZoom(browser, engine);

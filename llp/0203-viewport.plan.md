@@ -519,4 +519,6 @@
 
 [Cancel the remaining finger after a pinch](../evidence/0203.md#cancel-the-remaining-finger-after-a-pinch) checks that later motion and release cannot restart a cancelled pan.
 
+[Delete guides with Shift on web](../evidence/0203.md#delete-guides-with-shift-on-web) keeps modified deletion on the focused canvas and preserves ordinary field editing.
+
 Next in step 3, distinguish an upright size label from a rotated one in the AppKit bitmap.
