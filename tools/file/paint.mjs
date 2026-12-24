@@ -444,3 +444,33 @@ for (const profile of ["srgb", "display-p3"]) {
   });
   await Bun.write(path + "-noise-" + profile + ".fig", (await figFormat.writeDocument(grains)).data);
 }
+
+// Extract the pinned input colors and Figma measurements without executing test code.
+const adjustments = await Bun.file("packages/core/tests/canvas/images/adjustments.test.ts").text();
+function adjustmentRows(name) {
+  const start = adjustments.indexOf("const " + name + ":");
+  if (start < 0) throw Error("Missing adjustment table " + name);
+  const table = adjustments.slice(start).match(/= (\[[\s\S]*?\n\])/);
+  return JSON.parse(table[1].replace(/([a-z]+):/g, '"$1":'));
+}
+const photos = new SceneGraph();
+const filtered = [];
+for (const [palette, cases, count] of [["COLORS", "FIGMA", 15], ["SATURATED", "FIGMA_SATURATED", 4]]) {
+  const colors = adjustmentRows(palette);
+  const rows = adjustmentRows(cases);
+  if (rows.length !== count) throw Error("Missing filters");
+  const pixels = Uint8Array.from(colors.flatMap(rgb => [...rgb, 255]));
+  const data = encodeImage(ck, { width: colors.length, height: 1, pixels });
+  const hash = new Bun.CryptoHasher("sha1").update(data).digest("hex");
+  photos.images.set(hash, data);
+  for (const [filters, expected] of rows) {
+    if (expected.length !== colors.length) throw Error("Incomplete filter reference");
+    const y = filtered.length * 4;
+    photos.createNode("RECTANGLE", photos.getPages()[0].id, {
+      y, width: colors.length, height: 1, fills: [imageFill(hash, { filters })],
+    });
+    filtered.push({ y, filters, expected });
+  }
+}
+await Bun.write(path + "-filters.fig", (await figFormat.writeDocument(photos)).data);
+await Bun.write(path + "-filters.json", JSON.stringify(filtered));

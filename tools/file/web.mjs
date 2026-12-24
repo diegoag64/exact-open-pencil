@@ -12681,6 +12681,24 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintFilters(browser, engine) {
+  const rows = JSON.parse(await readFile(capture + "/overlap-filters.json", "utf8"));
+  await withPaintFixture(browser, engine, "filters", async canvas => {
+    const levels = await canvas.evaluate((c, rows) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      return rows.map(({ y, expected }) => {
+        const { data } = ctx.getImageData(e, f + y, expected.length, 1);
+        return Math.max(...expected.flatMap((rgb, i) =>
+          [...rgb, 255].map((value, j) => Math.abs(value - data[i * 4 + j]))));
+      });
+    }, rows);
+    console.log(engine, "adjustments", levels);
+    assert.equal(levels.length, 19);
+    levels.forEach((level, i) => assert(level <= 1, JSON.stringify(rows[i].filters)));
+  });
+}
+
 async function paintNoise(browser, engine) {
   const srgb = new Map();
   for (const profile of ["srgb", "display-p3"]) {
@@ -13033,6 +13051,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintFilters(browser, engine);
   await paintNoise(browser, engine);
   await paintPattern(browser, engine);
   await paintMesh(browser, engine);
