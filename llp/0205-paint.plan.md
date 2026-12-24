@@ -175,4 +175,6 @@
 
 [Release layer images when the last pane leaves a page](../evidence/0205.md#release-layer-images-when-the-last-pane-leaves-a-page) checks same-coordinate tiles and layer counts.
 
-Next in step 1, verify AppKit page image ownership.
+[Check page image ownership on AppKit](../evidence/0205.md#check-page-image-ownership-on-appkit) checks the board cache through single and split views.
+
+Next in step 1, explain the sRGB preview of Display P3 documents.

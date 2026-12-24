@@ -4362,12 +4362,25 @@ extension Board {
     window.makeFirstResponder(self)
     try await page(false)
     guard state?.page == first else { throw Failure("First page boundary") }
+    let originals = Set(pictures.keys)
+    guard originals.count == 2 else { throw Failure("Missing first page images") }
+    try await page(true)
+    guard let other = state?.rows.first?.id, state?.pageName == "Details",
+          !originals.contains(other), Set(pictures.keys) == [other]
+      else { throw Failure("Departed page retained") }
+    try await page(false)
+    guard state?.page == first, Set(pictures.keys) == originals
+      else { throw Failure("First page images did not return") }
+    print("page images", originals.count, 1, pictures.count)
     split(down: false)
     try await settle()
     try await page(true)
     guard let detail = state?.rows.first, detail.name == "Detail", state?.page != first,
           state?.revision == 0, state?.dirty == false, state?.visibleLayers(in: 0).count == 2,
           headers[1].title.contains("Details") else { throw Failure("Page projection") }
+    guard Set(pictures.keys) == originals.union([other])
+      else { throw Failure("Split lost visible page images") }
+    print("split page images", pictures.count)
     // Sample inside the red frame away from its children, then the green detail.
     guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing capture") }
     cacheDisplay(in: bounds, to: rep)
