@@ -39,8 +39,8 @@ function drawPixelGrid(ctx, step, left, top, page) {
   ctx.fillStyle = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5
     ? "rgba(255,255,255,0.142)" : "rgba(0,0,0,0.053)";
   const lines = new Path2D();
-  for (let x = left % step; x < width; x += step) lines.rect(Math.round(x), 0, 1, height);
-  for (let y = top % step; y < height; y += step) lines.rect(0, Math.round(y), width, 1);
+  for (let x = left % step - step; x < width; x += step) lines.rect(Math.round(x), 0, 1, height);
+  for (let y = top % step - step; y < height; y += step) lines.rect(0, Math.round(y), width, 1);
   ctx.fill(lines);
   ctx.restore();
 }

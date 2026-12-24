@@ -6292,6 +6292,16 @@ async function pixelGrid(browser, engine) {
       await tab.mouse.up({ button: "middle" });
       await idle.waitFor();
       assert.deepEqual(await pixels(), shifted);
+      // A line centred half a device pixel before the viewport rounds onto pixel zero.
+      await canvas.evaluate((c, ratio) => c.dispatchEvent(new WheelEvent("wheel", {
+        cancelable: true, deltaX: (3 + 0.5 / ratio) / 2, deltaY: (1 + 0.5 / ratio) / 2,
+      })), deviceScaleFactor);
+      await tab.waitForFunction(ratio => {
+        const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas");
+        const { e, f } = c.getContext("2d").getTransform();
+        return e === 32 * ratio - 0.5 && f === 40 * ratio - 0.5;
+      }, deviceScaleFactor);
+      assert.deepEqual(await pixels(), grid, engine + " fractional edge");
       assert.equal(await idle.getAttribute("data-selection"), "");
     } finally {
       await tab.close();
