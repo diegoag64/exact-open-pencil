@@ -616,3 +616,41 @@ glowGraph.createNode("ELLIPSE", glowFrame.id, {
   fills: [ink(1, 1, 1)], effects: [glowEffect(16, 0.16)],
 });
 await Bun.write(path + "-grain.fig", (await figFormat.writeDocument(glowGraph)).data);
+
+import { createWideGamutScene } from "./tests/helpers/canvas/color-space/scene.ts";
+const wide = new SceneGraph();
+wide.documentColorSpace = "display-p3";
+createWideGamutScene(wide, wide.getPages()[0].id);
+const wideBytes = (await figFormat.writeDocument(wide)).data;
+await Bun.write(path + "-wide.fig", wideBytes);
+const { graph: wideSaved } = await figFormat.readDocument({ name: "wide.fig", data: wideBytes });
+// Blend in the document profile before reading back to the sRGB preview.
+const wideBuffer = ck.Malloc(Uint8Array, 560 * 360 * 4);
+const wideView = new SkiaRenderer(ck, ck.MakeRasterDirectSurface({
+  width: 560, height: 360, colorType: ck.ColorType.RGBA_8888,
+  alphaType: ck.AlphaType.Premul, colorSpace: ck.ColorSpace.DISPLAY_P3,
+}, wideBuffer, 560 * 4));
+try {
+  wideView.renderSceneToCanvas(wideView.surface.getCanvas(), wideSaved, wideSaved.getPages()[0].id);
+  wideView.surface.flush();
+  const image = wideView.surface.makeImageSnapshot();
+  try {
+    const samples = [];
+    for (const column of [100, 200, 300, 435, 505]) {
+      for (const line of [100, 250]) {
+        // Multiply leaves pure red unchanged. Sample its sliver over green.
+        const [x, y] = column === 100 && line === 100 ? [146, 66] : [column, line];
+        samples.push({ x, y, rgba: Array.from(image.readPixels(x, y, {
+          width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+          alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+        })) });
+      }
+    }
+    await Bun.write(path + "-wide.json", JSON.stringify(samples));
+  } finally {
+    image.delete();
+  }
+} finally {
+  wideView.destroy();
+  ck.Free(wideBuffer);
+}

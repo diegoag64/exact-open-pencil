@@ -12647,9 +12647,9 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check, persistent = false) {
+async function withPaintFixture(browser, engine, fixture, check, { persistent = false, deviceScaleFactor = 1 } = {}) {
   const options = { locale: "en", colorScheme: "light",
-    viewport: { width: 2000, height: 1200 }, deviceScaleFactor: 1 };
+    viewport: { width: 2000, height: 1200 }, deviceScaleFactor };
   const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
   try {
     const tab = await profile.newPage();
@@ -12668,6 +12668,52 @@ async function withPaintFixture(browser, engine, fixture, check, persistent = fa
   } finally {
     await profile.close();
   }
+}
+
+async function widePaint(browser, engine, dpr) {
+  const samples = JSON.parse(await readFile(capture + "/overlap-wide.json", "utf8"));
+  await withPaintFixture(browser, engine, "wide", async (canvas, tab) => {
+    await tab.getByTestId("wide-gamut").getByRole("button").click();
+    const el = await canvas.elementHandle();
+    async function inspect(stage) {
+      await tab.waitForFunction(c => c.width === c.clientWidth * devicePixelRatio && c.height === c.clientHeight * devicePixelRatio, el);
+      assert.equal(await tab.workers()[0].evaluate(() => self.viewportTestGraph().documentColorSpace), "display-p3");
+      const values = await canvas.evaluate((c, samples) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (ctx.getContextAttributes?.().colorSpace && ctx.getContextAttributes().colorSpace !== "srgb")
+          throw Error("Expected an sRGB preview");
+        return samples.map(({ x, y }) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+      }, samples);
+      const errors = values.map((v, i) => Math.max(...v.map((n, j) => Math.abs(n - samples[i].rgba[j]))));
+      console.log(engine, "wide paints", dpr, stage, errors, values);
+      assert(Math.max(...errors) <= 3);
+    }
+    await inspect("initial");
+    const start = await canvas.evaluate(c => c.getContext("2d").getTransform().e);
+    await canvas.hover();
+    await tab.mouse.wheel(80, 40);
+    await tab.waitForFunction(([c, start]) => c.getContext("2d").getTransform().e !== start, [el, start]);
+    await inspect("pan");
+    const position = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: (e + a * 280) / devicePixelRatio, y: (f + a * 180) / devicePixelRatio };
+    });
+    await canvas.hover({ position });
+    await tab.keyboard.down("Control");
+    try {
+      await tab.mouse.wheel(0, -24);
+    } finally {
+      await tab.keyboard.up("Control");
+    }
+    await tab.waitForFunction(c => c.getContext("2d").getTransform().a > devicePixelRatio, el);
+    await inspect("zoom");
+    for (const width of [1800, 2000]) {
+      const before = await canvas.evaluate(c => c.width);
+      await tab.setViewportSize({ width, height: width - 800 });
+      await tab.waitForFunction(([c, before]) => c.width !== before, [el, before]);
+      await inspect(width);
+    }
+  }, { deviceScaleFactor: dpr });
 }
 
 async function paintModes(browser, engine) {
@@ -12754,7 +12800,7 @@ async function paintRoots(browser, engine) {
     await canvas.waitFor();
     assert(await banner.isHidden());
     console.log(engine, "P3 backdrop preserved and notice dismissed");
-  }, true);
+  }, { persistent: true });
   const reference = JSON.parse(await readFile(capture + "/overlap-roots.json", "utf8"));
   const red = [255, 0, 0, 255], black = [0, 0, 0, 255];
   assert.deepEqual(reference.MULTIPLY, [red, black, black]);
@@ -13323,6 +13369,7 @@ async function paintHistory(browser, engine) {
 
 async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
+  for (const dpr of [1, 2]) await widePaint(browser, engine, dpr);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
   await paintGrain(browser, engine);
