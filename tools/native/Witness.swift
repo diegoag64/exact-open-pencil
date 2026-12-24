@@ -872,6 +872,13 @@ extension Board {
           history("undo")
           try await settle()
           guard state?.guides?.first?.position == frame.x + 340 else { throw Failure("Guide removal undo") }
+          try await drag(340, 15, -40 - box.minX, copy: true)
+          guard state?.revision == 7 else { throw Failure("Overshoot copy") }
+          try await drag(340, 15, -40 - box.minX)
+          guard state?.guides?.isEmpty == true else { throw Failure("Ruler overshoot") }
+          history("undo")
+          try await settle()
+          guard state?.guides?.first?.position == frame.x + 340 else { throw Failure("Overshoot undo") }
           print("guide move passed")
           return
         }

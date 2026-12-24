@@ -2075,8 +2075,11 @@ final class Board: NSView, NSTextFieldDelegate {
       func onCanvas(_ p: CGPoint) -> Bool {
         area.contains(p) && (!rulersVisible || (p.x >= area.minX + 20 && p.y >= area.minY + 20))
       }
+      func pastRuler(_ p: CGPoint) -> Bool {
+        p.x < area.minX + 20 || p.y < area.minY + 20
+      }
       if let source = drag.source, let last = drag.lastPoint, rulersVisible,
-         area.contains(last), area.contains(point), !onCanvas(last), !onCanvas(point) {
+         pastRuler(last), pastRuler(point) {
         var intent: [String: Any] = ["kind": "removeGuide", "index": source.index]
         if let owner = source.owner { intent["from"] = owner }
         apply(intent)

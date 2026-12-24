@@ -301,4 +301,6 @@
 
 [Highlight macOS guides under the pointer](../evidence/0203.md#highlight-macos-guides-under-the-pointer) checks segment distance, ties and layer priority.
 
+[Remove guides dragged past macOS rulers](../evidence/0203.md#remove-guides-dragged-past-macos-rulers) checks deletion after overshoot and Undo.
+
 Next in step 3, select and delete macOS guides by key.
