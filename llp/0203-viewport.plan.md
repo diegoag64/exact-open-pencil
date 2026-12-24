@@ -425,4 +425,6 @@
 
 [Replay real FIG covers in the background macOS host](../evidence/0203.md#replay-real-fig-covers-in-the-background-macos-host) checks the pinned cover IDs and all ten reversal pauses.
 
-Next in step 3, check the macOS fifty-step zoom burst.
+[Check fifty wheel steps on macOS](../evidence/0203.md#check-fifty-wheel-steps-on-macos) checks a rapid zoom and its inverse.
+
+Next in step 3, check repeated opens and resource release for Material 3 and Nuxt UI.

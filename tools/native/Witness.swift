@@ -548,6 +548,11 @@ extension Board {
             guard abs(scale - expected) < 0.00001, hypot(actual.x - point.x, actual.y - point.y) < 0.01,
                   state?.revision == 0, state?.dirty == false else { throw Failure("Unexpected wheel anchor or scale") }
           }
+          // The fifty-step burst in zoom-pan.spec.ts, then its inverse.
+          for _ in 0..<50 { wheelInput(at: point, dx: 0, dy: 5, flags: [.control]) }
+          try await check(32)
+          for _ in 0..<50 { wheelInput(at: point, dx: 0, dy: -5, flags: [.control]) }
+          try await check(1)
           for step in trace.wheel {
             wheelInput(at: point, dx: 0, dy: -step.deltaY, flags: [.control])
           }
