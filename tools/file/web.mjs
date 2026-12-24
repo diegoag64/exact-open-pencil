@@ -5751,9 +5751,17 @@ async function touchPinch(browser, engine) {
       await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
       const point = (x, y, id = 1) => ({ x: box.x + x, y: box.y + y, id });
       const send = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
-      for (const finish of ["cancel", "pinch", "release"]) {
+      for (const finish of ["cancel", "pinch", "escape", "blur", "switch", "release"]) {
+        const node = await canvas.elementHandle();
+        const captured = () => node.evaluate(c => c.hasPointerCapture(+c.dataset.dragPointer));
+        const initial = await canvas.evaluate(c => {
+          c.addEventListener("pointerdown", e => c.dataset.dragPointer = e.pointerId, { once: true });
+          return c.toDataURL();
+        });
         await send("touchStart", [point(240, 190)]);
         await send("touchMove", [point(50, 60)]);
+        await tab.waitForFunction(([c, image]) => c.toDataURL() !== image, [node, initial]);
+        assert(await captured(), finish);
         if (finish === "pinch") {
           await send("touchStart", [point(50, 60), point(150, 60, 2)]);
           await send("touchMove", [point(50, 60), point(250, 60, 2)]);
@@ -5762,7 +5770,21 @@ async function touchPinch(browser, engine) {
             return c.getContext("2d").getTransform().a === 2;
           });
         }
-        await send(finish === "release" ? "touchEnd" : "touchCancel", []);
+        if (finish === "escape") await tab.keyboard.press("Escape");
+        if (finish === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+        if (finish === "switch") {
+          await byId("home").evaluate(button => button.click());
+          await byId("file-search").waitFor();
+        }
+        const interrupted = ["escape", "blur", "switch"].includes(finish);
+        if (interrupted) assert(!await captured(), finish);
+        await send(interrupted || finish === "release" ? "touchEnd" : "touchCancel", []);
+        if (finish === "switch") {
+          await byId(/^tab-/).click();
+          await tab.locator("canvas:focus").waitFor();
+          box = await canvas.boundingBox();
+        }
+        if (interrupted) assert(await canvas.evaluate(c => c.toDataURL()) === initial, finish);
         await board.waitFor();
         assert.deepEqual(await transform(), before);
         assert.equal(await board.getAttribute("data-selection"), finish === "release" ? selection : "");

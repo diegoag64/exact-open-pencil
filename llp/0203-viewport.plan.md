@@ -493,4 +493,6 @@
 
 [Hold an inactive section drag across a coordinate reply](../evidence/0203.md#hold-an-inactive-section-drag-across-a-coordinate-reply) checks the selection and live preview when the reply lands on either side of release.
 
-Next in step 3, check touch marquee cancellation on Escape, blur and tab switch.
+[Interrupt a live touch selection](../evidence/0203.md#interrupt-a-live-touch-selection) checks capture release before touchEnd on Escape, simulated blur and a switch to Home.
+
+Next in step 3, check a cancelled touch on a selectable layer in an inactive pane while an edit is pending.
