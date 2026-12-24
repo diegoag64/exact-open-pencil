@@ -72,7 +72,7 @@ function layout(node) {
 }
 const rendered = new Set();
 const rasterFields = new Set([
-  "cornerRadius", "cornerSmoothing", "independentCorners",
+  "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
   "fills", "strokes", "independentStrokeWeights",
   "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight",

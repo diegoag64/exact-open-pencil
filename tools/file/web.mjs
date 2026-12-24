@@ -6869,6 +6869,29 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
     }
     if (scene.startsWith("stack-")) {
       const clip = scene === "stack-clip";
+      if (clip) {
+        // Clear's right edge is x=300. Front extends 60 units past it.
+        const colors = () => canvas.evaluate(c => {
+          const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+          return [260, 335].map(x => [...ctx.getImageData(e + x, f + 180, 1, 1).data]);
+        });
+        const front = [255, 102, 51, 255], back = [51, 153, 255, 255];
+        assert.deepEqual(await colors(), [front, back]);
+        for (const clipsContent of [false, true]) {
+          await press(200, 305, "Stack");
+          await tab.workers()[0].evaluate(({ id, clipsContent }) => {
+            const graph = self.viewportTestGraph();
+            const frame = graph.getChildren(id).find(row => row.name === "Clear");
+            graph.updateNode(frame.id, { clipsContent });
+          }, { id: ids.get("Stack"), clipsContent });
+          await canvas.press("Escape");
+          await board.waitFor();
+          assert.deepEqual(await colors(), [front, clipsContent ? back : front]);
+          await press(335, 180, clipsContent ? "Back" : "Front");
+          await canvas.press("Escape");
+          await board.waitFor();
+        }
+      }
       await press(200, 305, "Stack");
       await press(200, 305, "");
       await press(200, 305, "Stack", "right");
