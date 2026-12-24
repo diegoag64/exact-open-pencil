@@ -295,4 +295,6 @@
 
 [Drag guides onto macOS frames](../evidence/0203.md#drag-guides-onto-macos-frames) checks ownership and read-only drops.
 
-Next in step 3, check the last macOS guide preview before release.
+[Check the last macOS guide preview before release](../evidence/0203.md#check-the-last-macos-guide-preview-before-release) checks releases after a preview over a ruler.
+
+Next in step 3, move existing guides on macOS.

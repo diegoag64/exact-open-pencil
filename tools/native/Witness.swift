@@ -766,6 +766,14 @@ extension Board {
             default: mouseUp(with: e)
             }
           }
+          for (x, y) in [(18, 90), (80, 15), (80, -1)] {
+            fire(.leftMouseDown, 10, 90)
+            fire(.leftMouseDragged, CGFloat(x), CGFloat(y))
+            fire(.leftMouseUp, 80, 90)
+            try await settle()
+            guard state?.revision == 0, state?.guides?.isEmpty == true
+              else { throw Failure("Guide preview outside canvas") }
+          }
           for mode in ["cancel", "return", "outside", "commit"] {
             fire(.leftMouseDown, 10, 90)
             fire(.leftMouseDragged, 70, 90)

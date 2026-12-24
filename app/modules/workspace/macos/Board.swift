@@ -311,7 +311,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let pane: Pane
     let axis: String
     var owner: Layer?
-    var started = false
+    var lastPoint: CGPoint?
     var position: CGFloat?
   }
   private var guideDrag: GuideDrag?
@@ -1941,8 +1941,8 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
     if let drag = guideDrag {
-      guard drag.started || hypot(p.x - start.x, p.y - start.y) >= 3 else { return }
-      guideDrag?.started = true
+      guard drag.lastPoint != nil || hypot(p.x - start.x, p.y - start.y) >= 3 else { return }
+      guideDrag?.lastPoint = p
       let pane = drag.pane
       let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
       let hit = state?.rows.reversed().lazy.compactMap { $0.hit(at: world, scale: pane.scale, guide: true) }.first
@@ -2000,8 +2000,11 @@ final class Board: NSView, NSTextFieldDelegate {
       let point = convert(event.locationInWindow, from: nil)
       cancelOperation(nil)
       let area = drag.pane.bounds
-      guard let position = drag.position, position.isFinite, area.contains(point),
-            point.x >= area.minX + 20, point.y >= area.minY + 20 else { return }
+      func onCanvas(_ p: CGPoint) -> Bool {
+        area.contains(p) && p.x >= area.minX + 20 && p.y >= area.minY + 20
+      }
+      guard let position = drag.position, position.isFinite, let last = drag.lastPoint,
+            onCanvas(last), onCanvas(point) else { return }
       if let frame = drag.owner {
         apply(["kind": "addFrameGuide", "id": frame.id, "axis": drag.axis, "position": position])
       } else {
