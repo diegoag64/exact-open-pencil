@@ -928,7 +928,7 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.section-painted.fig").rename(painted / "gold-preview.fig")
     result = launch(product, painted, "section-painted", "wait:5000", "light")
     assert "section painted passed" in result, result
-    for trial in ("stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title"):
+    for trial in ("stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title", "diagonal-caption"):
         stack = work / trial
         stack.mkdir()
         (stack / "welcome.done").touch()

@@ -1543,9 +1543,9 @@ extension Board {
           print("guide lines passed")
           return
         }
-        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title"].contains(trial) {
+        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title", "diagonal-caption"].contains(trial) {
           guard let window, let section = state?.rows.first, let children = section.parts,
-                children.count == (["section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title"].contains(trial) ? 1 : 2) else { throw Failure("Missing section frames") }
+                children.count == (["section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title", "diagonal-caption"].contains(trial) ? 1 : 2) else { throw Failure("Missing section frames") }
           @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) -> NSEvent {
             let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
             return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: flags,
@@ -1564,6 +1564,25 @@ extension Board {
           @MainActor func click(_ x: CGFloat, _ y: CGFloat) {
             mouseDown(with: event(.leftMouseDown, x, y))
             mouseUp(with: event(.leftMouseUp, x, y))
+          }
+          if trial == "diagonal-caption" {
+            let paper = children[0]
+            guard let caption = paper.contents?.first else { throw Failure("Missing caption") }
+            rightMouseDown(with: event(.rightMouseDown, 140, 60))
+            try await check([caption.id])
+            rightMouseDown(with: event(.rightMouseDown, 140, 180))
+            try await check([paper.id])
+            click(550, 350)
+            try await check([])
+            let drags: [(CGFloat, CGFloat, [String])] = [(140, 60, [caption.id]), (110, 130, [])]
+            for (x, y, ids) in drags {
+              mouseDown(with: event(.leftMouseDown, 20, 20))
+              mouseDragged(with: event(.leftMouseDragged, x, y))
+              mouseUp(with: event(.leftMouseUp, x, y))
+              try await check(ids)
+            }
+            print(trial + " passed")
+            return
           }
           if trial == "turned-title" {
             let board = children[0]

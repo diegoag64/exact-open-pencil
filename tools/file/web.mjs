@@ -6207,7 +6207,7 @@ async function frameCards(browser, engine) {
 
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
-    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title"])
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title", "diagonal-caption"])
       await sectionClicks(browser, engine, other);
   }
   const painted = scene === "section-painted";
@@ -6241,6 +6241,21 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene === "diagonal-caption") {
+      await press(140, 60, "Caption", "right");
+      await press(140, 180, "Paper", "right");
+      await press(550, 350, "");
+      for (const [dx, dy, expected] of [[140, 60, ids.get("Caption")], [110, 130, ""]]) {
+        await tab.mouse.move(x + 20, y + 20);
+        await tab.mouse.down();
+        await tab.mouse.move(x + dx, y + dy, { steps: 5 });
+        await tab.mouse.up();
+        await board.waitFor();
+        assert.equal(await board.getAttribute("data-selection"), expected);
+        if (expected) await tab.screenshot({ path: capture + "/" + engine + "-caption.png" });
+      }
+      return;
     }
     if (scene === "turned-title") {
       await tab.keyboard.down("Meta");

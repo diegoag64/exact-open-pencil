@@ -1,6 +1,7 @@
 // Produce a real archive in the prepared source with two distinct kinds of overflow.
 import { setPageBackgrounds } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
+import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const graph = new SceneGraph();
@@ -182,6 +183,23 @@ for (const [x, expected] of [[166, "Title"], [167, "Board"]])
   if (labels.hitTestDeep(x, 110, labelPage, 3.5 / 2)?.name !== expected)
     throw Error("Reference zoomed text changed");
 await Bun.write(process.env.GEOMETRY + ".turned-title.fig", (await figFormat.writeDocument(labels)).data);
+
+const captionGraph = new SceneGraph(), tiltPage = captionGraph.getPages()[0].id;
+const sheet = captionGraph.createNode("SECTION", tiltPage, { width: 600, height: 400 });
+const paper = captionGraph.createNode("FRAME", sheet.id, {
+  name: "Paper", width: 500, height: 300, fills: white,
+});
+const caption = captionGraph.createNode("TEXT", paper.id, {
+  name: "Caption", x: 100, y: 100, width: 200, height: 40, rotation: 45, text: "Diagonal",
+  textAutoResize: "NONE", fontFamily: "Inter", fontSize: 24, fills: [solid(0, 0, 0)],
+});
+const bounds = getAxisAlignedWorldBounds(caption, captionGraph);
+if (captionGraph.hitTestOpenContainer(20, 20, tiltPage)?.id !== paper.id ||
+    bounds.x <= 110 || bounds.x >= 140 || bounds.y >= 60 ||
+    captionGraph.hitTestSelectable(140, 60, tiltPage, new Set(), { locked: true, pad: 3.5 })?.id !== caption.id ||
+    captionGraph.hitTestSelectable(140, 180, tiltPage, new Set(), { locked: true, pad: 3.5 }))
+  throw Error("Reference diagonal caption changed");
+await Bun.write(process.env.GEOMETRY + ".diagonal-caption.fig", (await figFormat.writeDocument(captionGraph)).data);
 
 // Negative spacing overlaps adjacent cards. FIG preserves both first-on-top
 // and the section clipping flag, which Core ignores on sections.

@@ -475,4 +475,6 @@
 
 [Keep rotated text padding constant on screen](../evidence/0203.md#keep-rotated-text-padding-constant-on-screen) checks a zoomed title edge and the selected layer across a camera change.
 
-Next in step 3, check marquee and secondary selection on diagonally rotated text.
+[Select a diagonal caption by point and marquee](../evidence/0203.md#select-a-diagonal-caption-by-point-and-marquee) checks local text hits separately from marquee overlap.
+
+Next in step 3, separate section trials from the macOS open handler and repeat the navigation cases.
