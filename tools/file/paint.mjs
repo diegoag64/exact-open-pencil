@@ -44,7 +44,14 @@ for (const dpr of [1, 2]) {
     Object.assign(renderer, { viewportWidth: 240, viewportHeight: 180, dpr, pageId: page.id, showRulers: false });
     const frames = expected[dpr] = {};
     for (const layer of ["scene", "overlays", "full", "hover", "marquee"]) {
-      if (layer === "hover") renderer.render(graph, new Set(), { hoveredNodeId: back.id }, 1, "full");
+      if (layer === "scene") {
+        // Match Core's bounded tile drain before reading the reference.
+        for (let frame = 1; frame <= 30; frame++) {
+          renderer.render(graph, new Set([back.id]), {}, 1, layer);
+          if (!renderer.tiledScenePending && !renderer.tiledSceneBackgroundPending) break;
+          if (frame === 30) throw Error("Overlap tiles never settled at " + dpr + "x");
+        }
+      } else if (layer === "hover") renderer.render(graph, new Set(), { hoveredNodeId: back.id }, 1, "full");
       else if (layer === "marquee") renderer.render(graph, new Set(), {
         marquee: { x: 118, y: 70, width: 62, height: 70 }
       }, 1, "full");
@@ -55,6 +62,8 @@ for (const dpr of [1, 2]) {
           width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
           alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
         })));
+        if (layer === "scene" && (frames.scene[0][0] !== 255 || frames.scene[1][2] !== 255))
+          throw Error("Missing overlap artwork at " + dpr + "x");
       } finally {
         image.delete();
       }
