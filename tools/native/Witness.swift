@@ -10,6 +10,7 @@ private final class TestRecents {
   private var language: URL { marker.deletingLastPathComponent().appendingPathComponent("language.txt") }
   private var theme: URL { marker.deletingLastPathComponent().appendingPathComponent("theme.txt") }
   private var homeView: URL { marker.deletingLastPathComponent().appendingPathComponent("home-view.txt") }
+  private var speed: URL { marker.deletingLastPathComponent().appendingPathComponent("zoom-speed.txt") }
   private var motion: URL { marker.deletingLastPathComponent().appendingPathComponent("motion.txt") }
   private var mirror: URL { marker.deletingLastPathComponent().appendingPathComponent("mirror.txt") }
   private var minimap: URL { marker.deletingLastPathComponent().appendingPathComponent("minimap.txt") }
@@ -20,12 +21,13 @@ private final class TestRecents {
     if key == "pencil.snapToPixelGrid" { return try? String(contentsOf: pixelSnap, encoding: .utf8) }
     if key == "open-pencil:home-files-view" { return try? String(contentsOf: homeView, encoding: .utf8) }
     if key == "open-pencil:theme" { return try? String(contentsOf: theme, encoding: .utf8) }
+    if key == "pencil.zoomSpeed" { return try? String(contentsOf: speed, encoding: .utf8) }
     if key == "pencil.animations" { return try? String(contentsOf: motion, encoding: .utf8) }
     if key == "pencil.mirrorInterface" { return try? String(contentsOf: mirror, encoding: .utf8) }
     if key == "open-pencil-locale" { return (try? String(contentsOf: language, encoding: .utf8)) ?? ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
     return try? String(contentsOf: preference, encoding: .utf8)
   }
-  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.zoomSpeed" ? speed : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? {
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
@@ -513,6 +515,23 @@ extension Board {
             }
           }
           print("wheel reversals passed", total, pauses)
+          return
+        }
+        if trial == "zoom-speed" {
+          let point = CGPoint(x: 143, y: 118)
+          let world = CGPoint(x: (point.x - origin.x) / scale, y: (point.y - origin.y) / scale)
+          guard zoomSpeed == 0.5 else { throw Failure("Missing saved zoom speed") }
+          wheelInput(at: point, dx: 0, dy: 100, flags: [.command])
+          try await settle()
+          guard abs(scale - exp(0.25)) < 0.00001 else { throw Failure("Wheel speed") }
+          setZoomSpeed("2")
+          magnifyInput(at: point, delta: 0.25)
+          try await settle()
+          let actual = project(CGRect(origin: world, size: .zero)).origin
+          guard abs(scale - exp(0.25) * pow(1.25, 4 * log(2.0))) < 0.00001,
+                hypot(actual.x - point.x, actual.y - point.y) < 0.01,
+                state?.revision == 0, state?.dirty == false else { throw Failure("Magnify speed") }
+          print("zoom speed passed")
           return
         }
         if trial == "wheel-zoom" {

@@ -1043,3 +1043,24 @@ export const pixelSnapLabels = {
   "ru": "Привязка к пиксельной сетке",
   "zh-CN": "吸附到像素网格"
 };
+
+export const zoomSpeeds = ["0.1", "0.25", "0.5", "0.75", "1", "1.5", "2"];
+const speedText = {
+  "en": "Zoom speed|How far each mouse wheel step or trackpad pinch zooms the canvas.",
+  "ar": "سرعة التكبير/التصغير|مقدار تكبير/تصغير لوحة الرسم مع كل خطوة من عجلة الماوس أو قرصة لوحة اللمس.",
+  "de": "Zoomgeschwindigkeit|Wie weit jeder Mausradschritt oder jede Trackpad-Zoomgeste die Leinwand zoomt.",
+  "es": "Velocidad de zoom|Cuánto amplía el lienzo cada paso de la rueda del ratón o cada gesto de pellizco en el trackpad.",
+  "fr": "Vitesse du zoom|L’ampleur du zoom à chaque cran de molette ou pincement sur le trackpad.",
+  "it": "Velocità dello zoom|Quanto ingrandisce la tela ogni scatto della rotellina o pizzico sul trackpad.",
+  "ja": "ズーム速度|マウスホイール1段階やトラックパッドのピンチ1回でキャンバスをどれだけズームするか。",
+  "ko": "확대/축소 속도|마우스 휠 한 단계 또는 트랙패드 핀치 동작당 캔버스가 확대/축소되는 정도입니다.",
+  "pl": "Szybkość powiększania|Jak bardzo każdy krok kółka myszy lub gest uszczypnięcia na gładziku powiększa obszar roboczy.",
+  "pt-BR": "Velocidade do zoom|Quanto cada passo da roda do mouse ou gesto de pinça no trackpad dá de zoom na tela.",
+  "ru": "Скорость масштабирования|Насколько каждый шаг колёсика мыши или жест щипка на трекпаде масштабирует холст.",
+  "zh-CN": "缩放速度|鼠标滚轮每滚动一格或触控板每次捏合时画布的缩放幅度。"
+};
+
+export function zoomSpeedLabels(code) {
+  const format = new Intl.NumberFormat(code);
+  return [speedText[code], ...zoomSpeeds.map(value => format.format(Number(value)) + "×")].join("|");
+}

@@ -5,7 +5,7 @@ import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.m
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { pixelSnapLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -292,6 +292,7 @@ function readLayout() {
     return saved.widths;
   return valid(layout) ? [layout[0], layout[2]] : [null, null];
 }
+const speedKey = "pencil.zoomSpeed";
 const scaleKey = "pencil.interfaceScale";
 const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
@@ -647,6 +648,10 @@ class Workspace {
       try { this.hideMinimap = localStorage.getItem(minimapKey) === "off"; } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
       try { this.motionOff = localStorage.getItem("pencil.animations") === "off"; } catch {}
+      let speed;
+      try { speed = localStorage.getItem(speedKey); } catch {}
+      this.zoomSpeed = zoomSpeeds.includes(speed) ? speed : "1";
+      this.events.emit("zoomSpeed", this.zoomSpeed);
       let scale;
       try { scale = localStorage.getItem(scaleKey); } catch {}
       this.applyScale(sizes.includes(scale) ? scale : "100");
@@ -919,6 +924,7 @@ class Workspace {
     const percent = new Intl.NumberFormat(code, { style: "percent" });
     this.events.emit("scaleLabels", [...scaleLabels[code], ...sizes.map(value => percent.format(Number(value) / 100))].join("|"));
     this.events.emit("themeLabels", themeLabels[code]);
+    this.events.emit("zoomSpeedLabels", zoomSpeedLabels(code));
     this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
@@ -1057,6 +1063,13 @@ class Workspace {
       if (args.value !== "grid" && args.value !== "list") return;
       try { localStorage.setItem(recentViewKey, args.value); } catch { /* Session only. */ }
       return;
+    }
+    if (name === "setZoomSpeed") {
+      if (!zoomSpeeds.includes(args.value)) return;
+      this.zoomSpeed = args.value;
+      try { localStorage.setItem(speedKey, args.value); }
+      catch { return this.events.emit("zoomSpeed", "unavailable"); }
+      return this.events.emit("zoomSpeed", args.value);
     }
     if (name === "setMotion") {
       if (args.value !== "off" && args.value !== "system") return;
@@ -2405,7 +2418,7 @@ class Workspace {
     this.bindPinch(c, index);
     const pane = this.panes[index];
     this.bindMinimap(pane, index);
-    const wheelStep = createWheelSteps();
+    const wheelStep = createWheelSteps(undefined, () => Number(this.zoomSpeed ?? 1));
     const canNavigate = () => !this.closed && this.state && !this.state.tour &&
       !this.drag && !this.resizing && !this.fields.includes(this.host.shadowRoot.activeElement) &&
       pane.scale >= minZoom;
@@ -2426,7 +2439,7 @@ class Workspace {
       event.preventDefault();
       if (!canNavigate() || !Number.isFinite(event.scale) || event.scale <= 0 ||
           !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
-      const zoom = this.gesture.zoom * event.scale ** PINCH_SCALE_EXPONENT;
+      const zoom = this.gesture.zoom * event.scale ** (PINCH_SCALE_EXPONENT * Number(this.zoomSpeed ?? 1));
       this.queueWheel(index, { kind: "gesture", zoom }, event);
     }, { passive: false });
     c.addEventListener("gestureend", event => {

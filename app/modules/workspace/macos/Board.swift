@@ -72,6 +72,16 @@ final class Board: NSView, NSTextFieldDelegate {
     guard value == "list" || value == "grid" else { return }
     recentStore.set(value, forKey: recentViewKey)
   }
+  var zoomSpeedChanged: ((String) -> Void)?
+  private let speedKey = "pencil.zoomSpeed"
+  private var zoomSpeed = 1.0
+  private let speeds = ["0.1", "0.25", "0.5", "0.75", "1", "1.5", "2"]
+  func setZoomSpeed(_ value: String) {
+    guard speeds.contains(value), let speed = Double(value) else { return }
+    zoomSpeed = speed
+    recentStore.set(value, forKey: speedKey)
+    zoomSpeedChanged?(value)
+  }
   var motionChanged: ((String) -> Void)?
   private let motionKey = "pencil.animations"
   func setMotion(_ value: String) {
@@ -187,6 +197,10 @@ final class Board: NSView, NSTextFieldDelegate {
       themeChanged?(themeSetting)
       recentViewChanged?(recentStore.string(forKey: recentViewKey) == "list" ? "list" : "grid")
       minimapChanged?(showMinimap)
+      let savedSpeed = recentStore.string(forKey: speedKey) ?? "1"
+      let speed = speeds.contains(savedSpeed) ? savedSpeed : "1"
+      zoomSpeed = Double(speed) ?? 1
+      zoomSpeedChanged?(speed)
       motionChanged?(recentStore.string(forKey: motionKey) == "off" ? "off" : "system")
       mirrorInterface = recentStore.string(forKey: mirrorKey) != "off"
       mirrorChanged?(mirrorInterface ? "on" : "off")
@@ -2084,7 +2098,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if !flags.intersection([.control, .command]).isEmpty {
       let exponent = flags.contains(.control) ? log(2.0) / 50 : 0.005
-      let factor = exp(min(log(10.0), max(-log(10.0), Double(dy) * exponent)))
+      let factor = exp(min(log(10.0), max(-log(10.0), Double(dy) * exponent * zoomSpeed)))
       queueNavigation(at: point, zoom: factor)
     } else {
       queueNavigation(at: point, dx: dx, dy: dy, shift: flags.contains(.shift))
@@ -2099,7 +2113,7 @@ final class Board: NSView, NSTextFieldDelegate {
     // AppKit gives incremental magnification. Apply the same exponent
     // as the web gesture handler to each relative scale.
     guard delta.isFinite, delta > -1, delta != 0 else { return }
-    let factor = pow(1 + delta, 2 * log(2.0))
+    let factor = pow(1 + delta, 2 * log(2.0) * zoomSpeed)
     guard factor.isFinite, factor > 0 else { return }
     queueNavigation(at: point, zoom: factor)
   }

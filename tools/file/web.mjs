@@ -4126,7 +4126,7 @@ async function settingsTraversal(browser, engine) {
     await tab.goto(origin);
     await byId("welcome-skip").click();
     await byId("settings-open").click();
-    const order = ["settings-language", "settings-theme", "settings-motion", "settings-scale",
+    const order = ["settings-language", "settings-theme", "settings-motion", "settings-zoom-speed", "settings-scale",
       "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit", "apply-limit", "reset-limit", "app-settings-done"];
     for (const id of order) {
       assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + id);
@@ -6205,6 +6205,71 @@ async function navigationReversals(browser, engine) {
     } finally {
       await tab.close();
     }
+  }
+}
+
+async function zoomSpeedSettings(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1100, height: 800 } });
+  tab.setDefaultTimeout(5000);
+  const byId = id => tab.getByTestId(id);
+  const speed = byId("settings-zoom-speed");
+  const reset = byId("settings-zoom-speed-reset");
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", e => errors.push(e.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").click();
+    assert.equal(await speed.inputValue(), "1");
+    assert.deepEqual(await speed.locator("option:enabled").allTextContents(),
+      ["0.1×", "0.25×", "0.5×", "0.75×", "1×", "1.5×", "2×"]);
+    await speed.selectOption("0.5");
+    await tab.reload();
+    await byId("settings-open").click();
+    assert.equal(await speed.inputValue(), "0.5");
+    await tab.screenshot({ path: capture + "/" + engine + "-zoom-speed.png" });
+    await byId("app-settings-done").click();
+    await byId("home-new-design").click();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    await canvas.waitFor();
+    const zoom = async (gesture, expected) => {
+      await canvas.evaluate((c, gesture) => {
+        const box = c.getBoundingClientRect();
+        const point = { clientX: Math.round(box.left + 120), clientY: Math.round(box.top + 100) };
+        if (gesture) {
+          for (const type of ["gesturestart", "gesturechange", "gestureend"])
+            c.dispatchEvent(Object.assign(new Event(type, { cancelable: true }),
+              { ...point, scale: type === "gesturestart" ? 1 : Math.exp(0.5) }));
+        } else c.dispatchEvent(new WheelEvent("wheel", { ...point, metaKey: true, deltaY: -100, cancelable: true }));
+      }, gesture);
+      await tab.waitForFunction(level => {
+        const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas");
+        return Math.abs(c.getContext("2d").getTransform().a - level) < 0.00001;
+      }, expected);
+      await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    };
+    await zoom(false, Math.exp(0.25));
+    await byId("home").click();
+    await byId("settings-open").click();
+    await speed.selectOption("2");
+    await byId("app-settings-done").click();
+    await byId(/^tab-/).click();
+    await zoom(true, Math.exp(0.25) * 4);
+    await byId("home").click();
+    await byId("settings-open").click();
+    await reset.click();
+    assert.equal(await speed.inputValue(), "1");
+    assert(await speed.evaluate(el => el.matches(":focus")));
+    assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.zoomSpeed")), "1");
+    await tab.evaluate(() => localStorage.setItem("pencil.zoomSpeed", "invalid"));
+    await tab.reload();
+    await byId("settings-open").click();
+    assert.equal(await speed.inputValue(), "1");
+    await tab.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
+    await speed.selectOption("0.1");
+    await byId("zoomSpeed-error").waitFor();
+  } finally {
+    await tab.close();
   }
 }
 
@@ -9447,6 +9512,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
   await navigationReversals(browser, engine);
+  await zoomSpeedSettings(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
   await layerHover(browser, engine);

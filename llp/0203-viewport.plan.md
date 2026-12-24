@@ -373,4 +373,6 @@
 
 [Keep rapid macOS sibling input on the canvas](../evidence/0203.md#keep-rapid-macos-sibling-input-on-the-canvas) checks two immediate Tab presses with and without dividers.
 
-Next in step 3, check the zoom speed preference.
+[Adjust wheel and trackpad zoom speed](../evidence/0203.md#adjust-wheel-and-trackpad-zoom-speed) checks seven local speeds, reset, persistence and gesture scaling.
+
+Next in step 3, check selection inside a nested frame.

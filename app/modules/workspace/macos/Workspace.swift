@@ -91,6 +91,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
+    if let labels = module.forProperty("zoomSpeedLabels")?.call(withArguments: [code]), labels.isString {
+      try? emitZoomSpeedLabels(labels.toString())
+    }
     try? emitSettingsLabels(preferences.toString())
     try? emitPaletteLabels(palette.toString())
     try? emitFileLabels(files.toString())
@@ -128,6 +131,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.recents = { [weak self] value in try? self?.emitRecents(value) }
     board.themeChanged = { [weak self] value in try? self?.emitTheme(value) }
     board.recentViewChanged = { [weak self] value in try? self?.emitRecentView(value) }
+    board.zoomSpeedChanged = { [weak self] value in try? self?.emitZoomSpeed(value) }
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
@@ -161,6 +165,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   override func perform(_ command: Command) throws {
     if case .setTheme(let value) = command { board.setTheme(value); return }
     if case .setRecentView(let value) = command { board.setRecentView(value); return }
+    if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .setMirror(let value) = command { board.setMirror(value); return }
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }
@@ -187,7 +192,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         board.toggleMinimap(nil)
         board.window?.makeFirstResponder(board)
       case .toggleUI: board.toggleUI()
-      case .scrollTabs, .setInterfaceScale, .setRecentView, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate: break
       case .closeTab(let fromMenu):
         if fromMenu {
