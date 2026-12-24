@@ -6306,6 +6306,42 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       await tab.mouse.up();
       await board.waitFor();
     }
+    // A cancelled marquee must neither commit its preview nor become a padding click.
+    const paddingPixel = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 270, y: 200 });
+      return [...ctx.getImageData(p.x, p.y, 1, 1).data].join(",");
+    });
+    const clearPadding = await paddingPixel();
+    for (const reason of ["escape", "blur", "pointercancel", "switch"]) {
+      await tab.mouse.move(x + 30, y + 50);
+      await canvas.evaluate(c => c.addEventListener("pointerdown", e => c.dataset.pointer = e.pointerId, { once: true }));
+      const captured = () => canvas.evaluate(c => c.hasPointerCapture(Number(c.dataset.pointer)));
+      await tab.mouse.down();
+      await tab.mouse.move(x + 500, y + 250, { steps: 4 });
+      assert(await captured(), reason);
+      assert.notEqual(await paddingPixel(), clearPadding, reason);
+      if (reason === "escape") await tab.keyboard.press("Escape");
+      if (reason === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+      if (reason === "pointercancel") await canvas.evaluate(c => c.dispatchEvent(
+        new PointerEvent("pointercancel", { pointerId: Number(c.dataset.pointer) })));
+      if (reason === "switch") {
+        await tab.getByTestId("home").evaluate(button => button.click());
+        await tab.getByTestId("file-search").waitFor();
+        assert(!await tab.locator("canvas[tabindex]").first().evaluate(c =>
+          c.hasPointerCapture(Number(c.dataset.pointer))));
+        await tab.mouse.up();
+        await tab.getByTestId(/^tab-/).click();
+        await tab.locator("canvas:focus").waitFor();
+      } else {
+        assert(!await captured(), reason);
+        await tab.mouse.up();
+      }
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "", reason);
+      assert.equal(await board.getAttribute("data-undo"), "", reason);
+      assert.equal(await paddingPixel(), clearPadding, reason);
+    }
     // finishMarquee uses the final distance, even after crossing the threshold.
     for (const distance of [2, 3]) {
       await tab.mouse.move(x + 30, y + 50);

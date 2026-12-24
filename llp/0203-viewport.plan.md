@@ -441,4 +441,6 @@
 
 [Measure a section marquee at release](../evidence/0203.md#measure-a-section-marquee-at-release) checks the final distance after a reversal.
 
-Next in step 3, check cancellation during a section marquee.
+[Cancel a marquee across section frames](../evidence/0203.md#cancel-a-marquee-across-section-frames) checks selection after cancellation on both hosts and pointer capture and paint on the web.
+
+Next in step 3, check deep presses on clear empty frames in a section.

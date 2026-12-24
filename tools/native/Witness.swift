@@ -1595,6 +1595,11 @@ extension Board {
           try await check([section.id])
           padding()
           try await check([])
+          mouseDown(with: event(.leftMouseDown, 30, 50))
+          mouseDragged(with: event(.leftMouseDragged, 500, 250))
+          cancelOperation(nil)
+          mouseUp(with: event(.leftMouseUp, 500, 250))
+          try await check([])
           for distance: CGFloat in [2, 3] {
             mouseDown(with: event(.leftMouseDown, 30, 50))
             mouseDragged(with: event(.leftMouseDragged, 500, 250))
