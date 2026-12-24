@@ -7166,6 +7166,86 @@ async function zoomSpeedSettings(browser, engine) {
   }
 }
 
+async function sizeLabel(browser, engine, ratio = 1) {
+  if (ratio === 1) await sizeLabel(browser, engine, 2);
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: ratio });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const node = await canvas.elementHandle();
+    await canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const draw = ctx.fillText;
+      ctx.fillText = function (text, ...args) {
+        if (text.includes(" × ")) {
+          c.dataset.sizeText = text;
+          const { e, f } = this.getTransform();
+          c.sizeAnchor = [e, f];
+        }
+        return draw.call(this, text, ...args);
+      };
+    });
+    await tab.getByTestId("insert").click();
+    const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await board.waitFor();
+    const id = await board.getAttribute("data-selection");
+    assert(id);
+    async function check(zoom, visible) {
+      await tab.waitForFunction(([c, scale]) => Math.abs(c.getContext("2d").getTransform().a - scale) < 0.00001,
+        [node, zoom * ratio]);
+      await board.waitFor();
+      const result = await canvas.evaluate((c, dpr) => {
+        const ctx = c.getContext("2d");
+        const center = ctx.getTransform().transformPoint({ x: 56, y: 80 });
+        const data = ctx.getImageData(center.x - 30*dpr, center.y, 60*dpr, 30*dpr).data;
+        const lines = [];
+        for (let y = 0; y < 30*dpr; y++) {
+          let blue = 0;
+          for (let x = 0; x < 60*dpr; x++) {
+            const i = (y * 60*dpr + x) * 4;
+            if (data[i+2] - data[i] > 150 && data[i+3] > 200) blue++;
+          }
+          if (blue > 15*dpr && y >= 3*dpr) lines.push(y);
+        }
+        const text = c.dataset.sizeText;
+        delete c.dataset.sizeText;
+        return { lines, text };
+      }, ratio);
+      assert.deepEqual(result.lines, visible ? Array.from({ length: 18*ratio }, (_, i) => i + 6*ratio) : []);
+      assert.equal(result.text, visible ? "80 × 60" : undefined);
+      assert.equal(await board.getAttribute("data-selection"), id);
+    }
+    await check(1, true);
+    for (const sign of [1, -1]) {
+      await canvas.evaluate((c, sign) => {
+        c.sizeAnchor = null;
+        c.dispatchEvent(new WheelEvent("wheel", { deltaX: -0.2 * sign, deltaY: -0.35 * sign,
+          bubbles: true, cancelable: true }));
+      }, sign);
+      await tab.waitForFunction(([c, x]) => Math.abs(c.getContext("2d").getTransform().e - x) < 0.001,
+        [node, (sign === 1 ? 32.4 : 32) * ratio]);
+      await board.waitFor();
+      assert.deepEqual(await canvas.evaluate(c => c.sizeAnchor), [88 * ratio, (sign === 1 ? 121 : 120) * ratio]);
+    }
+    for (const [zoom, delta] of [[2, -Math.log(2)*200], [0.2, Math.log(10)*200], [0.1, Math.log(2)*200]]) {
+      await canvas.evaluate((c, deltaY) => {
+        const b = c.getBoundingClientRect();
+        c.dispatchEvent(new WheelEvent("wheel", { clientX: b.x + 88, clientY: b.y + 120,
+          metaKey: true, deltaY, bubbles: true, cancelable: true }));
+      }, delta);
+      await check(zoom, zoom !== 0.1);
+      if (zoom === 2) await tab.screenshot({ path: capture + "/" + engine + "-size-" + ratio + ".png" });
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function gridWheel(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 1080 } });
   tab.setDefaultTimeout(8000);
@@ -9222,9 +9302,17 @@ async function hiddenHit(browser, engine) {
     await idle.waitFor();
     await tab.locator(".layers button").last().click();
     await idle.waitFor();
+    await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), draw = ctx.fillText;
+      ctx.fillText = function (text, ...args) {
+        if (text.includes(" × ")) c.sizeText = text;
+        return draw.call(this, text, ...args);
+      };
+    });
     await canvas.click({ position: { x: 82, y: 90 }, modifiers: ["Shift"] });
     await idle.waitFor();
     assert.equal(await idle.getAttribute("data-selection"), [distant, back].join(","));
+    assert.equal(await canvas.evaluate(c => c.sizeText), undefined, "hidden member");
     await tab.mouse.move(x + 82, y + 90);
     await tab.mouse.down();
     await tab.mouse.move(x + 129, y + 100);
@@ -10740,6 +10828,7 @@ async function localeSearch(browser, engine) {
     for (const fixture of ["material3", "nuxtui"]) await navigationReversals(browser, engine, fixture);
   }
   await zoomSpeedSettings(browser, engine);
+  await sizeLabel(browser, engine);
   await gridWheel(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);

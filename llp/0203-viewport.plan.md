@@ -501,4 +501,6 @@
 
 [Measure the grid wheel sequence on macOS](../evidence/0203.md#measure-the-grid-wheel-sequence-on-macos) checks the viewport anchor, pan cap and clean document at three pauses.
 
-Next in step 3, show the selection size under one unrotated layer on web.
+[Show single layer dimensions on web](../evidence/0203.md#show-single-layer-dimensions-on-web) uses the source label metrics for a single unrotated selection.
+
+Next in step 3, show the single layer size on macOS.

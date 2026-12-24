@@ -2,6 +2,8 @@ import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
+import { panelNumber, hasTransformHandles, SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y,
+  SIZE_PILL_HEIGHT, SIZE_PILL_RADIUS, SIZE_PILL_TEXT_OFFSET_Y } from "./zoom.mjs";
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
@@ -136,6 +138,31 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const guides = (page.guides ?? []).map(({ axis, position }) =>
     ({ kind: "canvas-guide", axis, position, from: -1e6, to: 1e6 }));
   return resolveObjectPixelSnap(ids, bounds, targets, editor, guides);
+}
+
+// The size label follows the selected layer but keeps its screen dimensions.
+function drawSelectionSize(ctx, outlines, zoom, ratio) {
+  if (outlines.length !== 1) return;
+  const { x, y, row } = outlines[0];
+  if (row.axes || !hasTransformHandles(row.width * zoom, row.height * zoom)) return;
+  const text = panelNumber(row.width) + " × " + panelNumber(row.height);
+  ctx.save();
+  ctx.translate(x + row.width / 2, y + row.height);
+  // labelScreenMatrix snaps upright anchors in CSS pixels, before DPR.
+  const { e, f } = ctx.getTransform();
+  ctx.setTransform(ratio, 0, 0, ratio, Math.round(e / ratio) * ratio, Math.round(f / ratio) * ratio);
+  ctx.direction = "ltr";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.font = SIZE_FONT_SIZE + "px system-ui";
+  const width = ctx.measureText(text).width + 2 * SIZE_PILL_PADDING_X;
+  ctx.fillStyle = "#285df6";
+  ctx.beginPath();
+  ctx.roundRect(-width / 2, SIZE_PILL_PADDING_Y, width, SIZE_PILL_HEIGHT, SIZE_PILL_RADIUS);
+  ctx.fill();
+  ctx.fillStyle = "white";
+  ctx.fillText(text, 0, SIZE_PILL_PADDING_Y + SIZE_PILL_TEXT_OFFSET_Y);
+  ctx.restore();
 }
 
 function guideHit(pane, page, x, y) {
@@ -1980,6 +2007,8 @@ class Workspace {
       ctx.strokeRect(0, 0, row.width, row.height);
       ctx.restore();
     }
+    if (!this.state.tour && selection.length === 1 && !(this.drag?.canvas === canvas && this.drag.boxIds))
+      drawSelectionSize(ctx, outlines, displayScale, ratio);
     if (this.hover?.index === index && this.hover.row) {
       const { x, y, width, height, outline, axes } = this.hover.row;
       ctx.lineWidth = 1 / scale;
