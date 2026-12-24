@@ -219,4 +219,6 @@
 
 [Check secondary selection inside macOS frames](../evidence/0203.md#check-secondary-selection-inside-macos-frames) checks hidden and locked children and selection preservation.
 
-Next in step 3, check Shift selection on macOS frame cards.
+[Toggle macOS frame cards with Shift](../evidence/0203.md#toggle-macos-frame-cards-with-shift) checks addition, removal, cancellation and drag distance.
+
+Next in step 3, check Shift selection across macOS panes.

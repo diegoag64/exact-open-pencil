@@ -285,6 +285,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var pendingPosition: CGPoint?
   private var afterEdit: (() -> Void)?
   private var start: CGPoint?
+  private var cardRemoval: (ids: [String], dragged: Bool)?
   private var preview: CGRect?
   private let title = NSTextField(labelWithString: "Open a FIG to start")
   private let xLabel = NSTextField(labelWithString: "X")
@@ -1431,6 +1432,17 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
+    // Read-only cards can participate in a selection but never move.
+    if let hit, hit.frame == true, event.modifierFlags.contains(.shift),
+       hit.parts == nil, state.selection.allSatisfy({ id in state.rows.contains { $0.id == id && $0.frame == true } }) {
+      if state.selection.contains(hit.id) {
+        start = p
+        cardRemoval = (state.selection.filter { $0 != hit.id }, false)
+      } else {
+        apply(["kind": "select", "ids": state.selection + [hit.id]])
+      }
+      return
+    }
     if let hit, hit.nested != true, hit.id == state.selected?.id, hit.frame != true {
       start = p
     } else {
@@ -1449,6 +1461,10 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let start, let row = state?.selected else { return }
     let p = convert(event.locationInWindow, from: nil)
     var dx = p.x - start.x, dy = p.y - start.y
+    if cardRemoval != nil {
+      if dx * dx + dy * dy >= 9 { cardRemoval?.dragged = true }
+      return
+    }
     // Match drag-threshold.ts in screen points. Once crossed, keep
     // tracking the pointer even if it returns inside the threshold.
     guard preview != nil || dx * dx + dy * dy >= 9 else { return }
@@ -1464,6 +1480,11 @@ final class Board: NSView, NSTextFieldDelegate {
       resizing = nil
       return
     }
+    if let removal = cardRemoval {
+      cancelOperation(nil)
+      if !removal.dragged { apply(["kind": "select", "ids": removal.ids]) }
+      return
+    }
     // Match onMouseUp: commit the last displayed move. Modifiers
     // changed without a drag event must not change the result.
     guard let box = preview, let row = state?.selected else {
@@ -1475,6 +1496,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   override func cancelOperation(_ sender: Any?) {
     resizing = nil
+    cardRemoval = nil
     preview = nil
     start = nil
     needsDisplay = true

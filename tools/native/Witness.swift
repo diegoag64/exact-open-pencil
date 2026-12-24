@@ -617,6 +617,37 @@ extension Board {
             guard state?.selection == [row.id], state?.revision == 0,
                   !xField.isEnabled, !yField.isEnabled else { throw Failure("Expected read-only card") }
           }
+          let second = project(rows[1].box)
+          @MainActor func shift(_ type: NSEvent.EventType, _ offset: CGFloat = 0) {
+            let point = convert(CGPoint(x: second.midX + offset, y: second.midY), to: nil)
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.shift],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          shift(.leftMouseDown)
+          shift(.leftMouseUp)
+          try await settle()
+          let pair = [rows[rows.count - 1].id, rows[1].id]
+          guard state?.selection == pair else { throw Failure("Expected two cards") }
+          shift(.leftMouseDown)
+          shift(.leftMouseDragged, 3)
+          shift(.leftMouseDragged)
+          shift(.leftMouseUp)
+          try await settle()
+          guard state?.selection == pair else { throw Failure("Removed card after drag") }
+          shift(.leftMouseDown)
+          cancelOperation(nil)
+          shift(.leftMouseUp)
+          try await settle()
+          guard state?.selection == pair else { throw Failure("Cancelled card removal") }
+          shift(.leftMouseDown)
+          shift(.leftMouseUp)
+          try await settle()
+          guard state?.selection == [pair[0]], state?.revision == 0, state?.dirty == false
+            else { throw Failure("Expected Shift removal") }
           print(trial + " passed")
           return
         }
