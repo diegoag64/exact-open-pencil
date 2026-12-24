@@ -51,4 +51,6 @@
 
 [Zoom cursor and keyboard layout](../evidence/0203.md#zoom-cursor-and-keyboard-layout) checks Z on a different physical key and Alt across views.
 
-Next in step 1, check the pinned zoom and hand cursor artwork.
+[Viewport cursor artwork](../evidence/0203.md#viewport-cursor-artwork) checks the pinned artwork and hotspots.
+
+Next in step 1, check rapid Zoom clicks while a camera request is outstanding.

@@ -5293,7 +5293,7 @@ async function splitDragPan(browser, engine) {
       await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
       const active = cancel ? 1 - index : index;
       if (!middle) {
-        assert.equal(await panes.nth(active).evaluate(c => c.style.cursor), "grab", engine + " hand retained");
+        assert.equal(await panes.nth(active).evaluate(c => c.style.cursor.split(", ").at(-1)), "grab", engine + " hand retained");
         await tab.keyboard.up("Space");
         assert.equal(await panes.nth(active).evaluate(c => c.style.cursor), "");
       }
@@ -5333,7 +5333,7 @@ async function splitHeldZoom(browser, engine) {
       return [m.a, m.e, m.f];
     }));
     const before = await read();
-    const cursors = () => panes.evaluateAll(els => els.map(el => getComputedStyle(el).cursor));
+    const cursors = () => panes.evaluateAll(els => els.map(el => getComputedStyle(el).cursor.split(", ").at(-1)));
     const normal = await cursors();
     const key = (type, key, code) => tab.locator("canvas:focus").evaluate((c, init) =>
       c.dispatchEvent(new KeyboardEvent(init.type, { ...init, cancelable: true })), { type, key, code });
@@ -5774,6 +5774,49 @@ async function gestureZoom(browser, engine) {
     });
     await check(2);
     await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+  } finally {
+    await tab.close();
+  }
+}
+
+async function viewportCursors(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const box = await canvas.boundingBox();
+    const themed = await tab.evaluate(() => /Linux/.test(navigator.platform) &&
+      /AppleWebKit/.test(navigator.userAgent) && !/Chrom(?:e|ium)\//.test(navigator.userAgent));
+    async function check(asset, fallback) {
+      const value = await canvas.evaluate(c => getComputedStyle(c).cursor);
+      if (themed) return assert.equal(value, fallback);
+      const match = value.match(/^url\("data:image\/svg\+xml,([^"]+)"\) 16 16, (.+)$/);
+      assert(match, engine + " cursor URL and hotspot " + asset);
+      assert.equal(match[2], fallback);
+      const original = await readFile(resolve(source, "packages/vue/src/shared/assets/cursors", asset + ".svg"), "utf8");
+      assert.equal(decodeURIComponent(match[1]), original);
+    }
+    await tab.mouse.move(box.x + 80, box.y + 80);
+    await tab.keyboard.down("Space");
+    await check("hand", "grab");
+    await tab.mouse.down();
+    await check("hand-grab", "grabbing");
+    await tab.mouse.up();
+    await tab.keyboard.up("Space");
+    await tab.keyboard.down("z");
+    await check("zoom-in", "zoom-in");
+    await tab.keyboard.down("Alt");
+    await check("zoom-out", "zoom-out");
+    await tab.keyboard.up("Alt");
+    await tab.keyboard.up("z");
+    assert.equal(await canvas.evaluate(c => c.style.cursor), "");
   } finally {
     await tab.close();
   }
@@ -6381,6 +6424,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
+  await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);
   await gestureZoom(browser, engine);
   await touchPinch(browser, engine);

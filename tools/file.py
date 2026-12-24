@@ -27,6 +27,15 @@ def bundle_palette(destination, native=False):
 
 def bundle_web_helpers(folder):
     bundle_palette(folder / "palette.mjs")
+    # Only the four viewport cursors. Avoid the image decoders imported by
+    # the full tool-cursor registry.
+    cursors = 'export { IS_WEBKITGTK } from "./packages/core/src/constants.ts";'
+    for name, asset in [("openHand", "hand"), ("closedHand", "hand-grab"),
+                        ("zoomIn", "zoom-in"), ("zoomOut", "zoom-out")]:
+        cursors += f'export {{ default as {name} }} from "./packages/vue/src/shared/assets/cursors/{asset}.svg";'
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm", "--loader:.svg=text",
+                    "--outfile=" + str(folder / "cursors.mjs")], cwd=SOURCE, check=True,
+                   input=cursors.encode())
     # The Zoom tool only needs NO_INSETS from Core. Importing the entire
     # barrel would also pull in native font and shader loaders.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",

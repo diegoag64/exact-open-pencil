@@ -1,3 +1,4 @@
+import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { startZoomDrag, fitViewport } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
@@ -5,6 +6,14 @@ import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, sav
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
+
+// Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
+const cursorFor = (svg, name) => IS_WEBKITGTK ? name
+  : `url("data:image/svg+xml,${encodeURIComponent(svg)}") 16 16, ${name}`;
+const grab = cursorFor(openHand, "grab");
+const grabbing = cursorFor(closedHand, "grabbing");
+const magnifyIn = cursorFor(zoomIn, "zoom-in");
+const magnifyOut = cursorFor(zoomOut, "zoom-out");
 
 const layoutKey = "open-pencil:editor-layout";
 const widthsKey = "open-pencil:editor-sidebar-widths";
@@ -1645,7 +1654,7 @@ class Workspace {
     }
     if (held && this.host.shadowRoot.activeElement === canvas) {
       this.hand = canvas;
-      canvas.style.cursor = "grab";
+      canvas.style.cursor = grab;
     }
   }
   navigate(index, camera) {
@@ -1805,7 +1814,7 @@ class Workspace {
         if (this.busy) return;
         this.cancelWheel();
         c.setPointerCapture(e.pointerId);
-        c.style.cursor = "grabbing";
+        c.style.cursor = grabbing;
         const { left, top } = pane;
         this.drag = { canvas: c, pointer: e.pointerId, pan: { left, top },
           startX: e.clientX - left, startY: e.clientY - top };
@@ -1871,7 +1880,7 @@ class Workspace {
         return this.apply({ kind: "select", ids: tap });
       }
       if (pan) {
-        c.style.cursor = this.hand === c ? "grab" : "";
+        c.style.cursor = this.hand === c ? grab : "";
         if (this.zoomKey) zoomAlt(e.altKey);
         if (pan.left === pane.left && pan.top === pane.top) {
           if (index !== (this.state.activePane ?? 0)) this.focusPane(index);
@@ -1889,7 +1898,7 @@ class Workspace {
     const zoomAlt = held => {
       this.drag?.zoomTool?.alt(held);
       if (this.zoomKey) this.zoomKey.out = held;
-      if (this.zoomKey) this.setZoomCursor(held ? "zoom-out" : "zoom-in");
+      if (this.zoomKey) this.setZoomCursor(held ? magnifyOut : magnifyIn);
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
@@ -1913,7 +1922,7 @@ class Workspace {
       }
       if (hand && this.host.shadowRoot.activeElement === hand) {
         this.hand = hand;
-        hand.style.cursor = "grab";
+        hand.style.cursor = grab;
       }
     };
     c.onpointercancel = c.onlostpointercapture = e => {
@@ -1928,7 +1937,7 @@ class Workspace {
         e.preventDefault();
         if (!this.hand && !this.drag && !e.repeat) {
           this.zoomKey = { code: e.code, canvas: c };
-          this.setZoomCursor("zoom-in");
+          this.setZoomCursor(magnifyIn);
         }
         return;
       }
@@ -1936,7 +1945,7 @@ class Workspace {
         e.preventDefault();
         if (!this.drag && !e.repeat) {
           this.hand = c;
-          c.style.cursor = "grab";
+          c.style.cursor = grab;
         }
         return;
       }
