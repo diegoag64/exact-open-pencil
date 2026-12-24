@@ -219,4 +219,6 @@
 
 [Track web paint resources across 20 closes](../evidence/0205.md#track-web-paint-resources-across-20-closes) checks tile and layer handles and worker termination.
 
-Next in step 1, save and reopen the custom paint references twice.
+[Preserve custom paint references across two web saves](../evidence/0205.md#preserve-custom-paint-references-across-two-web-saves) checks fills and a stroke in four downloaded FIGs.
+
+Next in step 1, compare stored and missing shader frames on web.

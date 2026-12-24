@@ -13049,23 +13049,40 @@ async function paintGrain(browser, engine) {
 }
 
 async function paintCustom(browser, engine) {
-  await withPaintFixture(browser, engine, "custom", async (canvas, tab) => {
-    const refs = await tab.workers()[0].evaluate(() => {
-      const graph = self.viewportTestGraph();
-      return graph.getChildren(graph.getPages()[0].id).slice(1).map(node =>
-        (node.fills.at(-1) ?? node.strokes[0]).customEffectAssetRef);
-    });
-    console.log(engine, "custom references", refs);
-    assert.deepEqual(refs, Array(3).fill({ key: "abc", version: "v1" }));
-    const layers = await canvas.evaluate(c => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      if (a !== 1) throw Error("Expected unit scale");
-      return [0, 8, 16].map(x => [...ctx.getImageData(e + x, f, 4, 4).data]);
-    });
-    const red = [255, 0, 0, 255], solid = [51, 153, 102, 255];
-    for (const [i, pixels] of layers.entries()) assert.deepEqual(pixels, Array(16).fill(i ? red : solid).flat());
-    console.log(engine, "custom fallback passed");
-  });
+  for (let pass = 0; pass <= 2; pass++) {
+    const file = pass ? engine + "-custom-" + pass : "custom";
+    await withPaintFixture(browser, engine, file, async (canvas, tab) => {
+      const { count, paints } = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const rows = graph.getChildren(graph.getPages()[0].id);
+        return { count: rows.length, paints: rows.slice(1, 4).map((node, i) => {
+          const paint = i === 2 ? node.strokes[0] : node.fills.at(-1);
+          return [paint.type, paint.customEffectAssetRef, paint.opacity, paint.visible];
+        }) };
+      });
+      assert.equal(count, 4 + pass);
+      assert.deepEqual(paints, [0.5, 0.5, 1].map(opacity =>
+        ["CUSTOM", { key: "abc", version: "v1" }, opacity, true]));
+      const layers = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected unit scale");
+        return [0, 8, 16].map(x => [...ctx.getImageData(e + x, f, 4, 4).data]);
+      });
+      const red = [255, 0, 0, 255], solid = [51, 153, 102, 255];
+      for (const [i, pixels] of layers.entries()) assert.deepEqual(pixels, Array(16).fill(i ? red : solid).flat());
+      console.log(engine, "custom fallback passed", pass, count, JSON.stringify(paints));
+      if (pass === 2) return;
+      // Force a new revision before each save. Reopen the downloaded bytes
+      // in another browser profile so no cached graph can satisfy the test.
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await pending).saveAs(capture + "/overlap-" + engine + "-custom-" + (pass + 1) + ".fig");
+    }, { persistent: true });
+  }
 }
 
 async function paintPosters(browser, engine) {
