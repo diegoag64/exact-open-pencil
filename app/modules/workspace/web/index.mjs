@@ -4,7 +4,7 @@ import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.m
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -262,6 +262,7 @@ function readLayout() {
 }
 const scaleKey = "pencil.interfaceScale";
 const sizes = ["100", "110", "125", "150"];
+const minimapKey = "pencil.showMinimap";
 const mirrorKey = "pencil.mirrorInterface";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
@@ -359,7 +360,7 @@ class Workspace {
               <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
-              <div class="minimap" hidden aria-hidden="true"><canvas></canvas><div></div></div>
+              <div class="minimap" hidden role="img"><canvas aria-hidden="true"></canvas><div></div></div>
             </section>`).join("")}
         </main>
         <div class="drawer">
@@ -390,7 +391,17 @@ class Workspace {
       zoom.options[0].hidden = zoom.options[0].disabled = true;
       zoom.add(new Option("", "fit"));
       for (const level of [0.5, 1, 2]) zoom.add(new Option(level * 100 + "%", level));
+      zoom.add(new Option("", "minimap"));
       zoom.onchange = () => {
+        if (zoom.value === "minimap") {
+          zoom.value = "current";
+          if (this.compact.matches || this.drag || !this.state || this.state.tour) return;
+          this.hideMinimap = !this.hideMinimap;
+          try { localStorage.setItem(minimapKey, this.hideMinimap ? "off" : "on"); } catch {}
+          this.labelPanes();
+          this.paint();
+          return;
+        }
         const level = zoom.value === "fit" ? null : Number(zoom.value);
         zoom.value = "current";
         this.command("zoomPane", { index, level });
@@ -436,7 +447,10 @@ class Workspace {
       }
       this.setDrawer(this.compact.matches && panel ? panel.id : "");
       shell.classList.toggle("compact", this.compact.matches);
-      if (this.language) this.events.emit("toggleAvailable", !this.compact.matches);
+      if (this.language) {
+        this.events.emit("toggleAvailable", !this.compact.matches);
+        this.labelPanes();
+      }
     };
     this.compact.addEventListener("change", this.syncDrawer);
     this.syncDrawer();
@@ -586,6 +600,7 @@ class Workspace {
       this.observeTabs();
       let saved;
       try { saved = localStorage.getItem(languageKey); } catch {}
+      try { this.hideMinimap = localStorage.getItem(minimapKey) === "off"; } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
       try { this.motionOff = localStorage.getItem("pencil.animations") === "off"; } catch {}
       let scale;
@@ -1548,10 +1563,15 @@ class Workspace {
   }
   labelPanes() {
     const single = paneNames(this.language, "");
-    for (const { section, activate, canvas, zoom } of this.panes) {
+    for (const { section, activate, canvas, zoom, map } of this.panes) {
       const path = section.dataset.path;
       const labels = path ? paneNames(this.language, path) : single;
       zoom.options[1].text = single.fit;
+      const [name, hide] = minimapLabels[this.language];
+      map.setAttribute("aria-label", name);
+      const option = zoom.lastElementChild;
+      option.text = this.hideMinimap ? name : hide;
+      option.disabled = option.hidden = this.compact.matches;
       zoom.setAttribute("aria-label", labels.zoom);
       canvas.setAttribute("aria-label", labels.canvas);
       if (path) {
@@ -1827,7 +1847,7 @@ class Workspace {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
       }
     }
-    pane.map.hidden = !rows.length || this.state.tour || this.compact.matches ||
+    pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
     if (pane.map.hidden) resetMinimap(pane);
     else {

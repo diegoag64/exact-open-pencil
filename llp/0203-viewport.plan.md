@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/style.mjs`, `tools/file/web.mjs`
+**Governs:** `app/modules/workspace/web/locale.mjs`, `tools/file/locale.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/style.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -175,4 +175,6 @@
 
 [Fit the page from the web minimap](../evidence/0203.md#fit-the-page-from-the-web-minimap) checks fit after zoom and a delayed press.
 
-Next in step 2, expose minimap visibility in the zoom control.
+[Remember web minimap visibility](../evidence/0203.md#remember-web-minimap-visibility) checks the zoom control, reload and accessible name.
+
+Next in step 2, offer Hide minimap on right click.

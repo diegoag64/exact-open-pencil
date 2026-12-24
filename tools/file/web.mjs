@@ -6529,6 +6529,45 @@ async function pageGuide(browser, engine) {
   }
 }
 
+async function minimapOptions(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const start = async () => {
+      await tab.getByTestId("home-new-design").click();
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    };
+    await start();
+    const map = tab.getByRole("img", { name: "Minimap", exact: true });
+    await map.waitFor();
+    const zoom = tab.locator(".single-zoom select");
+    await zoom.selectOption({ label: "Hide minimap" });
+    assert.equal(await map.count(), 0);
+    assert.equal(await zoom.inputValue(), "current");
+    await tab.reload();
+    await start();
+    assert.equal(await tab.locator(".minimap:visible").count(), 0, engine + " hidden on reload");
+    await zoom.selectOption({ label: "Minimap" });
+    await map.waitFor();
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    await map.nth(1).waitFor();
+    const panes = tab.locator("section .zoom");
+    await panes.last().selectOption("minimap");
+    assert.equal(await map.count(), 0);
+    await panes.first().selectOption("minimap");
+    await map.nth(1).waitFor();
+    assert.equal(await tab.locator('[data-revision="1"]').count(), 1);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function minimapZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(6000);
@@ -8757,6 +8796,7 @@ async function localeSearch(browser, engine) {
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
   await pageGuide(browser, engine);
+  await minimapOptions(browser, engine);
   await minimapZoom(browser, engine);
   await minimapDrag(browser, engine);
   await minimapFit(browser, engine);

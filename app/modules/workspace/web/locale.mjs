@@ -1013,3 +1013,18 @@ export const tabEdited = {
   "ru": "Последнее изменение: {time}",
   "zh-CN": "最后编辑：{time}"
 };
+
+export const minimapLabels = {
+  "en": ["Minimap","Hide minimap"],
+  "ar": ["الخريطة المصغرة","إخفاء الخريطة المصغرة"],
+  "de": ["Minikarte","Minikarte ausblenden"],
+  "es": ["Minimapa","Ocultar minimapa"],
+  "fr": ["Minicarte","Masquer la minicarte"],
+  "it": ["Minimappa","Nascondi minimappa"],
+  "ja": ["ミニマップ","ミニマップを隠す"],
+  "ko": ["미니맵","미니맵 숨기기"],
+  "pl": ["Minimapa","Ukryj minimapę"],
+  "pt-BR": ["Minimapa","Ocultar minimapa"],
+  "ru": ["Мини-карта","Скрыть мини-карту"],
+  "zh-CN": ["小地图","隐藏小地图"],
+};
