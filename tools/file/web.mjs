@@ -2185,6 +2185,8 @@ async function fileShortcuts(browser, engine) {
       await tab.keyboard.press("Escape");
       await byId("settings").waitFor({ state: "hidden" });
       assert(await typed("т", "KeyN", true));
+      // Accented Latin letters are not W.
+      assert(!await typed("é", "KeyW"));
       await settle();
       assert.equal(await tabs.count(), 1);
       // A held key opens one tab, and an open menu closes.

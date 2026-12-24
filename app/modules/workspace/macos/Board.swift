@@ -2341,8 +2341,10 @@ final class Board: NSView, NSTextFieldDelegate {
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     // AppKit types Shift+Tab as a back-tab.
     if event.keyCode == 48, flags == [.control, .shift] { return "previous-tab" }
-    // Other scripts type their own letters, so use the key's position.
-    guard flags == .command, let key = event.charactersIgnoringModifiers?.unicodeScalars.first, !key.isASCII else { return nil }
+    // Other scripts type their own letters, so use the key's position. An accented
+    // Latin letter is its own key. Comma has no letter to compare.
+    guard flags == .command, let key = event.charactersIgnoringModifiers?.unicodeScalars.first?.value, key > 0x7F,
+          event.keyCode == 43 || !(key < 0x250 || (0x1E00...0x1EFF).contains(key)) else { return nil }
     return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {

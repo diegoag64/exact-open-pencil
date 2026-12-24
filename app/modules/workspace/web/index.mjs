@@ -857,7 +857,9 @@ class Workspace {
     // key's position for those.
     this.fileKeys = event => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey === event.ctrlKey) return;
-      const latin = event.key.length !== 1 || event.key <= "~";
+      // An accented Latin letter is its own key. Comma has no letter to compare.
+      const latin = event.key.length !== 1 || event.key <= "~" ||
+        (event.code !== "Comma" && /\p{Script=Latin}/u.test(event.key));
       const save = latin ? event.key.toLowerCase() === "s" : event.code === "KeyS";
       // Behind a dialog the browser would still offer to save the web page.
       if (save) event.preventDefault();

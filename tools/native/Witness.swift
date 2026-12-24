@@ -4937,6 +4937,9 @@ extension Board {
     // A hidden window cannot close, so the app itself must take the key.
     var kept = try await press("w", 13)
     try expect(kept && windowsClosed == 0 && order.count == 2, "close on Home keeps the window")
+    try expect(!window.performKeyEquivalent(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: "\u{161}",
+      charactersIgnoringModifiers: "\u{161}", isARepeat: false, keyCode: 13)!), "leaves accented letters alone")
     kept = try await press("\u{446}", 13)
     try expect(kept && windowsClosed == 0 && order.count == 2, "Russian close on Home keeps the window")
     try await press("\u{442}", 45)
