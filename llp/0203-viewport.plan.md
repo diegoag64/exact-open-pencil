@@ -411,4 +411,10 @@
 
 [Replay macOS gestures on large navigation scenes](../evidence/0203.md#replay-macos-gestures-on-large-navigation-scenes) checks wheel and pinch reversals on both sizes.
 
-Next in step 3, check the first pages of the two large FIG fixtures.
+[Open tall navigation frames within the pixel budget](../evidence/0203.md#open-tall-navigation-frames-within-the-pixel-budget) checks Nuxt UI and overflow rejection.
+
+[Select the Material 3 cover as one section](../evidence/0203.md#select-the-material-3-cover-as-one-section) checks a section on the first page.
+
+[Measure text ink before checking the raster budget](../evidence/0203.md#measure-text-ink-before-checking-the-raster-budget) keeps exported artwork aligned with the fitted boxes.
+
+Next in step 3, replay the navigation traces on both large FIG covers.

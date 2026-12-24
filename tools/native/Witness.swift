@@ -1102,6 +1102,27 @@ extension Board {
           print(trial + " passed")
           return
         }
+        if trial == "tall-frame" || trial == "section-cover" {
+          guard let rows = state?.rows, let row = rows.last, row.frame == true, row.box.height == (trial == "tall-frame" ? 5230 : 5576),
+                pictures[row.id] != nil else { throw Failure("Tall frame not rendered") }
+          if trial == "section-cover" {
+            guard let window else { throw Failure("No section window") }
+            let box = project(row.box)
+            let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: event)
+            release(event)
+          } else {
+            apply(["kind": "select", "ids": [row.id]])
+          }
+          try await settle()
+          guard state?.selection == [row.id], !xField.isEnabled, state?.revision == 0, state?.dirty == false
+            else { throw Failure("Tall frame selection") }
+          print(trial == "tall-frame" ? "tall frame passed" : "section cover passed")
+          return
+        }
         if trial == "nested-frame" || trial == "nested-turn" {
           guard let window, let rows = state?.rows, let children = rows.first?.parts,
                 children.count == 3, children[0].frame == true else { throw Failure("Missing inner frame") }

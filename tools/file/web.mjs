@@ -6199,6 +6199,65 @@ async function frameCards(browser, engine) {
   assert(large.pathMs <= Math.max(small.pathMs * ratio * 2, 10), engine + " replay scaling");
 }
 
+async function largeCover(browser, engine, heavy = false, section = false) {
+  if (!section) await largeCover(browser, engine, heavy, true);
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1280, height: 800 } });
+  tab.setDefaultTimeout(heavy ? 120000 : 10000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(heavy
+      ? resolve(source, section ? "tests/fixtures/material3.fig" : "tests/fixtures/nuxtui.fig")
+      : capture + (section ? "/geometry.fig.section.fig" : "/geometry.fig.tall.fig"));
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.or(tab.locator("output.error:visible")).first().waitFor();
+    assert(await board.isVisible(), engine + " tall frame " + await tab.locator("output.error:visible").allTextContents());
+    const ids = (await board.getAttribute("data-children")).split(",");
+    assert.equal(ids.length, heavy && !section ? 2 : 1);
+    if (!heavy) {
+      // An offset based on the text box instead of ink shifts the raster
+      // left by over 100 units. Sample the fill 40 units from the right.
+      const pixel = await tab.locator("canvas[tabindex]:visible").evaluate(el => {
+        const ctx = el.getContext("2d"), m = ctx.getTransform();
+        return [...ctx.getImageData(m.e + 280 * m.a, m.f + 2000 * m.d, 1, 1).data];
+      });
+      assert(pixel[3] === 255 && pixel[section ? 1 : 2] > 140 && pixel[0] < 85,
+        engine + " " + (section ? "section" : "frame") + " ink offset " + pixel);
+    }
+    await tab.locator(".layers button").last().click();
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), ids.at(-1));
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    if (section) {
+      const canvas = tab.locator("canvas[tabindex]:visible");
+      const box = await canvas.boundingBox();
+      await canvas.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), ids[0]);
+      assert(await tab.getByRole("spinbutton").first().isDisabled());
+      if (heavy) await tab.screenshot({ path: capture + "/" + engine + "-material3.png" });
+    } else if (heavy) {
+      await tab.screenshot({ path: capture + "/" + engine + "-nuxtui.png" });
+    } else {
+      const canvas = tab.locator("canvas[tabindex]:visible");
+      const page = await board.getAttribute("data-page");
+      await canvas.press("PageDown");
+      await tab.locator("output.error").filter({ hasText: "This page has unsupported layers." }).waitFor();
+      assert.equal(await board.getAttribute("data-page"), page);
+      assert.equal(await board.getAttribute("data-selection"), ids[0]);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function navigationReversals(browser, engine, leaves = 0) {
   if (!leaves) {
     for (const size of [500, 2000]) await navigationReversals(browser, engine, size);
@@ -9753,6 +9812,8 @@ async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
+  await largeCover(browser, engine);
+  if (process.env.PENCIL_LARGE_FIG === "1") await largeCover(browser, engine, true);
   await navigationReversals(browser, engine);
   await zoomSpeedSettings(browser, engine);
   await wheelZoom(browser, engine);

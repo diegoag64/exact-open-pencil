@@ -887,6 +887,18 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.sides.fig").rename(sides / "gold-preview.fig")
     result = launch(product, sides, "sides-hover", "wait:5000", "light")
     assert "sides hover passed" in result, result
+    tall = work / "tall-frame"
+    tall.mkdir()
+    (tall / "welcome.done").touch()
+    (work / "geometry.fig.tall.fig").rename(tall / "gold-preview.fig")
+    result = launch(product, tall, "tall-frame", "wait:5000", "light")
+    assert "tall frame passed" in result, result
+    section = work / "section-cover"
+    section.mkdir()
+    (section / "welcome.done").touch()
+    (work / "geometry.fig.section.fig").rename(section / "gold-preview.fig")
+    result = launch(product, section, "section-cover", "wait:5000", "light")
+    assert "section cover passed" in result, result
     turned = work / "nested-turn"
     turned.mkdir()
     (turned / "welcome.done").touch()

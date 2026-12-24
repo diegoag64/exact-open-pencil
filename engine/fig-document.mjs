@@ -5,10 +5,10 @@ import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
-import { figFormat, pngFormat } from "@open-pencil/core/io";
-import { exportBounds } from "@open-pencil/core/io/formats/raster";
+import { figFormat } from "@open-pencil/core/io";
+import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { fontManager } from "@open-pencil/core/text";
+import { fontManager, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { bindDocument } from "./session.mjs";
 
@@ -105,18 +105,29 @@ export class UnsupportedPage extends Error {
   }
 }
 
+// A tall frame can use the same pixel budget as a 4096 square. Check
+// the actual export too, since strokes and overflowing children can grow it.
+function fitsRaster(width, height) {
+  return width > 0 && height > 0 && width <= 8192 && height <= 8192 &&
+    Math.ceil(width) * Math.ceil(height) <= 4096 ** 2;
+}
+
+function container(node) {
+  return node?.type === "FRAME" || node?.type === "SECTION";
+}
+
 function supported(page) {
   const layers = page && graph.getChildren(page.id);
   return !(
     !layers ||
     layers.some(
       (n, i) =>
-        (n.type !== "RECTANGLE" && (n.type !== "FRAME" || (i !== 0 && layers[0].type !== "FRAME"))) ||
+        (n.type !== "RECTANGLE" && (!container(n) || (i !== 0 && !container(layers[0])))) ||
         (n.rotation && n.type !== "RECTANGLE") ||
         (!n.visible && n.type !== "RECTANGLE") ||
         !(n.width > 0 && n.height > 0) ||
-        n.width > 4096 ||
-        n.height > 4096,
+        ((n.width > 4096 || n.height > 4096) &&
+          (!container(n) || !fitsRaster(n.width, n.height))),
     )
   );
 }
@@ -127,7 +138,7 @@ async function open({ name, data }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles and pages starting with a frame");
+    throw Error("This version supports top-level rectangles and pages starting with a frame or section");
   }
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
@@ -147,7 +158,10 @@ function hitRows(rows) {
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
     // Only the leading frame has child and guide navigation. Additional
     // frames are selectable as a unit, with the same read-only placement.
-    if (n.type === "FRAME") row.frame = true;
+    // A section shares frame placement controls but stays atomic. It
+    // cannot own guides or expose editable children through this view.
+    if (container(n)) row.frame = true;
+    if (n.type === "SECTION") continue;
     if (row.frame && (row.nested || row === rows[0]) && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
       const children = graph.getChildren(n.id);
       // Nested frames start closed. Only expose their direct rectangle
@@ -214,7 +228,7 @@ async function projection(index = chapter, prepared) {
     const snapshots = panes.map(pane => pane === view ? state : pane.snapshot());
     if (snapshots.some(snapshot => snapshot.page !== state.page)) {
       state.panePages = snapshots.map(({ page, rows, guides }) => ({
-        page, rows, guides, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: graph.getChildren(page)[0]?.type === "FRAME",
+        page, rows, guides, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: container(graph.getChildren(page)[0]),
       }));
     }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
@@ -233,7 +247,7 @@ async function projection(index = chapter, prepared) {
   }
   const images = prepared ?? await render(state.rows);
   for (const image of images) rendered.add(image.id);
-  const framed = graph.getChildren(state.page)[0]?.type === "FRAME";
+  const framed = container(graph.getChildren(state.page)[0]);
   chapter = index;
   return { ...state, tour: !!chapters, framed: !!chapters || framed, images,
     pageColor: getPageColor(graph.getNode(state.page)), colorSpace: graph.documentColorSpace,
@@ -244,17 +258,26 @@ async function render(rows) {
   const images = [];
   for (const row of rows) {
     if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
-    // A visible rectangle can have a box and no drawn pixels. Keep it
-    // selectable through Layers without requesting an empty PNG export.
-    const bounds = exportBounds(graph, [row.id]);
-    if (!bounds && graph.getNode(row.id).type === "RECTANGLE") continue;
-    if (!bounds) throw Error("Layer has no render bounds");
-    const { data } = await pngFormat.exportContent(
-      { graph, target: { scope: "node", nodeId: row.id } },
-      { scale: 1 },
-    );
-    // Scale 1 preserves the raster's pixel dimensions, including overflow.
-    images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y });
+    // Bounds, budget and raster must see the same glyph ink. A fixed text
+    // box can extend well beyond its centered glyphs (or vice versa).
+    const node = graph.getNode(row.id);
+    const ids = [row.id];
+    await withHeadlessExport(async (renderer, ck) => {
+      await renderer.prepareForExport(graph, node.parentId, ids);
+      withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
+        const bounds = exportBounds(graph, ids);
+        // Keep unpainted rectangles selectable without an empty PNG.
+        if (!bounds && node.type === "RECTANGLE") return;
+        if (!bounds) throw Error("Layer has no render bounds");
+        if (!chapters && (node.type === "SECTION" || row.width > 4096 || row.height > 4096) &&
+            !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) throw new UnsupportedPage();
+        const data = renderNodesToImage(ck, renderer, graph, node.parentId, ids, {
+          scale: 1, format: "PNG", trimTransparent: false,
+        });
+        if (!data) throw Error("Cannot render layer");
+        images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y });
+      });
+    });
   }
   return images;
 }

@@ -32,6 +32,38 @@ const unsupported = graph.addPage("Unsupported");
 graph.createNode("ELLIPSE", unsupported.id, { width: 40, height: 40 });
 await Bun.write(process.env.GEOMETRY + ".pages.fig", (await figFormat.writeDocument(graph)).data);
 
+function leftInk(graph, parent) {
+  graph.createNode("TEXT", parent.id, {
+    x: -240, y: 120, width: 240, height: 60, text: "H", textAutoResize: "NONE",
+    fontFamily: "Inter", fontSize: 24, textAlignHorizontal: "CENTER", textAlignVertical: "CENTER",
+    fills: [solid(1, 0, 0)],
+  });
+}
+
+const cover = new SceneGraph();
+const section = cover.createNode("SECTION", cover.getPages()[0].id, {
+  name: "Cover", clipsContent: false, width: 320, height: 5576, fills: [solid(0.2, 0.3, 0.9)],
+});
+leftInk(cover, section);
+cover.createNode("RECTANGLE", section.id, {
+  name: "Sample", x: 10, y: 10, width: 300, height: 5556, fills: [solid(0.1, 0.9, 0.4)],
+});
+await Bun.write(process.env.GEOMETRY + ".section.fig", (await figFormat.writeDocument(cover)).data);
+
+const tall = new SceneGraph();
+const tallCover = tall.createNode("FRAME", tall.getPages()[0].id, {
+  name: "Tall", clipsContent: false, width: 320, height: 5230, fills: [solid(0.1, 0.4, 0.7)],
+});
+leftInk(tall, tallCover);
+const overflowPage = tall.addPage("Oversized raster");
+const overflowFrame = tall.createNode("FRAME", overflowPage.id, {
+  width: 320, height: 5230, clipsContent: false, fills: [solid(0.1, 0.4, 0.7)],
+});
+tall.createNode("RECTANGLE", overflowFrame.id, {
+  x: 3600, y: 0, width: 100, height: 50, fills: [solid(1, 0, 0)],
+});
+await Bun.write(process.env.GEOMETRY + ".tall.fig", (await figFormat.writeDocument(tall)).data);
+
 // Identical page bounds make a partial marquee comparable with and without children.
 const selection = new SceneGraph();
 const root = selection.getPages()[0];
