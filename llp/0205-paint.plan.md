@@ -69,4 +69,6 @@
 
 [Refresh temporary previews](../evidence/0205.md#refresh-temporary-previews) compares temporary and regular pixels.
 
-Next in step 1, refresh nested stacking order.
+[Refresh nested stacking order](../evidence/0205.md#refresh-nested-stacking-order) compares overlapping siblings.
+
+Next in step 1, track changes of raster ownership.
