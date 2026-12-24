@@ -143,22 +143,26 @@ def publication_digest(dist):
     print("Publication SHA256", digest.hexdigest(), flush=True)
 
 
-def verify(dist, bun, native=None, *, viewport=False):
-    if viewport and native is not None:
-        raise ValueError("Viewport replay cannot replace the native file comparison")
+def verify(dist, bun, native=None, *, viewport=False, paint=False):
+    if (viewport or paint) and native is not None:
+        raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
-    subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
-                   env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
-                        "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
-    subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
-                   check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
+    if not viewport:
+        subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
+                       check=True, env={**os.environ, "PAINT": str(capture / "overlap")})
+    if not paint:
+        subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
+                       env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
+                            "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
+        subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
+                       check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
-                    *(["--viewport"] if viewport else [native] if native else [])],
+                    *(["--paint"] if paint else ["--viewport"] if viewport else [native] if native else [])],
                    check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
-    if viewport:
+    if viewport or paint:
         return capture
     subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
                    env={**os.environ, "COPY": str(capture / "copy.fig"),
@@ -170,6 +174,7 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
+    mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -185,4 +190,4 @@ if __name__ == "__main__":
         if out:
             print(dist)
         else:
-            verify(dist, bun, viewport=options.viewport)
+            verify(dist, bun, viewport=options.viewport, paint=options.paint)

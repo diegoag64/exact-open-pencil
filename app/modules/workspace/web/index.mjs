@@ -140,6 +140,43 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   return resolveObjectPixelSnap(ids, bounds, targets, editor, guides);
 }
 
+// Collect overlay placements alongside the bitmaps so a later sibling
+// cannot cover the outline of an earlier selection.
+function drawScene(ctx, rows, images, moving, selection) {
+  const outlines = [];
+  for (const row of rows) {
+    const { x, y } = moving?.group?.has(row.id)
+      ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
+      : moving?.id === row.id ? moving : row;
+    const raster = images.get(row.id);
+    if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
+    if (selection.includes(row.id)) outlines.push({ x, y, row });
+    const children = row.parts ?? row.contents;
+    if (children && selection.length) {
+      for (const child of children.flatMap(layerRows)) {
+        if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
+      }
+    }
+  }
+  return outlines;
+}
+
+function drawSelectionOutlines(ctx, outlines, scale) {
+  if (!outlines.length) return;
+  ctx.save();
+  // Default OpenPencil accent, one screen pixel regardless of zoom.
+  ctx.lineWidth = 1 / scale;
+  ctx.strokeStyle = "#3b82f5";
+  for (const { x, y, row } of outlines) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (row.axes) ctx.transform(...row.axes);
+    ctx.strokeRect(0, 0, row.width, row.height);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 // The size label follows the selected layer but keeps its screen dimensions.
 function drawSelectionSize(ctx, outlines, zoom, ratio) {
   if (!outlines.length) return;
@@ -2005,21 +2042,7 @@ class Workspace {
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
-    const outlines = [];
-    for (const row of rows) {
-      const { x, y } = moving?.group?.has(row.id)
-        ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
-        : moving?.id === row.id ? moving : row;
-      const raster = this.images.get(row.id);
-      if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
-      if (selection.includes(row.id)) outlines.push({ x, y, row });
-      const children = row.parts ?? row.contents;
-      if (children && selection.length) {
-        for (const child of children.flatMap(layerRows)) {
-          if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
-        }
-      }
-    }
+    const outlines = drawScene(ctx, rows, this.images, moving, selection);
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
     if (pane.map.hidden) resetMinimap(pane);
@@ -2039,15 +2062,7 @@ class Workspace {
       !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx, guideLabels);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
-    ctx.lineWidth = 2 / displayScale;
-    ctx.strokeStyle = "#285df6";
-    for (const { x, y, row } of outlines) {
-      ctx.save();
-      ctx.translate(x, y);
-      if (row.axes) ctx.transform(...row.axes);
-      ctx.strokeRect(0, 0, row.width, row.height);
-      ctx.restore();
-    }
+    drawSelectionOutlines(ctx, outlines, displayScale);
     if (!this.state.tour && selection.length && !(this.drag?.canvas === canvas && this.drag.boxIds)) {
       // A hidden member affects dimensions, never the painted outlines.
       let members = outlines;

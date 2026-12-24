@@ -104,7 +104,7 @@ async function check(stage, revision, x, y, dirty = true) {
     [x, y],
   );
   const pixels = await bounds();
-  // The two-pixel selection stroke covers the outer pixel on every edge.
+  // The selection stroke blends into the outer pixel on every edge.
   assert.deepEqual(pixels, [x + 1, y + 1, 78, 58]);
   log.push({ stage, ...state, x, y, pixels });
   return state;
@@ -9301,7 +9301,7 @@ async function clearHit(browser, engine) {
     await tab.locator(".layers button").last().click();
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), front);
-    assert.equal(await edge(), 255, engine + " selection outline without raster");
+    assert.equal(await edge(), 128, engine + " selection outline without raster");
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 200, y + 150);
     await tab.mouse.down();
@@ -9378,7 +9378,9 @@ async function turnedHit(browser, engine) {
     const labels = () => tab.locator(".rulers .edge text").allTextContents();
     assert.deepEqual(await labels(), ["60", "100", "-60", "100"], engine + " rotated edges");
     const edge = await canvas.evaluate(c => [...c.getContext("2d").getImageData(91, 60, 1, 1).data]);
-    assert(edge[2] > edge[0] && edge[3] === 255, engine + " rotated selection");
+    // At DPR 1 the outside pixel has half coverage. Chromium rounds
+    // this rotated edge down, WebKit up.
+    assert(edge[2] > edge[0] && (edge[3] === 127 || edge[3] === 128), engine + " rotated selection");
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 24, y + 24);
     await tab.mouse.down();
@@ -10180,7 +10182,8 @@ async function frameChild(browser, engine) {
       assert(await tab.getByRole("spinbutton").first().isDisabled());
       const border = await canvas.evaluate((c, [x, y]) =>
         [...c.getContext("2d").getImageData(x, y, 1, 1).data], [left + (turned ? 190 : 150), top + pointY]);
-      assert(border[2] > border[1], engine + " child outline");
+      // Half coverage of the default selection stroke over solid green.
+      assert.deepEqual(border, [29, 192, 123, 255], engine + " child outline");
       assert.equal(await click(across), kind.endsWith("clip") ? "" : child, engine + " " + kind);
       assert.equal(await click(inside), child);
       assert.equal(await click(10), "", engine + " clear before split");
@@ -11940,6 +11943,62 @@ async function pageWorker(browser, engine) {
   }
 }
 
+async function paintOverlap(browser, engine) {
+  const expected = JSON.parse(await readFile(capture + "/overlap.json", "utf8"));
+  for (const deviceScaleFactor of [1, 2]) {
+    const tab = await browser.newPage({ locale: "en", colorScheme: "light",
+      viewport: { width: 1200, height: 800 }, deviceScaleFactor });
+    tab.setDefaultTimeout(8000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await pending).setFiles(capture + "/overlap.fig");
+      const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+      await board.waitFor();
+      const canvas = tab.locator("canvas[tabindex]:visible");
+      const sample = () => canvas.evaluate((c, points) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== devicePixelRatio) throw Error("Expected 100% zoom");
+        return points.map(([x, y]) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+      }, expected.points);
+      const { scene, full, overlays } = expected[deviceScaleFactor];
+      const name = capture + "/" + engine + "-overlap-" + deviceScaleFactor;
+      assert.deepEqual(await sample(), scene);
+      const clean = await canvas.evaluate(c => c.toDataURL());
+      await tab.screenshot({ path: name + "-scene.png" });
+      const position = await canvas.evaluate(c => {
+        const { a, e, f } = c.getContext("2d").getTransform();
+        return { x: (e + 60 * a) / devicePixelRatio, y: (f + 60 * a) / devicePixelRatio };
+      });
+      await canvas.click({ position });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), expected.id);
+      const selected = await sample();
+      await tab.screenshot({ path: name + "-selected.png" });
+      console.log(engine, deviceScaleFactor, "selection edge", selected[2], "Core", full[2]);
+      assert.equal(overlays[2][3], deviceScaleFactor === 1 ? 128 : 255);
+      // The half-covered edge blends red to 29 on Canvas2D and 30 on Skia.
+      // Allow that single rounding difference only at this sample.
+      for (const [i, pixel] of selected.entries()) {
+        if (deviceScaleFactor === 1 && i === 2) {
+          assert(Math.abs(pixel[0] - full[i][0]) <= 1, engine + " selection edge red");
+          assert.deepEqual(pixel.slice(1), full[i].slice(1));
+        } else assert.deepEqual(pixel, full[i]);
+      }
+      await canvas.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      assert.equal(await canvas.evaluate(c => c.toDataURL()), clean);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function viewportTests(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
@@ -12029,6 +12088,7 @@ async function viewportTests(browser, engine) {
 }
 
 async function localeSearch(browser, engine) {
+  await paintOverlap(browser, engine);
   await viewportTests(browser, engine);
   await workspaceAccessibility(browser, engine);
   await workspaceScenario(browser, engine);
@@ -13213,17 +13273,19 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-if (process.argv[6] === "--viewport") {
+const paintOnly = process.argv[6] === "--paint";
+if (paintOnly || process.argv[6] === "--viewport") {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        await viewportTests(client, engine);
+        if (paintOnly) await paintOverlap(client, engine);
+        else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        console.log("Passed viewport", engine, client.version());
+        console.log(paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
-      if (process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+      if (!paintOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
       await wk.close();
     }

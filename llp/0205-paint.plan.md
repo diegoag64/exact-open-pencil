@@ -1,8 +1,9 @@
 # LLP 0205: Render paints, compositing and overlays faithfully
 
 **Type:** Plan
-**Status:** Planned
-**Source:** `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
+**Status:** Active
+**Governs:** `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/paint.mjs`, `tools/file/web.mjs`
+**Source:** `src/app/shell/accent/palette.ts`, `packages/core/src/canvas/overlays/selection.ts`, `packages/core/src/canvas/renderer/pipeline.ts`, `packages/core/src/canvas/renderer/tiles`, `packages/core/src/canvas/sksl`, `packages/core/src/editor/color-space`, `packages/core/tests/canvas`, `tests/e2e/canvas/color-space.webkit.spec.ts`, `tests/fixtures/figma-oracles`
 **Related:** LLP 0203
 
 ## Properties
@@ -19,3 +20,9 @@
 ## Verification
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
+
+## Proof
+
+[Select a layer under another rectangle](../evidence/0205.md#select-a-layer-under-another-rectangle) checks web scene order and the selected edge against Core at 1× and 2×.
+
+Next in step 1, compare the same overlap on AppKit.
