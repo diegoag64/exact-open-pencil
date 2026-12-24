@@ -7971,6 +7971,59 @@ async function gridWheel(browser, engine) {
       }), [255, right, below]);
     }
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    // Stall one genuine replacement across two pans. The old scene
+    // stays coherent until decode and the second wheel delta survives.
+    const paintJoin = red => tab.workers()[0].evaluate(red => {
+      const graph = self.viewportTestGraph();
+      const row = graph.getChildren(graph.getPages()[0].id).find(n => n.x === 480 && n.y === 480);
+      const color = red ? { r: 1, g: 0, b: 0, a: 1 } : { r: 0.5, g: 0.5, b: 0.8, a: 1 };
+      graph.updateNode(row.id, { fills: [{ ...row.fills[0], color }] });
+      return row.id;
+    }, red);
+    const panGrid = deltaX => canvas.evaluate((c, deltaX) => {
+      const box = c.getBoundingClientRect();
+      c.dispatchEvent(new WheelEvent("wheel", {
+        deltaX, clientX: box.x + 400, clientY: box.y + 300, bubbles: true, cancelable: true,
+      }));
+    }, deltaX);
+    const joinId = await paintJoin(true);
+    await tab.evaluate(() => {
+      window.gridRasters = [];
+      const create = window.createImageBitmap;
+      window.createImageBitmap = async (...args) => {
+        window.createImageBitmap = create;
+        const image = await create(...args);
+        await new Promise(resolve => { window.releaseGridImage = resolve; });
+        return image;
+      };
+    });
+    await panGrid(16);
+    await tab.waitForFunction(() => !!window.releaseGridImage);
+    await panGrid(16);
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.deepEqual(await camera(), before);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    assert.equal(await tab.evaluate(() => window.liveBitmaps()), live + 1);
+    await tab.evaluate(() => window.releaseGridImage());
+    const settle = async left => {
+      await tab.waitForFunction(([c, x]) => c.getContext("2d").getTransform().e === x, [node, left]);
+      await board.waitFor();
+      assert.deepEqual(await camera(), [1, left, before[2]]);
+      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), [joinId]);
+      assert.equal(await tab.evaluate(() => window.liveBitmaps()), live);
+      await tileJoin();
+    };
+    await settle(before[1] - 64);
+    assert.deepEqual(await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 512, f + 512, 1, 1).data];
+    }), [255, 0, 0, 255]);
+    await tab.evaluate(() => { window.gridRasters = []; });
+    await paintJoin(false);
+    await panGrid(-32);
+    await settle(before[1]);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    console.log(engine, "delayed grid pan passed", live);
     await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), draw = ctx.drawImage;
       c.gridDraws = new Map();
