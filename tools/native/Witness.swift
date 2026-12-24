@@ -5066,6 +5066,7 @@ extension Board {
     for _ in 0..<800 where order.count < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
     try await settle()
     try expect(order.count == 3 && order.first == original && active == original, "opens in order")
+    try expect(["notes.txt", "broken.fig"].allSatisfy(notice.stringValue.contains), "keeps earlier failures")
     try expect(state?.selected?.x == 91 && state?.dirty == true, "kept X")
     let names = order.dropFirst().compactMap { tabs[$0]?.filename }
     try expect(names == ["one.fig", "two.fig"] && order.dropFirst().allSatisfy { tabs[$0]?.state.dirty == false },
@@ -5078,6 +5079,14 @@ extension Board {
     let text = notice.stringValue
     try expect(order.count == 3 && active == original && text.contains("notes.txt") && text.contains("broken.fig") &&
                text.contains("Unsupported file.") && text.contains("Could not open FIG."), "names failures")
+    // A drop during a failing save must still say that the save failed.
+    save(to: folder.appendingPathComponent("one.fig"))
+    try await settle()
+    let refused = notice.stringValue
+    save(to: folder.appendingPathComponent("one.fig"))
+    try expect(busy && performDragOperation(files(["gold-preview.fig"])), "waits for a save")
+    try await settle()
+    try expect(!refused.contains("Revision") && notice.stringValue == refused, "keeps the save failure")
     print("drops true")
   }
 

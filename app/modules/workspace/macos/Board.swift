@@ -1737,13 +1737,16 @@ final class Board: NSView, NSTextFieldDelegate {
     if !sendingWheel { showNotice(operationLabels["working"] ?? "Working…", key: "working") }
     Task { @MainActor in
       var followUp: (() -> Void)?
+      var failure: String?
       do {
         try await action()
         followUp = onSuccess ?? afterEdit
       } catch is UnsupportedPage {
-        if !closed { showNotice(operationLabels["page"] ?? "This page has unsupported layers.", key: "page") }
+        failure = operationLabels["page"] ?? "This page has unsupported layers."
+        if !closed { showNotice(failure!, key: "page") }
       } catch {
-        if !closed { showNotice(error.localizedDescription) }
+        failure = error.localizedDescription
+        if !closed { showNotice(failure!) }
       }
       busy = false
       steppingSibling = false
@@ -1758,7 +1761,7 @@ final class Board: NSView, NSTextFieldDelegate {
         if let state { publishHistory(state) }
         inspect()
         followUp?()
-        openDrops()
+        openDrops(after: failure)
       }
     }
   }
@@ -1951,18 +1954,18 @@ final class Board: NSView, NSTextFieldDelegate {
     return !files.isEmpty
   }
   // Open dropped files in order, each in a new tab, once other work is done.
-  private func openDrops() {
+  // Opening them must not hide why that work failed.
+  private func openDrops(after earlier: String? = nil) {
     guard !drops.isEmpty, !closed, !busy else { return }
     // Commit a typed coordinate to its own document. That move opens the files when it ends.
     if xField.currentEditor() != nil || yField.currentEditor() != nil { window?.makeFirstResponder(self) }
     guard !busy else { return }
     if start != nil { cancelOperation(nil) }
-    let files = drops
-    drops = []
     run { [self] in
-      var failures: [String] = []
-      for file in files {
-        guard !closed else { return }
+      var failures = earlier.map { [$0] } ?? []
+      // Files dropped meanwhile join this batch, so its report covers them all.
+      while !drops.isEmpty, !closed {
+        let file = drops.removeFirst()
         let path = file.standardizedFileURL
         let name = "\u{2068}" + path.lastPathComponent + "\u{2069}"
         if let existing = paths.first(where: { $0.value == path }) {

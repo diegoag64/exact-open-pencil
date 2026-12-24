@@ -2040,23 +2040,49 @@ async function dropFiles(browser, engine) {
     const x = tab.getByLabel("X", { exact: true });
     await x.fill("91");
     await send("[data-page]", [good("second.fig"), text, bad, good("third.fig")]);
-    // A second drop waits for the first.
+    // A second drop joins the first, and its success keeps the failures visible.
     await send("body", [good("fourth.fig")]);
     await tabs.filter({ hasText: "fourth.fig" }).waitFor();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
     assert.deepEqual(await names(), ["first.fig", "second.fig", "third.fig", "fourth.fig"]);
+    const failed = "Could not open FIG. \u2068notes.txt\u2069 \u2068broken.fig\u2069: Incomplete FIG directory";
+    assert.equal(await output.textContent(), failed);
     await tab.locator("canvas:focus").waitFor();
     await tabs.first().click();
     await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
     assert.equal(await x.inputValue(), "91");
     await send("body", [text, bad]);
     await tab.locator("output.error").waitFor();
-    assert.equal(await output.textContent(),
-      "Could not open FIG. \u2068notes.txt\u2069 \u2068broken.fig\u2069: Incomplete FIG directory");
+    assert.equal(await output.textContent(), failed);
     await send("body", [text]);
     await output.filter({ hasText: "Unsupported file" }).waitFor();
     assert.equal(await output.textContent(), "Unsupported file. Choose a .fig document. \u2068notes.txt\u2069");
     assert.equal(await tabs.count(), 4);
+    // Drops during a failing save open, and still say that the save failed.
+    for (const file of [good("fifth.fig"), text]) {
+      await tabs.first().click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await abortNextCopy(tab);
+      await tab.evaluate(({ name, data }) => {
+        const host = document.querySelector("[data-page]");
+        new MutationObserver((_, observer) => {
+          if (host.getAttribute("aria-busy") !== "true") return;
+          observer.disconnect();
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name));
+          document.body.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+          window.droppedDuringSave = name;
+        }).observe(host, { attributeFilter: ["aria-busy"] });
+      }, { name: file.name, data: file.data.toString("base64") });
+      await byId("save").click();
+      await tab.waitForFunction(name => window.droppedDuringSave === name, file.name);
+      await output.filter({ hasText: "Write cancelled" }).waitFor();
+      if (file === text) await output.filter({ hasText: "notes.txt" }).waitFor();
+      else await tabs.nth(4).waitFor();
+      await tab.locator('[data-page][aria-busy="false"]').waitFor();
+      assert.match(await output.textContent(), file === text
+        ? /Write cancelled Unsupported file\. Choose a \.fig document\. \u2068notes\.txt\u2069$/ : /Write cancelled$/);
+    }
     if (engine === "chromium") {
       const client = await context.newCDPSession(tab);
       const drag = async (path, x, y) => {
@@ -2064,14 +2090,14 @@ async function dropFiles(browser, engine) {
           await client.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files: [path], dragOperationsMask: 1 } });
       };
       await drag(fixture, 600, 400);
-      await tabs.nth(4).waitFor();
+      await tabs.nth(5).waitFor();
       await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
       await tabs.first().click();
       await byId("close").click();
       await byId("unsaved").waitFor();
       await drag(fixture, 20, 760);
       await settledDrop(tab);
-      assert.equal(await tabs.count(), 5);
+      assert.equal(await tabs.count(), 6);
       assert(await byId("close-cancel").evaluate(el => el.matches(":focus")));
       await byId("close-cancel").click();
     }

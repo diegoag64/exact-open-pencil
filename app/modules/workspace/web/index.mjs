@@ -1128,9 +1128,7 @@ class Workspace {
     this.showingRevision = false;
     this.savedRevision = undefined;
     this.documentFailure = message instanceof DocumentFailure ? message : undefined;
-    output.textContent = this.documentFailure
-      ? [this.documentErrors[message.kind], message.message].filter(Boolean).join(" ")
-      : message;
+    output.textContent = this.documentFailure ? this.failureText(message) : message;
     output.className = error ? "error" : "";
     const expanded = error && this.find(".shell").classList.contains("home");
     if (expanded !== Boolean(this.footerError)) {
@@ -1141,9 +1139,14 @@ class Workspace {
     }
     output.scrollTop = 0;
   }
+  failureText(failure) {
+    if (!(failure instanceof DocumentFailure)) return failure.message;
+    return [failure.earlier && this.failureText(failure.earlier), this.documentErrors[failure.kind], failure.message]
+      .filter(Boolean).join(" ");
+  }
   async run(action, editing = false, navigating = false) {
     if (this.busy || this.closed) return;
-    let followUp;
+    let followUp, failure;
     this.busy = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
@@ -1160,6 +1163,7 @@ class Workspace {
       await action();
       followUp = this.afterEdit;
     } catch (error) {
+      failure = error;
       // Welcome disables its tour button until the tour opens or fails.
       if (this.afterEdit?.[0] === "tour") followUp = this.afterEdit;
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
@@ -1177,29 +1181,35 @@ class Workspace {
       this.inspect();
     }
     if (followUp && !this.closed) this.command(...followUp);
-    this.openDrops();
+    this.openDrops(failure);
   }
   // Open dropped files in order, each in a new tab, once other work is done.
-  openDrops() {
+  // Opening them must not hide why that work failed.
+  openDrops(earlier) {
     if (!this.drops.length || this.closed || this.early || this.busy) return;
     // Commit a typed coordinate to its own document. That move opens the files when it ends.
     const field = this.fields.find(field => field === this.host.shadowRoot.activeElement);
     field?.blur();
     if (this.busy) return;
     this.cancelMove();
-    const files = this.drops.splice(0);
     return this.run(async () => {
       const failures = [];
-      for (const file of files) {
-        if (this.closed) return;
+      // Files dropped meanwhile join this batch, so its report covers them all.
+      while (this.drops.length && !this.closed) {
+        const file = this.drops.shift();
         try { await this.open(file); }
         catch (error) { failures.push({ file, error }); }
       }
-      if (!failures.length) return;
+      if (!failures.length) {
+        if (earlier) throw earlier;
+        return;
+      }
       const [{ error }] = failures;
       const kind = failures.every(failure => failure.error.kind === error.kind) ? error.kind : "open";
-      throw new DocumentFailure(kind, failures.map(({ file, error }) =>
+      const failure = new DocumentFailure(kind, failures.map(({ file, error }) =>
         `\u2068${file.name}\u2069` + (error.message ? `: ${error.message}` : "")).join(" "));
+      failure.earlier = earlier;
+      throw failure;
     });
   }
   stepZoom(index, out) {
