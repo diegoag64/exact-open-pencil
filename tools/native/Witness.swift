@@ -502,8 +502,8 @@ extension Board {
           print("zoom speed passed")
           return
         }
-        if trial == "group-size" {
-          try await testGroupSize()
+        if trial == "group-size" || trial == "hidden-size" {
+          try await testGroupSize(hidden: trial == "hidden-size")
           return
         }
         if trial == "grid-size" {
@@ -3018,10 +3018,20 @@ extension Board {
     print("wheel reversals passed", total, pauses)
   }
 
-  private func testGroupSize() async throws {
-    guard let rows = state?.rows, rows.count == 200, scale == 1 else { throw Failure("Missing grid members") }
-    let group = rows[0].box.union(rows[1].box)
-    guard sizeText(group.size) == "110 × 50" else { throw Failure("Grid group bounds") }
+  private func testGroupSize(hidden: Bool) async throws {
+    guard let rows = state?.rows, rows.count == (hidden ? 3 : 200), scale == 1 else { throw Failure("Missing size members") }
+    let member = rows[hidden ? 2 : 1]
+    let group: CGRect
+    if hidden {
+      guard member.hidden == true, member.axes != nil else { throw Failure("Expected hidden rotation") }
+      // A 100 point square at (200, 0) turned 45 degrees about its center.
+      let radius = 50 * sqrt(CGFloat(2))
+      group = CGRect(x: 0, y: 50 - radius, width: 250 + radius, height: 2 * radius)
+      guard sizeText(group.size) == "320.71 × 141.42" else { throw Failure("Hidden group bounds") }
+    } else {
+      group = rows[0].box.union(member.box)
+      guard sizeText(group.size) == "110 × 50" else { throw Failure("Grid group bounds") }
+    }
     let box = project(group)
     let patch = CGRect(x: box.midX - 5, y: box.maxY + 10, width: 10, height: 10)
     @MainActor func sample() throws -> Data {
@@ -3031,14 +3041,14 @@ extension Board {
       return data
     }
     let blank = try sample()
-    let ids = [rows[0].id, rows[1].id]
+    let ids = [rows[0].id, member.id]
     apply(["kind": "select", "ids": ids])
     try await settle()
     guard state?.selection == ids, try sample() != blank else { throw Failure("Missing group dimensions") }
     apply(["kind": "select", "ids": [String]()])
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
-    print("group size passed")
+    print(hidden ? "hidden size passed" : "group size passed")
   }
 
   private func testGridSize() async throws {
@@ -3151,21 +3161,26 @@ extension Board {
       let edge = project(CGRect(x: 200 + shift, y: 120 + shift, width: 0, height: 0)).origin
       let offset = 15 / sqrt(CGFloat(2))
       let patch = CGRect(x: floor(edge.x + offset) - 4, y: floor(edge.y + offset) - 4, width: 8, height: 8)
-      @MainActor func pixels() throws -> Data {
+      // Twenty points along the text axis puts this patch above an upright pill
+      // and outside the outline, still inside the rotated label.
+      let along = 20 / sqrt(CGFloat(2))
+      let end = patch.offsetBy(dx: floor(along), dy: -floor(along))
+      @MainActor func pixels(_ patch: CGRect) throws -> Data {
         guard let rep = bitmapImageRepForCachingDisplay(in: patch) else { throw Failure("Missing size sample") }
         cacheDisplay(in: patch, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing size PNG") }
         return data
       }
-      let blank = try pixels()
+      let blank = try pixels(patch), emptyEnd = try pixels(end)
       rightMouseDown(with: event(.rightMouseDown, 140, 60))
       try await check([caption.id])
-      guard try pixels() != blank else { throw Failure("Missing diagonal size") }
+      guard try pixels(patch) != blank else { throw Failure("Missing diagonal size") }
+      guard try pixels(end) != emptyEnd else { throw Failure("Missing rotated end") }
       rightMouseDown(with: event(.rightMouseDown, 140, 180))
       try await check([paper.id])
       click(550, 350)
       try await check([])
-      guard try pixels() == blank else { throw Failure("Stale diagonal size") }
+      guard try pixels(patch) == blank, try pixels(end) == emptyEnd else { throw Failure("Stale diagonal size") }
       let drags: [(CGFloat, CGFloat, [String])] = [(140, 60, [caption.id]), (110, 130, [])]
       for (x, y, ids) in drags {
         mouseDown(with: event(.leftMouseDown, 20, 20))

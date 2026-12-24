@@ -819,6 +819,12 @@ def verify_page_visits(product, folder):
         trial = kind if kind.startswith("turn") else kind + "-rectangles"
         result = launch(product, case, trial, "wait:4000", "light")
         assert trial + " passed" in result, result
+    turned_group = work / "hidden-turned"
+    turned_group.mkdir()
+    (turned_group / "welcome.done").touch()
+    (work / "geometry.fig.hidden-turned.fig").rename(turned_group / "gold-preview.fig")
+    result = launch(product, turned_group, "hidden-size", "wait:7500", "light")
+    assert "hidden size passed" in result, result
     result = launch(product, work / "hidden", "middle-pan", "wait:5000", "light")
     assert "middle pan passed" in result, result
     result = launch(product, work / "hidden", "space-pan", "wait:5000", "light")

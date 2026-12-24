@@ -521,4 +521,6 @@
 
 [Delete guides with Shift on web](../evidence/0203.md#delete-guides-with-shift-on-web) keeps modified deletion on the focused canvas and preserves ordinary field editing.
 
-Next in step 3, distinguish an upright size label from a rotated one in the AppKit bitmap.
+[Check rotated size labels against pixels](../evidence/0203.md#check-rotated-size-labels-against-pixels) distinguishes an upright label from a rotated one and checks group placement with a hidden square.
+
+Next in step 3, handle Shift with both guide deletion keys in AppKit.
