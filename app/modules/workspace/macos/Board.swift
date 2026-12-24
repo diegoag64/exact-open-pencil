@@ -1598,11 +1598,22 @@ final class Board: NSView, NSTextFieldDelegate {
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
     let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world, scale: pane.scale, secondary: secondary) }.first
-    if secondary || sendingWheel {
+    if !secondary && !sendingWheel && (xField.currentEditor() != nil || yField.currentEditor() != nil) {
+      guard window?.makeFirstResponder(self) == true else { return }
+    }
+    let finishingEdit = editingPosition
+    if secondary || sendingWheel || finishingEdit {
       // Select what was visible at press time, without starting a drag
       // after the button may already have been released.
       let selected = state.paneSelections?[index] ?? state.selection
-      let ids = hit.map { secondary && selected.contains($0.id) ? selected : [$0.id] } ?? []
+      let ids: [String]
+      if let hit, finishingEdit, !secondary, event.modifierFlags.contains(.shift) {
+        let parent = (state.panePages?[index].rows ?? state.rows).first?.id
+        ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
+          : selected.filter { hit.nested != true || $0 != parent } + [hit.id]
+      } else {
+        ids = hit.map { secondary && selected.contains($0.id) ? selected : [$0.id] } ?? []
+      }
       afterInspector { [weak self] in
         guard let self else { return }
         if self.state?.activePane != nil {
@@ -1629,7 +1640,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     // A nested selection cannot start a rectangle move. As on web,
     // Shift adds the child in place of its parent, keeping other IDs.
-    if let hit, event.modifierFlags.contains(.shift), !busy || editingPosition,
+    if let hit, event.modifierFlags.contains(.shift), !busy,
        let frame = rows.first, let children = frame.parts,
        hit.nested == true || children.contains(where: { selected.contains($0.id) }) {
       let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }

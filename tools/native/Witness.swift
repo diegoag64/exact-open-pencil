@@ -875,6 +875,25 @@ extension Board {
           try await check(rect, [card.id])
           try await check(rect, [card.id, rect.id], drag: true)
           try await check(card, [rect.id])
+          for shift in [false, true] {
+            let old = state?.revision ?? 0
+            try type(shift ? "149" : "144", into: yField)
+            if shift {
+              guard window.makeFirstResponder(self), busy else { throw Failure("Expected pending Y") }
+            }
+            let down = NSEvent.mouseEvent(with: .leftMouseDown,
+              location: convert(CGPoint(x: area.midX, y: area.midY), to: nil), modifierFlags: shift ? [.shift] : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: down)
+            release(down)
+            try await settle()
+            guard state?.revision == old + 1, state?.rows[1].y == (shift ? 149 : 144),
+                  state?.selection == (shift ? [rect.id, card.id] : [card.id]), start == nil
+              else { throw Failure("Card after Y edit") }
+            apply(["kind": "select", "ids": [rect.id]])
+            try await settle()
+          }
           print("mixed card passed")
           return
         }

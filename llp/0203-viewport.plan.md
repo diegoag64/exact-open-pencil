@@ -277,4 +277,6 @@
 
 [Move a rectangle next to a locked macOS frame](../evidence/0203.md#move-a-rectangle-next-to-a-locked-macos-frame) checks filtering before a group move.
 
+[Keep macOS canvas presses during position edits](../evidence/0203.md#keep-macos-canvas-presses-during-position-edits) checks plain and Shift presses during Y edits.
+
 Next in step 3, draw the macOS pixel grid.
