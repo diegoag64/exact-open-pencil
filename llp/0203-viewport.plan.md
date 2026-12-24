@@ -177,4 +177,6 @@
 
 [Remember web minimap visibility](../evidence/0203.md#remember-web-minimap-visibility) checks the zoom control, reload and accessible name.
 
-Next in step 2, offer Hide minimap on right click.
+[Hide the web minimap by right click](../evidence/0203.md#hide-the-web-minimap-by-right-click) checks context actions and keyboard dismissal.
+
+Next in step 2, toggle the minimap from the View menu.

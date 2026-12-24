@@ -31,6 +31,8 @@ function smoothOutline(node) {
 }
 
 function resetMinimap(pane) {
+  const menu = pane.section.querySelector(".map-menu:popover-open");
+  if (menu) menu.hidePopover();
   clearTimeout(pane.overview?.timer);
   pane.overview = null;
 }
@@ -361,6 +363,7 @@ class Workspace {
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
               <div class="minimap" hidden role="img"><canvas aria-hidden="true"></canvas><div></div></div>
+              <div class="map-menu" role="menu" popover="auto"><button role="menuitem"></button></div>
             </section>`).join("")}
         </main>
         <div class="drawer">
@@ -396,10 +399,7 @@ class Workspace {
         if (zoom.value === "minimap") {
           zoom.value = "current";
           if (this.compact.matches || this.drag || !this.state || this.state.tour) return;
-          this.hideMinimap = !this.hideMinimap;
-          try { localStorage.setItem(minimapKey, this.hideMinimap ? "off" : "on"); } catch {}
-          this.labelPanes();
-          this.paint();
+          this.setMinimapHidden(!this.hideMinimap);
           return;
         }
         const level = zoom.value === "fit" ? null : Number(zoom.value);
@@ -1569,6 +1569,7 @@ class Workspace {
       zoom.options[1].text = single.fit;
       const [name, hide] = minimapLabels[this.language];
       map.setAttribute("aria-label", name);
+      section.querySelector(".map-menu button").textContent = hide;
       const option = zoom.lastElementChild;
       option.text = this.hideMinimap ? name : hide;
       option.disabled = option.hidden = this.compact.matches;
@@ -2186,8 +2187,44 @@ class Workspace {
       });
     }, { passive: false });
   }
+  setMinimapHidden(hidden) {
+    this.hideMinimap = hidden;
+    try { localStorage.setItem(minimapKey, hidden ? "off" : "on"); } catch {}
+    this.labelPanes();
+    this.paint();
+  }
   bindMinimap(pane, index) {
     const { canvas, map } = pane;
+    const menu = pane.section.querySelector(".map-menu");
+    const hide = menu.firstElementChild;
+    const dismiss = () => {
+      if (menu.matches(":popover-open")) menu.hidePopover();
+      if (this.state) this.activeCanvas().focus({ preventScroll: true });
+    };
+    map.oncontextmenu = e => {
+      e.preventDefault();
+      if (!this.state || this.closed || this.drag || this.resizing || map.hidden) return;
+      this.cancelWheel();
+      if (!menu.matches(":popover-open")) menu.showPopover();
+      menu.style.left = Math.max(4, Math.min(e.clientX, innerWidth - menu.offsetWidth - 4)) + "px";
+      menu.style.top = Math.max(4, Math.min(e.clientY, innerHeight - menu.offsetHeight - 4)) + "px";
+      hide.focus({ preventScroll: true });
+    };
+    // WebKit can light-dismiss on the opening right-button release.
+    map.addEventListener("pointerup", e => {
+      if (e.button === 2 && hide.matches(":focus") && !menu.matches(":popover-open"))
+        menu.showPopover();
+    });
+    menu.onkeydown = e => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        dismiss();
+        if (e.key === "Escape") e.preventDefault();
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) e.preventDefault();
+    };
+    hide.onclick = () => {
+      dismiss();
+      this.setMinimapHidden(true);
+    };
     const point = e => {
       const rect = map.getBoundingClientRect();
       return minimapToWorld(pane.overview.fit, e.clientX - rect.left, e.clientY - rect.top);
@@ -2228,6 +2265,11 @@ class Workspace {
     };
     const owns = e => this.drag?.mapPane === pane && e.pointerId === this.drag.pointer;
     map.onpointerdown = e => {
+      // Keep the opening release even if the mouse slips off the map.
+      if (e.button === 2 && !this.drag && !this.resizing) {
+        map.setPointerCapture(e.pointerId);
+        return;
+      }
       if (e.button !== 0 || !e.isPrimary || !this.state || this.closed) return;
       // A second press while centring must not blur the focused canvas.
       e.preventDefault();

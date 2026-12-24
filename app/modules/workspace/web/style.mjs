@@ -73,6 +73,9 @@ section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex
 section > canvas {flex:1;min-height:0}
 .minimap {position:absolute;inset-inline-end:12px;bottom:12px;overflow:hidden;border-radius:8px;touch-action:none;cursor:pointer;background:var(--canvas);box-shadow:0 0 0 1px #0002,0 2px 6px #0001}
 .mirrored .minimap {left:20px;right:auto}
+.map-menu {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
+.map-menu button {width:100%;background:var(--panel);color:var(--surface);text-align:start}
+.map-menu button:is(:focus,:hover) {background:var(--selected)}
 .minimap > div {position:absolute;left:0;top:0;border:2px solid var(--primary);background:color-mix(in srgb,var(--primary) 10%,transparent);border-radius:3px}
 canvas[data-guide-axis=x] {cursor:ew-resize}
 canvas[data-guide-axis=y] {cursor:ns-resize}
