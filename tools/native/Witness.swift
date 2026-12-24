@@ -790,19 +790,23 @@ extension Board {
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!)
           }
-          @MainActor func crop(_ x: CGFloat) throws -> Data {
-            let area = CGRect(x: box.minX + x, y: box.minY - 2, width: 8, height: 8)
+          @MainActor func crop(_ x: CGFloat, _ y: CGFloat = -2, _ side: CGFloat = 8) throws -> Data {
+            let area = CGRect(x: box.minX + x, y: box.minY + y, width: side, height: side)
             guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing round crop") }
             cacheDisplay(in: area, to: rep)
-            return rep.representation(using: .png, properties: [:])!
+            guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing crop data") }
+            return data
           }
           if trial == "smooth-hover" {
             guard let path = row.hoverPath, !path.contains(CGPoint(x: 72, y: 4)),
                   path.contains(CGPoint(x: 72, y: 8)) else { throw Failure("Expected smooth curve") }
             let edge = try crop(196)
+            let arc = try crop(71, 2, 2), curve = try crop(71, 5, 2)
             move(200, 200)
             guard hover?.id == row.id, try crop(196) != edge, state?.revision == 0
               else { throw Failure("Missing smooth outline") }
+            guard try crop(71, 2, 2) == arc, try crop(71, 5, 2) != curve
+              else { throw Failure("Smooth pixels followed circular arc") }
             print("smooth hover passed")
             return
           }

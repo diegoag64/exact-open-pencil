@@ -235,4 +235,6 @@
 
 [Hit hollow macOS rectangles](../evidence/0203.md#hit-hollow-macos-rectangles) checks stroke reach and the empty center.
 
-Next in step 3, check smoothed macOS hover pixels.
+[Check macOS smoothed corner pixels](../evidence/0203.md#check-macos-smoothed-corner-pixels) checks the curve and circular fallback separately.
+
+Next in step 3, check macOS hit padding at extreme zoom.
