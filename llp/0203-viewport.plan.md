@@ -367,4 +367,6 @@
 
 [Navigate the macOS canvas with a line wheel](../evidence/0203.md#navigate-the-macos-canvas-with-a-line-wheel) checks line units, pan limits and anchored zoom.
 
-Next in step 3, check macOS sibling traversal.
+[Step through sibling layers on macOS](../evidence/0203.md#step-through-sibling-layers-on-macos) checks both directions with the canvas focused.
+
+Next in step 3, check rapid sibling steps in a split view.

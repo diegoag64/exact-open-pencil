@@ -1416,13 +1416,27 @@ extension Board {
           guard let window, let frame = state?.rows.first, let parts = frame.parts,
                 parts.count == 4, window.makeFirstResponder(self) else { throw Failure("Expected frame children") }
           @MainActor func press(_ code: UInt16, shift: Bool = false) async throws {
-            let text = code == 53 ? "\u{1b}" : "\r"
+            let text = code == 48 ? (shift ? "\u{19}" : "\t") : code == 53 ? "\u{1b}" : "\r"
             window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, characters: text, charactersIgnoringModifiers: text,
               isARepeat: false, keyCode: code)!)
             try await settle()
           }
+          apply(["kind": "select", "ids": [parts[0].id]])
+          try await settle()
+          for (shift, index) in [(false, 3), (false, 2), (true, 3), (true, 0)] {
+            try await press(48, shift: shift)
+            guard state?.selection == [parts[index].id], window.firstResponder === self,
+                  state?.revision == 0, state?.dirty == false else { throw Failure("Sibling Tab") }
+          }
+          guard let sibling = state?.rows.last, sibling.id != frame.id else { throw Failure("Missing sibling") }
+          apply(["kind": "select", "ids": [parts[0].id, sibling.id]])
+          try await settle()
+          try await press(48)
+          guard state?.selection == [frame.id] else { throw Failure("Sibling ancestor") }
+          try await press(48, shift: true)
+          guard state?.selection == [sibling.id] else { throw Failure("Sibling reverse") }
           apply(["kind": "select", "ids": [frame.id]])
           try await settle()
           try await press(36)

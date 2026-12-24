@@ -1921,6 +1921,18 @@ final class Board: NSView, NSTextFieldDelegate {
       select([])
       return true
     }
+    if event.keyCode == 48, flags.isEmpty || flags == [.shift], !hand, zoomKey == nil {
+      let children = state.rows.first?.parts ?? []
+      let step = flags.contains(.shift) ? 1 : -1
+      let ids = state.selection.map { id in
+        let siblings = children.contains { $0.id == id } ? children : state.rows
+        guard let i = siblings.firstIndex(where: { $0.id == id }) else { return id }
+        return siblings[(i + step + siblings.count) % siblings.count].id
+      }
+      guard ids != state.selection else { return false }
+      select(ids)
+      return true
+    }
     guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
           let frame = state.rows.first, let parts = frame.parts else { return false }
     let children = parts.map(\.id)
@@ -1979,6 +1991,7 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       return
     }
+    if event.keyCode == 48 && selectionKey(event) { return }
     if traverseDividers(event, from: self) { return }
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
