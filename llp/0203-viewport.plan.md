@@ -363,4 +363,6 @@
 
 [Cancel a pending macOS move on tab activation](../evidence/0203.md#cancel-a-pending-macos-move-on-tab-activation) checks activation before the selection reply.
 
-Next in step 3, check macOS canvas wheel lines.
+[Retain web canvas focus during sibling selection](../evidence/0203.md#retain-web-canvas-focus-during-sibling-selection) checks a second Tab before the first selection returns.
+
+Next in step 3, check macOS sibling navigation.

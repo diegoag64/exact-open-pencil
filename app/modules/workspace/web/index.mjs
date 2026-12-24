@@ -2869,6 +2869,9 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       // WebKit can navigate back on a repeat after the guide is gone.
       if (!mod && !e.shiftKey && e.code === "Backspace") e.preventDefault();
+      // Ignore another sibling step until the worker returns the new
+      // selection. Keep normal Tab traversal during unrelated requests.
+      if (!mod && e.key === "Tab" && this.steppingCanvas === c) return e.preventDefault();
       if (!mod && !this.hand && !this.zoomKey && !this.drag && !this.busy &&
           index === (this.state.activePane ?? 0) && this.state.selection.length) {
         if (e.key === "Escape" && !e.shiftKey && !e.repeat) {
@@ -2888,7 +2891,8 @@ class Workspace {
           // Leave normal focus traversal available without a sibling.
           if (ids.some((id, i) => id !== this.state.selection[i])) {
             e.preventDefault();
-            return this.apply({ kind: "select", ids });
+            this.steppingCanvas = c;
+            return this.apply({ kind: "select", ids }).finally(() => { this.steppingCanvas = null; });
           }
         }
         if (e.key === "Enter" && frame?.parts && !e.repeat) {

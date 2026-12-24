@@ -7821,7 +7821,21 @@ async function enterChild(browser, engine) {
       assert.equal(await selection(), ids.join(","), engine + " sibling " + key);
       assert(await canvas.evaluate(c => c.matches(":focus")), engine + " sibling focus");
     };
-    await step("Tab", [children[3]]);
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "select") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.sendSibling = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("Tab");
+    await tab.locator('[aria-busy="true"][data-revision]').waitFor();
+    await tab.keyboard.press("Tab");
+    assert(await canvas.evaluate(c => c.matches(":focus")), engine + " pending sibling focus");
+    await tab.evaluate(() => window.sendSibling());
+    await board.waitFor();
+    assert.equal(await selection(), children[3], engine + " sibling wrap");
     await step("Tab", [children[2]]);
     await step("Shift+Tab", [children[3]]);
     await step("Shift+Tab", [children[0]]);
