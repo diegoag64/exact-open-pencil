@@ -6843,7 +6843,29 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
           if (preserve) graph.reparentNode(id, parent);
           else graph.insertChildAt(id, parent, 1);
         }, { id, parent, preserve });
+        if (parent === dark) {
+          // Delay the second replacement. The first decoded bitmap must
+          // not appear alone or evict either image on the current canvas.
+          await tab.evaluate(() => {
+            const create = window.createImageBitmap;
+            let calls = 0;
+            window.createImageBitmap = async (...args) => {
+              if (++calls === 2) {
+                window.createImageBitmap = create;
+                await new Promise(resolve => { window.resumeDecode = resolve; });
+              }
+              return create(...args);
+            };
+          });
+        }
         await canvas.press("Escape");
+        if (parent === dark) {
+          await tab.waitForFunction(() => window.resumeDecode && window.liveBitmaps() === 3);
+          await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.deepEqual(await chips(), original);
+          assert.equal(await tab.evaluate(() => window.liveBitmaps()), 3);
+          await tab.evaluate(() => window.resumeDecode());
+        }
         await board.waitFor();
         assert.deepEqual(await chips(), parent === dark ? [[255, 255, 255, 255], original[0]] : original);
         assert.equal(await tab.evaluate(() => window.liveBitmaps()), parent === page ? 3 : 2);
