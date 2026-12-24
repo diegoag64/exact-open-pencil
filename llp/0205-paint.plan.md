@@ -85,4 +85,6 @@
 
 [Release AppKit images on undo](../evidence/0205.md#release-appkit-images-on-undo) checks cache contents at every revision.
 
+[Retry a failed image decode](../evidence/0205.md#retry-a-failed-image-decode) avoids replaying an edit on web.
+
 Next in step 1, check AppKit redo in a split view.

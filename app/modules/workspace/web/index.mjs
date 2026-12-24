@@ -1494,11 +1494,20 @@ class Workspace {
     this.events.emit(keep ? "removedKeepingFocus" : "removed", id);
     if (id === this.active) this.activate(keys[index + 1] ?? keys[index - 1] ?? "");
   }
-  async decode(state) {
+  async decode(state, retry = false) {
     const images = new Map();
     try {
       for (const { id, data, dx, dy } of state.images) {
-        const bitmap = await createImageBitmap(new Blob([data], { type: "image/png" }));
+        const png = new Blob([data], { type: "image/png" });
+        let bitmap;
+        try {
+          bitmap = await createImageBitmap(png);
+        } catch (error) {
+          if (!retry || this.closed || error.name !== "InvalidStateError") throw error;
+          // The worker already committed the command. Retry only this PNG,
+          // never the edit or an earlier image in the same batch.
+          bitmap = await createImageBitmap(png);
+        }
         images.get(id)?.bitmap.close();
         images.set(id, { bitmap, dx, dy });
       }
@@ -1559,7 +1568,7 @@ class Workspace {
       requestId: crypto.randomUUID(),
       intent,
     });
-    const images = await this.decode(state);
+    const images = await this.decode(state, true);
     if (this.closed) {
       for (const { bitmap } of images.values()) bitmap.close();
       return;

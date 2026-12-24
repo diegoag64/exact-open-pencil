@@ -12369,8 +12369,22 @@ async function paintHistory(browser, engine) {
     await tab.getByTestId("home-new-design").click();
     const canvas = tab.locator("canvas[tabindex]:visible");
     for (const [index, action] of ["insert", "undo", "redo", "undo", "redo"].entries()) {
+      if (index === 2) await tab.evaluate(() => {
+        const create = window.createImageBitmap;
+        let first;
+        window.createImageBitmap = async png => {
+          if (!first) {
+            first = png;
+            throw new DOMException("One failed decode", "InvalidStateError");
+          }
+          window.createImageBitmap = create;
+          window.retriedSameImage = png === first;
+          return create(png);
+        };
+      });
       await tab.getByTestId(action).click();
       await tab.locator(`[data-revision="${index + 1}"][aria-busy="false"]`).waitFor();
+      if (index === 2) assert.equal(await tab.evaluate(() => window.retriedSameImage), true);
       const painted = action !== "undo";
       const pixel = await canvas.evaluate(c => {
         const ctx = c.getContext("2d");
