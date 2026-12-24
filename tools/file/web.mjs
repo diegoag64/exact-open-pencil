@@ -5657,7 +5657,8 @@ async function pinchContinuation(browser, engine) {
   }
 }
 
-async function splitTouch(browser, engine) {
+async function splitTouch(browser, engine, cancelMove = false) {
+  if (!cancelMove && engine === "chromium") await splitTouch(browser, engine, true);
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   const panes = tab.locator("canvas[tabindex]:visible");
@@ -5678,6 +5679,40 @@ async function splitTouch(browser, engine) {
     }));
     const before = await read();
     const session = engine === "chromium" ? await tab.context().newCDPSession(tab) : null;
+    if (cancelMove) {
+      // Keep a selected rectangle under a finger in the active pane.
+      // A cancelled move must not interfere with the next inactive pinch.
+      await byId("insert").click();
+      const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+      await board.waitFor();
+      const selected = await board.getAttribute("data-selection");
+      assert(selected);
+      const right = panes.nth(1);
+      const { x, y } = await right.boundingBox();
+      const images = () => panes.evaluateAll(els => els.map(c => c.toDataURL()));
+      const original = await images();
+      await right.evaluate(c => c.addEventListener("pointerdown", e => {
+        c.dataset.moveTouch = e.pointerId;
+      }, { once: true }));
+      const touch = (type, dx) => session.send("Input.dispatchTouchEvent", {
+        type, touchPoints: dx === undefined ? [] : [{ x: x + 88 + dx, y: y + 90, id: 1 }],
+      });
+      await touch("touchStart", 0);
+      await touch("touchMove", 42);
+      await tab.waitForFunction(([c, initial]) => c.toDataURL() !== initial,
+        [await right.elementHandle(), original[1]]);
+      const captured = () => right.evaluate(c => c.hasPointerCapture(+c.dataset.moveTouch));
+      assert(await captured());
+      await touch("touchCancel");
+      await board.waitFor();
+      assert(!await captured());
+      assert((await images()).every((image, index) => image === original[index]));
+      assert.equal(await board.getAttribute("data-selection"), selected);
+      assert.equal(await board.getAttribute("data-undo"), "Create rectangle");
+      assert.deepEqual(await read(), before);
+      await byId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"][data-selection=""]').waitFor();
+    }
     const box = await canvas.boundingBox();
     const pinch = async (type, offset = 0) => {
       const xs = type === "Start" ? [80, 160] : type === "Move" ? [60, 220] : [];
@@ -5691,7 +5726,8 @@ async function splitTouch(browser, engine) {
         }, { type, touchPoints });
       }
     };
-    const idle = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    const idle = tab.locator(cancelMove ? '[data-revision="2"][aria-busy="false"][data-redo="Create rectangle"]'
+      : '[data-revision="0"][data-dirty="false"][aria-busy="false"]');
     const zoomed = [2, before[0][1] * 2 - 100, before[0][2] * 2 - 100];
     for (const end of ["Cancel", "End"]) {
       await pinch("Start");

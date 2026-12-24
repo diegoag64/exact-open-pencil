@@ -593,4 +593,6 @@
 
 [Cancel a touch move before lift](../evidence/0203.md#cancel-a-touch-move-before-lift) checks pixels, selection and history after late touch events.
 
-Next in step 3, check selection and navigation after cancelling a touch move in a split pane.
+[Navigate after a cancelled split touch move](../evidence/0203.md#navigate-after-a-cancelled-split-touch-move) keeps the next pinch independent of the cancelled move.
+
+Next in step 3, verify the complete viewport suite on both hosts.
