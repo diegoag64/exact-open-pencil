@@ -181,4 +181,6 @@
 
 [Toggle the minimap in View](../evidence/0203.md#toggle-the-minimap-in-view) checks the shared command and its web checkbox.
 
-Next in step 2, check guide snaps when moving a layer.
+[Snap moving layers to page guides](../evidence/0203.md#snap-moving-layers-to-page-guides) checks edges, centre and transient feedback.
+
+Next in step 2, check object alignment while dragging web layers.

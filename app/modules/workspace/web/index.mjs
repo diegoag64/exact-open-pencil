@@ -1,3 +1,4 @@
+import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
@@ -82,6 +83,24 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
     const raster = images.get(row.id);
     if (raster) ctx.drawImage(raster.bitmap, row.x + raster.dx, row.y + raster.dy);
   }
+}
+
+// Page guides apply to the whole moving selection. Nested layers are
+// still read-only. Rows with rotation already carry their world box.
+function pageGuideSnap(drag, page, zoom, dx, dy) {
+  const ids = drag.group ?? new Set([drag.id]);
+  const boxes = page.rows.filter(row => ids.has(row.id)).map(row => {
+    const origin = row.id === drag.id ? drag.origin : row;
+    const box = row.bounds ?? row;
+    return { x: box.x + (origin.x - row.x) + dx, y: box.y + (origin.y - row.y) + dy,
+      width: box.width, height: box.height, rotation: 0, skew: 0, flipX: false, flipY: false };
+  });
+  const bounds = computeSelectionBounds(boxes);
+  if (!bounds) return;
+  const editor = { state: { zoom, snappingPreferences: { objects: false, pixelGrid: false } } };
+  const targets = page.guides.map(({ axis, position }) =>
+    ({ kind: "canvas-guide", axis, position, from: -1e6, to: 1e6 }));
+  return resolveObjectPixelSnap(ids, bounds, [], editor, targets);
 }
 
 function guideHit(pane, page, x, y) {
@@ -1912,6 +1931,18 @@ class Workspace {
       } else ctx.strokeRect(0, 0, width, height);
       ctx.restore();
     }
+    if (this.drag?.canvas === canvas && this.drag.snaps?.length) {
+      ctx.save();
+      ctx.strokeStyle = "#ff008f";
+      ctx.lineWidth = 1 / displayScale;
+      for (const { axis, position, from, to } of this.drag.snaps) {
+        ctx.beginPath();
+        if (axis === "x") { ctx.moveTo(position, from); ctx.lineTo(position, to); }
+        else { ctx.moveTo(from, position); ctx.lineTo(to, position); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     const marquee = this.drag?.canvas === canvas && this.drag.marquee;
     if (marquee) {
       const { x, y, width, height } = marquee;
@@ -2650,12 +2681,25 @@ class Workspace {
       if (this.drag.toggleOnly) return;
       const row = this.drag.origin;
       let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
+      const horizontal = Math.abs(dx) >= Math.abs(dy);
+      if (e.shiftKey) {
+        if (horizontal) dy = 0;
+        else dx = 0;
+      }
+      dx /= pane.scale;
+      dy /= pane.scale;
+      const page = this.state.panePages?.[index] ?? this.state;
+      const snap = !e.ctrlKey && page.guides?.length ? pageGuideSnap(this.drag, page, pane.scale, dx, dy) : null;
+      this.drag.snaps = snap?.guides;
+      // OpenPencil chooses the dominant axis again after applying both corrections.
+      dx += snap?.correction.x ?? 0;
+      dy += snap?.correction.y ?? 0;
       if (e.shiftKey) {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
         else dx = 0;
       }
-      this.drag.dx = Math.round(dx / pane.scale);
-      this.drag.dy = Math.round(dy / pane.scale);
+      this.drag.dx = snap?.guides.some(g => g.axis === "x") ? dx : Math.round(dx);
+      this.drag.dy = snap?.guides.some(g => g.axis === "y") ? dy : Math.round(dy);
       this.drag.x = row.x + this.drag.dx;
       this.drag.y = row.y + this.drag.dy;
       this.paint();

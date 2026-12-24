@@ -34,6 +34,15 @@ def bundle_web_helpers(folder):
                           b'export { svgPathSink } from "./packages/scene-graph/src/paths/sink.ts";'
                           b'export { nodeCornerRadii } from "./packages/scene-graph/src/corners.ts";'
                           b'export { LAYER_HIT_PAD } from "./packages/core/src/constants.ts";'))
+    # Reuse the move resolver without the Core barrel's platform loaders.
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--alias:@open-pencil/core/constants=./packages/core/src/constants.ts",
+                    "--alias:@open-pencil/core=./packages/core/src/editor/views/profile.ts",
+                    "--alias:@open-pencil/scene-graph/snap=./packages/scene-graph/src/snap.ts",
+                    "--alias:@open-pencil/scene-graph/coordinate=./packages/scene-graph/src/coordinate.ts",
+                    "--outfile=" + str(folder / "snap.mjs")], cwd=SOURCE, check=True,
+                   input=(b'export { resolveObjectPixelSnap } from "./packages/vue/src/shared/input/snap/resolve.ts";'
+                          b'export { computeSelectionBounds } from "./packages/scene-graph/src/snap.ts";'))
     # Only the four viewport cursors. Avoid the image decoders imported by
     # the full tool-cursor registry.
     cursors = 'export { IS_WEBKITGTK } from "./packages/core/src/constants.ts";'

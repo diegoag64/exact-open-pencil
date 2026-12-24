@@ -6343,6 +6343,85 @@ async function frameGuide(browser, engine) {
   }
 }
 
+async function pageGuideSnap(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const idle = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await byId("insert").click();
+    await idle(1);
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const { x, y } = await canvas.boundingBox();
+    await tab.mouse.move(x + 10, y + 210);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 172, y + 210);
+    await tab.mouse.up();
+    await idle(2);
+    const move = async (start, delta, revision, expected, ctrl = false) => {
+      await tab.mouse.move(x + start, y + 80);
+      await tab.mouse.down();
+      if (ctrl) await tab.keyboard.down("Control");
+      await tab.mouse.move(x + start + delta, y + 80);
+      await tab.mouse.up();
+      if (ctrl) await tab.keyboard.up("Control");
+      await idle(revision);
+      assert.equal(await tab.getByRole("spinbutton").first().inputValue(), String(expected), engine + " guide move " + revision);
+    };
+    await move(68, 41, 3, 60); // Right edge at 137 snaps to 140.
+    await move(112, 35, 4, 95); // Exactly five pixels away stays free.
+    await move(147, 7, 5, 100); // Centre at 142.
+    await move(152, 37, 6, 137, true); // Bypass the left edge.
+    await tab.mouse.move(x + 200, y + 80);
+    await tab.mouse.down();
+    await tab.keyboard.down("Shift");
+    await tab.mouse.move(x + 200, y + 83);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle(7);
+    assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "140", engine + " Shift tie after snap");
+    assert.equal(await tab.getByRole("spinbutton").last().inputValue(), "20");
+    await byId("undo").click();
+    await idle(8);
+    await move(200, 7, 9, 140);
+    await byId("undo").click();
+    await idle(10);
+    assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "137");
+    await byId("insert").click();
+    await idle(11);
+    await tab.mouse.move(x + 300, y + 10);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 300, y + 160);
+    await tab.mouse.up();
+    await idle(12);
+    await canvas.click({ position: { x: 195, y: 80 }, modifiers: ["Shift"] });
+    await idle(12);
+    const pink = () => canvas.evaluate(c => {
+      const [r, g, b, a] = c.getContext("2d").getImageData(172, 220, 1, 1).data;
+      return r > 230 && g < 20 && b > 120 && a > 0;
+    });
+    await tab.mouse.move(x + 70, y + 80);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 91, y + 117);
+    assert(await pink(), engine + " transient snap line");
+    await tab.mouse.up();
+    await idle(13);
+    assert(!await pink());
+    await canvas.dblclick({ position: { x: 110, y: 126 } });
+    await idle(13);
+    const fields = tab.getByRole("spinbutton");
+    assert.equal(await fields.first().inputValue(), "39.5", engine + " group centre");
+    assert.equal(await fields.last().inputValue(), "60", engine + " group bottom");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function pageGuide(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1200, height: 800 } });
   const tab = profile.pages()[0] ?? await profile.newPage();
@@ -8828,6 +8907,7 @@ async function localeSearch(browser, engine) {
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
+  await pageGuideSnap(browser, engine);
   await pageGuide(browser, engine);
   await minimapOptions(browser, engine);
   await minimapZoom(browser, engine);
