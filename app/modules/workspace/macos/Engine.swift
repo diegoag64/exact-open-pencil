@@ -39,6 +39,7 @@ struct Layer: Decodable {
   let panel: Panel?
   let axes, sizeAnchor: [CGFloat]?
   let circleStart: CGFloat?
+  let savedCircle: [[CGFloat]]?
   let parts, contents, coverage: [Layer]?
   var selectionRows: [Layer] {
     guard let children = parts ?? contents else { return [self] }
@@ -262,6 +263,10 @@ struct Layer: Decodable {
     // Core LAYER_HIT_PAD is in screen points. Keep container clipping
     // exact. Match the web bounds check, then probe in local coordinates.
     let pad = guide ? 0 : 3.5 / scale
+    if let savedCircle {
+      guard !outline.fills.isEmpty, inBounds(point, pad) else { return nil }
+      return savedCircleHit(local, savedCircle, pad) ? self : nil
+    }
     if let circleStart {
       return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
     }
@@ -354,6 +359,41 @@ struct Layer: Decodable {
     let normal = distance * cos(angle) - r * cos(half)
     let beyond = distance * abs(sin(angle)) - r * sin(half)
     return normal <= 0 || hypot(normal, max(0, beyond)) <= pad
+  }
+
+  // The projection admits one closed convex loop of four cubics.
+  // Match Core outline/flatten.ts at the current screen-space padding.
+  private func savedCircleHit(_ point: CGPoint, _ controls: [[CGFloat]], _ pad: CGFloat) -> Bool {
+    guard controls.count == 13, controls.allSatisfy({ $0.count == 2 }) else { return false }
+    let tolerance: CGFloat = pad > 0 ? min(0.25, pad / 4) : 0.25
+    let points = controls.map { CGPoint(x: $0[0], y: $0[1]) }
+    func bend(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
+      hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y)
+    }
+    var positive = false, negative = false
+    var previous = points[0]
+    for i in stride(from: 0, to: 12, by: 3) {
+      let a = points[i], b = points[i+1], c = points[i+2], d = points[i+3]
+      let maximum = max(bend(a, b, c), bend(b, c, d))
+      let steps = Int(min(65536, max(1, ceil(sqrt(6 * maximum / (8 * tolerance))))))
+      for index in 1...steps {
+        let t = CGFloat(index) / CGFloat(steps), u = 1 - t
+        let w = u * u * u, x = 3 * u * u * t, y = 3 * u * t * t, z = t * t * t
+        let next = CGPoint(x: w * a.x + x * b.x + y * c.x + z * d.x,
+                           y: w * a.y + x * b.y + y * c.y + z * d.y)
+        let dx = next.x - previous.x, dy = next.y - previous.y
+        let px = point.x - previous.x, py = point.y - previous.y
+        previous = next
+        let lengthSquared = dx * dx + dy * dy
+        if lengthSquared == 0 { continue }
+        let along = min(1, max(0, (px * dx + py * dy) / lengthSquared))
+        if hypot(px - along * dx, py - along * dy) <= pad { return true }
+        let cross = dx * py - dy * px
+        if cross > 0 { positive = true }
+        if cross < 0 { negative = true }
+      }
+    }
+    return positive != negative
   }
 
   // Negative inside. A widened CGPath can leave holes when the padding

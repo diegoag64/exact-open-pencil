@@ -384,6 +384,17 @@ depth.createNode("ELLIPSE", clearFrame.id, {
 depth.createNode("RECTANGLE", clearFrame.id, {
   name: "Tile", x: 6, y: 57, width: 10, height: 10, fills: [solid(0.2, 0.55, 0.9)],
 });
+// A full ellipse can carry its own cubic path in an imported FIG.
+import { scaleGeometryPaths } from "@open-pencil/scene-graph/copy";
+const { graph: gold } = await figFormat.readDocument({ name: "gold-preview.fig",
+  data: new Uint8Array(await Bun.file("tests/fixtures/gold-preview.fig").arrayBuffer()) });
+const dot = [...gold.nodes.values()].find(n => n.type === "ELLIPSE" &&
+  n.name === "background" && n.width === 32 && n.height === 32 && n.fillGeometry.length);
+if (!dot) throw Error("Missing gold circle outline");
+depth.createNode("ELLIPSE", clearFrame.id, {
+  name: "Saved dot", x: 28.25, y: 43.25, width: 10, height: 10, fills: [solid(0.9, 0.35, 0.6)],
+  fillGeometry: scaleGeometryPaths(dot.fillGeometry, 10 / dot.width, 10 / dot.height),
+});
 for (const [x, y, expected] of [[235, 125, "Clear"], [231, 142, "Clear"],
   [223, 119, "Top"], [247, 119, "Clear"], [254, 119, "Top"], [250, 141, "Top"], [224, 114, "Top"]]) {
   const hit = depth.hitTestSelectable(50 + x, 30 + y, depth.getPages()[0].id, new Set(), { pad: 3.5 });
@@ -393,7 +404,15 @@ for (const [x, y, expected] of [[235, 125, "Clear"], [231, 142, "Clear"],
 depth.createNode("RECTANGLE", inset.id, {
   name: "Turn", x: 120, y: 30, width: 80, height: 40, rotation: 90, fills: [solid(1, 0.75, 0.25)],
 });
-await Bun.write(process.env.GEOMETRY + ".depth-turn.fig", (await figFormat.writeDocument(depth)).data);
+const turnedData = (await figFormat.writeDocument(depth)).data;
+await Bun.write(process.env.GEOMETRY + ".depth-turn.fig", turnedData);
+const { graph: reopened } = await figFormat.readDocument({ name: "turned.fig", data: turnedData });
+if (![...reopened.nodes.values()].some(n => n.name === "Saved dot" && n.fillGeometry.length))
+  throw Error("Missing saved circle geometry");
+for (const [x, y, expected] of [[253, 128, "Clear"], [249, 121, "Clear"], [250, 136, "Top"], [254, 119, "Top"], [250, 141, "Top"]]) {
+  const hit = reopened.hitTestSelectable(50 + x, 30 + y, reopened.getPages()[0].id, new Set(), { pad: 3.5 });
+  if (hit?.name !== expected) throw Error("Saved circle " + [x, y, hit?.name, expected]);
+}
 
 const scope = new SceneGraph();
 const canvasPage = scope.getPages()[0];

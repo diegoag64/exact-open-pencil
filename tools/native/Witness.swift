@@ -1201,6 +1201,9 @@ extension Board {
           if trial == "nested-turn" {
             try await press(235, 125, [children[2].id])
             try await press(231, 142, [children[2].id])
+            try await press(253, 128, [children[2].id])
+            try await press(249, 121, [children[2].id])
+            try await press(250, 136, [children[1].id])
             try await press(254, 119, [children[1].id])
             try await press(223, 119, [children[1].id])
             try await press(247, 119, [children[2].id])

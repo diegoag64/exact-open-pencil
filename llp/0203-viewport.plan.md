@@ -597,4 +597,6 @@
 
 [Refresh hover after gestures and queued clicks](../evidence/0203.md#refresh-hover-after-gestures-and-queued-clicks) drops a stale press point and checks Command after a pinch or a pending drill.
 
-Next in step 3, check imported circle outlines inside a clear frame.
+[Hit saved circle outlines inside clear frames](../evidence/0203.md#hit-saved-circle-outlines-inside-clear-frames) keeps an imported cubic outline distinct from a generated circle.
+
+Next in step 3, preserve modifier hover after one pixel of drift.

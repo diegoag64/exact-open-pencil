@@ -2,6 +2,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
+import { GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { paintShows } from "@open-pencil/scene-graph/paints";
 import demo from "./demo.fig";
@@ -194,6 +195,36 @@ function outlineShape(n) {
   };
 }
 
+// Imported circles often carry a four-cubic outline. Only project a
+// single simple convex contour: cancelled edges and holes need a full
+// winding-aware stroke probe on the native side.
+function savedCircle(node) {
+  if (node.vectorNetwork || node.fillGeometry.length !== 1 || node.width < 1) return;
+  const blob = node.fillGeometry[0].commandsBlob;
+  // A move, four cubic commands with three coordinate pairs each, and close.
+  if (blob.length !== 9 + 4 * 25 + 1) return;
+  const commands = [], points = [];
+  readGeometryBlob(blob, (command, coords) => {
+    commands.push(command);
+    for (let i = 0; i < coords.length; i += 2) points.push([coords[i], coords[i + 1]]);
+  });
+  const { MOVE, CUBIC, CLOSE } = GeometryCommand;
+  if (commands.join() !== [MOVE, CUBIC, CUBIC, CUBIC, CUBIC, CLOSE].join() ||
+      points[0][0] !== points[12][0] || points[0][1] !== points[12][1]) return;
+  if (new Set(points.slice(0, 12).map(p => p.join())).size !== 12) return;
+  let side = 0;
+  for (let i = 0; i < 12; i++) {
+    const [x, y] = points[i], [tx, ty] = points[i + 1];
+    if (!(x >= 0 && x <= node.width && y >= 0 && y <= node.height)) return;
+    for (const [px, py] of points) {
+      const sign = Math.sign((tx - x) * (py - y) - (ty - y) * (px - x));
+      if (sign && side && sign !== side) return;
+      side ||= sign;
+    }
+  }
+  if (side) return points;
+}
+
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
@@ -281,11 +312,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         id: c.id, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
         x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
       });
-      // Mixed frames stay atomic. Project rectangles for hit testing only,
+      // Mixed frames stay atomic. Project supported shapes for hit testing only,
       // outside the tree used by Tab, Enter and double-click.
       if (!supported && row.nested && !sectionDepth && children.every(c =>
         !c.isMask && !c.internalOnly && (!c.visible || c.type === "RECTANGLE" || (isWholeEllipse(c) &&
-          c.width === c.height && c.width > 0 && !c.skew && !c.fillGeometry.length && !c.strokes.some(paintShows))))) {
+          c.width === c.height && c.width > 0 && !c.skew && !c.strokes.some(paintShows) &&
+          (!c.fillGeometry.length || savedCircle(c)))))) {
         row.coverage = children.filter(c => c.visible).map(part);
         hitRows(row.coverage, 0, true);
       }
@@ -337,8 +369,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (world) row.worldOutline = true;
     if (circle) {
       row.outline.arcData = n.arcData;
-      row.outline.fillGeometry = [];
-      row.circleStart = n.arcData?.startingAngle ?? 0;
+      row.outline.fillGeometry = n.fillGeometry;
+      row.outline.strokeGeometry = [];
+      if (n.fillGeometry.length) row.savedCircle = savedCircle(n);
+      else row.circleStart = n.arcData?.startingAngle ?? 0;
     }
     if (!row.outline.fills.length && !row.outline.strokes.length) row.unpainted = true;
   }
