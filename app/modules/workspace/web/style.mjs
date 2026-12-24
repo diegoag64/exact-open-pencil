@@ -64,6 +64,13 @@ header { font-weight:650; margin:0 0 12px }
 h3 {font-size:calc(11em / 13);font-weight:650;letter-spacing:1px;text-transform:uppercase;color:var(--muted);margin:24px 0 9px}
 main,.home aside,.drawer,.mobile-history {font-size:13px}
 main { min-width:0;min-height:0;background-color:var(--canvas);background-image:radial-gradient(var(--border) 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
+.collapsed:not(.compact) .gamut {display:none}
+.shell:not(.collapsed:not(.compact)) main:has(.gamut:not([hidden])) {grid-template-rows:fit-content(35%) minmax(0,1fr)}
+.gamut {display:flex;align-items:safe center;gap:12px;background:var(--selected);color:var(--surface);
+  padding:8px 12px;overflow:auto;overflow-wrap:anywhere;border-bottom:1px solid var(--border)}
+.gamut a {color:light-dark(#1d4ed8,#93c5fd);display:inline;margin:0}
+.gamut button {margin-inline-start:auto;flex-shrink:0;max-width:36%;text-align:center;background:var(--panel)}
+.arabic .gamut {direction:rtl}
 main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
 .pair {display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--tracks)}
 .pair.stacked {grid-template-columns:minmax(0,1fr);grid-template-rows:var(--tracks)}

@@ -16,7 +16,7 @@ import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/pa
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -39,6 +39,11 @@ for (const code of AVAILABLE_LOCALES) {
   assert.equal(panelLabels[code].navigation, settings.mobilePanelNavigation);
   const editor = code === "en" ? editorMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/editor.json`).json();
+  // Our canvas always presents sRGB. Avoid attributing that to the display.
+  assert.match(gamutLabels[code][0], /Display-P3/);
+  assert.match(gamutLabels[code][0], /sRGB/);
+  assert.notEqual(gamutLabels[code][0], editor.wideGamutUnavailable);
+  assert.deepEqual(gamutLabels[code].slice(1), [common.browserSupport, common.dismiss]);
   assert.equal(toggleLabels[code], menu.toggleUI);
   const speedFormat = new Intl.NumberFormat(code);
   assert.deepEqual(zoomSpeedLabels(code).split("|"), [settings.zoomSpeed, settings.zoomSpeedDescription,

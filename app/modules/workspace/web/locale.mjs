@@ -1064,3 +1064,18 @@ export function zoomSpeedLabels(code) {
   const format = new Intl.NumberFormat(code);
   return [speedText[code], ...zoomSpeeds.map(value => format.format(Number(value)) + "×")].join("|");
 }
+
+export const gamutLabels = {
+  "en": ["The canvas previews Display-P3 colors in sRGB. The document keeps its color space.", "Check browser support", "Dismiss"],
+  "ar": ["تعرض اللوحة ألوان Display-P3 بمعاينة sRGB. يحتفظ المستند بمساحة ألوانه.", "التحقق من دعم المتصفح", "تجاهل"],
+  "de": ["Die Arbeitsfläche zeigt Display-P3-Farben in sRGB an. Der Farbraum des Dokuments bleibt erhalten.", "Browser-Unterstützung prüfen", "Schließen"],
+  "es": ["El lienzo muestra los colores Display-P3 en sRGB. El documento conserva su espacio de color.", "Consultar compatibilidad", "Descartar"],
+  "fr": ["Le canevas affiche les couleurs Display-P3 en sRGB. Le document conserve son espace colorimétrique.", "Vérifier la compatibilité", "Ignorer"],
+  "it": ["L’area di lavoro mostra i colori Display-P3 in sRGB. Il documento mantiene il suo spazio colore.", "Verifica il supporto", "Chiudi"],
+  "ja": ["キャンバスでは Display-P3 の色を sRGB でプレビューします。ドキュメントの色空間は保持されます。", "ブラウザーの対応状況を確認", "閉じる"],
+  "ko": ["캔버스에서 Display-P3 색상을 sRGB로 미리 봅니다. 문서의 색 공간은 유지됩니다.", "브라우저 지원 확인", "닫기"],
+  "pl": ["Kolory Display-P3 na płótnie są wyświetlane w sRGB. Dokument zachowuje swoją przestrzeń kolorów.", "Sprawdź obsługę w przeglądarkach", "Zamknij"],
+  "pt-BR": ["A tela mostra as cores Display-P3 em sRGB. O documento mantém seu espaço de cores.", "Verificar compatibilidade do navegador", "Dispensar"],
+  "ru": ["На холсте цвета Display-P3 отображаются в sRGB. Цветовое пространство документа сохраняется.", "Проверить поддержку в браузерах", "Закрыть"],
+  "zh-CN": ["画布以 sRGB 预览 Display-P3 颜色。文档保留原有的色彩空间。", "查看浏览器支持情况", "关闭"]
+};

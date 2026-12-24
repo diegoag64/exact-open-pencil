@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -562,6 +562,11 @@ class Workspace {
           </div>
         </div>
         <main>
+          <div class="gamut" data-testid="wide-gamut" role="status" hidden>
+            <div><span></span> <a href="https://caniuse.com/mdn-api_webglrenderingcontext_drawingbufferstorage"
+              target="_blank" rel="noopener noreferrer"></a></div>
+            <button type="button"></button>
+          </div>
           ${Array.from({ length: 4 }, (_, index) => `
             <section ${index ? "hidden" : ""}>
               <div class="pane-bar" hidden>
@@ -587,11 +592,19 @@ class Workspace {
             <label>Y<input type="number" step="any" disabled></label></div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
-          <select class="copies" hidden></select><a hidden></a>
+          <select class="copies" hidden></select><a class="download-copy" hidden></a>
           <input type="file" accept=".fig" hidden>
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
+    this.gamut = this.find(".gamut");
+    const gamutKey = "wide-gamut-banner-dismissed";
+    try { this.gamutDismissed = localStorage.getItem(gamutKey) === "true"; } catch {}
+    this.gamut.querySelector("button").onclick = () => {
+      this.gamutDismissed = this.gamut.hidden = true;
+      try { localStorage.setItem(gamutKey, "true"); } catch {}
+      this.activeCanvas().focus();
+    };
     this.previews = tabPreviews(this.tabs, root);
     this.panes = [...root.querySelectorAll("section")].map((section, index) => {
       const activate = section.querySelector(".activate");
@@ -1082,6 +1095,10 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    const [warning, support, dismiss] = gamutLabels[code];
+    this.gamut.querySelector("span").textContent = warning;
+    this.gamut.querySelector("a").textContent = support;
+    this.gamut.querySelector("button").textContent = dismiss;
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
@@ -1103,7 +1120,7 @@ class Workspace {
     const labels = this.copyText = copyLabels[code];
     this.find(".copies-heading").textContent = labels.heading;
     this.find(".copies-hint").textContent = labels.hint;
-    this.find("a").textContent = labels.download;
+    this.find(".download-copy").textContent = labels.download;
     const copies = this.find(".copies");
     copies.setAttribute("aria-label", labels.selector);
     for (const option of copies.options) option.text = this.copyOption(option.value);
@@ -1779,7 +1796,7 @@ class Workspace {
   }
   async link() {
     const select = this.find(".copies"),
-      link = this.find("a");
+      link = this.find(".download-copy");
     link.hidden = true;
     const key = select.value;
     const file = await getCopy(Number(key));
@@ -1803,6 +1820,8 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    // The default 2D canvas presents scene images in sRGB even on a P3 display.
+    this.gamut.hidden = this.gamutDismissed || state.colorSpace !== "display-p3";
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
     Object.assign(this.host.dataset, {
@@ -1948,7 +1967,7 @@ class Workspace {
         pair.style.minHeight = height + "px";
         return { element: pair, width, height };
       };
-      this.find("main").replaceChildren(build(this.state.layout, []).element);
+      this.find("main").replaceChildren(this.gamut, build(this.state.layout, []).element);
       this.labelPanes();
     }
     this.panes.slice(0, count).forEach(({ section, activate }, index) => {

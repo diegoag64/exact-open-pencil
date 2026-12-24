@@ -12647,11 +12647,13 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check) {
-  const tab = await browser.newPage({ locale: "en", colorScheme: "light",
-    viewport: { width: 2000, height: 1200 }, deviceScaleFactor: 1 });
-  tab.setDefaultTimeout(8000);
+async function withPaintFixture(browser, engine, fixture, check, persistent = false) {
+  const options = { locale: "en", colorScheme: "light",
+    viewport: { width: 2000, height: 1200 }, deviceScaleFactor: 1 };
+  const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
   try {
+    const tab = await profile.newPage();
+    tab.setDefaultTimeout(8000);
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
     await tab.goto(origin);
@@ -12664,7 +12666,7 @@ async function withPaintFixture(browser, engine, fixture, check) {
     await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + ".png" });
     await check(canvas, tab);
   } finally {
-    await tab.close();
+    await profile.close();
   }
 }
 
@@ -12717,13 +12719,48 @@ async function paintRoots(browser, engine) {
       assert.match(color, /display-p3/);
       assert.equal(alpha, 0);
     }
-    console.log(engine, "P3 backdrop preserved");
-  });
+    const banner = tab.getByTestId("wide-gamut");
+    await banner.waitFor();
+    assert.match(await banner.textContent(), /Display-P3.*sRGB/);
+    await tab.getByTestId("save").click();
+    const download = tab.getByRole("link", { name: "Download FIG", exact: true });
+    await download.waitFor();
+    assert.match(await download.getAttribute("href"), /^blob:/);
+    assert.match(await download.getAttribute("download"), /\.fig$/i);
+    assert.equal(await banner.getByRole("link", { name: "Check browser support" }).getAttribute("href"),
+      "https://caniuse.com/mdn-api_webglrenderingcontext_drawingbufferstorage");
+    await canvas.press("Control+Backslash");
+    await tab.getByTestId("editor-show-ui").waitFor();
+    assert(await banner.isHidden());
+    await canvas.press("Control+Backslash");
+    await banner.waitFor();
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await tab.getByTestId("editor-show-ui").waitFor({ state: "hidden" });
+    assert(await banner.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert((await canvas.boundingBox()).height > 100);
+    await tab.screenshot({ path: capture + "/" + engine + "-gamut-mobile.png" });
+    await tab.setViewportSize({ width: 2000, height: 1200 });
+    await tab.locator(".layers:visible").waitFor();
+    const initial = await canvas.boundingBox();
+    await banner.getByRole("button", { name: "Dismiss" }).press("Enter");
+    await banner.waitFor({ state: "hidden" });
+    assert(await canvas.evaluate(c => c.matches(":focus")));
+    assert((await canvas.boundingBox()).height > initial.height);
+    assert.equal(await tab.evaluate(() => localStorage.getItem("wide-gamut-banner-dismissed")), "true");
+    assert.equal(await tab.workers()[0].evaluate(() => self.viewportTestGraph().documentColorSpace), "display-p3");
+    await tab.getByTestId("home").click();
+    await tab.getByTestId("home-new-design").waitFor();
+    await tab.getByTestId(/^tab-/).first().click();
+    await canvas.waitFor();
+    assert(await banner.isHidden());
+    console.log(engine, "P3 backdrop preserved and notice dismissed");
+  }, true);
   const reference = JSON.parse(await readFile(capture + "/overlap-roots.json", "utf8"));
   const red = [255, 0, 0, 255], black = [0, 0, 0, 255];
   assert.deepEqual(reference.MULTIPLY, [red, black, black]);
   assert.deepEqual(reference.SCREEN, [red, [255, 0, 255, 255], [0, 255, 255, 255]]);
   await withPaintFixture(browser, engine, "roots", async (canvas, tab) => {
+    assert(await tab.getByTestId("wide-gamut").isHidden());
     await tab.setViewportSize({ width: 1600, height: 1080 });
     const sample = c => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
