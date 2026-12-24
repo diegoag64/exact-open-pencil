@@ -776,6 +776,12 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.shapes.fig").rename(rounded / "gold-preview.fig")
     result = launch(product, rounded, "rounded-hover", "wait:5000", "light")
     assert "rounded hover passed" in result, result
+    smooth = work / "smooth-hover"
+    smooth.mkdir()
+    (smooth / "welcome.done").touch()
+    (work / "geometry.fig.smooth.fig").rename(smooth / "gold-preview.fig")
+    result = launch(product, smooth, "smooth-hover", "wait:5000", "light")
+    assert "smooth hover passed" in result, result
     keys = work / "keys"
     keys.mkdir()
     (keys / "welcome.done").touch()

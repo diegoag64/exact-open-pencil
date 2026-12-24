@@ -229,4 +229,6 @@
 
 [Round macOS hover outlines](../evidence/0203.md#round-macos-hover-outlines) checks empty corners and the straight edge.
 
-Next in step 3, check smoothed macOS hover outlines.
+[Follow smoothed macOS hover corners](../evidence/0203.md#follow-smoothed-macos-hover-corners) checks the pinned curve against a circular fallback.
+
+Next in step 3, check macOS edge padding across zoom levels.

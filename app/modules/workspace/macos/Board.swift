@@ -805,7 +805,7 @@ final class Board: NSView, NSTextFieldDelegate {
           NSColor.controlAccentColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
-          if highlighted, let path = row.roundedPath, let context = NSGraphicsContext.current?.cgContext {
+          if highlighted, let path = row.hoverPath, let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()
             context.translateBy(x: pane.origin.x, y: pane.origin.y)
             context.scaleBy(x: pane.scale, y: pane.scale)

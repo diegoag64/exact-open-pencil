@@ -2,6 +2,7 @@
 import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
 import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
+import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
 import { dispatch, UnsupportedPage } from "./fig-document.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
@@ -13,6 +14,27 @@ function encode(data) {
   for (let i = 0; i < bytes.length; i += 32768)
     value += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return btoa(value);
+}
+
+// Carry the pinned local outline to AppKit. The first pair moves,
+// later pairs are lines, triples are clockwise circular arcs (radius,
+// end point) and six coordinates are cubic controls and the end point.
+function traceRows(rows) {
+  for (const row of rows ?? []) {
+    if (row.parts) traceRows(row.parts);
+    const node = row.outline;
+    if (!(node?.cornerSmoothing > 0)) continue;
+    const path = [];
+    if (traceSmoothRect({
+      moveTo: (x, y) => path.push([x, y]),
+      lineTo: (x, y) => path.push([x, y]),
+      cubicTo: (...points) => path.push(points),
+      arcToRotated: (radius, _ry, _angle, _small, _ccw, x, y) => path.push([radius, x, y]),
+      close() {},
+    }, node, { left: 0, top: 0, right: row.width, bottom: row.height })) {
+      node.smoothPath = path;
+    }
+  }
 }
 
 window.exchange = async (message) => {
@@ -31,6 +53,8 @@ window.exchange = async (message) => {
       text: "Port witness", fontSize: 16, fontFamily: "Inter", fontWeight: 400,
     });
   }
+  traceRows(result.rows);
+  for (const page of result.panePages ?? []) if (page.rows !== result.rows) traceRows(page.rows);
   if (result.data) result.data = encode(result.data);
   for (const image of result.images ?? []) image.data = encode(image.data);
   return JSON.stringify(result);

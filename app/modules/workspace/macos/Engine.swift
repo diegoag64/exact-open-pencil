@@ -12,7 +12,8 @@ struct Layer: Decodable {
   let nested, clip, frame, hasPaint: Bool?
 
   struct Outline: Decodable {
-    let cornerRadius, cornerSmoothing: CGFloat
+    let cornerRadius: CGFloat
+    let smoothPath: [[CGFloat]]?
     let topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius: CGFloat
     let independentCorners, flipX, flipY: Bool
     struct Paint: Decodable {}
@@ -20,9 +21,42 @@ struct Layer: Decodable {
   }
   let outline: Outline?
 
+  // OpenPencil paints smoothed corners but hit-tests circular ones.
+  var hoverPath: CGPath? {
+    guard let o = outline, let steps = o.smoothPath else { return roundedPath }
+    let path = CGMutablePath()
+    for step in steps {
+      switch step.count {
+      case 2:
+        let end = CGPoint(x: step[0], y: step[1])
+        if path.isEmpty { path.move(to: end) } else { path.addLine(to: end) }
+      case 3:
+        // traceSmoothRect emits the short clockwise arc in y-down coordinates.
+        let a = path.currentPoint, b = CGPoint(x: step[1], y: step[2])
+        let dx = b.x - a.x, dy = b.y - a.y
+        let length = hypot(dx, dy), radius = step[0]
+        guard length > 1e-8 else { path.addLine(to: b); continue }
+        let offset = sqrt(max(0, radius * radius - length * length / 4)) / length
+        let center = CGPoint(x: (a.x + b.x) / 2 - dy * offset, y: (a.y + b.y) / 2 + dx * offset)
+        path.addArc(center: center, radius: radius,
+                    startAngle: atan2(a.y - center.y, a.x - center.x),
+                    endAngle: atan2(b.y - center.y, b.x - center.x), clockwise: false)
+      case 6:
+        path.addCurve(to: CGPoint(x: step[4], y: step[5]),
+                      control1: CGPoint(x: step[0], y: step[1]), control2: CGPoint(x: step[2], y: step[3]))
+      default: return roundedPath
+      }
+    }
+    path.closeSubpath()
+    if axes != nil || (!o.flipX && !o.flipY) { return path }
+    var flip = CGAffineTransform(a: o.flipX ? -1 : 1, b: 0, c: 0, d: o.flipY ? -1 : 1,
+                                 tx: o.flipX ? width : 0, ty: o.flipY ? height : 0)
+    return path.copy(using: &flip)
+  }
+
   // Fit each corner to its two adjacent edges, as in scene-graph/corners.ts.
   var roundedPath: CGPath? {
-    guard let o = outline, o.cornerSmoothing == 0 else { return nil }
+    guard let o = outline else { return nil }
     var r = o.independentCorners
       ? [o.topLeftRadius, o.topRightRadius, o.bottomRightRadius, o.bottomLeftRadius]
       : Array(repeating: o.cornerRadius, count: 4)

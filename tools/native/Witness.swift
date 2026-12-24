@@ -781,7 +781,7 @@ extension Board {
           print("locked rectangles passed")
           return
         }
-        if trial == "rounded-hover" {
+        if trial == "rounded-hover" || trial == "smooth-hover" {
           guard let window, let row = state?.rows.first else { throw Failure("Missing rounded rectangle") }
           let box = project(row.box)
           @MainActor func move(_ x: CGFloat, _ y: CGFloat) {
@@ -795,6 +795,16 @@ extension Board {
             guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing round crop") }
             cacheDisplay(in: area, to: rep)
             return rep.representation(using: .png, properties: [:])!
+          }
+          if trial == "smooth-hover" {
+            guard let path = row.hoverPath, !path.contains(CGPoint(x: 72, y: 4)),
+                  path.contains(CGPoint(x: 72, y: 8)) else { throw Failure("Expected smooth curve") }
+            let edge = try crop(196)
+            move(200, 200)
+            guard hover?.id == row.id, try crop(196) != edge, state?.revision == 0
+              else { throw Failure("Missing smooth outline") }
+            print("smooth hover passed")
+            return
           }
           let corner = try crop(0), edge = try crop(46)
           move(2, 2)
