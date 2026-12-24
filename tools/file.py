@@ -60,6 +60,7 @@ def bundle_web_helpers(folder):
                    input=(b'export { startZoomDrag } from "./packages/vue/src/shared/input/zoom.ts";'
                           b'export { isPastPointerDragThreshold } from "./packages/vue/src/shared/input/drag-threshold.ts";'
                           b'export { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX } from "./packages/core/src/constants.ts";'
+                          b'export { tileWorldSize, exactTileLevel } from "./packages/core/src/canvas/renderer/tiles/geometry.ts";'
                           b'export { panelNumber } from "./packages/core/src/geometry/figma.ts";'
                           b'export { hasTransformHandles } from "./packages/core/src/geometry/transform-zones.ts";'
                           b'export { SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y, SIZE_PILL_HEIGHT, '

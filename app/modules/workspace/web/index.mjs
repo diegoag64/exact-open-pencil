@@ -3,7 +3,7 @@ import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
-import { panelNumber, hasTransformHandles, SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y,
+import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y,
   SIZE_PILL_HEIGHT, SIZE_PILL_RADIUS, SIZE_PILL_TEXT_OFFSET_Y } from "./zoom.mjs";
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
@@ -152,7 +152,8 @@ function drawScene(ctx, snapshot, rows, images, moving, selection) {
   const left = -e / a, top = -f / a;
   const right = (ctx.canvas.width - e) / a, bottom = (ctx.canvas.height - f) / a;
   const outlines = [];
-  const candidates = sceneCandidates(snapshot, rows, images, moving, selection, left, top, right, bottom);
+  const candidates = sceneCandidates(snapshot, rows, images, moving, selection,
+    left, top, right, bottom, tileWorldSize(exactTileLevel(a)));
   for (const row of candidates) {
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }

@@ -7,7 +7,7 @@ const images = new Map(rows.map(({ id }) =>
 images.delete(0);
 images.set(150, { bitmap: { width: 3020, height: 20 }, dx: -3010, dy: 0 });
 const query = (page, left, moving = null, selection = []) =>
-  sceneCandidates(page, page, images, moving, selection, left, -5, left + 40, 5);
+  sceneCandidates(page, page, images, moving, selection, left, -5, left + 40, 5, 40);
 const first = query(rows, 0);
 assert(first.length < 20 && first.includes(rows[1]) && first.includes(rows[150]));
 assert.deepEqual(first, rows.filter(row => first.includes(row)));
@@ -23,3 +23,16 @@ images.set(199, { bitmap: { width: 4000, height: 20 }, dx: -3980, dy: 0 });
 const next = query([...rows], 0);
 assert(next.includes(rows[199]) && !next.includes(rows[150]));
 console.log("Scene chunks passed", first.length, next.length);
+// At a 2x device scale one 512px tile spans 256 world units.
+const page = [...rows];
+const pan = left => sceneCandidates(page, page, images, null, [], left, -5, left + 40, 5, 256);
+const tile = pan(0);
+assert.equal(pan(216), tile);
+const across = pan(216.01);
+assert.notEqual(across, tile);
+assert(across.includes(rows[22]));
+assert.notEqual(pan(0), tile); // Only the last result survives.
+const negative = pan(-256);
+assert.equal(pan(-40), negative);
+assert.notEqual(pan(-39.99), negative);
+console.log("Tile search reuse passed");

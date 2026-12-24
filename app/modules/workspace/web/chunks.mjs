@@ -24,13 +24,22 @@ function build(rows, images, start, end) {
 
 // Keep adjacent paint operations together. Exact ink tests still run
 // on each candidate. Selection and transient moves need the full list.
-export function sceneCandidates(snapshot, rows, images, moving, selection, left, top, right, bottom) {
+export function sceneCandidates(snapshot, rows, images, moving, selection, left, top, right, bottom, size) {
   if (rows.length <= 8 || moving?.group || moving?.id != null || selection.length) return rows;
   let root = indexes.get(snapshot);
   if (!root) {
     root = build(rows, images, 0, rows.length);
     indexes.set(snapshot, root);
   }
+  // Keep one search per snapshot. Snap out to whole device tiles so a
+  // nearby pan can reuse candidates. Never round a viewport edge inward.
+  left = Math.min(left, Math.floor(left / size) * size);
+  top = Math.min(top, Math.floor(top / size) * size);
+  right = Math.max(right, Math.ceil(right / size) * size);
+  bottom = Math.max(bottom, Math.ceil(bottom / size) * size);
+  const last = root.search;
+  if (last && left === last.left && right === last.right && top === last.top && bottom === last.bottom)
+    return last.result;
   const result = [];
   function visit(node) {
     if (node.right <= left || node.bottom <= top || node.left >= right || node.top >= bottom) return;
@@ -42,5 +51,6 @@ export function sceneCandidates(snapshot, rows, images, moving, selection, left,
     }
   }
   visit(root);
+  root.search = { left, top, right, bottom, result };
   return result;
 }
