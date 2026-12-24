@@ -12020,7 +12020,42 @@ async function pageWorker(browser, engine) {
   }
 }
 
+async function paintDashes(browser, engine) {
+  const rows = JSON.parse(await readFile(capture + "/overlap-dashes.json", "utf8"));
+  assert.equal(rows.length, 6);
+  const tab = await browser.newPage({ locale: "en", colorScheme: "light",
+    viewport: { width: 2000, height: 1200 }, deviceScaleFactor: 1 });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/overlap-dashes.fig");
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    await tab.screenshot({ path: capture + "/" + engine + "-dashes.png" });
+    for (const row of rows) {
+      const samples = await canvas.evaluate((c, { x, y, alpha }) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected 1× at 100%");
+        return alpha.map((_, i) => ctx.getImageData(e + x + 2 * i, f + y, 1, 1).data[3]);
+      }, row);
+      const delta = samples.map((v, i) => Math.abs(v - row.alpha[i]));
+      const rms = Math.sqrt(delta.reduce((sum, d) => sum + d * d, 0) / delta.length);
+      // Use the pinned expectFigmaRow limits on each row independently.
+      console.log(engine, row.name, "max", Math.max(...delta), "rms", rms);
+      assert(Math.max(...delta) <= 10 && rms <= 3, engine + " dashed outline " + row.name);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function paintOverlap(browser, engine) {
+  await paintDashes(browser, engine);
   const expected = JSON.parse(await readFile(capture + "/overlap.json", "utf8"));
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", colorScheme: "light",

@@ -61,3 +61,34 @@ for (const dpr of [1, 2]) {
   }
 }
 await Bun.write(path + ".json", JSON.stringify(expected));
+
+// Keep the six Figma 126 sample rows in the pinned test. Read the
+// numeric arrays as data, without running the test module.
+const source = await Bun.file("packages/core/tests/canvas/strokes/outlined-dashes.test.ts").text();
+const dashes = new SceneGraph();
+const rows = [];
+function dashed(name, props, y, x0, x1, align = "CENTER") {
+  const match = source.match(new RegExp(name + ": (\\[[\\d,\\s]+\\])"));
+  if (!match) throw Error("Missing Figma row " + name);
+  const alpha = JSON.parse(match[1]);
+  if (alpha.length !== (x1 - x0) / 2 + 1) throw Error("Wrong sample count for " + name);
+  const left = (rows.length % 3) * 400, top = Math.floor(rows.length / 3) * 300;
+  const host = dashes.createNode("FRAME", dashes.getPages()[0].id, {
+    name, x: left, y: top, width: 400, height: 300, fills: [], clipsContent: true,
+  });
+  dashes.createNode("RECTANGLE", host.id, {
+    x: 120, y: 70, width: 150, height: 90, fills: [], strokeWeight: 8, strokeAlign: align,
+    strokes: [{ type: "SOLID", color: { r: 0, g: 0, b: 1, a: 1 }, opacity: 1,
+      visible: true, weight: 8, align, dashPattern: [20, 10] }],
+    ...props,
+  });
+  rows.push({ name, x: left + x0, y: top + y, alpha });
+}
+dashed("roundCaps", { strokeCap: "ROUND" }, 70, 112, 280);
+dashed("squareCaps", { strokeCap: "SQUARE" }, 70, 112, 280);
+dashed("insideRoundCaps", { strokeCap: "ROUND" }, 76, 112, 280, "INSIDE");
+dashed("roundJoin", { strokeJoin: "ROUND" }, 67, 110, 160);
+dashed("bevelJoin", { strokeJoin: "BEVEL" }, 67, 110, 160);
+dashed("smoothed", { width: 170, height: 100, cornerRadius: 25, cornerSmoothing: 0.6 }, 66, 112, 170);
+await Bun.write(path + "-dashes.fig", (await figFormat.writeDocument(dashes)).data);
+await Bun.write(path + "-dashes.json", JSON.stringify(rows));
