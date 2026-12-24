@@ -7939,6 +7939,11 @@ async function nestedFrame(browser, engine) {
     await tab.mouse.dblclick(left + 55, top + 45);
     await board.waitFor();
     assert.equal(await selection(), "", engine + " double-click empty Inset");
+    await tab.keyboard.down("Meta");
+    await tab.mouse.click(left + 110, top + 90, { button: "right" });
+    await tab.keyboard.up("Meta");
+    await board.waitFor();
+    assert.equal(await selection(), inset, engine + " secondary click stays shallow");
   } finally {
     await tab.close();
   }

@@ -395,4 +395,6 @@
 
 [Match nested hover to plain presses](../evidence/0203.md#match-nested-hover-to-plain-presses) checks ordinary and modified hover on both hosts.
 
-Next in step 3, check web secondary clicks inside a frame.
+[Keep web secondary clicks shallow](../evidence/0203.md#keep-web-secondary-clicks-shallow) checks a modified right click on a closed frame.
+
+Next in step 3, check mixed selections on a nested press.
