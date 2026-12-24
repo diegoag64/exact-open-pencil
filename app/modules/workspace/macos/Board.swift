@@ -2469,7 +2469,9 @@ final class Board: NSView, NSTextFieldDelegate {
         nestedPress = (index, hit.id)
       }
       if sendingWheel, !secondary, event.modifierFlags.intersection([.shift, .command]).isEmpty,
-         let hit, event.clickCount == 2, nestedPress?.index == index, nestedPress?.id == hit.id,
+         let hit, hit.nested == true, event.clickCount == 2,
+         (nestedPress?.index == index && nestedPress?.id == hit.id) ||
+           (afterEdit == nil && index == (state.activePane ?? 0) && selected.contains(hit.id)),
          let target = state.layerHit(in: index, at: world, scale: pane.scale, drill: true) {
         afterEdit = nil
         nestedPress = nil
@@ -2482,6 +2484,9 @@ final class Board: NSView, NSTextFieldDelegate {
       } else {
         ids = hit.map { (secondary || $0.nested == true) && selected.contains($0.id) ? selected : [$0.id] } ?? []
       }
+      // The second press may arrive after the pan settles, while the
+      // first selection is still pending. Carry only its matching marker.
+      let pendingPress = nestedPress
       afterInspector { [weak self] in
         guard let self else { return }
         if self.state?.activePane != nil {
@@ -2490,6 +2495,7 @@ final class Board: NSView, NSTextFieldDelegate {
           self.window?.makeFirstResponder(self)
           self.apply(["kind": "select", "ids": ids])
         }
+        if self.busy { self.nestedPress = pendingPress }
       }
       return
     }

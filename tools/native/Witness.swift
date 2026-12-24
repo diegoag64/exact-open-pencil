@@ -1159,18 +1159,36 @@ extension Board {
         if trial == "nested-frame" || trial == "nested-turn" {
           guard let window, let rows = state?.rows, let children = rows.first?.parts,
                 children.count == 3, children[0].frame == true else { throw Failure("Missing inner frame") }
-          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = [], twice: Bool = false, pause: Bool = false) async throws {
+          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], flags: NSEvent.ModifierFlags = [], twice: Bool = false, pause: Bool = false, handoff: Bool = false, between: Bool = false) async throws {
+            var delivered = false
             let box = project(rows[0].box)
             let p = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
             for count in 1...(twice ? 2 : 1) {
               let event = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+              if handoff && count == 2 {
+                guard sendingWheel, let first = afterEdit else { throw Failure("Missing deferred press") }
+                afterEdit = { [weak self] in
+                  first()
+                  guard let self, self.busy, !self.sendingWheel else { return }
+                  delivered = true
+                  self.mouseDown(with: event)
+                  self.release(event)
+                }
+                continue
+              }
               mouseDown(with: event)
               release(event)
               if count == 1 && pause { try await settle() }
+              if count == 1 && between {
+                try await settle()
+                queueNavigation(at: CGPoint(x: singlePane.bounds.midX, y: singlePane.bounds.midY), dy: -2)
+                guard sendingWheel else { throw Failure("Missing intervening pan") }
+              }
             }
             try await settle()
+            if handoff && !delivered { throw Failure("Missing selection handoff") }
             guard state?.selection == expected, state?.revision == 0, state?.dirty == false
               else { throw Failure("Nested hit \(x),\(y) twice=\(twice) expected \(expected) got \(state?.selection ?? [])") }
           }
@@ -1262,6 +1280,17 @@ extension Board {
           guard sendingWheel else { throw Failure("Expected pending nested reversal") }
           try await press(110, 90, [leaf.id], twice: true)
           guard start == nil && state?.undo == nil else { throw Failure("Retained nested drag") }
+          try await press(190, 130, pair, flags: [.shift])
+          queueNavigation(at: at, dy: 2)
+          var misses: [String] = []
+          do { try await press(110, 90, [leaf.id], twice: true, handoff: true) }
+          catch { misses.append("Handoff: " + error.localizedDescription) }
+          if state?.selection == [leaf.id] { try await press(190, 130, pair, flags: [.shift]) }
+          guard state?.selection == pair else { throw Failure("Missing nested pair") }
+          do { try await press(110, 90, [leaf.id], twice: true, between: true) }
+          catch { misses.append("Intervening pan: " + error.localizedDescription) }
+          if !misses.isEmpty { throw Failure(misses.joined(separator: ", ")) }
+          guard start == nil && state?.undo == nil else { throw Failure("Retained handoff drag") }
           print("nested frame passed")
           return
         }

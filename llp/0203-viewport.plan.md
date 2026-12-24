@@ -543,4 +543,6 @@
 
 [Run browser viewport checks independently](../evidence/0203.md#run-browser-viewport-checks-independently) provides a focused command for the browser input and navigation cases.
 
-Next in step 3, check a second AppKit press across separate pan and selection replies.
+[Preserve nested clicks across pan replies](../evidence/0203.md#preserve-nested-clicks-across-pan-replies) checks the second click during a queued selection and during a later pan.
+
+Next in step 3, check hits beside the flattened outline of a circle.
