@@ -10141,7 +10141,7 @@ async function frameChild(browser, engine) {
   }
 }
 
-async function cardTap(browser, engine) {
+async function cardTap(browser, engine, reflected = false) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1280, height: 800 } });
   tab.setDefaultTimeout(30000);
   try {
@@ -10151,31 +10151,54 @@ async function cardTap(browser, engine) {
     await tab.getByTestId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
     await tab.getByTestId("home-open").click();
-    await (await pending).setFiles(capture + "/geometry.fig.500.fig");
+    const path = capture + "/geometry.fig." + (reflected ? "reflect-11" : "500");
+    await (await pending).setFiles(path + ".fig");
     const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
     await board.waitFor();
     const canvas = tab.locator("canvas[tabindex]:visible");
-    const label = await readFile(capture + "/geometry.fig.500.label", "utf8");
-    const point = await canvas.evaluate(c => {
+    const [x, y, label] = reflected
+      ? JSON.parse(await readFile(path + ".json", "utf8"))[0]
+      : [392, 217, await readFile(path + ".label", "utf8")];
+    const point = await canvas.evaluate((c, [x, y]) => {
       const m = c.getContext("2d").getTransform();
       const box = c.getBoundingClientRect();
-      return { x: box.x + m.e + 392 * m.a, y: box.y + m.f + 217 * m.d };
+      return { x: box.x + m.e + x * m.a, y: box.y + m.f + y * m.d };
+    }, [x, y]);
+    const camera = () => canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return [a, e, f];
     });
+    const initial = await camera();
     await canvas.evaluate(c => c.addEventListener("pointerdown", e => {
       if (e.pointerType === "touch") c.dataset.cardTouch = e.pointerId;
     }));
-    const released = () => canvas.evaluate(c => !!c.dataset.cardTouch && !c.hasPointerCapture(+c.dataset.cardTouch));
+    const surface = await canvas.elementHandle();
+    const released = () => surface.evaluate(c => !!c.dataset.cardTouch && !c.hasPointerCapture(+c.dataset.cardTouch));
     if (engine === "chromium") {
       const session = await tab.context().newCDPSession(tab);
-      for (const reason of ["cancel", "escape", "blur"]) {
+      for (const reason of ["cancel", "escape", "blur", "switch"]) {
         await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
         assert.equal(await released(), false);
         if (reason === "escape") await tab.keyboard.press("Escape");
         if (reason === "blur") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+        if (reason === "switch") {
+          await tab.getByTestId("home").evaluate(button => button.click());
+          await tab.getByTestId("file-search").waitFor();
+          assert(await released(), "switch before lift");
+        }
         await session.send("Input.dispatchTouchEvent", {
           type: reason === "cancel" ? "touchCancel" : "touchEnd", touchPoints: [],
         });
+        if (reason === "switch") await tab.getByTestId(/^tab-/).click();
         await board.waitFor();
+        if (reason === "switch") {
+          // The shell expands from the Home layout over several frames.
+          await tab.waitForFunction(([c, [scale, left, top]]) => {
+            const m = c.getContext("2d").getTransform();
+            return m.a === scale && m.e === left && m.f === top;
+          }, [surface, initial], { timeout: 3000 });
+        }
+        assert.deepEqual(await camera(), initial, reason);
         assert(await released(), reason);
         assert.equal(await board.getAttribute("data-selection"), "", reason);
       }
@@ -10183,6 +10206,7 @@ async function cardTap(browser, engine) {
     await tab.touchscreen.tap(point.x, point.y);
     await board.waitFor();
     assert(await released());
+    assert.deepEqual(await camera(), initial);
     assert.equal(await board.getAttribute("data-selection"), label, engine);
     assert.equal(await board.getAttribute("data-undo"), "");
   } finally {
@@ -11815,6 +11839,7 @@ async function viewportTests(browser, engine) {
   await insideBox(browser, engine);
   await frameChild(browser, engine);
   await cardTap(browser, engine);
+  await cardTap(browser, engine, true);
   await reflectedSection(browser, engine);
   await nestedBoard(browser, engine);
   await roundCard(browser, engine);

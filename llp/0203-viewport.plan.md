@@ -589,4 +589,6 @@
 
 [Release replaced layer bitmaps](../evidence/0203.md#release-replaced-layer-bitmaps) keeps live images constant during a same-ID repaint.
 
-Next in step 3, check touch capture across Home on a reflected layer.
+[Check touch capture across Home on a reflected layer](../evidence/0203.md#check-touch-capture-across-home-on-a-reflected-layer) checks the selected ID and the restored camera after cancellation.
+
+Next in step 3, cancel a touch move before lift.
