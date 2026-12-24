@@ -81,4 +81,6 @@
 
 [History during a queued move](../evidence/0203.md#history-during-a-queued-move) checks Redo while the first Undo is still pending.
 
-Next in step 1, check adding and removing rectangles with Shift.
+[Shift selection](../evidence/0203.md#shift-selection) checks adding and removing rectangles with the mouse.
+
+Next in step 1, check moving multiple selected rectangles together.

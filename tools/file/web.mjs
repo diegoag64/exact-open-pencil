@@ -6285,6 +6285,85 @@ async function frameBox(browser, engine) {
   }
 }
 
+async function shiftPick(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const id = await board.getAttribute("data-selection");
+    const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    const both = await board.getAttribute("data-children");
+    const second = await board.getAttribute("data-selection");
+    const field = tab.getByRole("spinbutton").first();
+    await field.fill("180");
+    await field.press("Enter");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    const pick = async (offset, expected) => {
+      await canvas.click({ position: { x: offset, y: 80 }, modifiers: ["Shift"] });
+      await idle();
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " shift toggle");
+      assert.equal(await board.getAttribute("data-revision"), "3");
+    };
+    await pick(80, [second, id].join(","));
+    assert(await field.isDisabled());
+    await tab.keyboard.down("Shift");
+    await tab.mouse.move(x + 80, y + 80);
+    await tab.mouse.down();
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    assert.equal(await board.getAttribute("data-selection"), [second, id].join(","));
+    await pick(240, id);
+    assert.equal(await field.inputValue(), "16");
+    await pick(80, "");
+    await pick(80, id);
+    await pick(240, both);
+    await pick(240, id);
+    await tab.keyboard.down("Shift");
+    await tab.mouse.move(x + 80, y + 80);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 110, y + 90);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle();
+    assert.equal(await board.getAttribute("data-selection"), id);
+    assert.equal(await field.inputValue(), "46");
+    assert.equal(await tab.getByRole("spinbutton").nth(1).inputValue(), "20");
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await canvas.nth(1).waitFor();
+    const inactive = tab.locator("section:not(.current) canvas:visible");
+    const active = tab.locator("section.current canvas");
+    const add = async expected => {
+      await inactive.click({ position: { x: 240, y: 80 }, modifiers: ["Shift"] });
+      await idle();
+      assert.equal(await board.getAttribute("data-selection"), expected);
+      assert(await active.evaluate(c => c.matches(":focus")));
+    };
+    await add(both);
+    await add(second);
+    await inactive.click({ position: { x: 100, y: 80 }, modifiers: ["Shift"] });
+    await idle();
+    assert.equal(await board.getAttribute("data-selection"), second);
+    assert.equal(await board.getAttribute("data-revision"), "4");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function selectBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7161,6 +7240,7 @@ async function localeSearch(browser, engine) {
   await firstMove(browser, engine);
   await splitMove(browser, engine);
   await selectBox(browser, engine);
+  await shiftPick(browser, engine);
   await frameBox(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);

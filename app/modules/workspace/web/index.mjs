@@ -1077,7 +1077,11 @@ class Workspace {
       await this.applyOnce(intent, request);
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, removeOnClick } = this.pendingEdits.shift();
+        if (removeOnClick) {
+          await this.applyOnce({ kind: "select", ids: removeOnClick });
+          continue;
+        }
         if (history) {
           if (this.state[history]) {
             if (fromPalette && !this.draft) this.activeCanvas().focus();
@@ -1882,8 +1886,26 @@ class Workspace {
       c.setPointerCapture(e.pointerId);
       const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
         canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      if (e.shiftKey && e.pointerType === "mouse" && !hit.locked && !this.busy) {
+        const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+        if (selected.includes(hit.id)) {
+          // A Shift click removes on release. A drag keeps its selection.
+          drag.removeOnClick = selected.filter(id => id !== hit.id);
+          if (selected.length > 1) drag.toggleOnly = true;
+          if (!activate) return;
+        } else if (selected.length) {
+          const ids = [...selected, hit.id];
+          this.drag = null;
+          c.releasePointerCapture(e.pointerId);
+          if (activate) {
+            e.preventDefault();
+            return this.command("focusPane", { index, ids });
+          }
+          return this.apply({ kind: "select", ids });
+        }
+      }
       if (activate || hit !== this.selected()) {
-        const ids = [hit.id];
+        const ids = drag.toggleOnly ? this.state.paneSelections[index] : [hit.id];
         const selection = activate
           ? this.apply(null, { op: "focusPane", index, ids, revision: this.state.revision })
           : this.apply({ kind: "select", ids });
@@ -1892,7 +1914,7 @@ class Workspace {
           if (this.closed) return;
           if (activate && this.activeCanvas() !== c && this.host.shadowRoot.activeElement === c)
             this.activeCanvas().focus({ preventScroll: true });
-          if (this.drag === drag && (this.activeCanvas() !== c || this.selected()?.id !== hit.id))
+          if (this.drag === drag && (this.activeCanvas() !== c || !this.state.selection.includes(hit.id)))
             this.cancelMove();
         });
       }
@@ -2017,6 +2039,7 @@ class Workspace {
         if (!isPastPointerDragThreshold(this.drag.startX, this.drag.startY, e.clientX, e.clientY)) return;
         this.drag.dragStarted = true;
       }
+      if (this.drag.toggleOnly) return;
       const row = this.drag.origin;
       let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
       if (e.shiftKey) {
@@ -2038,8 +2061,14 @@ class Workspace {
       }
       // Layer moves commit the last preview, including its axis lock.
       if (!this.drag.id) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly } = this.drag;
       this.drag = null;
+      if (removeOnClick && !dragStarted) {
+        if (this.busy) this.pendingEdits.push({ removeOnClick });
+        else this.apply({ kind: "select", ids: removeOnClick });
+        return;
+      }
+      if (toggleOnly) return;
       if (zoomTool) return zoomTool.commit();
       if (tap) {
         if (index !== (this.state.activePane ?? 0)) return this.command("focusPane", { index, ids: tap });
