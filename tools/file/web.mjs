@@ -6417,6 +6417,26 @@ async function queuedSection(browser, engine, mode = "touch") {
   }
 }
 
+async function observeDimensions(canvas) {
+  await canvas.evaluate(c => {
+    const ctx = c.getContext("2d"), draw = ctx.fillText;
+    ctx.fillText = function (text, ...args) {
+      if (text.includes(" × ")) {
+        const { a, b, e, f } = this.getTransform();
+        c.label = { text, a, b, e, f };
+      }
+      return draw.call(this, text, ...args);
+    };
+  });
+}
+
+async function checkDimensions(canvas, text, x, y, angle, ratio = 1) {
+  const label = await canvas.evaluate(c => c.label);
+  assert.equal(label?.text, text);
+  assert(Math.hypot(label.a / ratio - Math.cos(angle), label.b / ratio - Math.sin(angle)) < 0.00001);
+  assert(Math.hypot(label.e / ratio - x, label.f / ratio - y) < 0.01);
+}
+
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
     for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee", "turned-title", "diagonal-caption"])
@@ -6454,24 +6474,10 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
     }
-    if (scene === "diagonal-caption" || scene === "turned-title") {
-      await canvas.evaluate(c => {
-        const ctx = c.getContext("2d"), draw = ctx.fillText;
-        ctx.fillText = function (text, ...args) {
-          if (text.includes(" × ")) {
-            const { a, b, e, f } = this.getTransform();
-            c.label = { text, a, b, e, f };
-          }
-          return draw.call(this, text, ...args);
-        };
-      });
-    }
+    if (scene === "diagonal-caption" || scene === "turned-title") await observeDimensions(canvas);
     async function checkLabel(text, dx, dy, angle) {
-      const label = await canvas.evaluate(c => c.label);
       const box = await canvas.boundingBox();
-      assert.equal(label?.text, text);
-      assert(Math.hypot(label.a - Math.cos(angle), label.b - Math.sin(angle)) < 0.00001);
-      assert(Math.hypot(label.e + box.x - x - dx, label.f + box.y - y - dy) < 0.01);
+      await checkDimensions(canvas, text, x + dx - box.x, y + dy - box.y, angle);
     }
     if (scene === "diagonal-caption") {
       await press(140, 60, "Caption", "right");
@@ -7045,6 +7051,7 @@ async function navigationReversals(browser, engine, leaves = 0, nestedMaterial =
         const { a, e, f } = el.getContext("2d").getTransform();
         return [a, e, f].map(v => v / devicePixelRatio);
       });
+      if (caption) await observeDimensions(canvas);
       let [zoom, x, y] = await camera();
       if (leaves) {
         // Pinned large-document.ts uses 240 by 236 cards with 32 point gaps.
@@ -7092,6 +7099,7 @@ async function navigationReversals(browser, engine, leaves = 0, nestedMaterial =
           }
         } while (i < wheel.length && wheel[i].deltaY * wheel[start].deltaY > 0);
         await canvas.evaluate(async (el, events) => {
+          el.label = null;
           const t = performance.now() - events[0].timeMs;
           for (const init of events) {
             const delay = t + init.timeMs - performance.now();
@@ -7112,6 +7120,11 @@ async function navigationReversals(browser, engine, leaves = 0, nestedMaterial =
         const actual = await camera();
         assert(Math.abs(actual[0] - zoom) < 0.00001 && Math.hypot(actual[1] - x, actual[2] - y) < 0.01,
           engine + " settled camera " + leaves + " " + name + " event " + i);
+        if (caption) {
+          const shift = 100 * Math.SQRT1_2;
+          await checkDimensions(canvas, "200 × 40", x + (200 + shift) * zoom,
+            y + (120 + shift) * zoom, -Math.PI / 4, devicePixelRatio);
+        }
         checkpoints.push({ name, events: i, selected, expected: [zoom, x, y], actual });
       }
     } finally {

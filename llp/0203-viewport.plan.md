@@ -515,4 +515,6 @@
 
 [Show group dimensions in AppKit](../evidence/0203.md#show-group-dimensions-in-appkit) draws one upright label below the combined world bounds of selected layers.
 
-Next in step 3, check the caption label throughout browser navigation reversals.
+[Track rotated dimensions through camera reversals](../evidence/0203.md#track-rotated-dimensions-through-camera-reversals) checks the caption anchor, angle and text at each of ten pauses per browser.
+
+Next in step 3, distinguish an upright size label from a rotated one in the AppKit bitmap.
