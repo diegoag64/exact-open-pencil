@@ -575,4 +575,6 @@
 
 [Follow rounded frame corners on hover](../evidence/0203.md#follow-rounded-frame-corners-on-hover) uses a separate drawing path while preserving rectangular frame hits.
 
-Next in step 3, select the leading painted frame with a modified padding press.
+[Select the leading painted frame](../evidence/0203.md#select-the-leading-painted-frame) allows Command on padding while keeping plain presses available for marquee selection.
+
+Next in step 3, replay the navigation traces on a reflected nested selection.

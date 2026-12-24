@@ -3102,7 +3102,7 @@ extension Board {
           let cell = grid.contents?.first, cell.name == "Cell",
           let label = cell.contents?.first, label.name == "Label"
       else { throw Failure("Missing nested board") }
-    let point = project(CGRect(x: 200, y: 200, width: 0, height: 0)).origin
+    var point = project(CGRect(x: 200, y: 200, width: 0, height: 0)).origin
     func press(_ count: Int, _ flags: NSEvent.ModifierFlags = []) {
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: flags,
@@ -3159,6 +3159,11 @@ extension Board {
     try await check(nil)
     press(1, .command)
     try await check(label)
+    point = project(CGRect(x: 110, y: 270, width: 0, height: 0)).origin
+    press(1)
+    try await check(nil)
+    press(1, .command)
+    try await check(state?.rows.first)
     print("nested board passed")
   }
 

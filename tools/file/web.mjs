@@ -10234,6 +10234,16 @@ async function nestedBoard(browser, engine) {
     await check("");
     await canvas.click({ position, modifiers: ["Meta"] });
     await check("Label");
+    const padding = await canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + 110 * m.a, y: m.f + 270 * m.d };
+    });
+    for (const modifier of ["Meta", "Control"]) {
+      await canvas.click({ position: padding });
+      await check("");
+      await canvas.click({ position: padding, modifiers: [modifier] });
+      await check("Board");
+    }
   } finally {
     await tab.close();
   }

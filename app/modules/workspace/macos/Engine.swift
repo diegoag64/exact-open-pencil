@@ -245,7 +245,7 @@ struct Layer: Decodable {
         return locked == true ? self : hit
       }
       if let empty { return locked == true ? self : empty }
-      guard secondary || guide || (deep && section == true), hasPaint == true else { return nil }
+      guard secondary || guide || deep, hasPaint == true else { return nil }
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())

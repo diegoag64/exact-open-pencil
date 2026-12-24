@@ -2109,7 +2109,8 @@ class Workspace {
   hoverLayer(index, event) {
     const row = this.canvasHit(index, event);
     const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-    const show = row && (!row.frame || row.ownsGaps || (row.nested && row.contents)) &&
+    const show = row && (!row.frame || row.ownsGaps || (row.nested && row.contents) ||
+      (row.hasPaint && (event.metaKey || event.ctrlKey))) &&
       !selected.includes(row.id);
     if (!show || this.hover?.index !== index || this.hover.row !== row) {
       this.clearHover();
@@ -2271,7 +2272,7 @@ class Workspace {
           if (includeLocked || e.metaKey || e.ctrlKey) return row;
           return background ? { ...row, parts: row.contents } : undefined;
         }
-        if (row.parts && (!background || !row.hasPaint)) continue;
+        if (row.parts && (!row.hasPaint || (!background && !e.metaKey && !e.ctrlKey))) continue;
         return row;
       }
     }
@@ -2859,8 +2860,8 @@ class Workspace {
       // can replace a live marquee with a pinch before selection commits.
       const canMarquee = e.pointerType === "mouse" || e.pointerType === "touch";
       const tapSection = target?.section && !canMarquee && !prior.length;
-      const deepSection = target?.section && (e.metaKey || e.ctrlKey);
-      const hit = scope && !tapSection && !deepSection ? null : target;
+      const deepPress = (target?.section || target?.hasPaint) && (e.metaKey || e.ctrlKey);
+      const hit = scope && !tapSection && !deepPress ? null : target;
       // A plain press on a selected child keeps the rest of the selection.
       const pressIds = hit?.nested && prior.includes(hit.id) ? prior : hit ? [hit.id] : [];
       if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {

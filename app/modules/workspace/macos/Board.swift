@@ -931,7 +931,9 @@ final class Board: NSView, NSTextFieldDelegate {
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     guard let row = state.layerHit(in: index, at: world, scale: pane.scale,
                                    deep: command),
-          row.frame != true || row.ownsGaps == true || (row.nested == true && row.contents != nil), !(state.paneSelections?[index] ?? state.selection).contains(row.id)
+          row.frame != true || row.ownsGaps == true || (row.nested == true && row.contents != nil) ||
+            (command && row.hasPaint == true),
+          !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
     if hover?.index == index && hover?.id == row.id { return }
     hover = (index, row.id)
