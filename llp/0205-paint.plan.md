@@ -113,4 +113,6 @@
 
 [Pan and cancel across web tile edges](../evidence/0205.md#pan-and-cancel-across-web-tile-edges) checks live pan and recovery on Escape.
 
-Next in step 1, handle web canvas context loss and restoration.
+[Restore the web scene after canvas loss](../evidence/0205.md#restore-the-web-scene-after-canvas-loss) checks release and full repaint on synthetic events.
+
+Next in step 1, invalidate cached layers on opacity changes.

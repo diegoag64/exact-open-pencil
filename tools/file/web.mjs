@@ -7726,6 +7726,19 @@ async function gridWheel(browser, engine) {
     assert.equal(returned, count);
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     console.log(engine, "tile pan", count, remaining, returned);
+    // Simulate the canvas event sequence without resetting a real GPU.
+    await canvas.evaluate(c => {
+      c.dispatchEvent(new Event("contextlost"));
+      c.width = c.width;
+    });
+    assert.equal((await tileStats())[1], 0);
+    assert(await canvas.evaluate(c => c.toDataURL()) !== clean);
+    await canvas.evaluate(c => c.dispatchEvent(new Event("contextrestored")));
+    const [recovered, current] = await tileStats();
+    assert.equal(current, count);
+    assert.equal(recovered, cancelled + count);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    console.log(engine, "canvas restored", current);
     const layers = await tab.evaluate(() => window.liveBitmaps());
     await tab.getByTestId("home").click();
     await tab.getByTestId("home-new-design").waitFor();
@@ -7737,7 +7750,7 @@ async function gridWheel(browser, engine) {
     assert.equal((await tileStats())[1], count);
     assert.equal(await canvas.evaluate(c => c.toDataURL()) === clean, true);
     const [restored] = await tileStats();
-    assert(restored >= cancelled + count);
+    assert(restored >= recovered + count);
     console.log(engine, "tiles after Home", count, layers);
     await tab.evaluate(() => { window.tileAttempts = 0; window.failTile = true; });
     await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
@@ -8141,6 +8154,27 @@ async function wheelPan(browser, engine) {
     await tab.evaluate(() => window.resumePan());
     await tab.locator('[data-revision="2"][data-redo="Create rectangle"]').waitFor();
     await originAt(-21, 45);
+    // Let the worker settle each pan separately while painting is suspended.
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await tab.evaluate(() => {
+      window.panReplies = 0;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op === "zoomPane")
+          this.addEventListener("message", () => window.panReplies++, { once: true });
+        return post.call(this, message, ...args);
+      };
+    });
+    await canvas.evaluate(c => c.dispatchEvent(new Event("contextlost")));
+    for (let i = 1; i <= 2; i++) {
+      await pan([{ deltaX: 5 }]);
+      await tab.waitForFunction(n => window.panReplies === n, i);
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    }
+    await canvas.evaluate(c => c.dispatchEvent(new Event("contextrestored")));
+    await originAt(-41, 45);
+    console.log(engine, "restored two pans");
+
   } finally {
     await tab.close();
   }

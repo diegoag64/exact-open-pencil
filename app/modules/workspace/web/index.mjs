@@ -618,7 +618,18 @@ class Workspace {
         zoom.value = "current";
         this.command("zoomPane", { index, level });
       };
-      return { section, activate, zoom, map: section.querySelector(".minimap"), canvas: section.querySelector("canvas") };
+      const canvas = section.querySelector("canvas");
+      const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas };
+      canvas.addEventListener("contextlost", () => {
+        pane.lost = true;
+        releaseTiles(pane);
+      });
+      canvas.addEventListener("contextrestored", () => {
+        pane.lost = false;
+        if (!this.closed && this.state && index < (this.state.paneSelections?.length ?? 1))
+          this.paintPane(pane, index);
+      });
+      return pane;
     });
     this.bindFileMenu();
     // Chromium does not always light-dismiss a popover on secondary press.
@@ -2130,6 +2141,8 @@ class Workspace {
     };
     const left = pane.left = anchor?.left ?? offset(width, x, w, 32, camera?.x);
     const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
+    // Navigation still needs the current camera while drawing is unavailable.
+    if (pane.lost) return;
     const preview = this.drag?.canvas === canvas && this.drag.pan;
     const displayScale = preview?.zoom ?? scale;
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
