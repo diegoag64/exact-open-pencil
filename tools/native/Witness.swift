@@ -2137,6 +2137,18 @@ extension Board {
     release(ruler)
     try await settle()
     guard state?.activePane == 0, state?.paneSelections == selections else { throw Failure("Ruler activation") }
+    for secondary in [true, false] {
+      let targetPane = secondary ? 1 : 0
+      let area = panes[targetPane].bounds
+      let event = NSEvent.mouseEvent(with: secondary ? .rightMouseDown : .leftMouseDown,
+        location: convert(CGPoint(x: area.minX + 10, y: area.midY), to: nil),
+        modifierFlags: secondary ? [] : [.control], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      if secondary { rightMouseDown(with: event) } else { mouseDown(with: event); release(event) }
+      try await settle()
+      guard state?.activePane == targetPane, state?.paneSelections == selections
+        else { throw Failure("Secondary ruler activation") }
+    }
     // A click on the inactive pane must select its own rectangle.
     let target = panes[1].project(detail.box)
     let position = convert(CGPoint(x: target.midX, y: target.midY), to: nil)

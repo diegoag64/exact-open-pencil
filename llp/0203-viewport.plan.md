@@ -291,4 +291,6 @@
 
 [Drag macOS page guides from rulers](../evidence/0203.md#drag-macos-page-guides-from-rulers) checks both axes and cancellation.
 
+[Activate a macOS pane through a secondary ruler press](../evidence/0203.md#activate-a-macos-pane-through-a-secondary-ruler-press) checks right-click and Control-click.
+
 Next in step 3, drag guides onto macOS frames.

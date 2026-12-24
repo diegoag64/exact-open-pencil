@@ -1795,7 +1795,7 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
     if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
-      if !secondary, let active = state.activePane, active != index {
+      if let active = state.activePane, active != index {
         paneCommand("focusPane", index: index)
       } else if !secondary, !busy, !state.framed, !hiddenGuides.contains(active),
                 (p.x < pane.bounds.minX + 20) != (p.y < pane.bounds.minY + 20),
