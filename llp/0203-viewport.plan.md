@@ -233,4 +233,6 @@
 
 [Pad macOS filled rectangle hits](../evidence/0203.md#pad-macos-filled-rectangle-hits) checks straight and curved edges at two scales.
 
-Next in step 3, check hollow rectangle strokes on macOS.
+[Hit hollow macOS rectangles](../evidence/0203.md#hit-hollow-macos-rectangles) checks stroke reach and the empty center.
+
+Next in step 3, check smoothed macOS hover pixels.

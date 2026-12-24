@@ -17,7 +17,14 @@ struct Layer: Decodable {
     let topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius: CGFloat
     let independentCorners, flipX, flipY: Bool
     struct Paint: Decodable {}
-    let fills, strokes: [Paint]
+    struct Stroke: Decodable {
+      let weight: CGFloat?
+      let align: String?
+    }
+    let fills: [Paint]
+    let strokes: [Stroke]
+    let strokeWeight: CGFloat?
+    let independentStrokeWeights: Bool?
   }
   let outline: Outline?
 
@@ -95,18 +102,34 @@ struct Layer: Decodable {
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
-    guard let outline, !outline.fills.isEmpty, outline.strokes.isEmpty, scale > 0
+    guard let outline, scale > 0, outline.strokes.isEmpty || outline.independentStrokeWeights != true
       else { return localBox.contains(local) ? self : nil }
     // Core LAYER_HIT_PAD is in screen points. Keep container clipping
     // exact. Match the web bounds check, then probe in local coordinates.
     let pad = 3.5 / scale
-    let bounds = worldBox.insetBy(dx: -pad, dy: -pad)
+    var inner: CGFloat = 0, outer: CGFloat = 0
+    for stroke in outline.strokes {
+      let weight = stroke.weight ?? outline.strokeWeight ?? 0
+      guard weight > 0 else { continue }
+      switch stroke.align {
+      case "INSIDE": inner = max(inner, weight)
+      case "OUTSIDE": outer = max(outer, weight)
+      default:
+        inner = max(inner, weight / 2)
+        outer = max(outer, weight / 2)
+      }
+    }
+    guard !outline.fills.isEmpty || inner > 0 || outer > 0 else { return nil }
+    let reach = pad + max(inner, outer)
+    let bounds = worldBox.insetBy(dx: -reach, dy: -reach)
     guard point.x >= bounds.minX, point.x <= bounds.maxX,
           point.y >= bounds.minY, point.y <= bounds.maxY else { return nil }
     let curve = roundedPath
-    if localBox.contains(local), curve?.contains(local) != false { return self }
+    let inside = localBox.contains(local) && curve?.contains(local) != false
+    if inside && !outline.fills.isEmpty { return self }
+    let distance = pad + (inside ? inner : outer)
     let path = curve ?? CGPath(rect: localBox, transform: nil)
-    let band = path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1)
+    let band = path.copy(strokingWithWidth: 2 * distance, lineCap: .round, lineJoin: .round, miterLimit: 1)
     return band.contains(local) ? self : nil
   }
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }

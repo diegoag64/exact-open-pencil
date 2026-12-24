@@ -828,6 +828,22 @@ extension Board {
             move(cornerPoint - 3, cornerPoint - 3)
             guard hover == nil, state?.revision == 0 else { throw Failure("Excess curve padding") }
           }
+          guard let stroke = state?.rows.last, stroke.id != row.id else { throw Failure("Expected stroke") }
+          for level: CGFloat in [2, 1] {
+            if level != scale {
+              wheelInput(at: origin, dx: 0, dy: -50, flags: [.control])
+              try await settle()
+            }
+            box = project(stroke.box)
+            move(box.width / 2, box.height / 2)
+            guard hover == nil else { throw Failure("Hollow stroke center hit") }
+            move(-12 * level - 3, box.height / 2)
+            guard hover?.id == stroke.id else { throw Failure("Outside stroke miss") }
+            move(-12 * level - 4, box.height / 2)
+            guard hover == nil else { throw Failure("Excess outside stroke") }
+            move(4, box.height / 2)
+            guard hover == nil else { throw Failure("Outside stroke reached interior") }
+          }
           print("rounded hover passed")
           return
         }
