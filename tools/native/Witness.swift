@@ -1434,12 +1434,12 @@ extension Board {
         if trial == "selection-keys" {
           guard let window, let frame = state?.rows.first, let parts = frame.parts,
                 parts.count == 4, window.makeFirstResponder(self) else { throw Failure("Expected frame children") }
-          @MainActor func press(_ code: UInt16, shift: Bool = false) async throws {
+          @MainActor func press(_ code: UInt16, shift: Bool = false, repeating: Bool = false) async throws {
             let text = code == 48 ? (shift ? "\u{19}" : "\t") : code == 53 ? "\u{1b}" : "\r"
             window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, characters: text, charactersIgnoringModifiers: text,
-              isARepeat: false, keyCode: code)!)
+              isARepeat: repeating, keyCode: code)!)
             try await settle()
           }
           @MainActor func rapidTabs() async throws {
@@ -1456,6 +1456,11 @@ extension Board {
           try await rapidTabs()
           guard state?.selection == [parts[3].id], window.firstResponder === self
             else { throw Failure("Single pane pending Tab") }
+          try await press(48, repeating: true)
+          guard state?.selection == [parts[2].id] else { throw Failure("Held sibling Tab") }
+          try await press(48, shift: true, repeating: true)
+          try await press(36, shift: true, repeating: true)
+          guard state?.selection == [parts[3].id] else { throw Failure("Held reverse Tab or Return") }
           apply(["kind": "select", "ids": [parts[0].id]])
           try await settle()
           for (shift, index) in [(false, 3), (false, 2), (true, 3), (true, 0)] {

@@ -1926,7 +1926,7 @@ final class Board: NSView, NSTextFieldDelegate {
     guard window?.firstResponder === self, let state, !state.tour,
           !state.selection.isEmpty, (!busy || sendingWheel), start == nil, resizing == nil else { return false }
     func select(_ ids: [String]) {
-      guard !event.isARepeat else { return }
+      guard event.keyCode == 48 || !event.isARepeat else { return }
       let pane = state.activePane
       afterInspector { [weak self] in
         guard let self else { return }

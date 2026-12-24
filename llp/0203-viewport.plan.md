@@ -375,4 +375,6 @@
 
 [Adjust wheel and trackpad zoom speed](../evidence/0203.md#adjust-wheel-and-trackpad-zoom-speed) checks seven local speeds, reset, persistence and gesture scaling.
 
-Next in step 3, check selection inside a nested frame.
+[Repeat macOS sibling steps after the reply](../evidence/0203.md#repeat-macos-sibling-steps-after-the-reply) checks held Tab and Shift+Tab after a settled step.
+
+Next in step 3, check the nested frame target.
