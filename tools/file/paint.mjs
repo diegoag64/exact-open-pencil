@@ -823,3 +823,22 @@ const nextSky = aurora.createNode("RECTANGLE", secondWhite.id, {
 });
 aurora.updateNode(nextSky.id, { pluginData: withShaderPaints(nextSky, nextSky.fills, [stale.shader]) });
 await Bun.write(path + "-aurora-pages.fig", (await figFormat.writeDocument(aurora)).data);
+
+const atlas = new SceneGraph();
+const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
+  width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],
+});
+for (const [i, type] of [
+  "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
+  "Aurora", "ImageTexture",
+].entries()) {
+  const component = i === 8 ? { type, props: { speed: 2 } } : { type };
+  const { paint, shader } = createShaderPaint({ components: [component] });
+  atlas.images.set(shader.image, posterBytes);
+  const card = atlas.createNode("RECTANGLE", field.id, {
+    name: type, x: 12 + i % 4 * 208, y: 12 + Math.floor(i / 4) * 148,
+    width: 200, height: 140, fills: [paint],
+  });
+  atlas.updateNode(card.id, { pluginData: withShaderPaints(card, [paint], [shader]) });
+}
+await Bun.write(path + "-procedural.fig", (await figFormat.writeDocument(atlas)).data);

@@ -18,14 +18,20 @@ self.onmessage = ({ data }) => {
   );
 };
 
-// Request only the built-in, input-free Aurora preset. Imported properties,
+const procedural = new Set([
+  "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
+]);
+
+// Request only built-in, input-free defaults. Imported properties,
 // textures and URLs never reach the browser renderer. Keep saved frames on
 // unsupported hosts and bound the time spent preparing a page.
 function pageRasterizer() {
   let deadline;
   return {
     render(preset, { width, height }, input) {
-      if (input || JSON.stringify(preset) !== '{"components":[{"type":"Aurora"}]}' ||
+      const type = preset.components[0]?.type;
+      if (input || !procedural.has(type) ||
+          JSON.stringify(preset) !== JSON.stringify({ components: [{ type }] }) ||
           ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 2048)) return null;
       deadline ??= performance.now() + 5000;
       const remaining = deadline - performance.now();
@@ -40,7 +46,7 @@ function pageRasterizer() {
         };
         const timer = setTimeout(() => finish(null), remaining);
         port1.onmessage = event => finish(event.data);
-        self.postMessage({ aurora: { width, height } }, [port2]);
+        self.postMessage({ procedural: { type, width, height } }, [port2]);
       });
     },
   };

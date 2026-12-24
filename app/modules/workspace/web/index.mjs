@@ -1540,14 +1540,14 @@ class Workspace {
       this.apply({ kind: name });
     } else this.notice("Nothing to " + name);
   }
-  async drawAurora(port, size) {
+  async drawProcedural(port, { type, width, height }) {
     let raster, bytes;
     try {
       if (!this.closed && navigator.gpu) {
         const module = await import("./shaders.mjs");
         if (!this.closed) {
           raster = module.createShaderRasterizer();
-          bytes = await raster?.render({ components: [{ type: "Aurora" }] }, size);
+          bytes = await raster?.render({ components: [{ type }] }, { width, height });
         }
       }
     } catch {
@@ -1561,8 +1561,8 @@ class Workspace {
   ask(worker, message) {
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data, ports }) => {
-        if (data.aurora) {
-          this.drawAurora(ports[0], data.aurora);
+        if (data.procedural) {
+          this.drawProcedural(ports[0], data.procedural);
           return;
         }
         if (data.unsupportedPage) reject(new DocumentFailure("page"));

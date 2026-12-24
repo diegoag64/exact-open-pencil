@@ -13994,7 +13994,52 @@ async function paintLateFrame(browser, engine) {
   });
 }
 
+async function paintProcedural(browser, engine) {
+  await withPaintFixture(browser, engine, "procedural", async (canvas, tab) => {
+    const adapter = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    const frames = await tab.workers()[0].evaluate(async () => {
+      const graph = self.viewportTestGraph();
+      const frame = graph.getChildren(graph.getPages()[0].id)[0];
+      return Promise.all(graph.getChildren(frame.id).map(async card => {
+        const bytes = graph.images.get(card.fills[0].imageHash);
+        const bitmap = await createImageBitmap(new Blob([bytes]));
+        const size = [bitmap.width, bitmap.height];
+        bitmap.close();
+        return { size, name: card.name };
+      }));
+    });
+    const artwork = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      const box = c.getBoundingClientRect();
+      const colors = Array.from({ length: 10 }, (_, i) => {
+        const x = e + 12 + i % 4 * 208, y = f + 12 + Math.floor(i / 4) * 148;
+        const data = ctx.getImageData(x, y, 200, 140).data;
+        const poster = [20, 170].map(x => [...data.slice(x * 4, x * 4 + 4)]);
+        return { count: new Set(new Uint32Array(data.buffer)).size, poster };
+      });
+      return { colors, clip: { x: box.x + e, y: box.y + f, width: 848, height: 312 } };
+    });
+    console.log(engine, "procedural", JSON.stringify({ frames, ...artwork }));
+    assert.deepEqual(frames.map(f => f.name), [
+      "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
+      "Aurora", "ImageTexture",
+    ]);
+    for (const [i, frame] of frames.entries()) {
+      const generated = adapter && i < 8;
+      assert.deepEqual(frame.size, generated ? [400, 280] : [40, 20]);
+      const poster = [[0, 255, 0, 255], [0, 0, 255, 255]];
+      if (generated) {
+        assert.ok(artwork.colors[i].count > 1, frame.name);
+        assert.notDeepEqual(artwork.colors[i].poster, poster);
+      } else assert.deepEqual(artwork.colors[i].poster, poster);
+    }
+    await tab.screenshot({ clip: artwork.clip, path: capture + "/" + engine + "-defaults.png" });
+  });
+}
+
 async function paintOverlap(browser, engine) {
+  await paintProcedural(browser, engine);
   await paintLateFrame(browser, engine);
   await paintShaderPages(browser, engine);
   await paintStaleFrame(browser, engine);
