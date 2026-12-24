@@ -12784,14 +12784,16 @@ async function paintRoots(browser, engine) {
       c.height = image.naturalHeight;
       const ctx = c.getContext("2d");
       ctx.drawImage(image, 0, 0);
-      return [200, 600].map(x => [...ctx.getImageData(x, 225, 1, 1).data]);
+      return Array.from({ length: 6 }, (_, i) =>
+        [...ctx.getImageData((i + 0.5) * c.width / 6, 225, 1, 1).data]);
     });
     console.log(engine, "separate P3", pixels);
     const map = tab.locator(".minimap:visible canvas");
     for (const view of [canvas, map]) {
       const colors = await view.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-        return [40, 120].map(x => [...ctx.getImageData(e + x * a, f + 40 * a, 1, 1).data]);
+        return Array.from({ length: 6 }, (_, i) =>
+          [...ctx.getImageData(e + (120 + i * 240) * a, f + 120 * a, 1, 1).data]);
       });
       console.log(engine, view === canvas ? "P3 board" : "P3 map", colors);
       assert(colors.every((rgba, i) => rgba.every((v, j) => Math.abs(v - reference[i].rgba[j]) <= 3)));

@@ -197,4 +197,6 @@
 
 [Blend separate P3 layers on the web board](../evidence/0205.md#blend-separate-p3-layers-on-the-web-board) checks direct and tiled P3 output.
 
-Next in step 1, check six separate P3 blend modes on the board, minimap and cover.
+[Blend six P3 modes across web views](../evidence/0205.md#blend-six-p3-modes-across-web-views) checks the same six modes in three web views.
+
+Next in step 1, compare all seventeen P3 blends at partial opacity on the web board.
