@@ -37,7 +37,7 @@ struct Layer: Decodable {
   let x, y, width, height: CGFloat
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
-  let axes: [CGFloat]?
+  let axes, sizeAnchor: [CGFloat]?
   let parts, contents: [Layer]?
   var selectionRows: [Layer] {
     guard let children = parts ?? contents else { return [self] }

@@ -511,4 +511,6 @@
 
 [Orient web size labels with rotated layers](../evidence/0203.md#orient-web-size-labels-with-rotated-layers) uses Core placement for the readable edge at a quarter turn and at a 45 degree tie.
 
-Next in step 3, use the same rotated label placement in AppKit.
+[Draw rotated layer sizes in AppKit](../evidence/0203.md#draw-rotated-layer-sizes-in-appkit) projects the relative Core anchor with the current camera and rotates the size label in screen space.
+
+Next in step 3, show the combined selection size on macOS.

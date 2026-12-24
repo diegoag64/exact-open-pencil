@@ -3116,12 +3116,29 @@ extension Board {
     if trial == "diagonal-caption" {
       let paper = children[0]
       guard let caption = paper.contents?.first else { throw Failure("Missing caption") }
+      guard let anchor = caption.sizeAnchor, anchor.count == 3,
+            abs(anchor[2] + 45) < 0.001, sizeText(caption.box.size) == "200 × 40"
+        else { throw Failure("Missing caption size anchor") }
+      // Sample 15 points below the right edge in the label's rotated axes.
+      let shift = 100 / sqrt(CGFloat(2))
+      let edge = project(CGRect(x: 200 + shift, y: 120 + shift, width: 0, height: 0)).origin
+      let offset = 15 / sqrt(CGFloat(2))
+      let patch = CGRect(x: floor(edge.x + offset) - 4, y: floor(edge.y + offset) - 4, width: 8, height: 8)
+      @MainActor func pixels() throws -> Data {
+        guard let rep = bitmapImageRepForCachingDisplay(in: patch) else { throw Failure("Missing size sample") }
+        cacheDisplay(in: patch, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing size PNG") }
+        return data
+      }
+      let blank = try pixels()
       rightMouseDown(with: event(.rightMouseDown, 140, 60))
       try await check([caption.id])
+      guard try pixels() != blank else { throw Failure("Missing diagonal size") }
       rightMouseDown(with: event(.rightMouseDown, 140, 180))
       try await check([paper.id])
       click(550, 350)
       try await check([])
+      guard try pixels() == blank else { throw Failure("Stale diagonal size") }
       let drags: [(CGFloat, CGFloat, [String])] = [(140, 60, [caption.id]), (110, 130, [])]
       for (x, y, ids) in drags {
         mouseDown(with: event(.leftMouseDown, 20, 20))
