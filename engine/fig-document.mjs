@@ -528,6 +528,11 @@ export async function dispatch(message) {
     if (!chapters.length) throw Error("No tour chapters");
     return projection();
   }
+  // A web host can lose a decoded batch after receiving a valid reply.
+  // Forget those cached IDs even when the next view visits another page.
+  if (Array.isArray(message.missingImages)) {
+    for (const id of message.missingImages) rendered.delete(id);
+  }
   if (chapters) {
     if (message.op !== "chapter") throw Error("The tour is read-only");
     const step = message.forward ? 1 : -1;

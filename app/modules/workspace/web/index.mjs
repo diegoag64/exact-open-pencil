@@ -1561,14 +1561,28 @@ class Workspace {
       await this.applyOnce({ kind: "select", ids: [] });
       if (this.closed) return;
     }
-    const state = await this.ask(this.worker, request ? { ...request, visit: this.state.visit } : {
+    const tab = this.tabs.get(this.active);
+    const message = request ? { ...request, visit: this.state.visit } : {
       op: "apply",
       visit: this.state.visit,
       revision: this.state.revision,
       requestId: crypto.randomUUID(),
       intent,
-    });
-    const images = await this.decode(state, true);
+    };
+    if (tab.missingImages) message.missingImages = tab.missingImages;
+    const state = await this.ask(this.worker, message);
+    delete tab.missingImages;
+    let images, decodeError;
+    try {
+      images = await this.decode(state, true);
+    } catch (error) {
+      // The command has already committed. Keep revision and save state
+      // current, and request fresh images on the next projection.
+      tab.missingImages = state.images.map(image => image.id);
+      state.clearedImages.push(...tab.missingImages);
+      images = new Map();
+      decodeError = error;
+    }
     if (this.closed) {
       for (const { bitmap } of images.values()) bitmap.close();
       return;
@@ -1581,7 +1595,6 @@ class Workspace {
       this.images.get(id)?.bitmap.close();
       this.images.set(id, image);
     }
-    const tab = this.tabs.get(this.active);
     if (tab?.anchors && request) {
       if (request.op === "zoomPane") delete tab.anchors[request.index];
       if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
@@ -1603,6 +1616,7 @@ class Workspace {
       delete tab.selectedGuide;
     }
     this.update(state);
+    if (decodeError) throw decodeError;
   }
   async save(id = this.active, middle = false) {
     const tab = this.tabs.get(id);

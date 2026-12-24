@@ -12358,7 +12358,8 @@ async function paintDashes(browser, engine) {
 }
 
 async function paintHistory(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 960 } });
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1600, height: 960 } });
+  const tab = await profile.newPage();
   tab.setDefaultTimeout(8000);
   try {
     await tab.route("**/*", localOnly);
@@ -12395,8 +12396,34 @@ async function paintHistory(browser, engine) {
       assert.equal(await tab.evaluate(() => window.liveBitmaps()), Number(painted));
       if (index < 3) await tab.screenshot({ path: capture + "/" + engine + "-paint-" + action + ".png" });
     }
+    // A failed decode cannot roll the worker back. Save the committed
+    // rectangle while decoding still fails, then recover on selection.
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="6"][aria-busy="false"]').waitFor();
+    await tab.evaluate(() => {
+      const create = window.createImageBitmap;
+      window.restoreDecoder = () => { window.createImageBitmap = create; };
+      window.createImageBitmap = async () => { throw new DOMException("Decode unavailable", "InvalidStateError"); };
+    });
+    await tab.getByTestId("redo").click();
+    await tab.locator("output.error").filter({ hasText: "Decode unavailable" }).waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="7"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.evaluate(() => window.liveBitmaps()), 0);
+    await tab.evaluate(() => window.restoreDecoder());
+    await tab.locator(".layers button").first().click();
+    await tab.locator('[data-revision="7"]:not([data-selection=""])[aria-busy="false"]').waitFor();
+    assert.equal(await tab.evaluate(() => window.liveBitmaps()), 1);
+    await tab.getByTestId("home").click();
+    await tab.getByTestId("recent-1").click();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.locator(".layers button").count(), 1);
+    assert.deepEqual(await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), point = ctx.getTransform().transformPoint({ x: 56, y: 48 });
+      return [...ctx.getImageData(point.x, point.y, 1, 1).data];
+    }), [64, 128, 191, 255]);
   } finally {
-    await tab.close();
+    await profile.close();
   }
 }
 

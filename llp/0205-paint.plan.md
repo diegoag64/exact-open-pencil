@@ -89,4 +89,6 @@
 
 [Redo in an inactive AppKit pane](../evidence/0205.md#redo-in-an-inactive-appkit-pane) checks the inactive canvas on macOS.
 
-Next in step 1, recover from failed web image batches.
+[Save through a persistent decode failure](../evidence/0205.md#save-through-a-persistent-decode-failure) keeps the worker revision usable.
+
+Next in step 1, check raster limits on small frames.
