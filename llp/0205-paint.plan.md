@@ -189,4 +189,6 @@
 
 [Compare P3 paints against a muted backdrop](../evidence/0205.md#compare-p3-paints-against-a-muted-backdrop) checks 15 web pixels.
 
-Next in step 1, compare the muted P3 scene on AppKit.
+[Check muted P3 paints on AppKit](../evidence/0205.md#check-muted-p3-paints-on-appkit) checks both P3 frames in two drawing paths.
+
+Next in step 1, preserve the P3 profile while blending separate web layers.
