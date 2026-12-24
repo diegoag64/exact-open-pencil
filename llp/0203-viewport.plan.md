@@ -469,4 +469,6 @@
 
 [Right click inside a selected section frame](../evidence/0203.md#right-click-inside-a-selected-section-frame) checks child and gap presses for a selected frame.
 
-Next in step 3, check section marquee selection across hidden and locked frames.
+[Filter hidden and locked frames from a section marquee](../evidence/0203.md#filter-hidden-and-locked-frames-from-a-section-marquee) compares mixed and entirely excluded marquee targets inside a painted board.
+
+Next in step 3, check rotated child hits inside section frames.

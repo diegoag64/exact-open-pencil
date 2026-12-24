@@ -1543,9 +1543,9 @@ extension Board {
           print("guide lines passed")
           return
         }
-        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row"].contains(trial) {
+        if ["section-clicks", "section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee"].contains(trial) {
           guard let window, let section = state?.rows.first, let children = section.parts,
-                children.count == (["section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row"].contains(trial) ? 1 : 2) else { throw Failure("Missing section frames") }
+                children.count == (["section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee"].contains(trial) ? 1 : 2) else { throw Failure("Missing section frames") }
           @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) -> NSEvent {
             let p = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
             return NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: flags,
@@ -1564,6 +1564,19 @@ extension Board {
           @MainActor func click(_ x: CGFloat, _ y: CGFloat) {
             mouseDown(with: event(.leftMouseDown, x, y))
             mouseUp(with: event(.leftMouseUp, x, y))
+          }
+          if trial == "mixed-marquee" {
+            guard let items = children[0].contents, items.count == 3,
+                  items[1].hidden == true, items[2].locked == true
+              else { throw Failure("Missing mixed marquee frames") }
+            for x: CGFloat in [20, 360] {
+              mouseDown(with: event(.leftMouseDown, x, 20))
+              mouseDragged(with: event(.leftMouseDragged, 490, 240))
+              mouseUp(with: event(.leftMouseUp, 490, 240))
+              try await check(x == 20 ? [items[0].id] : [])
+            }
+            print(trial + " passed")
+            return
           }
           if trial == "mixed-row" {
             guard let rows = state?.rows, rows.count == 2,

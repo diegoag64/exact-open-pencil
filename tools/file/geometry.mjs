@@ -163,6 +163,15 @@ if (labels.hitTestSelectable(100, 60, labelPage, new Set([stackFrame.id]), { pad
   throw Error("Reference secondary press inside selected Stack changed");
 await Bun.write(process.env.GEOMETRY + ".text-stack.fig", (await figFormat.writeDocument(labels)).data);
 
+for (const [x, name] of [[365, "Hidden"], [430, "Locked"]])
+  labels.createNode("FRAME", boardFrame.id, {
+    name, x, y: 50, width: 50, height: 160, fills: white, visible: name !== "Hidden", locked: name === "Locked",
+  });
+for (const x of [20, 360])
+  if (labels.hitTestOpenContainer(x, 20, labelPage)?.id !== boardFrame.id)
+    throw Error("Reference mixed marquee scope changed");
+await Bun.write(process.env.GEOMETRY + ".mixed-marquee.fig", (await figFormat.writeDocument(labels)).data);
+
 // Negative spacing overlaps adjacent cards. FIG preserves both first-on-top
 // and the section clipping flag, which Core ignores on sections.
 const layers = new SceneGraph(), layerPage = layers.getPages()[0].id;

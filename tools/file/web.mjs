@@ -6207,7 +6207,7 @@ async function frameCards(browser, engine) {
 
 async function sectionClicks(browser, engine, scene = "section-clicks") {
   if (scene === "section-clicks") {
-    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row"])
+    for (const other of ["section-painted", "stack-clip", "stack-open", "stack-locked", "empty-clear", "both-clear", "section-pair", "over-solid", "over-glass", "section-swatches", "section-order", "painted-parent", "painted-row", "text-stack", "mixed-row", "mixed-marquee"])
       await sectionClicks(browser, engine, other);
   }
   const painted = scene === "section-painted";
@@ -6241,6 +6241,20 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       if (ids.has(name)) assert.equal(id, ids.get(name));
       ids.set(name, id);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
+    }
+    if (scene === "mixed-marquee") {
+      for (const start of [20, 360]) {
+        await tab.mouse.move(x + start, y + 20);
+        await tab.mouse.down();
+        await tab.mouse.move(x + 490, y + 240, { steps: 5 });
+        await tab.mouse.up();
+        await board.waitFor();
+        if (start === 20) {
+          assert.equal(await tab.locator(".inspector #name").innerText(), "Stack");
+          await tab.screenshot({ path: capture + "/" + engine + "-mixed-marquee.png" });
+        } else assert.equal(await board.getAttribute("data-selection"), "");
+      }
+      return;
     }
     if (scene === "mixed-row") {
       for (const [dx, dy, row] of [[240, 70, "Light Row 1"], [100, 470, "Dark Row 2"]]) {
