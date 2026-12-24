@@ -53,4 +53,6 @@
 
 [Viewport cursor artwork](../evidence/0203.md#viewport-cursor-artwork) checks the pinned artwork and hotspots.
 
-Next in step 1, check rapid Zoom clicks while a camera request is outstanding.
+[Rapid zoom clicks](../evidence/0203.md#rapid-zoom-clicks) checks delayed camera replies and changing anchors.
+
+Next in step 1, check pointer hover feedback on supported layers.

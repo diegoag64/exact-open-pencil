@@ -1540,21 +1540,33 @@ class Workspace {
     const marquee = this.drag?.canvas === canvas && this.drag.marquee;
     if (marquee) {
       const { x, y, width, height } = marquee;
+      // A pending zoom can put the marquee in a newer camera than the
+      // artwork. Draw it in the press transform until the reply catches up.
+      const view = this.drag.pressView;
+      ctx.save();
+      ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
       ctx.fillStyle = "#285df622";
       ctx.strokeStyle = "#285df6";
-      ctx.lineWidth = 1 / scale;
+      ctx.lineWidth = 1 / view.scale;
       ctx.fillRect(x, y, width, height);
       ctx.strokeRect(x, y, width, height);
+      ctx.restore();
     }
   }
   beginZoom(index, event) {
-    const { canvas, scale, left, top } = this.panes[index];
+    const pane = this.panes[index];
+    const { canvas, requestedCamera } = pane;
+    // A rapid second press can precede the worker reply to the first.
+    // Compose it at the requested transform, including a new pointer anchor.
+    const scale = requestedCamera?.zoom ?? pane.scale;
+    const left = requestedCamera ? canvas.clientWidth / 2 - requestedCamera.x * scale : pane.left;
+    const top = requestedCamera ? canvas.clientHeight / 2 - requestedCamera.y * scale : pane.top;
     const rect = canvas.getBoundingClientRect();
     const point = e => {
       const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
       return { sx, sy, cx: (sx - left) / scale, cy: (sy - top) / scale };
     };
-    const drag = { canvas, pointer: event.pointerId, point };
+    const drag = { canvas, pointer: event.pointerId, point, pressView: { scale, left, top } };
     const size = { width: canvas.clientWidth, height: canvas.clientHeight };
     const centerOn = (x, y, level) => this.navigate(index, {
       x, y, zoom: Math.max(minZoom, Math.min(256, level)),
@@ -1659,12 +1671,19 @@ class Workspace {
   }
   navigate(index, camera) {
     const pane = this.panes[index];
+    if (pane.requestedCamera) {
+      pane.requestedCamera = camera;
+      return;
+    }
     return this.run(async () => {
-      pane.requestedZoom = camera.zoom;
+      pane.requestedCamera = camera;
       try {
-        await this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision });
+        do {
+          camera = pane.requestedCamera;
+          await this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision });
+        } while (!this.closed && pane.requestedCamera !== camera);
       } finally {
-        delete pane.requestedZoom;
+        delete pane.requestedCamera;
       }
       // Keep keyboard zoom and page shortcuts on the newly active canvas.
       if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
@@ -1770,7 +1789,7 @@ class Workspace {
         this.wheelFrames.delete(index);
         if (!this.wheelFrames.size) this.cancelWheel();
       }
-      this.gesture = { index, zoom: pane.requestedZoom ?? pane.scale };
+      this.gesture = { index, zoom: pane.requestedCamera?.zoom ?? pane.scale };
     }, { passive: false });
     c.addEventListener("gesturechange", event => {
       if (this.gesture?.index !== index || event.defaultPrevented) return;
@@ -1801,7 +1820,7 @@ class Workspace {
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
       if (e.button === 0 && this.zoomKey) {
         e.preventDefault();
-        if (this.busy || pane.scale < minZoom) return;
+        if ((this.busy && (!pane.requestedCamera || this.afterEdit)) || pane.scale < minZoom) return;
         this.cancelWheel();
         return this.beginZoom(index, e);
       }
@@ -1905,9 +1924,11 @@ class Workspace {
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
-    c.onblur = () => {
+    c.onblur = e => {
       if (this.zoomKey?.canvas === c) this.releaseZoom();
       if (this.hand === c) this.releaseHand();
+      // A preceding zoom reply can transfer focus during the next press.
+      if (this.drag?.zoomTool && this.drag.canvas === e.relatedTarget) return;
       if (this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool) this.cancelMove();
     };
     // Losing the pointer ends the preview. Only key-up or focus loss ends

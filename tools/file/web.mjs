@@ -5822,6 +5822,89 @@ async function viewportCursors(browser, engine) {
   }
 }
 
+async function rapidZoom(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    const box = await canvas.boundingBox();
+    const idle = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    const read = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    });
+    const move = (x, y) => tab.mouse.move(Math.round(box.x + x), Math.round(box.y + y));
+    const start = await read();
+    const hold = () => tab.evaluate(() => {
+      delete window.releaseZoom;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.op !== "zoomPane") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseZoom = () => post.call(this, message, ...args);
+      };
+    });
+    await hold();
+    await tab.keyboard.down("z");
+    const expected = [...start];
+    for (const [x, y] of [[90, 100], [170, 115], [115, 80]]) {
+      await move(x, y);
+      await tab.mouse.down();
+      await tab.mouse.up();
+      expected[0] *= 2;
+      expected[1] = expected[1] * 2 - (Math.round(box.x + x) - box.x);
+      expected[2] = expected[2] * 2 - (Math.round(box.y + y) - box.y);
+    }
+    await tab.keyboard.up("z");
+    assert.deepEqual(await read(), start, engine + " held request");
+    await tab.evaluate(() => window.releaseZoom());
+    await idle.waitFor();
+    assert.deepEqual(await read(), expected, engine + " rapid zoom");
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    const left = canvas.first();
+    await canvas.nth(1).waitFor();
+    const leftBox = await left.boundingBox();
+    await hold();
+    await tab.keyboard.down("z");
+    await tab.mouse.click(leftBox.x + 90, leftBox.y + 90);
+    await tab.waitForFunction(() => !!window.releaseZoom);
+    await tab.mouse.down();
+    await tab.evaluate(() => window.releaseZoom());
+    await idle.waitFor();
+    assert(await left.evaluate(c => c.matches("section.current canvas:focus")));
+    await tab.mouse.up();
+    await tab.keyboard.up("z");
+    await idle.waitFor();
+    assert.equal(await left.evaluate(c => c.getContext("2d").getTransform().a), 32, engine + " focus transfer");
+    await hold();
+    await tab.keyboard.down("z");
+    await tab.mouse.click(leftBox.x + 60, leftBox.y + 60);
+    await tab.waitForFunction(() => !!window.releaseZoom);
+    await tab.mouse.move(leftBox.x + 160, leftBox.y + 160);
+    await tab.mouse.down();
+    await tab.mouse.move(leftBox.x + 220, leftBox.y + 220);
+    const inside = () => left.evaluate(c => c.getContext("2d").getImageData(190, 190, 1, 1).data[3]);
+    assert(await inside() > 0, engine + " marquee before reply");
+    await tab.evaluate(() => window.releaseZoom());
+    await idle.waitFor();
+    assert(await inside() > 0, engine + " marquee after reply");
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await tab.keyboard.up("z");
+    assert.equal(await inside(), 0, engine + " cancelled zoom");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function heldZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6424,6 +6507,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
+  await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);
   await gestureZoom(browser, engine);
