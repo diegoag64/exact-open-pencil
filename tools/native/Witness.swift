@@ -2099,6 +2099,10 @@ extension Board {
           try await checkReflectedSection()
           return
         }
+        if trial == "click-cards" {
+          try await checkCardHover()
+          return
+        }
         if trial == "stacked-cards" {
           try await checkStackedCards()
           return
@@ -3086,6 +3090,40 @@ extension Board {
       }
     }
     print("reflected section passed")
+  }
+
+  private func checkCardHover() async throws {
+    guard let window, let frame = state?.rows.first, frame.name == "Auto card",
+          let button = frame.contents?.last, button.name == "Auto card button"
+      else { throw Failure("Missing click cards") }
+    func location(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      convert(project(CGRect(x: x, y: y, width: 0, height: 0)).origin, to: nil)
+    }
+    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+      NSEvent.mouseEvent(with: type, location: location(x, y), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    func edge() throws -> Data {
+      let area = project(CGRect(x: 98, y: 300, width: 5, height: 5))
+      guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing card edge") }
+      cacheDisplay(in: area, to: rep)
+      guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Card pixels") }
+      return data
+    }
+    let clean = try edge()
+    mouseMoved(with: event(.mouseMoved, 200, 300))
+    guard hover?.id == frame.id, try edge() != clean else { throw Failure("Card gap hover") }
+    mouseMoved(with: event(.mouseMoved, 350, 300))
+    guard hover == nil, try edge() == clean else { throw Failure("Card hover exit") }
+    for (y, id) in [(300, frame.id), (208, button.id)] {
+      mouseDown(with: event(.leftMouseDown, 200, CGFloat(y)))
+      mouseUp(with: event(.leftMouseUp, 200, CGFloat(y)))
+      try await settle()
+      guard state?.selection == [id], state?.revision == 0, state?.dirty == false
+        else { throw Failure("Card gap selection") }
+    }
+    print("click cards passed")
   }
 
   private func checkStackedCards() async throws {

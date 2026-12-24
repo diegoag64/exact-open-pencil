@@ -807,6 +807,12 @@ def verify_page_visits(product, folder):
         (work / f"geometry.fig.reflect-{flags}.json").rename(target / "targets.json")
         result = launch(product, target, "reflected-section", "wait:5000", "light")
         assert "reflected section passed" in result, result
+    clicks = work / "click-cards"
+    clicks.mkdir()
+    (clicks / "welcome.done").touch()
+    (work / "geometry.fig.click-cards.fig").rename(clicks / "gold-preview.fig")
+    result = launch(product, clicks, "click-cards", "wait:5000", "light")
+    assert "click cards passed" in result, result
     stacked = work / "stacked"
     stacked.mkdir()
     (stacked / "welcome.done").touch()

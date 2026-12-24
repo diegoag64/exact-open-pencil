@@ -2933,7 +2933,7 @@ class Workspace {
         delete c.dataset.guideAxis;
         const row = this.canvasHit(index, e);
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-        if (!row || row.frame || selected.includes(row.id))
+        if (!row || (row.frame && !row.ownsGaps) || selected.includes(row.id))
           return this.clearHover();
         if (this.hover?.index === index && this.hover.row === row) return;
         this.clearHover();

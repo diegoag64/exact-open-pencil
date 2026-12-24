@@ -563,4 +563,6 @@
 
 [Select through rotated and reflected sections](../evidence/0203.md#select-through-rotated-and-reflected-sections) uses world transforms for hits and readable labels on simple section trees.
 
-Next in step 3, highlight auto-layout card padding on hover.
+[Highlight auto layout card padding](../evidence/0203.md#highlight-auto-layout-card-padding) shows the owning card on hover, clears it on exit and selects a child at its button.
+
+Next in step 3, match button and background hits on a plain sibling card.

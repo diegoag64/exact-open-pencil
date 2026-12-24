@@ -10168,6 +10168,47 @@ async function reflectedSection(browser, engine) {
   }
 }
 
+async function clickCards(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.click-cards.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await board.waitFor();
+    const [auto] = (await board.getAttribute("data-children")).split(",");
+    const at = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + x * m.a, y: m.f + y * m.d };
+    }, [x, y]);
+    const edge = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return Array.from(ctx.getImageData(m.e + 100 * m.a - 2, m.f + 300 * m.d, 5, 5).data);
+    });
+    const before = await edge();
+    const position = await at(200, 300);
+    await canvas.hover({ position });
+    assert.notDeepEqual(await edge(), before, engine + " card gap hover");
+    await tab.screenshot({ path: capture + "/" + engine + "-card-hover.png" });
+    await canvas.hover({ position: await at(350, 300) });
+    assert.deepEqual(await edge(), before, engine + " card hover exit");
+    await canvas.click({ position });
+    await board.waitFor();
+    assert.equal(await board.getAttribute("data-selection"), auto);
+    await canvas.click({ position: await at(200, 208) });
+    await board.waitFor();
+    assert.equal(await tab.locator("#name").textContent(), "Auto card button");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function stackedCards(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(8000);
@@ -11500,6 +11541,7 @@ async function viewportTests(browser, engine) {
   await frameChild(browser, engine);
   await cardTap(browser, engine);
   await reflectedSection(browser, engine);
+  await clickCards(browser, engine);
   await stackedCards(browser, engine);
   await hugCard(browser, engine);
   await frameBox(browser, engine);
