@@ -1595,6 +1595,14 @@ extension Board {
           try await check([section.id])
           padding()
           try await check([])
+          for distance: CGFloat in [2, 3] {
+            mouseDown(with: event(.leftMouseDown, 30, 50))
+            mouseDragged(with: event(.leftMouseDragged, 500, 250))
+            mouseDragged(with: event(.leftMouseDragged, 30 + distance, 50))
+            mouseUp(with: event(.leftMouseUp, 30 + distance, 50))
+            try await check(distance < 3 ? [section.id] : [])
+            if distance < 3 { padding(); try await check([]) }
+          }
           // CanvasPointer.drag starts at (80,100) with a 50pt pan.
           mouseDown(with: event(.leftMouseDown, 30, 50))
           mouseDragged(with: event(.leftMouseDragged, 500, 250))

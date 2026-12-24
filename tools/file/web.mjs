@@ -6306,6 +6306,18 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       await tab.mouse.up();
       await board.waitFor();
     }
+    // finishMarquee uses the final distance, even after crossing the threshold.
+    for (const distance of [2, 3]) {
+      await tab.mouse.move(x + 30, y + 50);
+      await tab.mouse.down();
+      await tab.mouse.move(x + 500, y + 250);
+      await tab.mouse.move(x + 30 + distance, y + 50);
+      await tab.mouse.up();
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), distance < 3 ? ids.get("Section") : "");
+      await canvas.press("Escape");
+      await board.waitFor();
+    }
     // CanvasPointer.drag uses canvas coordinates. Subtract the driver's 50px pan.
     await drag(30, 50);
     const both = [ids.get("Empty"), ids.get("Full")].join(",");

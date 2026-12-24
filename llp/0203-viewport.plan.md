@@ -439,4 +439,6 @@
 
 [Keep locked artwork and deep section hits distinct](../evidence/0203.md#keep-locked-artwork-and-deep-section-hits-distinct) checks the locked parent and deep clicks on painted frames.
 
-Next in step 3, check section marquee cancellation after a drag returns to its starting point.
+[Measure a section marquee at release](../evidence/0203.md#measure-a-section-marquee-at-release) checks the final distance after a reversal.
+
+Next in step 3, check cancellation during a section marquee.

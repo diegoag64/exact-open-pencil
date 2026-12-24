@@ -2705,8 +2705,8 @@ class Workspace {
         c.setPointerCapture(e.pointerId);
         const { left, top, scale } = pane;
         this.drag = { canvas: c, pointer: e.pointerId,
-          boxIds: target?.section && !prior.length ? [target.id] : [],
-          section: target?.section, scope, edit, pressView: { left, top, scale },
+          boxIds: [], sectionOnClick: target?.section && !prior.length ? target.id : null,
+          scope, edit, pressView: { left, top, scale },
           startX: (e.offsetX - left) / scale, startY: (e.offsetY - top) / scale };
         return this.paintPane(pane, index);
       }
@@ -2800,8 +2800,6 @@ class Workspace {
         const cx = (e.offsetX - left) / scale, cy = (e.offsetY - top) / scale;
         const x = Math.min(startX, cx), y = Math.min(startY, cy);
         const width = Math.abs(cx - startX), height = Math.abs(cy - startY);
-        if (!this.drag.marquee && this.drag.section &&
-            Math.hypot(width, height) * scale < 3) return;
         this.drag.marquee = { x, y, width, height };
         const page = this.state.panePages?.[index] ?? this.state;
         const edit = this.drag.edit;
@@ -2877,7 +2875,10 @@ class Workspace {
         return drop({ kind: id ? "addFrameGuide" : "addPageGuide", id, axis, position });
       }
       if (this.drag.boxIds) {
-        const ids = this.drag.boxIds;
+        const { boxIds, sectionOnClick, marquee, pressView } = this.drag;
+        const dragged = marquee && isPastPointerDragThreshold(0, 0,
+          marquee.width * pressView.scale, marquee.height * pressView.scale);
+        const ids = sectionOnClick && !dragged ? [sectionOnClick] : boxIds;
         this.drag = null;
         this.paintPane(pane, index);
         if (index !== (this.state.activePane ?? 0)) return this.command("focusPane", { index, ids });

@@ -399,7 +399,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let pane: Pane
     let rows: [Layer]
     let nested: Bool
-    let section: Bool
+    let sectionOnClick: String?
     var rect: CGRect?
     var ids = [String]()
   }
@@ -2441,8 +2441,8 @@ final class Board: NSView, NSTextFieldDelegate {
       }) : nil
       start = p
       marquee = Marquee(index: index, pane: pane, rows: inner?.contents ?? container?.parts ?? rows,
-                        nested: container != nil, section: inner == nil && container?.section == true)
-      if let container, inner == nil && container.section == true && selected.isEmpty { marquee?.ids = [container.id] }
+                        nested: container != nil, sectionOnClick: inner == nil && container?.section == true &&
+                          selected.isEmpty ? container?.id : nil)
       needsDisplay = true
       return
     }
@@ -2565,7 +2565,6 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     if var box = marquee {
-      if box.section && box.rect == nil && hypot(p.x - start.x, p.y - start.y) < 3 { return }
       let rect = CGRect(x: min(p.x, start.x), y: min(p.y, start.y),
                         width: abs(p.x - start.x), height: abs(p.y - start.y))
       box.rect = rect
@@ -2720,11 +2719,13 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     if let box = marquee {
+      let dragged = box.rect.map { hypot($0.width, $0.height) >= 3 } ?? false
+      let ids = !dragged ? box.sectionOnClick.map { [$0] } ?? box.ids : box.ids
       cancelOperation(nil)
       if box.index != (state?.activePane ?? 0) {
-        paneCommand("focusPane", index: box.index, ids: box.ids)
+        paneCommand("focusPane", index: box.index, ids: ids)
       } else {
-        apply(["kind": "select", "ids": box.ids])
+        apply(["kind": "select", "ids": ids])
       }
       return
     }
