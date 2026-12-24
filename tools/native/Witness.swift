@@ -512,6 +512,10 @@ extension Board {
           try await testGroupSize(hidden: trial == "hidden-size")
           return
         }
+        if trial == "paint-images" {
+          try testPaintImages()
+          return
+        }
         if trial == "paint-dashes" {
           try testPaintDashes()
           return
@@ -3476,6 +3480,36 @@ extension Board {
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
     print(hidden ? "hidden size passed" : "group size passed")
+  }
+
+  private func testPaintImages() throws {
+    guard let rows = state?.rows, rows.count == 3, let space = CGColorSpace(name: CGColorSpace.sRGB)
+      else { throw Failure("Missing embedded image rows") }
+    let left = [250, 245, 230, 255], right = [40, 90, 200, 255]
+    for (x, width) in [(40, 32), (100, 128), (260, 32)] {
+      guard let row = rows.first(where: { $0.x == CGFloat(x) }),
+            let (image, offset) = pictures[row.id], offset == .zero,
+            let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+            cg.width == width, cg.height == width,
+            let context = CGContext(data: nil, width: width, height: width,
+              bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let data = context.data else { throw Failure("Missing image raster") }
+      context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: width))
+      try withExtendedLifetime(context) {
+        let line = data.assumingMemoryBound(to: UInt8.self).advanced(by: 16 * width * 4)
+        for i in 0..<(width * 4) {
+          let value = Int(line[i])
+          if x == 260 {
+            guard abs(2 * value - left[i % 4] - right[i % 4]) <= 1 else { throw Failure("Stripe average") }
+          } else {
+            guard value == (i < width * 2 ? left : right)[i % 4] else { throw Failure("Image boundary") }
+          }
+        }
+      }
+      print("image row", x, width)
+    }
+    print("paint images passed")
   }
 
   private func testPaintDashes() throws {

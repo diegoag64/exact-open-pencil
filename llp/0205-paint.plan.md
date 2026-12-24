@@ -57,4 +57,6 @@
 
 [Toggle clipping on a nested frame](../evidence/0205.md#toggle-clipping-on-a-nested-frame) checks paint against hits on web.
 
-Next in step 1, check embedded images in the AppKit cache.
+[Read embedded images from AppKit](../evidence/0205.md#read-embedded-images-from-appkit) checks all three scales.
+
+Next in step 1, refresh nested placement.
