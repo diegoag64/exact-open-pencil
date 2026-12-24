@@ -215,9 +215,10 @@
       "mode": "browser",
       "selector": "tests/e2e/viewport/zoom-pan.spec.ts::useRafFn loop picks up renderVersion changes",
       "owner": "0203",
-      "expected": "Changing a fill invalidates the canvas",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "The next projection repaints the changed top-level rectangle after a solid fill update",
+      "evidence": "evidence/0203.md#refresh-a-rectangle-after-a-graph-fill-change",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
     },
     {
       "id": "viewport.grid.outline",

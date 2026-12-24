@@ -156,13 +156,17 @@ async function open({ name, data }) {
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles and pages starting with a frame or section");
   }
+  // A new fill can change the pixels without changing the layer ID.
+  // Drop only that layer's cache entry for the next projection.
+  graph.emitter.on("node:updated", (id, changes) => {
+    if (changes.fills) rendered.delete(id);
+  });
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
   view = session.attach("canvas");
 }
 
-// Each supported top-level layer has fixed contents. Only placement changes.
-// Keep its Core raster in the view across selection, moves and history replay.
+// Selection and placement alone can reuse the same Core raster.
 let chapters;
 let chapter = 0;
 // Keep texture bytes and full paints on the worker. A rectangle's hit

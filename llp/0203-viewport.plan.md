@@ -603,4 +603,6 @@
 
 [Pan beyond the web canvas](../evidence/0203.md#pan-beyond-the-web-canvas) checks middle button capture across the inspector edge and release.
 
+[Refresh a rectangle after a graph fill change](../evidence/0203.md#refresh-a-rectangle-after-a-graph-fill-change) replaces one cached grid image on the next projection.
+
 Next in step 3, verify the complete viewport suite on both hosts.

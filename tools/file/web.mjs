@@ -7420,8 +7420,6 @@ async function gridWheel(browser, engine) {
     // Replay the macOS wheel profile. Other hosts can interpret integer
     // deltas as accelerated notches, even for synthetic WheelEvents.
     await tab.addInitScript(() => {
-      // Simulate a same-ID raster replacement at the worker boundary.
-      // The editor does not yet have a fill command.
       const create = window.createImageBitmap.bind(window);
       const live = new Set();
       window.createImageBitmap = async (...args) => {
@@ -7435,25 +7433,12 @@ async function gridWheel(browser, engine) {
         live.delete(this);
       };
       window.gridLive = () => live.size;
+      window.gridRasters = [];
       window.Worker = class extends window.Worker {
         constructor(...args) {
           super(...args);
-          let first;
           this.addEventListener("message", ({ data: { result } }) => {
-            if (!result?.images) return;
-            first ??= result.images.find(image => image.id === result.rows[0].id);
-            if (!window.gridFill || result.selection.length) return;
-            const image = { ...first };
-            if (window.gridFill === "red") {
-              const tile = document.createElement("canvas");
-              tile.width = tile.height = 50;
-              const ctx = tile.getContext("2d");
-              ctx.fillStyle = "red";
-              ctx.fillRect(0, 0, 50, 50);
-              image.data = Uint8Array.from(atob(tile.toDataURL().split(",")[1]), c => c.charCodeAt(0));
-            }
-            result.images.push(image);
-            window.gridFill = null;
+            if (result?.images) window.gridRasters.push(result.images.map(image => image.id));
           });
         }
       };
@@ -7493,10 +7478,19 @@ async function gridWheel(browser, engine) {
       await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), selection);
-      await tab.evaluate(value => { window.gridFill = value; }, fill);
+      // As in zoom-pan.spec.ts, update the graph directly. Clearing the
+      // selection requests the next projection without a document edit.
+      const [worker] = tab.workers();
+      await worker.evaluate(({ id, red }) => {
+        const graph = self.viewportTestGraph();
+        const color = red ? { r: 1, g: 0, b: 0, a: 1 } : { r: 0.5, g: 0.5, b: 0.8, a: 1 };
+        graph.updateNode(id, { fills: [{ type: "SOLID", color, visible: true, opacity: 1 }] });
+      }, { id: selection, red: fill === "red" });
+      await tab.evaluate(() => { window.gridRasters = []; });
       await canvas.press("Escape");
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
+      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), [selection]);
       assert.deepEqual(await camera(), before);
       if (fill === "red") {
         const pixel = await canvas.evaluate(c => {
