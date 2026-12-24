@@ -112,6 +112,42 @@ test("selection can reach a frame child without granting nested edits", () => {
   session.close();
 });
 
+test("deeper frame selection follows ancestry without changing edit ownership", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const top = graph.createNode("FRAME", page.id, {});
+  const inner = graph.createNode("FRAME", top.id, {});
+  const leaf = graph.createNode("RECTANGLE", inner.id, {});
+  const hidden = graph.createNode("FRAME", top.id, { internalOnly: true });
+  const privateLeaf = graph.createNode("RECTANGLE", hidden.id, {});
+  const group = graph.createNode("GROUP", top.id, {});
+  const grouped = graph.createNode("RECTANGLE", group.id, {});
+  const other = graph.addPage("Other");
+  const session = bindDocument("deep", graph);
+  const a = session.attach("canvas"), b = session.attach("split", "read");
+  equal(send(a, select(inner.id)).selection, [inner.id]);
+  equal(send(b, select(leaf.id)).selection, [leaf.id]);
+  equal(send(a, select(leaf.id, inner.id)).selection, [inner.id]);
+  for (const id of [hidden.id, privateLeaf.id, grouped.id, group.id]) {
+    reject(a, select(id), "unknown-layer");
+  }
+  for (const id of [inner.id, leaf.id]) {
+    reject(a, move(id, 10), "unknown-layer");
+    reject(a, pick(id, 0.5), "unknown-layer");
+    reject(a, { kind: "delete", id }, "unknown-layer");
+    equal(a.beginDrag(id), null);
+  }
+  equal(a.snapshot().revision, 0);
+  equal(a.snapshot().dirty, false);
+  send(a, { kind: "delete", id: top.id });
+  equal(b.sync(0).selection, []);
+  send(a, undo);
+  equal(send(b, select(leaf.id)).selection, [leaf.id]);
+  send(b, { kind: "page", id: other.id });
+  reject(b, select(leaf.id), "unknown-layer");
+  session.close();
+});
+
 test("page visits are local, history and saves are shared", () => {
   const graph = new SceneGraph(ids());
   const [first] = graph.getPages();
@@ -684,6 +720,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 });
 
-if (passed.length !== 18) throw Error("incomplete session suite");
+if (passed.length !== 19) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -369,4 +369,6 @@
 
 [Step through sibling layers on macOS](../evidence/0203.md#step-through-sibling-layers-on-macos) checks both directions with the canvas focused.
 
-Next in step 3, check rapid sibling steps in a split view.
+[Select deeper frame descendants in a session](../evidence/0203.md#select-deeper-frame-descendants-in-a-session) checks frame chains and read-only ownership in Bun and Chromium.
+
+Next in step 3, check rapid sibling presses on macOS.

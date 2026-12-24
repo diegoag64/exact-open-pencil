@@ -54,9 +54,19 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
-    if (node.type !== "RECTANGLE" || !node.parentId) return false;
-    const frame = graph.getNode(node.parentId);
-    return frame?.type === "FRAME" && !frame.internalOnly && frame.parentId === page;
+    if (node.type !== "RECTANGLE" && node.type !== "FRAME") return false;
+    // Read-only drill-in follows plain frames only. Stop at a foreign
+    // page, internal layer, broken link or cycle in imported ancestry.
+    const seen = new Set([node.id]);
+    let parent = node.parentId;
+    while (parent && !seen.has(parent)) {
+      const frame = graph.getNode(parent);
+      if (frame?.type !== "FRAME" || frame.internalOnly) return false;
+      if (frame.parentId === page) return true;
+      seen.add(parent);
+      parent = frame.parentId;
+    }
+    return false;
   }
   const header = () => ({ doc, incarnation, revision, sequence });
   const refuse = (reason) => ({ ...header(), reason });
