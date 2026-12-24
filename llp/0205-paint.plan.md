@@ -207,4 +207,6 @@
 
 [Separate P3 Hue and Color samples](../evidence/0205.md#separate-p3-hue-and-color-samples) guards against identical reference colors.
 
-Next in step 1, correct the AppKit page color beneath P3 blends.
+[Tag the AppKit page clear with its document profile](../evidence/0205.md#tag-the-appkit-page-clear-with-its-document-profile) compares bare and blended page samples at 2×.
+
+Next in step 1, check P3 Normal layers on web without another blend mode.

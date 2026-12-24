@@ -853,6 +853,13 @@ def verify_paint(product, work):
     verify_p3_frame(product, work, "muted", 15)
     (work / "overlap-p3-strips.json").rename(work / "overlap-p3-layers.json")
     verify_p3_frame(product, work, "p3-layers", 17)
+    page = json.loads((work / "overlap-p3-page.json").read_text())
+    assert len(page) == 3 and page[0] > 185
+    # Blue Screen leaves red and green intact over the opaque P3 page.
+    colors = [[255, 0, 0], [255, 0, 255], [*page[:2], 255], page]
+    points = [dict(x=x, y=50, rgba=[*rgb, 255]) for x, rgb in zip([25, 75, 125, 190], colors)]
+    (work / "overlap-p3-roots.json").write_text(json.dumps(points))
+    verify_p3_frame(product, work, "p3-roots", 4)
     blends = json.loads((work / "overlap-roots.json").read_text())
     for mode, name in [("MULTIPLY", "roots"), ("SCREEN", "screen")]:
         target = work / name

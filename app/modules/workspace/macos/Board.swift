@@ -746,7 +746,7 @@ final class Board: NSView, NSTextFieldDelegate {
         let view = display.convertToUserSpace(patch)
         buffer.scaleBy(x: patch.width / view.width, y: patch.height / view.height)
         buffer.translateBy(x: -view.minX, y: -view.minY)
-        buffer.setFillColor(red: page.r, green: page.g, blue: page.b, alpha: 1)
+        buffer.setFillColor(page.background(profile).cgColor)
         buffer.fill(view)
         for (image, box, mode) in sources {
           let rect = CGRect(x: box.minX, y: -box.maxY, width: box.width, height: box.height)
