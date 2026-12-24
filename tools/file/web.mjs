@@ -7544,7 +7544,7 @@ async function gridWheel(browser, engine) {
     // without changing the fill to catch stale pixels and stale offsets.
     const blue = { r: 0, g: 0, b: 1, a: 1 };
     const outline = { type: "SOLID", color: blue, visible: true, opacity: 1, align: "OUTSIDE", weight: 4 };
-    async function updateStroke(changes, widths) {
+    async function updateRaster(changes) {
       await tab.locator('.layers button[data-layer="' + selection + '"]').click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), selection);
@@ -7554,6 +7554,11 @@ async function gridWheel(browser, engine) {
       await tab.evaluate(() => { window.gridRasters = []; });
       await canvas.press("Escape");
       await board.waitFor();
+      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), [selection]);
+      assert.equal(await tab.evaluate(() => window.gridLive()), live);
+    }
+    async function updateStroke(changes, widths) {
+      await updateRaster(changes);
       // Scan outward from the midpoint of each edge, stopping in the
       // ten-unit gap between neighboring rectangles.
       const samples = await canvas.evaluate(c => {
@@ -7566,8 +7571,6 @@ async function gridWheel(browser, engine) {
       for (const [d, pixels] of samples.entries()) {
         assert.deepEqual(pixels, widths.map(w => d < w ? [0, 0, 255, 255] : [0, 0, 0, 0]));
       }
-      assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), [selection]);
-      assert.equal(await tab.evaluate(() => window.gridLive()), live);
     }
     await updateStroke({ strokes: [outline] }, [4, 4, 4, 4]);
     await updateStroke({ independentStrokeWeights: true, borderTopWeight: 2, borderRightWeight: 3,
@@ -7578,6 +7581,32 @@ async function gridWheel(browser, engine) {
     await updateStroke({ borderLeftWeight: 0 }, [5, 7, 1, 0]);
     await updateStroke({ independentStrokeWeights: false }, [4, 4, 4, 4]);
     await updateStroke({ strokes: [] }, [0, 0, 0, 0]);
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    const corners = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[1, 1], [48, 1], [48, 48], [1, 48]].map(([x, y]) =>
+        ctx.getImageData(e + x * a, f + y * a, 1, 1).data[3]);
+    });
+    await updateRaster({ cornerRadius: 12 });
+    assert.deepEqual(await corners(), [0, 0, 0, 0]);
+    const rounded = await canvas.evaluate(c => c.toDataURL());
+    await updateRaster({ cornerSmoothing: 0.6 });
+    assert(await canvas.evaluate(c => c.toDataURL()) !== rounded);
+    await updateRaster({ cornerSmoothing: 0 });
+    assert(await canvas.evaluate(c => c.toDataURL()) === rounded);
+    await updateRaster({ independentCorners: true, topLeftRadius: 0, topRightRadius: 0,
+      bottomRightRadius: 0, bottomLeftRadius: 0 });
+    assert.deepEqual(await corners(), [255, 255, 255, 255]);
+    const fields = ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"];
+    for (const [index, field] of fields.entries()) {
+      await updateRaster({ [field]: 12 });
+      assert.deepEqual(await corners(), fields.map((_, i) => i <= index ? 0 : 255));
+    }
+    await updateRaster({ topLeftRadius: 0 });
+    assert.deepEqual(await corners(), [255, 0, 0, 0]);
+    await updateRaster({ independentCorners: false });
+    assert(await canvas.evaluate(c => c.toDataURL()) === rounded);
+    await updateRaster({ cornerRadius: 0 });
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     const { x, y } = await canvas.boundingBox();
     await tab.mouse.move(x + 400, y + 300);
