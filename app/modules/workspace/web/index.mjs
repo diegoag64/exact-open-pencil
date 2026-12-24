@@ -237,7 +237,7 @@ class Workspace {
       if (this.fields.includes(root.activeElement)) {
         document.getElementById("tab-" + key)?.focus({ preventScroll: true });
       }
-      this.command(key === this.active ? "closeTab" : "closeInactive", { key });
+      this.command(key === this.active ? "closeTab" : "closeInactive", { key, middle: true });
     };
     document.addEventListener("mousedown", this.middleClose);
     this.images = new Map();
@@ -778,7 +778,7 @@ class Workspace {
     if (name === "closeTab") return this.closeTab(this.active, args.fromMenu);
     if (name === "closeInactive") {
       const tab = this.tabs.get(args.key);
-      if (args.key !== this.active && tab) this.closeTab(args.key);
+      if (args.key !== this.active && tab) this.closeTab(args.key, false, args.middle);
       return;
     }
     if (name === "resolveClose") return this.resolveClose(args.choice);
@@ -943,11 +943,11 @@ class Workspace {
     this.inspect();
     if (focusTab) this.events.emit("tabFocus", id);
   }
-  closeTab(id, fromMenu = false) {
+  closeTab(id, fromMenu = false, middle = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
     if (tab.state?.dirty) {
-      this.pendingClose = { id, owner: this.active, revision: tab.state.revision };
+      this.pendingClose = { id, middle, owner: this.active, revision: tab.state.revision };
       // Chromium can restore focus but leave the selection in the closed dialog.
       const input = document.activeElement;
       if (input?.id === "file-search") {
@@ -956,31 +956,35 @@ class Workspace {
       }
       return this.events.emit(fromMenu ? "menuUnsaved" : "unsaved", tab.filename);
     }
-    this.removeTab(id);
+    this.removeTab(id, middle);
   }
   resolveClose(choice) {
     const pending = this.pendingClose;
     this.pendingClose = null;
     const tab = this.tabs.get(pending?.id);
     if (!tab?.state?.dirty || pending.owner !== this.active || pending.revision !== tab.state.revision) return;
-    if (choice === "cancel" && pending.search) {
+    if (pending.search && (choice === "cancel" || pending.middle)) {
       const { input, start, end, direction } = pending.search;
       if (document.activeElement === input) input.setSelectionRange(start, end, direction);
     }
-    if (choice === "discard") return this.removeTab(pending.id);
+    if (choice === "discard") return this.removeTab(pending.id, pending.middle);
     if (choice === "save") return void this.run(async () => {
-      await this.save(pending.id);
+      await this.save(pending.id, pending.middle);
       if (!this.closed && this.active === pending.id && this.state.revision === pending.revision && !this.state.dirty)
         this.removeTab(pending.id);
     });
   }
-  removeTab(id) {
+  removeTab(id, middle = false) {
     const keys = [...this.tabs.keys()];
     const index = keys.indexOf(id);
     this.release(this.tabs.get(id));
     this.previews.removed(id);
     this.tabs.delete(id);
-    this.events.emit("removed", id);
+    // A middle click leaves focus where it was. Fall back if that control is going away.
+    const focused = document.activeElement;
+    const keep = middle && id !== this.active && focused && focused !== document.body &&
+      !document.getElementById("workspace-tab-" + id)?.contains(focused);
+    this.events.emit(keep ? "removedKeepingFocus" : "removed", id);
     if (id === this.active) this.activate(keys[index + 1] ?? keys[index - 1] ?? "");
   }
   async decode(state) {
@@ -1040,7 +1044,7 @@ class Workspace {
     }
     this.update(state);
   }
-  async save(id = this.active) {
+  async save(id = this.active, middle = false) {
     const tab = this.tabs.get(id);
     const background = id !== this.active;
     // A language switch while the worker serializes must not rename this copy.
@@ -1065,7 +1069,7 @@ class Workspace {
     if (this.closed) return;
     if (background) {
       if (tab.state.revision !== revision || tab.state.dirty) throw new DocumentFailure("write");
-      this.removeTab(id);
+      this.removeTab(id, middle);
     } else {
       tab.saved = revision;
       this.host.dataset.saved = revision;

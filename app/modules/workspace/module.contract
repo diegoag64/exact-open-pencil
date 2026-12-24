@@ -24,6 +24,7 @@ module:
     command saveCopy() once
     event selected(value: string)
     event removed(value: string)
+    event removedKeepingFocus(value: string)
     event history(value: string)
     event webHistory(value: string)
     event mobileCommand(value: string)

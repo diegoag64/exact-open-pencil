@@ -2162,7 +2162,8 @@ async function tabPreview(browser, engine) {
 }
 
 async function middleClose(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1100, height: 780 } });
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 1100, height: 780 } });
+  const tab = await profile.newPage();
   const byId = id => tab.getByTestId(id);
   const tabs = byId(/^tab-/);
   const middle = { button: "middle" };
@@ -2180,9 +2181,11 @@ async function middleClose(browser, engine) {
     assert.equal(await tabs.count(), 2);
     await tabs.first().click({ button: "right" });
     assert.equal(await tabs.count(), 2);
+    await byId("file-search").focus();
     await tabs.first().click(middle);
     assert.equal(await tabs.count(), 1);
-    assert.equal(await byId("file-search").inputValue(), "pending");
+    await tab.keyboard.type("s");
+    assert.equal(await byId("file-search").inputValue(), "pendings");
     await byId("home-new-design").click();
     await tab.locator("canvas:focus").waitFor();
     await byId("insert").click();
@@ -2211,13 +2214,40 @@ async function middleClose(browser, engine) {
     assert.equal(await byId("file-search").inputValue(), "dxts", engine + " selection after Escape");
     await tabs.first().click(middle);
     await byId("close-discard").click();
+    await tab.keyboard.type("y");
+    assert.equal(await byId("file-search").inputValue(), "dxyts");
     assert.equal(await tabs.count(), 1);
     await tabs.first().click(middle);
     await byId("home-new-design").waitFor();
     assert.equal(await tabs.count(), 0);
     assert.equal(await byId("home").getAttribute("aria-pressed"), "true");
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("tabbar-new").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.locator("canvas").focus();
+    await tabs.first().click(middle);
+    await tab.keyboard.press("Meta+z");
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.equal(await tabs.count(), 1);
+    await byId("insert").click();
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    await byId("tabbar-new").click();
+    await byId("file-search").fill("copy");
+    await tabs.first().click(middle);
+    await byId("close-save").click();
+    await byId(/^dismiss-/).waitFor({ state: "detached" });
+    await tab.keyboard.type("!");
+    assert.equal(await byId("file-search").inputValue(), "copy!");
+    await byId("tabbar-new").click();
+    await byId(/^dismiss-/).focus();
+    await tabs.first().click(middle);
+    assert(await tabs.last().evaluate(el => el.matches(":focus")));
   } finally {
-    await tab.close();
+    await profile.close();
   }
 }
 
