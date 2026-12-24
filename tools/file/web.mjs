@@ -8469,6 +8469,169 @@ async function minimapOptions(browser, engine) {
   }
 }
 
+async function pendingMapZoom(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(() => {
+      if (!/Mac/.test(navigator.platform))
+        Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    await tab.getByTestId("insert").click();
+    const map = tab.locator(".minimap:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await idle.waitFor();
+    for (const start of ["map", "canvas"]) {
+      await canvas.focus();
+      await tab.keyboard.press("Shift+1");
+      await idle.waitFor();
+      const box = await canvas.boundingBox();
+      const marker = await map.locator("div").boundingBox();
+      const mx = Math.round(marker.x + marker.width * 0.4);
+      const my = Math.round(marker.y + marker.height * 0.6);
+      const wx = (mx - marker.x) / marker.width * box.width - 32;
+      const wy = (my - marker.y) / marker.height * box.height - 40;
+      await map.evaluate((el, { start, mx, my }) => {
+        const c = el.parentNode.querySelector("canvas");
+        const rect = c.getBoundingClientRect();
+        window.zoomFromCanvas = () => c.dispatchEvent(new WheelEvent("wheel", {
+          clientX: rect.left + 200, clientY: rect.top + 150, ctrlKey: true, deltaY: -50, cancelable: true,
+        }));
+        window.zoomFromMap = () => el.dispatchEvent(new WheelEvent("wheel", {
+          clientX: mx, clientY: my, deltaY: -120, cancelable: true,
+        }));
+        window.resumeZoom = null;
+        window.finalCamera = null;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.op === "zoomPane") {
+            if (!window.resumeZoom) {
+              window.resumeZoom = () => post.call(this, message, ...args);
+              return;
+            }
+            Worker.prototype.postMessage = post;
+            window.finalCamera = message.camera;
+          }
+          return post.call(this, message, ...args);
+        };
+        if (start === "map") window.zoomFromMap();
+        else window.zoomFromCanvas();
+      }, { start, mx, my });
+      await tab.waitForFunction(() => !!window.resumeZoom);
+      await tab.evaluate(() => {
+        window.zoomFromCanvas();
+        window.zoomFromMap();
+        window.resumeZoom();
+      });
+      await tab.waitForFunction(() => !!window.finalCamera);
+      await idle.waitFor();
+      const [z, x, y] = await canvas.evaluate(c => {
+        const m = c.getContext("2d").getTransform();
+        return [m.a, m.e, m.f];
+      });
+      const first = start === "map" ? 1.25 : 2;
+      const left = start === "map" ? 32 - wx / 4 : 2 * 32 - 200;
+      const top = start === "map" ? 40 - wy / 4 : 2 * 40 - 150;
+      assert.equal(z, first * 2 * 1.25, engine + " pending " + start);
+      assert(Math.hypot(x - (2 * left - 200 - wx * first / 2),
+        y - (2 * top - 150 - wy * first / 2)) < 0.35, engine + " mixed anchors " + start);
+    }
+    // Clamp each step. A single clamp after the entire burst would leave 256.
+    await map.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      for (const deltaY of [...Array(24).fill(-120), 120])
+        el.dispatchEvent(new WheelEvent("wheel", { clientX: box.x + 60,
+          clientY: box.y + 40, deltaY, cancelable: true }));
+    });
+    await tab.waitForFunction(() => document.querySelector("[data-revision]").shadowRoot
+      .querySelector("canvas").getContext("2d").getTransform().a === 192);
+  } finally {
+    await tab.close();
+  }
+}
+
+async function pendingMapFit(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    await tab.getByTestId("insert").click();
+    const map = tab.locator(".minimap:visible");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await idle.waitFor();
+    for (const mode of ["keyboard", "inactive"]) {
+      if (mode === "inactive") {
+        await tab.getByTestId("view-menu").click();
+        await tab.getByTestId("split-right").click();
+        await map.nth(1).waitFor();
+        await idle.waitFor();
+        assert(await canvas.first().evaluate(c => !c.closest("section").matches(".current")));
+      } else {
+        await canvas.focus();
+        await tab.keyboard.press("Control+=");
+        await idle.waitFor();
+      }
+      const target = map.first();
+      const first = canvas.first();
+      const read = c => {
+        const { a, e, f } = c.getContext("2d").getTransform();
+        return [a, e, f];
+      };
+      const [scale, left, top] = await first.evaluate(read);
+      assert.equal(scale, 1.25);
+      const sibling = mode === "inactive" && await canvas.last().evaluate(read);
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        window.resumeFit = null;
+        window.afterFit = null;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.op === "zoomPane" && message.camera === null) {
+            window.resumeFit = () => post.call(this, message, ...args);
+            return;
+          }
+          if (window.resumeFit && message.op === "zoomPane") {
+            Worker.prototype.postMessage = post;
+            window.afterFit = message.camera;
+          }
+          return post.call(this, message, ...args);
+        };
+      });
+      if (mode === "keyboard") await tab.keyboard.press("Shift+1");
+      else await target.locator("div").dblclick();
+      await tab.waitForFunction(() => !!window.resumeFit);
+      const marker = await target.locator("div").boundingBox();
+      const box = await first.boundingBox();
+      const clientX = Math.round(marker.x + marker.width * 0.35);
+      const clientY = Math.round(marker.y + marker.height * 0.65);
+      const wx = ((clientX - marker.x) / marker.width * box.width - left) / scale;
+      const wy = ((clientY - marker.y) / marker.height * box.height - top) / scale;
+      await target.evaluate((el, point) => {
+        el.dispatchEvent(new WheelEvent("wheel", { ...point, deltaY: -120, cancelable: true }));
+        window.resumeFit();
+      }, { clientX, clientY });
+      await tab.waitForFunction(() => !!window.afterFit);
+      await idle.waitFor();
+      const [z, x, y] = await first.evaluate(read);
+      assert.equal(z, 1.25, engine + " " + mode + " wheel after fit");
+      assert(Math.hypot(x - (32 - wx / 4), y - (40 - wy / 4)) < 0.2, engine + " " + mode + " map anchor");
+      if (sibling) assert.deepEqual(await canvas.last().evaluate(read), sibling);
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function minimapZoom(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(6000);
@@ -11029,6 +11192,8 @@ async function localeSearch(browser, engine) {
   await shiftGuideDelete(browser, engine);
   await pageGuide(browser, engine);
   await minimapOptions(browser, engine);
+  await pendingMapZoom(browser, engine);
+  await pendingMapFit(browser, engine);
   await minimapZoom(browser, engine);
   await minimapDrag(browser, engine);
   await minimapFit(browser, engine);

@@ -2283,7 +2283,12 @@ class Workspace {
     this.wheelFrames.set(index, pending);
     this.scheduleWheel();
     if (step.kind === "minimap") {
-      this.wheelFrames.set(index, { dx: 0, dy: 0, factor: 1, mapCamera: step.camera });
+      // A pending Fit has no camera yet. Remember world anchors now, then
+      // compose in order against the settled pane at flush time.
+      const steps = pending.steps ?? [];
+      if (pending.point) steps.push({ point: pending.point, factor: pending.factor, absolute: pending.absolute });
+      steps.push(step);
+      this.wheelFrames.set(index, { dx: 0, dy: 0, factor: 1, steps });
       return;
     }
     if (step.kind === "zoom" || step.kind === "gesture") {
@@ -2312,25 +2317,30 @@ class Workspace {
     if (camera) this.navigate(index, camera);
   }
   wheelCamera(pane, pending) {
-    const { dx, dy, point, factor, mapCamera } = pending;
-    if (!point && (mapCamera || (!dx && !dy))) return mapCamera;
-    const scale = mapCamera?.zoom ?? pane.scale;
-    const zoom = Math.max(minZoom, Math.min(256, (pending.absolute ?? scale) * factor));
-    // As in OpenPencil, zoom wins a mixed frame. Keep the world point under
-    // the final pointer position fixed, including when the scale clamps.
-    const center = (size, offset, delta, anchor) => point
-      ? (anchor - offset) / pane.scale + (size / 2 - anchor) / zoom
-      : (size / 2 - offset + delta) / pane.scale;
-    if (mapCamera) return {
-      x: mapCamera.x + (point.x - pane.canvas.clientWidth / 2) * (1 / scale - 1 / zoom),
-      y: mapCamera.y + (point.y - pane.canvas.clientHeight / 2) * (1 / scale - 1 / zoom),
-      zoom,
+    const { dx, dy, point, steps } = pending;
+    const halfWidth = pane.canvas.clientWidth / 2, halfHeight = pane.canvas.clientHeight / 2;
+    let zoom = pane.scale;
+    let x = (halfWidth - pane.left) / zoom, y = (halfHeight - pane.top) / zoom;
+    if (!point && !steps) {
+      if (!dx && !dy) return;
+      return { x: x + dx / zoom, y: y + dy / zoom, zoom };
+    }
+    // Zoom wins a mixed frame. Canvas runs use the last screen point.
+    // Each minimap step keeps its own world point and zoom clamp.
+    const applyZoom = step => {
+      const next = Math.max(minZoom, Math.min(256, (step.absolute ?? zoom) * step.factor));
+      if (step.point) {
+        x += (step.point.x - halfWidth) * (1 / zoom - 1 / next);
+        y += (step.point.y - halfHeight) * (1 / zoom - 1 / next);
+      } else {
+        x = step.x + (x - step.x) * zoom / next;
+        y = step.y + (y - step.y) * zoom / next;
+      }
+      zoom = next;
     };
-    return {
-      x: center(pane.canvas.clientWidth, pane.left, dx, point?.x),
-      y: center(pane.canvas.clientHeight, pane.top, dy, point?.y),
-      zoom,
-    };
+    if (steps) for (const step of steps) applyZoom(step);
+    if (point) applyZoom(pending);
+    return { x, y, zoom };
   }
   setZoomCursor(cursor) {
     for (const { canvas } of this.panes) {
@@ -2523,20 +2533,7 @@ class Workspace {
       if (this.fling) this.cancelWheel();
       const { x, y } = point(e);
       const scale = Math.min(ZOOM_SCALE_MAX, Math.max(ZOOM_SCALE_MIN, Math.exp(-e.deltaY / ZOOM_DIVISOR)));
-      // Each event has a world anchor. Compose against the latest
-      // requested camera even while an earlier one is still in flight.
-      const pending = this.wheelFrames.get(index);
-      const previous = (pending?.point ? this.wheelCamera(pane, pending) : pending?.mapCamera) ?? pane.requestedCamera ?? {
-        x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
-        y: (canvas.clientHeight / 2 - pane.top) / pane.scale,
-        zoom: pane.scale,
-      };
-      const zoom = Math.max(minZoom, Math.min(256, previous.zoom * scale));
-      this.queueWheel(index, { kind: "minimap", camera: {
-        x: x + (previous.x - x) * previous.zoom / zoom,
-        y: y + (previous.y - y) * previous.zoom / zoom,
-        zoom,
-      } });
+      this.queueWheel(index, { kind: "minimap", x, y, factor: scale });
     };
     const owns = e => this.drag?.mapPane === pane && e.pointerId === this.drag.pointer;
     map.onpointerdown = e => {

@@ -523,4 +523,6 @@
 
 [Check rotated size labels against pixels](../evidence/0203.md#check-rotated-size-labels-against-pixels) distinguishes an upright label from a rotated one and checks group placement with a hidden square.
 
+[Apply minimap wheel events after pending navigation](../evidence/0203.md#apply-minimap-wheel-events-after-pending-navigation) retains world anchors and composes them against the camera returned by the worker.
+
 Next in step 3, handle Shift with both guide deletion keys in AppKit.
