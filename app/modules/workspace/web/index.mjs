@@ -2053,7 +2053,20 @@ class Workspace {
       if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
           (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
         const child = row.parts.findLast(hits);
-        if (child) return row.locked ? row : child;
+        if (child) {
+          if (row.locked) return row;
+          // A selected descendant keeps its frame open. The frame
+          // bounds above also clip padded hits on its children.
+          if (!guide && child.contents && !child.locked) {
+            const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+            if (e.metaKey || e.ctrlKey || child.contents.some(leaf => selected.includes(leaf.id)) ||
+                (!background && selected.includes(child.id))) {
+              const leaf = child.contents.findLast(hits);
+              if (leaf) return leaf;
+            }
+          }
+          return child;
+        }
       }
       if (hits(row)) {
         if (row.parts && (!background || !row.hasPaint)) continue;
@@ -2628,8 +2641,9 @@ class Workspace {
         // A nested selection has no move intent yet. Toggle it without
         // arming a top-level drag. Adding a child replaces its ancestor.
         if (hit.frame || hit.nested || selected.some(id => parentOf(frame, id))) {
+          const parent = parentOf(frame, hit.id);
           const ids = selected.includes(hit.id) ? selected.filter(id => id !== hit.id)
-            : [...selected.filter(id => !hit.nested || id !== frame.id), hit.id];
+            : [...selected.filter(id => !hit.nested || (id !== frame.id && id !== parent?.id)), hit.id];
           e.preventDefault();
           this.fields.find(field => field.matches(":focus"))?.blur();
           return this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });

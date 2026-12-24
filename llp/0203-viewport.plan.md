@@ -383,4 +383,6 @@
 
 [Enter nested frames on macOS](../evidence/0203.md#enter-nested-frames-on-macos) checks the inspector and mixed selection on macOS.
 
-Next in step 3, check web modifier clicks inside a closed frame.
+[Select a leaf with a web modifier click](../evidence/0203.md#select-a-leaf-with-a-web-modifier-click) checks Command, Control and Shift on a closed child frame.
+
+Next in step 3, check macOS Command clicks inside a closed frame.

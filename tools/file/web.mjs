@@ -7903,6 +7903,23 @@ async function nestedFrame(browser, engine) {
     await tab.keyboard.press("Shift+Enter");
     await board.waitFor();
     assert.equal(await selection(), await board.getAttribute("data-children"));
+    for (const modifier of ["Meta", "Control"]) {
+      await tab.keyboard.press("Escape");
+      await board.waitFor();
+      await tab.keyboard.down(modifier);
+      assert.equal(await click(110, 90, "Leaf"), leaf);
+      await tab.keyboard.up(modifier);
+      assert.equal(await click(110, 90, "Leaf"), leaf);
+      await tab.keyboard.press("Shift+Enter");
+      await board.waitFor();
+      assert.equal(await selection(), inset);
+    }
+    await tab.keyboard.down("Meta");
+    await tab.keyboard.down("Shift");
+    assert.equal(await click(110, 90, "Leaf"), leaf);
+    await tab.keyboard.up("Shift");
+    await tab.keyboard.up("Meta");
+    assert.equal(await click(190, 130, "Top"), topLayer);
   } finally {
     await tab.close();
   }
