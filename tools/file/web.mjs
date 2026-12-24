@@ -3974,7 +3974,11 @@ async function mirrorSettings(browser, engine) {
     await tab.reload();
     await byId("settings-open").click();
     await check(false);
-    await reset.focus();
+    assert(await language.evaluate(el => el.matches(":focus")));
+    await tab.keyboard.press("Tab");
+    assert(await mirror.evaluate(el => el.matches(":focus")), engine + " language to mirror");
+    await tab.keyboard.press("Tab");
+    assert(await reset.evaluate(el => el.matches(":focus")));
     await tab.keyboard.down("Enter");
     await check(true);
     assert(await mirror.evaluate(el => el.matches(":focus")));

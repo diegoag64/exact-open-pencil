@@ -923,10 +923,10 @@ component App:
                   option "中文（简体）" value="zh-CN"
               if language == "ar":
                 column(gap=6):
-                  button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), keydown=guardActivationRepeat, id="mirror-toggle", testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
+                  button(style=[Tool], justify-content="center", aria-label=part(settingsLabels, 11), aria-pressed=mirrorInterface, press=setMirror(!mirrorInterface), keydown=guardActivationRepeat, id="mirror-toggle", tabindex=0, testId="settings-mirror-interface", background-color=(mirrorInterface ? "primary" : "panel.field"), color=(mirrorInterface ? "on.primary" : "surface"), height=38):
                     text(mirrorInterface ? `✓  ${part(settingsLabels, 11)}` : part(settingsLabels, 11))
                   if !mirrorInterface:
-                    button(style=[Tool], justify-content="center", press=resetMirror, testId="settings-mirror-reset", background-color="panel.field", color="surface", height=36):
+                    button(style=[Tool], justify-content="center", press=resetMirror, tabindex=0, testId="settings-mirror-reset", background-color="panel.field", color="surface", height=36):
                       text(part(settingsLabels, 12))
                   if mirrorError:
                     text(part(settingsLabels, 10), role="alert", testId="mirror-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))

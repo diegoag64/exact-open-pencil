@@ -1125,6 +1125,8 @@ def verify_mirror(product, folder):
         ("off", "press:settings-mirror-interface;wait:400;select:settings-language:en;"
                 "wait:400;select:settings-language:ar;wait:400", False),
         ("restart", "", False),
+        ("toggle-tab", "tab;wait:250", False),
+        ("reset-tab", "tab;wait:250;tab;wait:250", False),
         ("reset", "press:settings-mirror-reset;wait:400", True),
         ("restored", "", True),
     ]:
@@ -1133,7 +1135,9 @@ def verify_mirror(product, folder):
         report = json.loads((work / (trial + ".json")).read_text())
         assert report["dialogs_open"] == 1
         assert any("عكس اتجاه الواجهة" in text for text in report["texts"])
-        if name == "reset":
+        if name == "reset-tab":
+            assert report["focused_test_id"] == "settings-mirror-reset", report["focused_test_id"]
+        if name in ("reset", "toggle-tab"):
             assert report["focused_test_id"] == "settings-mirror-interface", report["focused_test_id"]
         assert ("إعادة التعيين إلى الافتراضي" in report["texts"]) != enabled
         if name != "default":
