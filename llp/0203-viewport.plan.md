@@ -297,4 +297,6 @@
 
 [Check the last macOS guide preview before release](../evidence/0203.md#check-the-last-macos-guide-preview-before-release) checks releases after a preview over a ruler.
 
-Next in step 3, move existing guides on macOS.
+[Move existing guides on macOS](../evidence/0203.md#move-existing-guides-on-macos) checks transfer, duplication, removal and Undo.
+
+Next in step 3, highlight macOS guides under the pointer.

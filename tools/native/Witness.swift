@@ -833,6 +833,48 @@ extension Board {
           print("frame guide passed")
           return
         }
+        if trial == "guide-move" {
+          guard let window, let frame = state?.rows.first, frame.parts != nil, scale == 1
+            else { throw Failure("Missing guide scene") }
+          let box = project(frame.box)
+          @MainActor func drag(_ x: CGFloat, _ y: CGFloat, _ end: CGFloat, copy: Bool = false, cancel: Bool = false) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+              let at = CGPoint(x: box.minX + (type == .leftMouseDown ? x : end), y: box.minY + y)
+              let e = NSEvent.mouseEvent(with: type, location: convert(at, to: nil), modifierFlags: copy ? [.option] : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              if type == .leftMouseDown { mouseDown(with: e) }
+              else if type == .leftMouseDragged { mouseDragged(with: e) }
+              else {
+                if cancel { cancelOperation(nil) }
+                mouseUp(with: e)
+              }
+            }
+            try await settle()
+          }
+          apply(["kind": "addPageGuide", "axis": "x", "position": frame.x - 30])
+          try await settle()
+          try await drag(-25, 15, 80, cancel: true)
+          guard state?.revision == 1 else { throw Failure("Cancelled transfer") }
+          try await drag(-25, 15, 80)
+          guard state?.guides?.isEmpty == true, state?.rows.first?.guides?.first?.position == 80
+            else { throw Failure("Page to frame") }
+          try await drag(80, 206, 180)
+          guard state?.revision == 2 else { throw Failure("Guide segment overreach") }
+          try await drag(80, 15, 95)
+          try await drag(95, 15, 140, copy: true)
+          guard state?.rows.first?.guides?.map({ $0.position }) == [95, 140] else { throw Failure("Guide copy") }
+          try await drag(140, 15, 340)
+          guard state?.guides?.first?.position == frame.x + 340, state?.rows.first?.guides?.count == 1
+            else { throw Failure("Frame to page") }
+          try await drag(340, 15, 10 - box.minX)
+          guard state?.guides?.isEmpty == true, state?.revision == 6 else { throw Failure("Guide remove") }
+          history("undo")
+          try await settle()
+          guard state?.guides?.first?.position == frame.x + 340 else { throw Failure("Guide removal undo") }
+          print("guide move passed")
+          return
+        }
         if trial == "guide-lines" {
           guard let window, let frame = state?.rows.first, frame.parts != nil, scale == 1
             else { throw Failure("Expected guide frame") }

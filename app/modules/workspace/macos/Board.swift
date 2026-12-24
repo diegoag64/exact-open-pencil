@@ -310,6 +310,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let index: Int
     let pane: Pane
     let axis: String
+    var source: GuideHit?
     var owner: Layer?
     var lastPoint: CGPoint?
     var position: CGFloat?
@@ -808,12 +809,42 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
 
-  private func drawGuides(_ guides: [CanvasGuide]?, in pane: Pane, owner: Layer?, delta: CGPoint) {
+  private struct GuideHit {
+    let owner: String?
+    let index: Int
+    let axis: String
+  }
+
+  private func guideHit(_ p: CGPoint, in pane: Pane, state: Snapshot) -> GuideHit? {
+    var best: GuideHit?
+    var distance = CGFloat.infinity
+    func scan(_ guides: [CanvasGuide]?, _ owner: Layer?) {
+      let area = owner.map { pane.project($0.box) } ?? pane.bounds
+      let origin = owner == nil ? pane.origin : area.origin
+      for (index, guide) in (guides ?? []).enumerated() where guide.axis == "x" || guide.axis == "y" {
+        let vertical = guide.axis == "x"
+        let offset = (vertical ? p.x - origin.x : p.y - origin.y) - guide.position * pane.scale
+        let across = vertical ? max(0, area.minY - p.y, p.y - area.maxY) : max(0, area.minX - p.x, p.x - area.maxX)
+        let d = hypot(offset, across)
+        if d <= 5 && d < distance {
+          best = GuideHit(owner: owner?.id, index: index, axis: guide.axis)
+          distance = d
+        }
+      }
+    }
+    scan(state.guides, nil)
+    if let frame = state.rows.first, frame.parts != nil, frame.hidden != true { scan(frame.guides, frame) }
+    return best
+  }
+
+  private func drawGuides(_ guides: [CanvasGuide]?, index: Int, in pane: Pane, owner: Layer?, delta: CGPoint) {
     guard let guides, !guides.isEmpty else { return }
     let area = owner.map { pane.project($0.box) } ?? pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y)
     let origin = owner == nil ? pane.origin : area.origin
     NSColor(srgbRed: 217/255, green: 74/255, blue: 51/255, alpha: 0.78).setStroke()
-    for guide in guides {
+    for (slot, guide) in guides.enumerated() {
+      if let drag = guideDrag, drag.index == index, drag.position != nil,
+         let source = drag.source, source.owner == owner?.id, source.index == slot { continue }
       let offset = guide.position * pane.scale
       guard offset.isFinite else { continue }
       let path = NSBezierPath()
@@ -1033,9 +1064,9 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       if !state.tour && !hiddenGuides.contains(active) {
         let page = state.panePages?[index]
-        drawGuides(page?.guides ?? state.guides, in: pane, owner: nil, delta: delta)
+        drawGuides(page?.guides ?? state.guides, index: index, in: pane, owner: nil, delta: delta)
         if let frame = (page?.rows ?? state.rows).first, frame.parts != nil, frame.hidden != true {
-          drawGuides(frame.guides, in: pane, owner: frame, delta: delta)
+          drawGuides(frame.guides, index: index, in: pane, owner: frame, delta: delta)
         }
       }
       if let drag = guideDrag, drag.index == index, let position = drag.position {
@@ -1815,6 +1846,14 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       return
     }
+    if !secondary, !busy, index == (state.activePane ?? 0), !hiddenGuides.contains(active),
+       !state.framed || state.rows.first?.parts != nil, let source = guideHit(p, in: pane, state: state) {
+      guard window?.makeFirstResponder(self) == true, !busy else { return }
+      start = p
+      guideDrag = GuideDrag(index: index, pane: pane, axis: source.axis,
+                            source: event.modifierFlags.contains(.option) ? nil : source)
+      return
+    }
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
@@ -2001,11 +2040,23 @@ final class Board: NSView, NSTextFieldDelegate {
       cancelOperation(nil)
       let area = drag.pane.bounds
       func onCanvas(_ p: CGPoint) -> Bool {
-        area.contains(p) && p.x >= area.minX + 20 && p.y >= area.minY + 20
+        area.contains(p) && (!rulersVisible || (p.x >= area.minX + 20 && p.y >= area.minY + 20))
+      }
+      if let source = drag.source, let last = drag.lastPoint, rulersVisible,
+         area.contains(last), area.contains(point), !onCanvas(last), !onCanvas(point) {
+        var intent: [String: Any] = ["kind": "removeGuide", "index": source.index]
+        if let owner = source.owner { intent["from"] = owner }
+        apply(intent)
+        return
       }
       guard let position = drag.position, position.isFinite, let last = drag.lastPoint,
             onCanvas(last), onCanvas(point) else { return }
-      if let frame = drag.owner {
+      if let source = drag.source {
+        var intent: [String: Any] = ["kind": "moveGuide", "index": source.index, "position": position]
+        if let owner = source.owner { intent["from"] = owner }
+        if let target = drag.owner { intent["to"] = target.id }
+        apply(intent)
+      } else if let frame = drag.owner {
         apply(["kind": "addFrameGuide", "id": frame.id, "axis": drag.axis, "position": position])
       } else {
         apply(["kind": "addPageGuide", "axis": drag.axis, "position": position])

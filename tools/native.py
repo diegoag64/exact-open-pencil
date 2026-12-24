@@ -814,6 +814,8 @@ def verify_page_visits(product, folder):
     assert "frame guide passed" in result, result
     result = launch(product, keys, "child-shift", "wait:5000", "light")
     assert "child shift passed" in result, result
+    result = launch(product, keys, "guide-move", "wait:5000", "light")
+    assert "guide move passed" in result, result
     result = launch(product, keys, "guide-lines", "wait:5000", "light")
     assert "guide lines passed" in result, result
     result = launch(product, keys, "frame-box", "wait:5000", "light")
