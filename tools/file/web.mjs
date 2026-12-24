@@ -6026,6 +6026,33 @@ async function frameCards(browser, engine) {
         return {
           reset() { path.length = calls = totalMs = 0; },
           dispose() { proto.canvasHit = original; },
+          // CPU submission cost only. Synthetic selection and pan previews
+          // keep the worker, event delivery and monitor out of these samples.
+          paints() {
+            if (!view || view.drag || view.pendingMove) throw Error("Expected idle frame scene");
+            const { canvas, left, top, scale } = view.panes[0];
+            const row = view.state.rows.at(-1);
+            if (!view.images.has(row.id)) throw Error("Missing card raster");
+            const previous = view.drag;
+            const batch = drag => {
+              view.drag = drag;
+              const start = performance.now();
+              for (let i = 0; i < 50; i++) view.paint();
+              return (performance.now() - start) / 50;
+            };
+            try {
+              const baseMs = batch(null);
+              const selectionMs = batch({ canvas, boxIds: [row.id] });
+              const panMs = batch({ canvas, pan: { left: left + 8, top: top - 8, zoom: scale } });
+              const matrix = canvas.getContext("2d").getTransform();
+              if (Math.abs(matrix.e / devicePixelRatio - left - 8) > 0.01 ||
+                  Math.abs(matrix.f / devicePixelRatio - top + 8) > 0.01) throw Error("Missing pan preview");
+              return { baseMs, selectionMs, panMs };
+            } finally {
+              view.drag = previous;
+              view.paint();
+            }
+          },
           read() {
             if (!calls) throw Error("Pointer path missed the hit method");
             const { left, top, scale } = view.panes[0];
@@ -6060,14 +6087,17 @@ async function frameCards(browser, engine) {
           await tab.mouse.move(box.x + 10, box.y + 10);
           await tab.mouse.move(box.x + box.width - 10, box.y + box.height - 10, { steps: 40 });
           const result = await probe.evaluate(p => p.read());
-          if (i) runs.push(result);
+          const paints = await probe.evaluate(p => p.paints());
+          assert(Object.values(paints).every(ms => Number.isFinite(ms) && ms >= 0));
+          if (i) runs.push({ ...result, ...paints });
         }
       } finally {
         await probe.evaluate(p => p.dispose());
         await probe.dispose();
       }
       const median = key => runs.map(r => r[key]).sort((a, b) => a - b)[2];
-      profiles.push({ count, runs, totalMs: median("totalMs"), pathMs: median("pathMs"), missMs: median("missMs") });
+      profiles.push({ count, runs, totalMs: median("totalMs"), pathMs: median("pathMs"), missMs: median("missMs"),
+        baseMs: median("baseMs"), selectionMs: median("selectionMs"), panMs: median("panMs") });
       const point = await canvas.evaluate(el => {
         const m = el.getContext("2d").getTransform();
         return { x: m.e + m.a * (272 + 120), y: m.f + m.d * 118 };

@@ -355,4 +355,6 @@
 
 [Cancel macOS moves when switching tabs](../evidence/0203.md#cancel-macos-moves-when-switching-tabs) checks same-tab presses, switching to Home and a delayed release.
 
-Next in step 3, profile web canvas paints.
+[Profile web canvas paints](../evidence/0203.md#profile-web-canvas-paints) checks baseline, selection and panning batches.
+
+Next in step 3, check macOS line wheel input.
