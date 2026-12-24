@@ -138,7 +138,9 @@ def publication_digest(dist):
     print("Publication SHA256", digest.hexdigest(), flush=True)
 
 
-def verify(dist, bun, native=None):
+def verify(dist, bun, native=None, *, viewport=False):
+    if viewport and native is not None:
+        raise ValueError("Viewport replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
@@ -148,9 +150,11 @@ def verify(dist, bun, native=None):
     subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
-                    *([native] if native else [])],
+                    *(["--viewport"] if viewport else [native] if native else [])],
                    check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    if viewport:
+        return capture
     subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
                    env={**os.environ, "COPY": str(capture / "copy.fig"),
                         "REFERENCE": str(ROOT / "evidence/reference.json")})
@@ -159,8 +163,11 @@ def verify(dist, bun, native=None):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("--build", type=Path, help="publish a normal build into a new directory")
-    out = args.parse_args().build
+    mode = args.add_mutually_exclusive_group()
+    mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
+    mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
+    options = args.parse_args()
+    out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         sys.exit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -173,4 +180,4 @@ if __name__ == "__main__":
         if out:
             print(dist)
         else:
-            verify(dist, bun)
+            verify(dist, bun, viewport=options.viewport)

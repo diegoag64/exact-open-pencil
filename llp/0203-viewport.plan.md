@@ -541,4 +541,6 @@
 
 [Hit circles and rectangles in the same clear frame](../evidence/0203.md#hit-circles-and-rectangles-in-the-same-clear-frame) checks explicit full turns and keeps rectangle coverage separate from drill-in.
 
-Next in step 3, run browser viewport replays independently of file exchange.
+[Run browser viewport checks independently](../evidence/0203.md#run-browser-viewport-checks-independently) provides a focused command for the browser input and navigation cases.
+
+Next in step 3, check a second AppKit press across separate pan and selection replies.

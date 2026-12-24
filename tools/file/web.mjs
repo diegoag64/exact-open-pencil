@@ -11255,7 +11255,7 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function localeSearch(browser, engine) {
+async function viewportTests(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
@@ -11333,6 +11333,10 @@ async function localeSearch(browser, engine) {
   await splitDragPan(browser, engine);
   await wheelPan(browser, engine);
   await dragCancellation(browser, engine);
+}
+
+async function localeSearch(browser, engine) {
+  await viewportTests(browser, engine);
   await workspaceAccessibility(browser, engine);
   await workspaceScenario(browser, engine);
   await compactDrawer(browser, engine);
@@ -12516,8 +12520,26 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-await context.tracing.start({ screenshots: true, snapshots: true });
-try {
+if (process.argv[6] === "--viewport") {
+  try {
+    const wk = await webkit.launch();
+    try {
+      for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
+        await viewportTests(client, engine);
+        assert.deepEqual(errors, []);
+        assert.deepEqual(external, []);
+        console.log("Passed viewport", engine, client.version());
+      }
+      if (process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+    } finally {
+      await wk.close();
+    }
+  } finally {
+    await browser.close();
+    server.close();
+  }
+} else try {
+  await context.tracing.start({ screenshots: true, snapshots: true });
   await webkitTour();
   await start();
   await page.setViewportSize({ width: 1280, height: 900 });
