@@ -1251,14 +1251,28 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     guard let start, let row = state?.selected else { return }
     let p = convert(event.locationInWindow, from: nil)
-    preview = row.box.offsetBy(dx: ((p.x - start.x) / scale).rounded(),
-                               dy: ((p.y - start.y) / scale).rounded())
+    var dx = p.x - start.x, dy = p.y - start.y
+    // Match drag-threshold.ts in screen points. Once crossed, keep
+    // tracking the pointer even if it returns inside the threshold.
+    guard preview != nil || dx * dx + dy * dy >= 9 else { return }
+    if event.modifierFlags.contains(.shift) {
+      if abs(dx) >= abs(dy) { dy = 0 } else { dx = 0 }
+    }
+    preview = row.box.offsetBy(dx: (dx / scale).rounded(), dy: (dy / scale).rounded())
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
-    mouseDragged(with: event)
-    if resizing != nil { resizing = nil; return }
-    guard let box = preview, let row = state?.selected else { return }
+    if resizing != nil {
+      mouseDragged(with: event)
+      resizing = nil
+      return
+    }
+    // Match onMouseUp: commit the last displayed move. Modifiers
+    // changed without a drag event must not change the result.
+    guard let box = preview, let row = state?.selected else {
+      if start != nil { cancelOperation(nil) }
+      return
+    }
     cancelOperation(nil)
     if row.box != box { apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY]) }
   }

@@ -332,6 +332,61 @@ extension Board {
           return
         }
         if trial == "workspace-scenario" { try await testWorkspace(); return }
+        if trial == "move-threshold" {
+          guard let window, let row = state?.rows.first, scale == 1 else { throw Failure("Expected rectangle") }
+          @MainActor func fire(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false) {
+            let box = project(row.box)
+            let point = convert(CGPoint(x: box.midX + dx, y: box.midY + dy), to: nil)
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? [.shift] : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            switch type {
+            case .leftMouseDown: mouseDown(with: event)
+            case .leftMouseDragged: mouseDragged(with: event)
+            default: mouseUp(with: event)
+            }
+          }
+          fire(.leftMouseDown, 0, 0)
+          fire(.leftMouseUp, 0, 0)
+          try await settle()
+          guard state?.selected?.id == row.id else { throw Failure("Initial selection") }
+          fire(.leftMouseDown, 0, 0)
+          fire(.leftMouseDragged, 2, 2)
+          fire(.leftMouseUp, 2, 2)
+          try await settle()
+          guard state?.revision == 0 else { throw Failure("Moved below threshold") }
+          fire(.leftMouseDown, 0, 0)
+          fire(.leftMouseUp, 10, 0)
+          try await settle()
+          guard state?.revision == 0 else { throw Failure("Moved without a drag") }
+          fire(.leftMouseDown, 0, 0)
+          fire(.leftMouseDragged, 3, 0)
+          fire(.leftMouseDragged, 1, 0)
+          fire(.leftMouseUp, 1, 0)
+          try await settle()
+          guard state?.revision == 1, state?.selected?.x == row.x + 1 else { throw Failure("Lost threshold") }
+          fire(.leftMouseDown, 1, 0)
+          fire(.leftMouseDragged, 9, 8, shift: true)
+          fire(.leftMouseUp, 9, 8)
+          try await settle()
+          guard state?.revision == 2, state?.selected?.x == row.x + 9, state?.selected?.y == row.y
+            else { throw Failure("Shift tie") }
+          fire(.leftMouseDown, 9, 0)
+          fire(.leftMouseDragged, 5, -7, shift: true)
+          fire(.leftMouseUp, 5, -7, shift: true)
+          try await settle()
+          guard state?.revision == 3, state?.selected?.x == row.x + 9, state?.selected?.y == row.y - 7
+            else { throw Failure("Shift vertical") }
+          let previous = state?.revision
+          fire(.leftMouseDown, 9, -7)
+          fire(.leftMouseDragged, 19, -2)
+          fire(.leftMouseUp, 19, -2, shift: true)
+          try await settle()
+          guard state?.revision == (previous ?? 0) + 1, state?.selected?.y == row.y - 2
+            else { throw Failure("Shift pressed at rest") }
+          print("move threshold passed")
+          return
+        }
         if trial == "frame-cards-500" || trial == "frame-cards-2000" {
           guard let window, let rows = state?.rows, rows.count == (trial == "frame-cards-500" ? 50 : 200)
             else { throw Failure("Expected all frame cards") }
