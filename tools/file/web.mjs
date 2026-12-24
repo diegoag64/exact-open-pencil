@@ -6274,6 +6274,12 @@ async function frameGuide(browser, engine) {
     const left = Math.round((box.width - 300) / 2), top = Math.round((box.height - 200) / 2);
     await tab.mouse.move(x + 10, y + 100);
     await tab.mouse.down();
+    await tab.mouse.move(x + left + 300, y + top + 100);
+    assert.deepEqual(await positions(), [["x", 300]], engine + " right frame edge");
+    await tab.mouse.move(x + left + 301, y + top + 100);
+    assert.deepEqual(await positions(), [["x", 351]], engine + " outside frame");
+    await tab.mouse.move(x + left + 75, y + top + 200);
+    assert.deepEqual(await positions(), [["x", 75]], engine + " bottom frame edge");
     await tab.mouse.move(x + left + 55, y + top + 55);
     assert.deepEqual(await positions(), [["x", 55]], engine + " child owns frame guide");
     await tab.mouse.up();

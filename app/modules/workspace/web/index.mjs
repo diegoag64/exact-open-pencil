@@ -1768,14 +1768,19 @@ class Workspace {
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
-  canvasHit(index, e, includeLocked = false, background = false, hitPad = LAYER_HIT_PAD) {
+  canvasHit(index, e, includeLocked = false, background = false, guide = false) {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
-    const pad = hitPad / pane.scale;
+    const pad = guide ? 0 : LAYER_HIT_PAD / pane.scale;
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
-      if (!r.outline) return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+      if (!r.outline) {
+        const dx = x - r.x, dy = y - r.y;
+        return dx >= 0 && dy >= 0 && (guide
+          ? dx <= r.width && dy <= r.height
+          : dx < r.width && dy < r.height);
+      }
       const reach = pad + strokeReach(r.outline);
       const box = r.bounds ?? r;
       if (x < box.x - reach || x > box.x + box.width + reach ||
@@ -2261,7 +2266,7 @@ class Workspace {
         const { guideAxis: axis, startX, startY } = this.drag;
         if (!this.drag.guidePreview && !isPastPointerDragThreshold(startX, startY, e.clientX, e.clientY)) return;
         const position = axis === "x" ? (e.offsetX - pane.left) / pane.scale : (e.offsetY - pane.top) / pane.scale;
-        const hit = this.state.framed && this.canvasHit(index, e, false, true, 0);
+        const hit = this.state.framed && this.canvasHit(index, e, false, true, true);
         const owner = hit?.nested || hit?.parts ? this.state.rows[0] : null;
         this.drag.guidePreview = owner ? { axis, id: owner.id, position: position - owner[axis] } : { axis, position };
         return this.paintPane(pane, index);

@@ -149,4 +149,6 @@
 
 [Frame guide ownership](../evidence/0203.md#frame-guide-ownership) checks guide scope, frame edges and FIG persistence.
 
+[Guide ownership at the frame boundary](../evidence/0203.md#guide-ownership-at-the-frame-boundary) checks the right and bottom edges.
+
 Next in step 2, check moving page guides.
