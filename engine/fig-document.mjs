@@ -4,7 +4,7 @@ import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getW
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
-import { paintShows } from "@open-pencil/scene-graph/paints";
+import { paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -71,6 +71,21 @@ function layout(node) {
   return { id: node.id, down: node.down, children: node.children.map(layout) };
 }
 const rendered = new Set();
+// Patterns borrow pixels from outside the raster, including other pages.
+// Track only cached owners, even for unresolved or chained references.
+const patternOwners = new Set();
+function rememberRaster(id) {
+  rendered.add(id);
+  const node = graph.getNode(id);
+  if (patternSourceIds(node).length ||
+      (node.childIds.length && graph.flattenTree(id).some(child => patternSourceIds(child.node).length))) {
+    patternOwners.add(id);
+  }
+}
+function invalidatePatterns() {
+  for (const id of patternOwners) rendered.delete(id);
+  patternOwners.clear();
+}
 const retired = new Set();
 // Root modes with a web compositing path over an opaque sRGB page.
 const compositeModes = new Set([
@@ -178,6 +193,7 @@ async function open({ name, data }) {
     if (owner && (includeSelf || owner.id !== id)) rendered.delete(owner.id);
   }
   function invalidate(id, changes) {
+    invalidatePatterns();
     const repaint = Object.keys(changes).some(key => rasterFields.has(key));
     if (!repaint && !("x" in changes || "y" in changes || "visible" in changes)) return;
     // Only a child's placement and visibility are baked into the image.
@@ -189,12 +205,17 @@ async function open({ name, data }) {
     rendered.delete(id);
     retired.add(id);
   }
-  graph.emitter.on("node:created", node => invalidateOwner(node.parentId));
+  graph.emitter.on("node:created", node => {
+    invalidatePatterns();
+    invalidateOwner(node.parentId);
+  });
   graph.emitter.on("node:deleted", (id, parent) => {
+    invalidatePatterns();
     if (graph.getNode(parent)?.type === "CANVAS") retire(id);
     else invalidateOwner(parent);
   });
   function changeParent(id, previous, parent) {
+    invalidatePatterns();
     invalidateOwner(parent);
     if (!previous || previous === parent) return;
     invalidateOwner(previous);
@@ -474,12 +495,12 @@ async function projection(index = chapter, prepared) {
     hitRows(state.rows);
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
   }
-  for (const image of images) rendered.add(image.id);
+  for (const image of images) rememberRaster(image.id);
   // Opacity, fill and stroke changes invalidate these empty entries.
   // A container with no own paint may still gain visible children.
   for (const id of clearedImages) {
     const node = graph.getNode(id);
-    if (node.opacity === 0 || (node.type === "RECTANGLE" && !node.fills.length && !node.strokes.length)) rendered.add(id);
+    if (node.opacity === 0 || (node.type === "RECTANGLE" && !node.fills.length && !node.strokes.length)) rememberRaster(id);
   }
   for (const id of retired) clearedImages.push(id);
   retired.clear();

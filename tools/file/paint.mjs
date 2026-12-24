@@ -423,3 +423,13 @@ const savedPaint = meshOfPaint(savedNode, savedNode.fills[0]);
 if (!savedPaint) throw Error("Mesh did not round trip");
 const reversedMesh = withMeshPaints(savedNode, savedNode.fills, [{ ...savedPaint, mesh: meshRamp(true) }]);
 await Bun.write(path + "-mesh.json", JSON.stringify([reversedMesh, savedNode.pluginData]));
+
+import { patternOf } from "./packages/core/tests/helpers/patterns.ts";
+const tiled = new SceneGraph();
+const tiledPage = tiled.getPages()[0].id;
+const tile = tiled.createNode("FRAME", tiledPage, { x: 160, width: 40, height: 40, fills: [ink(1, 1, 1)] });
+tiled.createNode("RECTANGLE", tile.id, { width: 20, height: 40, fills: [ink(1, 0, 0)] });
+tiled.createNode("RECTANGLE", tiledPage, { width: 120, height: 80, fills: [patternOf(tile.id)] });
+const tiledGroup = tiled.createNode("FRAME", tiledPage, { y: 100, width: 120, height: 80 });
+tiled.createNode("RECTANGLE", tiledGroup.id, { width: 120, height: 80, fills: [patternOf(tile.id)] });
+await Bun.write(path + "-pattern.fig", (await figFormat.writeDocument(tiled)).data);
