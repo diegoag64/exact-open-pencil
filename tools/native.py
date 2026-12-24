@@ -811,6 +811,13 @@ def verify_paint(product, work):
     (work / "welcome.done").touch()
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "PAINT": str(work / "overlap")})
+    dashes = work / "dashes"
+    dashes.mkdir()
+    (dashes / "welcome.done").touch()
+    (work / "overlap-dashes.fig").rename(dashes / "gold-preview.fig")
+    (work / "overlap-dashes.json").rename(dashes / "rows.json")
+    result = launch(product, dashes, "paint-dashes", "wait:5000", "light")
+    assert "paint dashes passed" in result, result
     (work / "overlap.fig").rename(work / "gold-preview.fig")
     reference = json.loads((work / "overlap.json").read_text())
     result = launch(product, work, "paint-overlap", "wait:5000", "light")

@@ -512,6 +512,10 @@ extension Board {
           try await testGroupSize(hidden: trial == "hidden-size")
           return
         }
+        if trial == "paint-dashes" {
+          try testPaintDashes()
+          return
+        }
         if trial == "paint-overlap" {
           try await testPaintOverlap()
           return
@@ -3472,6 +3476,40 @@ extension Board {
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
     print(hidden ? "hidden size passed" : "group size passed")
+  }
+
+  private func testPaintDashes() throws {
+    struct Sample: Decodable {
+      let name: String
+      let x, y: Int
+      let alpha: [Int]
+    }
+    let data = try Data(contentsOf: folder.appendingPathComponent("rows.json"))
+    let samples = try JSONDecoder().decode([Sample].self, from: data)
+    guard samples.count == 6, let rows = state?.rows, rows.count == samples.count
+      else { throw Failure("Missing dash rows") }
+    for sample in samples {
+      guard let row = rows.first(where: { $0.name == sample.name }),
+            let (image, offset) = pictures[row.id], let bytes = image.tiffRepresentation,
+            let rep = NSBitmapImageRep(data: bytes),
+            CGFloat(rep.pixelsWide) == image.size.width, CGFloat(rep.pixelsHigh) == image.size.height
+        else { throw Failure("Missing 1x dash raster " + sample.name) }
+      let x = sample.x - Int(row.x + offset.x), y = sample.y - Int(row.y + offset.y)
+      var worst = 0, sum = 0
+      for (i, alpha) in sample.alpha.enumerated() {
+        let px = x + 2 * i
+        guard (0..<rep.pixelsWide).contains(px), (0..<rep.pixelsHigh).contains(y),
+              let color = rep.colorAt(x: px, y: y)
+          else { throw Failure("Dash sample outside image") }
+        let delta = abs(Int((color.alphaComponent * 255).rounded()) - alpha)
+        worst = max(worst, delta)
+        sum += delta * delta
+      }
+      let rms = sqrt(Double(sum) / Double(sample.alpha.count))
+      print("dash row", sample.name, worst, rms)
+      guard worst <= 10, rms <= 3 else { throw Failure("Dash alpha " + sample.name) }
+    }
+    print("paint dashes passed")
   }
 
   private func testPaintOverlap() async throws {

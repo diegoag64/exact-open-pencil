@@ -51,4 +51,6 @@
 
 [Sample embedded PNGs on web](../evidence/0205.md#sample-embedded-pngs-on-web) checks image enlargement and reduction.
 
-Next in step 1, compare the dash and image rows in the AppKit image cache.
+[Read dashed strokes from the AppKit cache](../evidence/0205.md#read-dashed-strokes-from-the-appkit-cache) checks the same six rows.
+
+Next in step 1, check embedded images in the AppKit cache.
