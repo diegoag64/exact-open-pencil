@@ -359,4 +359,6 @@
 
 [Record web paint percentiles](../evidence/0203.md#record-web-paint-percentiles) keeps ordered per-paint samples for each mode and size.
 
-Next in step 3, check web sibling navigation.
+[Step through sibling layers on web](../evidence/0203.md#step-through-sibling-layers-on-web) checks Tab and Shift+Tab with a selected canvas layer.
+
+Next in step 3, check macOS line wheel input.

@@ -7815,6 +7815,16 @@ async function enterChild(browser, engine) {
     assert.equal(await selection(), "", engine + " clear frame");
     await tab.mouse.click(left + 55, top + 55);
     assert.equal(await selection(), children[0]);
+    const step = async (key, ids) => {
+      await tab.keyboard.press(key);
+      await board.waitFor();
+      assert.equal(await selection(), ids.join(","), engine + " sibling " + key);
+      assert(await canvas.evaluate(c => c.matches(":focus")), engine + " sibling focus");
+    };
+    await step("Tab", [children[3]]);
+    await step("Tab", [children[2]]);
+    await step("Shift+Tab", [children[3]]);
+    await step("Shift+Tab", [children[0]]);
     await tab.keyboard.down("Shift");
     await tab.mouse.click(left + 125, top + 130);
     await tab.keyboard.up("Shift");
@@ -7823,6 +7833,10 @@ async function enterChild(browser, engine) {
     assert.equal(await selection(), [frame, sibling].join(","), engine + " preserve page layer");
     await tab.keyboard.press("Enter");
     assert.equal(await selection(), [...children, sibling].join(","), engine + " expand frame only");
+    // The page sibling now steps to the frame. Core keeps the
+    // outermost layer when the request also contains its children.
+    await step("Tab", [frame]);
+    await step("Shift+Tab", [sibling]);
     await tab.keyboard.press("Escape");
     assert.equal(await selection(), "", engine + " clear children");
   } finally {

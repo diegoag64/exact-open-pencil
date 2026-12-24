@@ -2876,6 +2876,21 @@ class Workspace {
           return this.apply({ kind: "select", ids: [] });
         }
         const frame = this.state.rows[0];
+        if (e.key === "Tab") {
+          // Layers lists the last sibling first. Step within each parent,
+          // including hidden and locked siblings as in selection/navigation.ts.
+          const rows = this.state.rows;
+          const ids = this.state.selection.map(id => {
+            const siblings = frame?.parts?.some(child => child.id === id) ? frame.parts : rows;
+            const i = siblings.findIndex(row => row.id === id);
+            return i < 0 ? id : siblings[(i + (e.shiftKey ? 1 : -1) + siblings.length) % siblings.length].id;
+          });
+          // Leave normal focus traversal available without a sibling.
+          if (ids.some((id, i) => id !== this.state.selection[i])) {
+            e.preventDefault();
+            return this.apply({ kind: "select", ids });
+          }
+        }
         if (e.key === "Enter" && frame?.parts && !e.repeat) {
           const children = frame.parts.map(child => child.id);
           const selected = this.state.selection;
