@@ -808,6 +808,8 @@ def verify_page_visits(product, folder):
     (work / "geometry.fig.scope.fig").rename(keys / "gold-preview.fig")
     result = launch(product, keys, "child-shift", "wait:5000", "light")
     assert "child shift passed" in result, result
+    result = launch(product, keys, "guide-lines", "wait:5000", "light")
+    assert "guide lines passed" in result, result
     result = launch(product, keys, "frame-box", "wait:5000", "light")
     assert "frame box passed" in result, result
     result = launch(product, keys, "selection-keys", "wait:5000", "light")

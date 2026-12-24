@@ -287,4 +287,6 @@
 
 [Show macOS selection edges on the rulers](../evidence/0203.md#show-macos-selection-edges-on-the-rulers) checks selection bands during a cancelled drag.
 
-Next in step 3, display page and frame guides on macOS.
+[Display page and frame guides on macOS](../evidence/0203.md#display-page-and-frame-guides-on-macos) checks page and frame lines, visibility and Undo.
+
+Next in step 3, drag macOS page guides from rulers.

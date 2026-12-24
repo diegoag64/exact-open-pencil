@@ -257,6 +257,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var order = [String]()
   private var paths = [String: URL]()
   private var active = ""
+  private var hiddenGuides = Set<String>()
   private var hiddenRulers = Set<String>()
   private var hiddenGrids = Set<String>()
   private var hiddenPanels = Set<String>()
@@ -798,6 +799,28 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
 
+  private func drawGuides(_ guides: [CanvasGuide]?, in pane: Pane, owner: Layer?, delta: CGPoint) {
+    guard let guides, !guides.isEmpty else { return }
+    let area = owner.map { pane.project($0.box) } ?? pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y)
+    let origin = owner == nil ? pane.origin : area.origin
+    NSColor(srgbRed: 217/255, green: 74/255, blue: 51/255, alpha: 0.78).setStroke()
+    for guide in guides {
+      let offset = guide.position * pane.scale
+      guard offset.isFinite else { continue }
+      let path = NSBezierPath()
+      if guide.axis == "x" {
+        let x = origin.x + offset
+        path.move(to: CGPoint(x: x, y: area.minY))
+        path.line(to: CGPoint(x: x, y: area.maxY))
+      } else if guide.axis == "y" {
+        let y = origin.y + offset
+        path.move(to: CGPoint(x: area.minX, y: y))
+        path.line(to: CGPoint(x: area.maxX, y: y))
+      }
+      path.stroke()
+    }
+  }
+
   private var rulersVisible: Bool { state?.tour == false && !hiddenRulers.contains(active) }
 
   private func drawRulers(in pane: Pane, delta: CGPoint, selection: CGRect) {
@@ -998,6 +1021,13 @@ final class Board: NSView, NSTextFieldDelegate {
         let border = NSBezierPath(rect: rect)
         border.lineWidth = 1
         border.stroke()
+      }
+      if !state.tour && !hiddenGuides.contains(active) {
+        let page = state.panePages?[index]
+        drawGuides(page?.guides ?? state.guides, in: pane, owner: nil, delta: delta)
+        if let frame = (page?.rows ?? state.rows).first, frame.parts != nil, frame.hidden != true {
+          drawGuides(frame.guides, in: pane, owner: frame, delta: delta)
+        }
       }
       if rulersVisible { drawRulers(in: pane, delta: delta, selection: selectedBounds) }
       NSGraphicsContext.restoreGraphicsState()
@@ -1211,6 +1241,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    hiddenGuides.remove(id)
     hiddenRulers.remove(id)
     hiddenGrids.remove(id)
     hiddenPanels.remove(id)
@@ -1420,7 +1451,12 @@ final class Board: NSView, NSTextFieldDelegate {
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    if flags == [.shift], event.keyCode == 15 {
+    if flags == [.shift], event.keyCode == 5 {
+      if !event.isARepeat {
+        if !hiddenGuides.insert(active).inserted { hiddenGuides.remove(active) }
+        needsDisplay = true
+      }
+    } else if flags == [.shift], event.keyCode == 15 {
       if !event.isARepeat {
         if !hiddenRulers.insert(active).inserted { hiddenRulers.remove(active) }
         clearHover()

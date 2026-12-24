@@ -1,7 +1,13 @@
 import AppKit
 import WebKit
 
+struct CanvasGuide: Decodable {
+  let axis: String
+  let position: CGFloat
+}
+
 struct Layer: Decodable {
+  let guides: [CanvasGuide]?
   let id, name: String
   let hidden, unpainted, locked: Bool?
   let x, y, width, height: CGFloat
@@ -237,6 +243,7 @@ struct PagePaint: Decodable {
 }
 
 struct PanePage: Decodable {
+  let guides: [CanvasGuide]?
   let pageColor: PagePaint
   let name: String
   let rows: [Layer]
@@ -246,6 +253,7 @@ struct Snapshot: Decodable {
   let visit: Int
   let hasPreviousPage, hasNextPage: Bool
   let panePages: [PanePage]?
+  let guides: [CanvasGuide]?
   let pageColor: PagePaint
   let colorSpace: String?
   func visibleLayers(in index: Int) -> [Layer] {

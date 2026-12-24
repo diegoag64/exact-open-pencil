@@ -754,6 +754,42 @@ extension Board {
           print("child shift passed")
           return
         }
+        if trial == "guide-lines" {
+          guard let window, let frame = state?.rows.first, frame.parts != nil, scale == 1
+            else { throw Failure("Expected guide frame") }
+          let box = project(frame.box)
+          @MainActor func patches() throws -> [Data] {
+            try [(80, 10), (80, 215), (-15, 75), (12, 75)].map { x, y in
+              let area = CGRect(x: box.minX + CGFloat(x) - 3, y: box.minY + CGFloat(y) - 3, width: 6, height: 6)
+              guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Guide crop") }
+              cacheDisplay(in: area, to: rep)
+              guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Guide patch") }
+              return data
+            }
+          }
+          let blank = try patches()
+          apply(["kind": "addPageGuide", "axis": "y", "position": frame.y + 75])
+          try await settle()
+          let page = try patches()
+          guard page[0...1] == blank[0...1], page[2] != blank[2], page[3] != blank[3]
+            else { throw Failure("Page guide line") }
+          apply(["kind": "addFrameGuide", "id": frame.id, "axis": "x", "position": 80])
+          try await settle()
+          let both = try patches()
+          guard both[0] != page[0], both[1...] == page[1...], state?.revision == 2
+            else { throw Failure("Frame guide segment") }
+          guard window.makeFirstResponder(self), shortcut("G", code: 5, flags: [.shift]),
+                try patches() == blank, shortcut("G", code: 5, flags: [.shift]),
+                try patches() == both, state?.revision == 2 else { throw Failure("Guide visibility") }
+          history("undo")
+          try await settle()
+          guard try patches() == page else { throw Failure("Frame guide undo") }
+          history("redo")
+          try await settle()
+          guard try patches() == both else { throw Failure("Frame guide redo") }
+          print("guide lines passed")
+          return
+        }
         if trial == "frame-box" {
           guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
                 children.count == 4 else { throw Failure("Expected scoped marquee scene") }
