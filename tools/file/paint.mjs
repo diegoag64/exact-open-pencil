@@ -314,3 +314,72 @@ for (const changes of [{}, { maskType: "LUMINANCE" }, { isMask: false },
   }
 }
 await Bun.write(path + "-mask.json", JSON.stringify(stages));
+
+// The child extends beyond both sides of its frame. Check the same
+// transformed gradient before and after switching clipping off and on.
+import { renderNodesToPixels, exportBounds } from "@open-pencil/core/io/formats/raster";
+const gradients = new SceneGraph();
+const gradientPage = gradients.getPages()[0];
+const gradientFrame = gradients.createNode("FRAME", gradientPage.id, {
+  x: 20, y: 0, width: 160, height: 120, clipsContent: true, fills: [],
+});
+const gradient = (type, [m00, m01, m02, m10, m11, m12]) => ({
+  type, color: ink(1, 0.2, 0.1).color, opacity: 1, visible: true,
+  gradientTransform: { m00, m01, m02, m10, m11, m12 },
+  gradientStops: [
+    { position: 0, color: ink(1, 0.2, 0.1).color },
+    { position: 0.5, color: ink(1, 0.9, 0.2).color },
+    { position: 1, color: ink(0.1, 0.3, 1).color },
+  ],
+});
+const horizontal = gradient("GRADIENT_LINEAR", [1, 0, 0, 0, 1, 0]);
+const vertical = gradient("GRADIENT_LINEAR", [0, 1, 0, -1, 0, 1]);
+const offset = [2, 0, -0.2, 0, 1.5, -0.1];
+gradients.createNode("RECTANGLE", gradientFrame.id, {
+  x: -20, y: 0, width: 200, height: 120, fills: [horizontal],
+});
+const gradientData = (await figFormat.writeDocument(gradients)).data;
+await Bun.write(path + "-gradient.fig", gradientData);
+const { graph: reopenedGradients } = await figFormat.readDocument({ name: "gradient.fig", data: gradientData });
+const reopenedPage = reopenedGradients.getPages()[0];
+const reopenedFrame = reopenedGradients.getChildren(reopenedPage.id)[0];
+const reopenedChild = reopenedGradients.getChildren(reopenedFrame.id)[0];
+const probes = [[5, 60], [30, 60], [70, 48], [100, 3], [100, 60], [100, 117],
+                [150, 60], [180, 66], [180, 54], [195, 60], [195, 115]];
+const steps = [];
+for (const patch of [{}, { clipsContent: false }, { fills: [vertical] },
+                     { fills: [gradient("GRADIENT_RADIAL", offset)] },
+                     { fills: [gradient("GRADIENT_ANGULAR", [1, 0, 0, 0, 1, 0])] },
+                     { fills: [gradient("GRADIENT_DIAMOND", offset)] },
+                     { fills: [horizontal] }, { clipsContent: true }]) {
+  reopenedGradients.updateNode(patch.fills ? reopenedChild.id : reopenedFrame.id, patch);
+  const view = new SkiaRenderer(ck, ck.MakeSurface(200, 120));
+  try {
+    const canvas = view.surface.getCanvas();
+    canvas.clear(ck.TRANSPARENT);
+    view.renderSceneToCanvas(canvas, reopenedGradients, reopenedPage.id);
+    view.surface.flush();
+    const image = view.surface.makeImageSnapshot();
+    try {
+      const ids = [reopenedFrame.id];
+      const { minX, minY } = exportBounds(reopenedGradients, ids);
+      const layer = renderNodesToPixels(ck, view, reopenedGradients, reopenedPage.id, ids,
+        { scale: 1, trimTransparent: false });
+      const raster = probes.map(([x, y]) => {
+        if (x < minX || x >= minX + layer.width || y < minY || y >= minY + layer.height)
+          return [0, 0, 0, 0];
+        const offset = 4 * ((y - minY) * layer.width + x - minX);
+        return Array.from(layer.data.slice(offset, offset + 4));
+      });
+      steps.push({ patch, raster, pixels: probes.map(([x, y]) => Array.from(image.readPixels(x, y, {
+        width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+      }))) });
+    } finally {
+      image.delete();
+    }
+  } finally {
+    view.destroy();
+  }
+}
+await Bun.write(path + "-gradient.json", JSON.stringify({ probes, steps }));

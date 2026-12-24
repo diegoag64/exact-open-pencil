@@ -12681,6 +12681,40 @@ async function paintRoots(browser, engine) {
   });
 }
 
+async function paintGradients(browser, engine) {
+  const { probes, steps } = JSON.parse(await readFile(capture + "/overlap-gradient.json", "utf8"));
+  await withPaintFixture(browser, engine, "gradient", async (canvas, tab) => {
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    for (const [index, { patch, raster, pixels }] of steps.entries()) {
+      if (index) {
+        await tab.locator(".layers button").first().click();
+        await idle.waitFor();
+        await tab.workers()[0].evaluate(patch => {
+          const graph = self.viewportTestGraph();
+          const frame = graph.getChildren(graph.getPages()[0].id)[0];
+          graph.updateNode(patch.fills ? graph.getChildren(frame.id)[0].id : frame.id, patch);
+        }, patch);
+        await canvas.press("Escape");
+        await idle.waitFor();
+      }
+      const actual = await canvas.evaluate((c, probes) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected unit scale");
+        return probes.map(([x, y]) => [...ctx.getImageData(e + x, f + y, 1, 1).data]);
+      }, probes);
+      const errors = actual.map((rgba, i) => Math.max(...rgba.map((v, j) => Math.abs(v - pixels[i][j]))));
+      console.log(engine, "gradient", index, patch.fills?.[0].type, errors);
+      assert.deepEqual(actual, raster);
+      for (const [i, delta] of errors.entries()) {
+        const center = patch.fills?.[0].type === "GRADIENT_ANGULAR" &&
+          probes[i][0] === 100 && probes[i][1] === 60;
+        assert(delta <= (center ? 3 : 1), JSON.stringify({ actual, pixels }));
+      }
+      if (patch.fills) await canvas.screenshot({ path: capture + "/" + engine + "-gradient-" + index + ".png" });
+    }
+  });
+}
+
 async function paintMask(browser, engine) {
   const stages = JSON.parse(await readFile(capture + "/overlap-mask.json", "utf8"));
   await withPaintFixture(browser, engine, "mask", async (canvas, tab) => {
@@ -12864,6 +12898,7 @@ async function paintOverlap(browser, engine) {
   await paintHistory(browser, engine);
   await paintModes(browser, engine);
   await paintRoots(browser, engine);
+  await paintGradients(browser, engine);
   await paintMask(browser, engine);
   await paintBlend(browser, engine);
   await paintImages(browser, engine);
