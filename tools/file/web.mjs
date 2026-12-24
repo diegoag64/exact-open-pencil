@@ -5221,7 +5221,7 @@ async function dragCancellation(browser, engine) {
     const start = [x + 32 + 16 + 40, y + 40 + 20 + 30];
     const pixels = () => canvas.evaluate(c => c.toDataURL());
     const initial = await pixels();
-    for (const reason of ["window", "focus", "escape", "cancel", "release", "commit"]) {
+    for (const reason of ["window", "focus", "escape", "cancel", "release", "hidden", "switch", "commit"]) {
       const label = engine + " " + reason;
       await tab.mouse.move(...start);
       await canvas.evaluate(c => c.addEventListener("pointerdown", e => c.dataset.pointer = e.pointerId, { once: true }));
@@ -5236,6 +5236,24 @@ async function dragCancellation(browser, engine) {
           c.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true }));
         });
         assert(await captured(), label + " ignore unrelated cancellation");
+      }
+      if (reason === "hidden") await tab.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: true });
+        try { document.dispatchEvent(new Event("visibilitychange")); }
+        finally { delete document.hidden; }
+      });
+      if (reason === "switch") {
+        // Exercise activation without relying on a pointer click to blur the canvas.
+        await byId("home").evaluate(button => button.click());
+        await byId("file-search").waitFor();
+        assert(!await tab.locator("canvas").first().evaluate(c =>
+          c.hasPointerCapture(Number(c.dataset.pointer))), label + " release");
+        await tab.mouse.up();
+        await byId(/^tab-/).click();
+        await tab.locator("canvas:focus").waitFor();
+        assert(await pixels() === initial, label + " restored document");
+        assert.equal(await board.getAttribute("data-revision"), "1", label);
+        continue;
       }
       if (reason === "window") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
       if (reason === "focus") await byId("commands").focus();

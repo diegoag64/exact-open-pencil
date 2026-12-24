@@ -25,4 +25,6 @@
 
 [Cancel a web move](../evidence/0203.md#cancel-a-web-move) covers pointer capture and preview cleanup on blur, Escape and cancellation for an already selected rectangle.
 
-Next in step 1, check tab activation and hidden document cancellation during a drag.
+[Leave the canvas](../evidence/0203.md#leave-the-canvas) covers document visibility and switching to Home while moving a rectangle.
+
+Next in step 1, check wheel panning in a single web canvas and preserve the camera through the session.

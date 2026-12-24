@@ -317,6 +317,10 @@ class Workspace {
       if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
       this.paint();
     };
+    this.cancelHiddenMove = () => {
+      if (document.hidden) this.cancelMove();
+    };
+    document.addEventListener("visibilitychange", this.cancelHiddenMove);
     window.addEventListener("blur", this.cancelMove);
     this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
     const demo = /^\/demo\/?$/.test(location.pathname);
@@ -776,6 +780,9 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
+    // A tab can be activated without first moving DOM focus away from the canvas.
+    if (this.drag && name === "activate" && args.key !== this.active &&
+        (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "newTab") {
       const id = crypto.randomUUID();
@@ -1574,6 +1581,7 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
+    document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();
     this.closed = true;
