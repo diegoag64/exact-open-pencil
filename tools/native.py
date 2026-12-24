@@ -1095,6 +1095,24 @@ def verify_theme_preference(product, folder):
             assert report["focused_test_id"] == "settings-theme", trial
 
 
+def verify_limit_tabs(product, folder):
+    work = folder / "limit-tabs"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    # Native popup buttons may be skipped when Full Keyboard Access is off.
+    order = ["limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
+    for steps in range(1, 8):
+        name = "welcome-limit-tabs-" + str(steps)
+        launch(product, work, name, "press:settings-open;wait:550;" + "tab;wait:100;" * steps + "wait:200")
+        focus = json.loads((work / (name + ".json")).read_text())["focused_test_id"]
+        if steps == 1 and focus == "settings-theme":
+            order = ["settings-theme", "settings-motion", *order]
+        assert focus == order[steps - 1], (steps, focus)
+        if steps == len(order):
+            break
+
+
 def verify_motion(product, folder):
     work = folder / "motion"
     work.mkdir()
@@ -1343,6 +1361,7 @@ def verify(product, folder, bun):
     verify_mirror_home(product, folder)
     verify_mirror(product, folder)
     verify_theme_preference(product, folder)
+    verify_limit_tabs(product, folder)
     verify_motion(product, folder)
     verify_language(product, folder)
     verify_home_actions(product, folder)

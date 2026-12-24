@@ -3925,6 +3925,33 @@ async function motionSettings(browser, engine) {
   }
 }
 
+async function settingsTraversal(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 640, height: 560 } });
+  const byId = id => tab.getByTestId(id);
+  tab.setDefaultTimeout(5000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("settings-open").click();
+    const order = ["settings-language", "settings-theme", "settings-motion", "settings-scale",
+      "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit", "apply-limit", "reset-limit", "app-settings-done"];
+    for (const id of order) {
+      assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + id);
+      if (id !== order.at(-1)) await tab.keyboard.press("Tab");
+    }
+    for (const id of order.slice(0, -1).reverse()) {
+      await tab.keyboard.press("Shift+Tab");
+      assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " reverse " + id);
+    }
+    await tab.keyboard.press("Escape");
+    await byId("settings").waitFor({ state: "hidden" });
+  } finally {
+    await tab.close();
+  }
+}
+
 async function mirrorSettings(browser, engine) {
   const tab = await browser.newPage({ locale: "ar", viewport: { width: 900, height: 740 } });
   const byId = id => tab.getByTestId(id);
@@ -5307,6 +5334,7 @@ async function localeSearch(browser, engine) {
   await mirrorCommands(browser, engine);
   await mirrorDialogs(browser, engine);
   await mirrorHome(browser, engine);
+  await settingsTraversal(browser, engine);
   await mirrorSettings(browser, engine);
   await recentMenu(browser, engine);
   await themeCommands(browser, engine);
