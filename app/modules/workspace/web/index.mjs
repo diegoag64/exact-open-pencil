@@ -317,7 +317,7 @@ class Workspace {
       this.hand = null;
     };
     this.releaseZoom = () => {
-      if (this.zoomKey) this.zoomKey.canvas.style.cursor = "";
+      if (this.zoomKey) this.setZoomCursor("");
       this.zoomKey = null;
     };
     this.cancelMove = () => {
@@ -1628,6 +1628,12 @@ class Workspace {
     };
     this.navigate(index, camera);
   }
+  setZoomCursor(cursor) {
+    for (const { canvas } of this.panes) {
+      if (this.drag?.pan && this.drag.canvas === canvas) continue;
+      canvas.style.cursor = cursor;
+    }
+  }
   focusAfterPan(canvas) {
     const held = this.hand;
     const zoomKey = this.zoomKey;
@@ -1635,7 +1641,7 @@ class Workspace {
     canvas.focus({ preventScroll: true });
     if (zoomKey && this.host.shadowRoot.activeElement === canvas) {
       this.zoomKey = { ...zoomKey, canvas };
-      canvas.style.cursor = cursor;
+      this.setZoomCursor(cursor);
     }
     if (held && this.host.shadowRoot.activeElement === canvas) {
       this.hand = canvas;
@@ -1883,7 +1889,7 @@ class Workspace {
     const zoomAlt = held => {
       this.drag?.zoomTool?.alt(held);
       if (this.zoomKey) this.zoomKey.out = held;
-      if (this.zoomKey) this.zoomKey.canvas.style.cursor = held ? "zoom-out" : "zoom-in";
+      if (this.zoomKey) this.setZoomCursor(held ? "zoom-out" : "zoom-in");
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
@@ -1922,7 +1928,7 @@ class Workspace {
         e.preventDefault();
         if (!this.hand && !this.drag && !e.repeat) {
           this.zoomKey = { code: e.code, canvas: c };
-          c.style.cursor = "zoom-in";
+          this.setZoomCursor("zoom-in");
         }
         return;
       }

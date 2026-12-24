@@ -49,4 +49,6 @@
 
 [Temporary zoom tool](../evidence/0203.md#temporary-zoom-tool) checks click, Alt, drag, cancellation and release.
 
-Next in step 1, check zoom gestures across panes and alternate keyboard layouts.
+[Zoom cursor and keyboard layout](../evidence/0203.md#zoom-cursor-and-keyboard-layout) checks Z on a different physical key and Alt across views.
+
+Next in step 1, check the pinned zoom and hand cursor artwork.

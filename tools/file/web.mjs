@@ -5313,6 +5313,59 @@ async function splitDragPan(browser, engine) {
   }
 }
 
+async function splitHeldZoom(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const panes = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await panes.nth(1).waitFor();
+    const read = () => panes.evaluateAll(els => els.map(el => {
+      const m = el.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    }));
+    const before = await read();
+    const cursors = () => panes.evaluateAll(els => els.map(el => getComputedStyle(el).cursor));
+    const normal = await cursors();
+    const key = (type, key, code) => tab.locator("canvas:focus").evaluate((c, init) =>
+      c.dispatchEvent(new KeyboardEvent(init.type, { ...init, cancelable: true })), { type, key, code });
+    // A QWERTZ hold follows the letter. Release follows the physical key,
+    // even if pressing Option changed the character.
+    await key("keydown", "z", "KeyY");
+    assert.deepEqual(await cursors(), ["zoom-in", "zoom-in"], engine + " zoom cursors");
+    await tab.keyboard.down("Alt");
+    assert.deepEqual(await cursors(), ["zoom-out", "zoom-out"]);
+    const box = await panes.first().boundingBox();
+    await tab.mouse.move(box.x + 80, box.y + 80);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + 200, box.y + 160);
+    await tab.mouse.up();
+    const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await idle.waitFor();
+    const [left, right] = await read();
+    assert.deepEqual(right, before[1]);
+    assert.equal(left[0], 0.5, engine + " Alt marquee");
+    assert(await panes.first().evaluate(c => c.matches("section.current canvas:focus")));
+    assert.deepEqual(await cursors(), ["zoom-out", "zoom-out"]);
+    await key("keyup", "Ω", "KeyY");
+    await tab.keyboard.up("Alt");
+    assert.deepEqual(await cursors(), normal, engine + " release");
+    await key("keydown", "y", "KeyZ");
+    assert.deepEqual(await cursors(), normal);
+    await key("keyup", "y", "KeyZ");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function splitWheel(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6328,6 +6381,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
+  await splitHeldZoom(browser, engine);
   await gestureZoom(browser, engine);
   await touchPinch(browser, engine);
   await splitTouch(browser, engine);
