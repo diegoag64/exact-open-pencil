@@ -6552,6 +6552,7 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
   try {
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
+    if (scene === "section-pair") await tab.addInitScript(observeBitmaps);
     await tab.goto(origin);
     await tab.getByTestId("welcome-skip").click();
     const pending = tab.waitForEvent("filechooser");
@@ -6818,6 +6819,46 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
     if (scene === "section-pair") {
       await press(120, 100, "Light A chip");
       await press(120, 400, "Dark A chip");
+      const chips = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+        return [100, 400].map(y => [...ctx.getImageData(e + 120, f + y, 1, 1).data]);
+      });
+      await canvas.press("Escape");
+      await board.waitFor();
+      const original = await chips();
+      assert.notDeepEqual(original[0], original[1]);
+      const [worker] = tab.workers();
+      const id = ids.get("Light A chip");
+      const parents = await worker.evaluate(ids => {
+        const graph = self.viewportTestGraph();
+        return [...ids.map(id => graph.getNode(id).parentId), graph.getPages()[0].id];
+      }, [id, ids.get("Dark A chip")]);
+      const [light, dark, page] = parents;
+      // Move between sections at the same local coordinates. Then lift
+      // the chip out to the page and back at the same world coordinates.
+      for (const [parent, preserve] of [[dark, false], [light, false], [page, true], [light, true]]) {
+        await press(460, 400, "Dark B chip");
+        await worker.evaluate(({ id, parent, preserve }) => {
+          const graph = self.viewportTestGraph();
+          if (preserve) graph.reparentNode(id, parent);
+          else graph.insertChildAt(id, parent, 1);
+        }, { id, parent, preserve });
+        await canvas.press("Escape");
+        await board.waitFor();
+        assert.deepEqual(await chips(), parent === dark ? [[255, 255, 255, 255], original[0]] : original);
+        assert.equal(await tab.evaluate(() => window.liveBitmaps()), parent === page ? 3 : 2);
+        if (parent === page) {
+          // The new root can move independently. Its former section
+          // must no longer have the chip baked into the white frame.
+          for (const x of [210, 80]) {
+            await press(460, 400, "Dark B chip");
+            await worker.evaluate(({ id, x }) => self.viewportTestGraph().updateNode(id, { x }), { id, x });
+            await canvas.press("Escape");
+            await board.waitFor();
+            assert.deepEqual(await chips(), x === 210 ? [[255, 255, 255, 255], original[1]] : original);
+          }
+        }
+      }
       await press(460, 400, "Dark B chip");
       await press(460, 400, "Dark B chip", "right");
       async function step(key, name) {
@@ -7514,28 +7555,32 @@ async function sizeLabel(browser, engine, ratio = 1) {
   }
 }
 
+function observeBitmaps() {
+  const create = window.createImageBitmap.bind(window);
+  const live = new Set();
+  window.createImageBitmap = async (...args) => {
+    const image = await create(...args);
+    live.add(image);
+    return image;
+  };
+  const close = ImageBitmap.prototype.close;
+  ImageBitmap.prototype.close = function () {
+    close.call(this);
+    live.delete(this);
+  };
+  window.liveBitmaps = () => live.size;
+}
+
 async function gridWheel(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 1080 } });
   tab.setDefaultTimeout(8000);
   try {
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(observeBitmaps);
     // Replay the macOS wheel profile. Other hosts can interpret integer
     // deltas as accelerated notches, even for synthetic WheelEvents.
     await tab.addInitScript(() => {
-      const create = window.createImageBitmap.bind(window);
-      const live = new Set();
-      window.createImageBitmap = async (...args) => {
-        const image = await create(...args);
-        live.add(image);
-        return image;
-      };
-      const close = ImageBitmap.prototype.close;
-      ImageBitmap.prototype.close = function () {
-        close.call(this);
-        live.delete(this);
-      };
-      window.gridLive = () => live.size;
       window.gridRasters = [];
       window.Worker = class extends window.Worker {
         constructor(...args) {
@@ -7576,7 +7621,7 @@ async function gridWheel(browser, engine) {
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), "");
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
-    const live = await tab.evaluate(() => window.gridLive());
+    const live = await tab.evaluate(() => window.liveBitmaps());
     for (const fill of ["red", "empty", "restore"]) {
       // The empty rectangle has no canvas hit. Its layer row still works.
       if (fill === "restore") await tab.locator('.layers button[data-layer="' + selection + '"]').click();
@@ -7605,7 +7650,7 @@ async function gridWheel(browser, engine) {
         assert.deepEqual(pixel, fill === "red" ? [255, 0, 0, 255] : [0, 0, 0, 0]);
         await tab.screenshot({ path: capture + "/" + engine + "-viewport-" + fill + ".png" });
       } else assert(await canvas.evaluate(c => c.toDataURL()) === clean);
-      assert.equal(await tab.evaluate(() => window.gridLive()), live - Number(fill === "empty"), engine + " retained replaced grid bitmap");
+      assert.equal(await tab.evaluate(() => window.liveBitmaps()), live - Number(fill === "empty"), engine + " retained replaced grid bitmap");
     }
     // Outside strokes expand the raster and move its origin. Switch back
     // without changing the fill to catch stale pixels and stale offsets.
@@ -7624,7 +7669,7 @@ async function gridWheel(browser, engine) {
       await canvas.press("Escape");
       await board.waitFor();
       assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), expected);
-      assert.equal(await tab.evaluate(() => window.gridLive()), live);
+      assert.equal(await tab.evaluate(() => window.liveBitmaps()), live);
     }
     // Root translation only changes the placement of an existing image.
     await updateRaster({ x: 4 }, []);

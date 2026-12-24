@@ -71,6 +71,7 @@ function layout(node) {
   return { id: node.id, down: node.down, children: node.children.map(layout) };
 }
 const rendered = new Set();
+const retired = new Set();
 const rasterFields = new Set([
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
@@ -177,10 +178,19 @@ async function open({ name, data }) {
   }
   graph.emitter.on("node:updated", invalidate);
   graph.emitter.on("node:previewUpdated", invalidate);
-  graph.emitter.on("node:reordered", (id, parent, index, previous) => {
+  function changeParent(id, previous, parent) {
     invalidateOwner(parent);
-    if (previous && previous !== parent) invalidateOwner(previous);
-  });
+    if (!previous || previous === parent) return;
+    invalidateOwner(previous);
+    // A former root no longer has a row of its own. Drop its cached
+    // image even if an earlier edit already marked it for replacement.
+    if (graph.getNode(previous)?.type === "CANVAS" && graph.getNode(parent)?.type !== "CANVAS") {
+      rendered.delete(id);
+      retired.add(id);
+    }
+  }
+  graph.emitter.on("node:reparented", changeParent);
+  graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
   view = session.attach("canvas");
@@ -436,6 +446,8 @@ async function projection(index = chapter, prepared) {
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
   }
   for (const image of images) rendered.add(image.id);
+  for (const id of retired) clearedImages.push(id);
+  retired.clear();
   const framed = container(graph.getChildren(state.page)[0]);
   chapter = index;
   return { ...state, tour: !!chapters, framed: !!chapters || framed, images, clearedImages,
