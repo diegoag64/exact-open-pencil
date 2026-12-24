@@ -91,4 +91,6 @@
 
 [Double click within a selection](../evidence/0203.md#double-click-within-a-selection) checks isolating a rectangle before moving the group again.
 
-Next in step 1, check overlapping rectangles in reverse paint order.
+[Overlapping rectangle hits](../evidence/0203.md#overlapping-rectangle-hits) checks primary and secondary clicks through a locked sibling.
+
+Next in step 1, check rectangle paint and stroke hit areas at different zoom levels.

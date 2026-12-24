@@ -6249,6 +6249,41 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function overlapHit(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.stack.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const [back, middle, front] = (await board.getAttribute("data-children")).split(",");
+    assert(back && middle && front);
+    const hit = async (offset, expected, button = "left") => {
+      await canvas.click({ position: { x: 32 + offset, y: 90 }, button });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " " + offset + " " + button);
+    };
+    await hit(20, back);
+    await hit(60, middle);
+    await hit(110, middle);
+    await hit(110, front, "right");
+    await hit(220, "");
+    await hit(220, front, "right");
+    await hit(110, middle);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function lockedHit(browser, engine) {
   for (const kind of ["empty", "parent"]) {
     const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
@@ -7492,6 +7527,7 @@ async function localeSearch(browser, engine) {
   await mixedPress(browser, engine);
   await frameBox(browser, engine);
   await lockedHit(browser, engine);
+  await overlapHit(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);

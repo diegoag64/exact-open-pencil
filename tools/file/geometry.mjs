@@ -46,3 +46,12 @@ selection.createNode("RECTANGLE", parent.id, {
   width: 20, height: 20, fills: [solid(0, 1, 0)],
 });
 await Bun.write(process.env.GEOMETRY + ".parent.fig", (await figFormat.writeDocument(selection)).data);
+
+const stack = new SceneGraph();
+const stackPage = stack.getPages()[0];
+for (const [x, locked] of [[0, false], [40, false], [80, true]]) {
+  stack.createNode("RECTANGLE", stackPage.id, {
+    x, y: 0, width: 160, height: 100, locked, fills: [solid(0, x / 100, 1)],
+  });
+}
+await Bun.write(process.env.GEOMETRY + ".stack.fig", (await figFormat.writeDocument(stack)).data);
