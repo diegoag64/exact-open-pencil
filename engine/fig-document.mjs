@@ -148,9 +148,14 @@ function hitRows(rows) {
     // Only the leading frame has child and guide navigation. Additional
     // frames are selectable as a unit, with the same read-only placement.
     if (n.type === "FRAME") row.frame = true;
-    if (row.frame && row === rows[0] && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
+    if (row.frame && !row.nested && row === rows[0] && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
       const children = graph.getChildren(n.id);
-      if (children.length && children.every(c => c.type === "RECTANGLE" && !c.isMask && !c.internalOnly)) {
+      // Nested frames start closed. Keep their bounds as one target
+      // when their contents cannot spill outside the frame.
+      const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
+        (c.type === "FRAME" && c.visible && c.clipsContent && !c.rotation && !c.skew &&
+          !c.flipX && !c.flipY && c.layoutMode === "NONE"));
+      if (children.length && children.every(supportedChild)) {
         row.clip = n.clipsContent;
         row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
         row.parts = children.map(c => ({

@@ -377,4 +377,6 @@
 
 [Repeat macOS sibling steps after the reply](../evidence/0203.md#repeat-macos-sibling-steps-after-the-reply) checks held Tab and Shift+Tab after a settled step.
 
-Next in step 3, check the nested frame target.
+[Select a nested frame on the canvas](../evidence/0203.md#select-a-nested-frame-on-the-canvas) checks a clipped child frame and an overlapping page-space hit.
+
+Next in step 3, check web Enter within a nested frame.

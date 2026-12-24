@@ -1102,6 +1102,29 @@ extension Board {
           print(trial + " passed")
           return
         }
+        if trial == "nested-frame" {
+          guard let window, let rows = state?.rows, let children = rows.first?.parts,
+                children.count == 2, children[0].frame == true else { throw Failure("Missing inner frame") }
+          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String]) async throws {
+            let box = project(rows[0].box)
+            let p = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: event)
+            release(event)
+            try await settle()
+            guard state?.selection == expected, state?.revision == 0, state?.dirty == false
+              else { throw Failure("Nested hit") }
+          }
+          try await press(110, 90, [children[0].id])
+          guard title.stringValue == "Inset", !xField.isEnabled, Double(xField.stringValue) == 40
+            else { throw Failure("Nested inspector") }
+          try await press(190, 130, [children[1].id])
+          try await press(55, 45, [children[0].id])
+          print("nested frame passed")
+          return
+        }
         if trial == "child-shift" {
           guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
                 children.count == 4 else { throw Failure("Expected child selection scene") }

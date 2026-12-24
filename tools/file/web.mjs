@@ -7847,6 +7847,49 @@ async function clearScope(browser, engine) {
   }
 }
 
+async function nestedFrame(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas[tabindex]:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.depth.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const { x, y, width, height } = await canvas.boundingBox();
+    const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
+    const selection = () => board.getAttribute("data-selection");
+    const click = async (x, y, label) => {
+      await tab.mouse.click(left + x, top + y);
+      await board.waitFor();
+      assert.equal(await tab.locator("#name").textContent(), label, engine + " nested " + label);
+      assert(await tab.getByRole("spinbutton").first().isDisabled());
+      return selection();
+    };
+    const inset = await click(110, 90, "Inset");
+    assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "40");
+    await tab.screenshot({ path: capture + "/" + engine + "-nested-frame.png" });
+    const topLayer = await click(190, 130, "Top");
+    assert.notEqual(inset, topLayer);
+    assert.equal(await click(55, 45, "Inset"), inset);
+    await tab.keyboard.press("Shift+Enter");
+    await board.waitFor();
+    assert.equal(await tab.locator("#name").textContent(), "Outer");
+    await tab.keyboard.press("Enter");
+    await board.waitFor();
+    assert.equal(await selection(), [inset, topLayer].join(","));
+  } finally {
+    await tab.close();
+  }
+}
+
 async function enterChild(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -9529,6 +9572,7 @@ async function localeSearch(browser, engine) {
   await groupDrag(browser, engine);
   await mixedPress(browser, engine);
   await clearScope(browser, engine);
+  await nestedFrame(browser, engine);
   await enterChild(browser, engine);
   await childShift(browser, engine);
   await insideBox(browser, engine);

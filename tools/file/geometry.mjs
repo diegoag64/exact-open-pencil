@@ -119,6 +119,21 @@ for (const clipsContent of [true, false]) {
     (await figFormat.writeDocument(nested)).data);
 }
 
+const depth = new SceneGraph();
+const outer = depth.createNode("FRAME", depth.getPages()[0].id, {
+  name: "Outer", x: 50, y: 30, width: 300, height: 200, clipsContent: true, fills: [solid(0.93, 0.94, 0.98)],
+});
+const inset = depth.createNode("FRAME", outer.id, {
+  name: "Inset", x: 40, y: 30, width: 160, height: 120, clipsContent: true, fills: [solid(0.15, 0.25, 0.55)],
+});
+depth.createNode("RECTANGLE", inset.id, {
+  name: "Leaf", x: 30, y: 40, width: 80, height: 40, fills: [solid(0.25, 0.9, 0.7)],
+});
+depth.createNode("RECTANGLE", outer.id, {
+  name: "Top", x: 180, y: 110, width: 80, height: 60, fills: [solid(1, 0.55, 0.2)],
+});
+await Bun.write(process.env.GEOMETRY + ".depth.fig", (await figFormat.writeDocument(depth)).data);
+
 const scope = new SceneGraph();
 const canvasPage = scope.getPages()[0];
 const holder = scope.createNode("FRAME", canvasPage.id, {
