@@ -150,6 +150,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False):
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
     if not viewport:
+        if native is None:
+            subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap")})
     if not paint:

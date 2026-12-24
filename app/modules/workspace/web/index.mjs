@@ -1,3 +1,4 @@
+import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -144,14 +145,15 @@ const selectionColor = "#3b82f5";
 
 // Collect overlay placements alongside the bitmaps so a later sibling
 // cannot cover the outline of an earlier selection.
-function drawScene(ctx, rows, images, moving, selection) {
+function drawScene(ctx, snapshot, rows, images, moving, selection) {
   // The pane camera is a positive uniform scale and translation.
   // Cull the exported ink, including overflow, independently of overlays.
   const { a, e, f } = ctx.getTransform();
   const left = -e / a, top = -f / a;
   const right = (ctx.canvas.width - e) / a, bottom = (ctx.canvas.height - f) / a;
   const outlines = [];
-  for (const row of rows) {
+  const candidates = sceneCandidates(snapshot, rows, images, moving, selection, left, top, right, bottom);
+  for (const row of candidates) {
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
@@ -2081,7 +2083,7 @@ class Workspace {
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
-    const outlines = drawScene(ctx, rows, this.images, moving, selection);
+    const outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection);
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
     if (pane.map.hidden) resetMinimap(pane);
