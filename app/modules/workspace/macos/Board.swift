@@ -315,7 +315,9 @@ final class Board: NSView, NSTextFieldDelegate {
     var lastPoint: CGPoint?
     var position: CGFloat?
   }
-  private var guideDrag: GuideDrag?
+  private var guideDrag: GuideDrag? {
+    didSet { if oldValue?.axis != guideDrag?.axis { window?.invalidateCursorRects(for: self) } }
+  }
   private var marquee: Marquee?
   private var moveTarget: Layer?
   private var moveScale: CGFloat = 1
@@ -659,8 +661,15 @@ final class Board: NSView, NSTextFieldDelegate {
     hoverArea = area
   }
 
+  private var hoveredGuide: GuideHit?
+  private var guideCursorAxis: String? {
+    didSet { if oldValue != guideCursorAxis { window?.invalidateCursorRects(for: self) } }
+  }
+
   private func clearHover() {
-    guard hover != nil else { return }
+    guideCursorAxis = nil
+    guard hover != nil || hoveredGuide != nil else { return }
+    hoveredGuide = nil
     hover = nil
     needsDisplay = true
   }
@@ -676,10 +685,23 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }),
           hitTest(convert(p, to: superview)) === self else { clearHover(); return }
     let pane = surfaces[index]
-    if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
+    let editable = index == (state.activePane ?? 0) && !hiddenGuides.contains(active)
+      && (!state.framed || state.rows.first?.parts != nil)
+    let left = p.x < pane.bounds.minX + 20, top = p.y < pane.bounds.minY + 20
+    if rulersVisible && (left || top) {
       clearHover()
+      if editable && left != top { guideCursorAxis = left ? "x" : "y" }
       return
     }
+    if editable, let hit = guideHit(p, in: pane, state: state) {
+      if hoveredGuide == hit { return }
+      hover = nil
+      hoveredGuide = hit
+      guideCursorAxis = hit.axis
+      needsDisplay = true
+      return
+    }
+    if guideCursorAxis != nil { clearHover() }
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     guard let row = state.visibleLayers(in: index).reversed().lazy.compactMap({ $0.hit(at: world, scale: pane.scale) }).first,
           row.frame != true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
@@ -694,6 +716,13 @@ final class Board: NSView, NSTextFieldDelegate {
     if panDrag != nil || hand {
       for pane in panes.isEmpty ? [singlePane] : panes {
         addCursorRect(pane.bounds, cursor: panDrag == nil ? .openHand : .closedHand)
+      }
+    }
+    if !hand && panDrag == nil, let axis = guideDrag?.axis ?? guideCursorAxis {
+      let surfaces = panes.isEmpty ? [singlePane] : panes
+      let index = state?.activePane ?? 0
+      if surfaces.indices.contains(index) {
+        addCursorRect(surfaces[index].bounds, cursor: axis == "x" ? .resizeLeftRight : .resizeUpDown)
       }
     }
     for d in dividers { addCursorRect(d.bar, cursor: d.down ? .resizeUpDown : .resizeLeftRight) }
@@ -809,7 +838,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   func project(_ box: CGRect) -> CGRect { singlePane.project(box) }
 
-  private struct GuideHit {
+  private struct GuideHit: Equatable {
     let owner: String?
     let index: Int
     let axis: String
@@ -841,10 +870,13 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let guides, !guides.isEmpty else { return }
     let area = owner.map { pane.project($0.box) } ?? pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y)
     let origin = owner == nil ? pane.origin : area.origin
-    NSColor(srgbRed: 217/255, green: 74/255, blue: 51/255, alpha: 0.78).setStroke()
+    let normal = NSColor(srgbRed: 217/255, green: 74/255, blue: 51/255, alpha: 0.78)
+    let hot = NSColor(srgbRed: 245/255, green: 102/255, blue: 66/255, alpha: 1)
     for (slot, guide) in guides.enumerated() {
       if let drag = guideDrag, drag.index == index, drag.position != nil,
          let source = drag.source, source.owner == owner?.id, source.index == slot { continue }
+      let highlighted = index == (state?.activePane ?? 0) && hoveredGuide?.owner == owner?.id && hoveredGuide?.index == slot
+      (highlighted ? hot : normal).setStroke()
       let offset = guide.position * pane.scale
       guard offset.isFinite else { continue }
       let path = NSBezierPath()
@@ -1516,6 +1548,7 @@ final class Board: NSView, NSTextFieldDelegate {
       if guideDrag != nil { cancelOperation(nil) }
       if !event.isARepeat {
         if !hiddenGuides.insert(active).inserted { hiddenGuides.remove(active) }
+        clearHover()
         needsDisplay = true
       }
     } else if flags == [.shift], event.keyCode == 15 {

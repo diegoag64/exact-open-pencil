@@ -908,6 +908,25 @@ extension Board {
           history("redo")
           try await settle()
           guard try patches() == both else { throw Failure("Frame guide redo") }
+          @MainActor func hoverAt(_ x: CGFloat, _ y: CGFloat) {
+            let at = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
+            mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: at, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!)
+          }
+          hoverAt(85, 10)
+          let over = try patches()
+          guard over[0] != both[0], over[1...] == both[1...] else { throw Failure("Frame guide hover") }
+          hoverAt(80, 206)
+          guard try patches() == both else { throw Failure("Frame guide hover extent") }
+          hoverAt(80, 75)
+          let crossing = try patches()
+          guard crossing[0] == both[0], crossing[2] != both[2], crossing[3] != both[3]
+            else { throw Failure("Page guide tie") }
+          hoverAt(40, 75)
+          guard hover == nil else { throw Failure("Guide and child hover") }
+          hoverAt(40, 69)
+          guard hover != nil, try patches() == both else { throw Failure("Lost child hover") }
           print("guide lines passed")
           return
         }

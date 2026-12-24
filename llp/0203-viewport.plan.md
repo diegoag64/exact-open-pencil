@@ -299,4 +299,6 @@
 
 [Move existing guides on macOS](../evidence/0203.md#move-existing-guides-on-macos) checks transfer, duplication, removal and Undo.
 
-Next in step 3, highlight macOS guides under the pointer.
+[Highlight macOS guides under the pointer](../evidence/0203.md#highlight-macos-guides-under-the-pointer) checks segment distance, ties and layer priority.
+
+Next in step 3, select and delete macOS guides by key.
