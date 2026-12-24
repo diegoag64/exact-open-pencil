@@ -37,4 +37,6 @@
 
 [Hover and drag on AppKit](../evidence/0205.md#hover-and-drag-on-appkit) checks the 2× display and single-axis drags.
 
-Next in step 1, compare AppKit section hover width.
+[Hover over section padding on AppKit](../evidence/0205.md#hover-over-section-padding-on-appkit) checks the 2× stroke width.
+
+Next in step 1, clear the cached raster when a layer loses its last fill.

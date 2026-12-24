@@ -3976,6 +3976,27 @@ extension Board {
       return
     }
     guard children.map({ $0.name }) == ["Empty", "Full"] else { throw Failure("Section order") }
+    if trial == "section-painted" {
+      let box = project(section.box)
+      let patch = CGRect(x: floor(box.midX), y: floor(box.maxY) - 4, width: 4, height: 8)
+      @MainActor func samples() throws -> [NSColor] {
+        guard let rep = bitmapImageRepForCachingDisplay(in: patch) else { throw Failure("Section capture") }
+        cacheDisplay(in: patch, to: rep)
+        return try (0..<rep.pixelsHigh).map { y in
+          guard let color = rep.colorAt(x: rep.pixelsWide / 2, y: y) else { throw Failure("Section color") }
+          return color
+        }
+      }
+      let before = try samples()
+      mouseMoved(with: event(.mouseMoved, 400, 320, [.command]))
+      let during = try samples()
+      let changed = zip(before, during).filter { $0 != $1 }.count
+      print("section hover rows", changed, window.backingScaleFactor)
+      guard hover?.id == section.id, CGFloat(changed) == 2 * window.backingScaleFactor
+        else { throw Failure("Section hover width") }
+      mouseMoved(with: event(.mouseMoved, 400, 510))
+      guard hover == nil, try samples() == before else { throw Failure("Section hover exit") }
+    }
     mouseDown(with: event(.leftMouseDown, 450, 180, [.command]))
     mouseUp(with: event(.leftMouseUp, 450, 180, [.command]))
     try await check([children[1].id])

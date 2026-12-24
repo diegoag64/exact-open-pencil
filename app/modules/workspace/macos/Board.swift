@@ -1383,13 +1383,14 @@ final class Board: NSView, NSTextFieldDelegate {
           Self.selectionColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
+          let stroke: CGFloat = highlighted && row.section == true && !selection.contains(row.id) ? 2 : 1
           if highlighted, let path = row.hoverPath, let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()
             context.translateBy(x: pane.origin.x, y: pane.origin.y)
             context.scaleBy(x: pane.scale, y: pane.scale)
             context.concatenate(placement)
             context.addPath(path)
-            context.setLineWidth(1 / pane.scale)
+            context.setLineWidth(stroke / pane.scale)
             context.strokePath()
             context.restoreGState()
             continue
@@ -1401,7 +1402,7 @@ final class Board: NSView, NSTextFieldDelegate {
             if border.isEmpty { border.move(to: point) } else { border.line(to: point) }
           }
           border.close()
-          border.lineWidth = 1
+          border.lineWidth = stroke
           border.stroke()
         }
       }
