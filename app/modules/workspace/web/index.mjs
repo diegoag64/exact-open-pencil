@@ -143,6 +143,59 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
 
 const selectionColor = "#3b82f5";
 
+function releaseTiles(pane) {
+  if (!pane.tiles) return;
+  for (const tile of pane.tiles.values()) tile.close();
+  delete pane.tiles;
+}
+
+// Unit-scale, pixel-aligned scenes only. The worker replaces the snapshot
+// on every projection. Keep at most twelve visible 512px tiles per pane.
+function paintTiles(pane, ctx, snapshot, rows, images, moving, selection) {
+  const { a, e, f } = ctx.getTransform();
+  if (a !== 1 || !Number.isInteger(e) || !Number.isInteger(f) || rows.length < 64 ||
+      moving?.group || moving?.id != null || selection.length || typeof OffscreenCanvas === "undefined")
+    return false;
+  const size = tileWorldSize(1);
+  const x0 = Math.floor(-e / size), y0 = Math.floor(-f / size);
+  const x1 = Math.ceil((ctx.canvas.width - e) / size), y1 = Math.ceil((ctx.canvas.height - f) / size);
+  if ((x1 - x0) * (y1 - y0) > 12 || !Number.isSafeInteger(x0) || !Number.isSafeInteger(y0) ||
+      !Number.isSafeInteger(x1) || !Number.isSafeInteger(y1)) return false;
+  const visible = new Map();
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) visible.set(x + "," + y, [x * size, y * size]);
+  }
+  const tiles = pane.tiles ??= new Map();
+  for (const [key, image] of tiles) {
+    if (!visible.has(key)) {
+      image.close();
+      tiles.delete(key);
+    }
+  }
+  // Stage all tiles before presenting any. Fall back to direct painting
+  // if the browser cannot supply a transparent offscreen surface.
+  try {
+    let surface;
+    for (const [key, [x, y]] of visible) {
+      if (tiles.has(key)) continue;
+      surface ??= new OffscreenCanvas(size, size);
+      const tile = surface.getContext("2d");
+      tile.setTransform(1, 0, 0, 1, -x, -y);
+      drawScene(tile, snapshot, rows, images, null, []);
+      if (tile.isContextLost?.()) {
+        releaseTiles(pane);
+        return false;
+      }
+      tiles.set(key, surface.transferToImageBitmap());
+    }
+  } catch {
+    releaseTiles(pane);
+    return false;
+  }
+  for (const [key, [x, y]] of visible) ctx.drawImage(tiles.get(key), x, y);
+  return true;
+}
+
 // Collect overlay placements alongside the bitmaps so a later sibling
 // cannot cover the outline of an earlier selection.
 function drawScene(ctx, snapshot, rows, images, moving, selection) {
@@ -1450,6 +1503,7 @@ class Workspace {
       this.update(tab.state);
       if (!focusTab) requestAnimationFrame(() => { if (!this.closed && this.active === id) this.activeCanvas().focus(); });
     } else {
+      this.panes.forEach(releaseTiles);
       this.panes.forEach(resetMinimap);
       this.worker = this.state = this.filename = undefined;
       this.images = new Map();
@@ -1733,6 +1787,7 @@ class Workspace {
     if (this.state?.page !== state.page || this.state?.revision !== state.revision ||
         this.state?.activePane !== state.activePane || this.state?.visit !== state.visit)
       this.hoverPoint = null;
+    this.panes.forEach(releaseTiles);
     this.state = state;
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
@@ -2084,7 +2139,8 @@ class Workspace {
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
-    const outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection);
+    const outlines = paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection)
+      ? [] : drawScene(ctx, page.rows, rows, this.images, moving, selection);
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
     if (pane.map.hidden) resetMinimap(pane);
@@ -3383,6 +3439,7 @@ class Workspace {
     window.removeEventListener("blur", this.cancelMove);
     this.cancelMove();
     this.closed = true;
+    this.panes.forEach(releaseTiles);
     this.panes.forEach(resetMinimap);
     this.stopObservingTabs?.();
     this.previews.destroy();

@@ -7627,6 +7627,27 @@ async function gridWheel(browser, engine) {
     // Replay the macOS wheel profile. Other hosts can interpret integer
     // deltas as accelerated notches, even for synthetic WheelEvents.
     await tab.addInitScript(() => {
+      const live = new Set();
+      const transfer = OffscreenCanvas.prototype.transferToImageBitmap;
+      const close = ImageBitmap.prototype.close;
+      let made = 0, draws = 0;
+      window.tileStats = () => [made, live.size, draws];
+      OffscreenCanvas.prototype.transferToImageBitmap = function () {
+        if (window.failTile && ++window.tileAttempts >= 2) throw new Error("Surface unavailable");
+        const bitmap = transfer.call(this);
+        made++;
+        live.add(bitmap);
+        return bitmap;
+      };
+      ImageBitmap.prototype.close = function () {
+        close.call(this);
+        live.delete(this);
+      };
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (image) {
+        if (live.has(image)) draws++;
+        return draw.apply(this, arguments);
+      };
       window.gridRasters = [];
       window.gridClears = [];
       window.Worker = class extends window.Worker {
@@ -7657,7 +7678,33 @@ async function gridWheel(browser, engine) {
     const before = await camera();
     const rows = tab.locator(".layers button");
     assert.equal(await rows.count(), 200);
+    // The rectangle at (480,480) crosses both 512px world tile
+    // boundaries at unit device scale. Check all four sides of the join.
+    assert.equal(before[0], 1);
+    async function tileJoin() {
+      const pixels = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+        const at = (x, y) => [...ctx.getImageData(e + x, f + y, 1, 1).data];
+        return [at(500, 500), at(511, 511), at(512, 511), at(511, 512), at(512, 512)];
+      });
+      assert.equal(pixels[0][3], 255);
+      for (const pixel of pixels) assert.deepEqual(pixel, pixels[0]);
+      console.log(engine, "tile join", pixels[0]);
+    }
+    await tileJoin();
     const clean = await canvas.evaluate(c => c.toDataURL());
+    const tileStats = () => tab.evaluate(() => window.tileStats());
+    const [made, count, draws] = await tileStats();
+    assert(count > 0 && count <= 12 && draws >= count);
+    await canvas.hover({ position: { x: before[1] + 25, y: before[2] + 25 } });
+    await canvas.hover({ position: { x: before[1] + 55, y: before[2] + 55 } });
+    const [after, retained, repainted] = await tileStats();
+    assert.equal(after, made);
+    assert.equal(retained, count);
+    assert(repainted >= draws + count);
+    assert.equal(await canvas.evaluate(c => c.toDataURL()) === clean, true);
+    console.log(engine, "tiles reused", count, repainted - draws);
+    await tab.evaluate(() => { window.tileAttempts = 0; window.failTile = true; });
     await canvas.click({ position: { x: before[1] + 25 * before[0], y: before[2] + 25 * before[0] } });
     await board.waitFor();
     const selection = await board.getAttribute("data-selection");
@@ -7669,6 +7716,12 @@ async function gridWheel(browser, engine) {
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), "");
     assert(await canvas.evaluate(c => c.toDataURL()) === clean);
+    assert.equal((await tileStats())[1], 0);
+    assert(await tab.evaluate(() => window.tileAttempts >= 2));
+    assert.equal((await tileStats())[0], made + 1);
+    await tab.evaluate(() => { window.failTile = false; });
+    console.log(engine, "direct fallback matched");
+    await tileJoin();
     const live = await tab.evaluate(() => window.liveBitmaps());
     for (const fill of ["red", "empty", "restore"]) {
       // The empty rectangle has no canvas hit. Its layer row still works.
@@ -7864,6 +7917,7 @@ async function gridWheel(browser, engine) {
     const zoom = await camera();
     // The macOS branch of wheel.ts treats Ctrl as pinch, without wheel notches.
     anchored(before, zoom, 4);
+    assert.equal((await tileStats())[1], 0);
     await checkDraws();
     // Move the first image from an entirely offscreen chunk through
     // two gaps between grid rows. No decode or history entry is needed.

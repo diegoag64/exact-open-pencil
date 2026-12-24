@@ -35,4 +35,9 @@ assert.notEqual(pan(0), tile); // Only the last result survives.
 const negative = pan(-256);
 assert.equal(pan(-40), negative);
 assert.notEqual(pan(-39.99), negative);
+const vertical = top => sceneCandidates(page, page, images, null, [], 0, top, 40, top + 40, 256);
+const above = vertical(-40);
+assert.notEqual(vertical(-39.99), above);
+const below = vertical(0);
+assert.notEqual(vertical(-0.01), below);
 console.log("Tile search reuse passed");
