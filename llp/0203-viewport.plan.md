@@ -245,4 +245,6 @@
 
 [Keep the displayed web pan on release](../evidence/0203.md#keep-the-displayed-web-pan-on-release) covers release without a matching final move.
 
-Next in step 3, pan the macOS canvas with the middle button.
+[Pan the macOS canvas with the middle button](../evidence/0203.md#pan-the-macos-canvas-with-the-middle-button) checks preview cancellation, selection and camera commit.
+
+Next in step 3, hold Space to pan the macOS canvas.

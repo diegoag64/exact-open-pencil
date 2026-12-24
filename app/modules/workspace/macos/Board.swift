@@ -285,6 +285,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private var applyingHistory = false
   private var pendingPosition: CGPoint?
   private var afterEdit: (() -> Void)?
+  private var panDrag: (index: Int, delta: CGPoint)?
   private var start: CGPoint?
   private var cardRemoval: (index: Int, ids: [String], dragged: Bool)?
   private var preview: CGRect?
@@ -787,6 +788,9 @@ final class Board: NSView, NSTextFieldDelegate {
       NSBezierPath(rect: pane.bounds).addClip()
       (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
       pane.bounds.fill()
+      if let panDrag, panDrag.index == index {
+        NSGraphicsContext.current?.cgContext.translateBy(x: panDrag.delta.x, y: panDrag.delta.y)
+      }
       let selection = state.paneSelections?[index] ?? state.selection
       for row in state.visibleLayers(in: index) {
         let box = row.id == moving ? preview ?? row.box : row.box
@@ -1441,6 +1445,43 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
 
+  override func otherMouseDown(with event: NSEvent) {
+    guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+    guard !closed, state?.tour == false, !busy, start == nil, resizing == nil,
+          xField.currentEditor() == nil, yField.currentEditor() == nil else { return }
+    layoutSubtreeIfNeeded()
+    let point = convert(event.locationInWindow, from: nil)
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
+          surfaces[index].scale >= minZoom, window?.makeFirstResponder(self) == true else { return }
+    clearHover()
+    start = point
+    panDrag = (index, .zero)
+  }
+
+  override func otherMouseDragged(with event: NSEvent) {
+    guard event.buttonNumber == 2 else { return super.otherMouseDragged(with: event) }
+    guard let start, panDrag != nil else { return }
+    let point = convert(event.locationInWindow, from: nil)
+    panDrag?.delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
+    needsDisplay = true
+  }
+
+  override func otherMouseUp(with event: NSEvent) {
+    guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+    guard let drag = panDrag else { return }
+    cancelOperation(nil)
+    if drag.delta == .zero {
+      if drag.index != (state?.activePane ?? 0) { paneCommand("focusPane", index: drag.index) }
+      return
+    }
+    // Use the same camera commit as wheel navigation with raw screen motion.
+    var step = WheelStep(index: drag.index)
+    step.delta = drag.delta
+    wheelSteps.append(step)
+    flushWheel()
+  }
+
   override func rightMouseDown(with event: NSEvent) {
     canvasPress(event, secondary: true)
   }
@@ -1450,6 +1491,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    guard panDrag == nil else { return }
     clearHover()
     guard !secondary || (start == nil && resizing == nil) else { return }
     guard let state, !state.tour, !busy || editingPosition || sendingWheel else { return }
@@ -1516,6 +1558,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    guard panDrag == nil else { return }
     if let d = resizing {
       let point = convert(event.locationInWindow, from: nil)
       let distance = d.down ? point.y - d.area.minY : point.x - d.area.minX
@@ -1542,6 +1585,7 @@ final class Board: NSView, NSTextFieldDelegate {
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
+    guard panDrag == nil else { return }
     if resizing != nil {
       mouseDragged(with: event)
       resizing = nil
@@ -1566,6 +1610,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if row.box != box { apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY]) }
   }
   override func cancelOperation(_ sender: Any?) {
+    panDrag = nil
     resizing = nil
     cardRemoval = nil
     preview = nil

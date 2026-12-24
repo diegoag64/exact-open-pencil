@@ -752,6 +752,8 @@ def verify_page_visits(product, folder):
         trial = kind if kind.startswith("turn") else kind + "-rectangles"
         result = launch(product, case, trial, "wait:4000", "light")
         assert trial + " passed" in result, result
+    result = launch(product, work / "hidden", "middle-pan", "wait:5000", "light")
+    assert "middle pan passed" in result, result
     result = launch(product, work / "hidden", "move-threshold", "wait:5000", "light")
     assert "move threshold passed" in result, result
     shutil.copy(SOURCE / "tests/fixtures/navigation/gestures/synthetic-momentum-pan-reversal.json",
