@@ -1564,7 +1564,8 @@ def verify_home_actions(product, folder):
             assert report["focused_test_id"] == "shortcuts-done"
         if name == "files":
             assert {"Fichier", "Édition", "Affichage", "Fermer l’onglet", "Paramètres…"} <= set(report["texts"])
-            assert report["texts"].count("Enregistrer une copie") == 3
+            # The unsaved prompt, File menu, Commands and toolbar each offer it.
+            assert report["texts"].count("Enregistrer une copie") == 4
         if name == "view":
             assert {"Zoom 100 %", "Ajuster à l'écran", "Diviser à droite"} <= set(report["texts"])
             assert report["focused_test_id"] == "zoom-fit"

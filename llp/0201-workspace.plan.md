@@ -353,7 +353,9 @@
 
 [Workspace accessibility tree](../evidence/0201.md#workspace-accessibility-tree) checks accessible names and states for two documents and the Edit menu.
 
-Step 3 is blocked on a live screen reader and foreground Mac verification. Background checks on macOS arm64 cannot establish spoken output or real sheet priority. The background `verify_command_settings` trial stopped at Missing foreground settings. When foreground checks are permitted, run the two-document case with VoiceOver, verify sheet priority and focus return, then test physical Shift+Tab from search and held Space on Reset. Keep the property unmeasured until the whole scenario passes. Step 2 still has the resize overlap in [issue 3](https://github.com/diegoag64/exact-open-pencil/issues/3), remaining chrome, direction and punctuation checks. Continue independent work in LLP 0203 while 0202 waits for 0201.
+[Foreground Mac checks](../evidence/0201.md#foreground-mac-checks) covers sheet priority, focus return and real file panels, plus the rest of the Mac suite.
+
+Step 3 is blocked on input a script here cannot provide. On macOS arm64 the session has no Accessibility or event posting permission, and VoiceOver scripting is off. By hand, run the two-document case with VoiceOver, press Shift+Tab from the search field and hold Space on Reset in Settings. Keep the property unmeasured until the whole scenario passes. Step 2 still has remaining chrome, direction and punctuation checks. Continue independent work in LLP 0205 and LLP 0206.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
