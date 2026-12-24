@@ -224,13 +224,13 @@ async function checkDemoWelcome(tab, engine) {
   await tab.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await tab.waitForFunction(() => localStorage.getItem("pencil.welcome.v1") === "done");
-  await tab.reload();
+  await reloadApp(tab);
   await tab.getByTestId("tour-next").waitFor();
   assert.equal(await dialog.isVisible(), false);
 
   // Also retain the original fast Continue path on a fresh launch.
   await tab.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
-  await tab.reload();
+  await reloadApp(tab);
   await tab.getByTestId("welcome-skip").click();
   await dialog.waitFor({ state: "hidden" });
   await tab.getByTestId("tour-next").waitFor();
@@ -517,6 +517,13 @@ async function paletteAdjacent(tab, engine) {
   await ready(14);
 }
 
+// The published page accepts clicks and shows default settings before the
+// workspace mounts. The scale attribute is set as saved settings are read.
+const reloadApp = async tab => {
+  await tab.reload();
+  await tab.locator("html[data-interface-scale]").waitFor({ state: "attached" });
+};
+
 const abortNextCopy = tab => tab.evaluate(() => {
   const add = IDBObjectStore.prototype.add;
   IDBObjectStore.prototype.add = function (...args) {
@@ -561,7 +568,7 @@ async function paletteSave(tab, engine) {
   assert.equal(await tabs.first().getAttribute("aria-pressed"), "true");
   assert.match(await tabs.last().innerText(), /Unsaved/);
   await tab.screenshot({ path: capture + "/" + engine + "-saved-tabs.png" });
-  await tab.reload();
+  await reloadApp(tab);
   for (const [key, expected] of [[2, "107"], [1, "92"]]) {
     await byId("recent-" + key).click();
     await ready(0);
@@ -629,7 +636,7 @@ async function recentRemoval(tab, engine) {
   await remove.click();
   await byId("recent-menu-remove").click();
   await remove.waitFor({ state: "detached" });
-  await tab.reload();
+  await reloadApp(tab);
   await byId("recent-2").waitFor();
   assert.equal(await byId("recent-1").count(), 0);
   assert.equal(await copies.getByRole("option").count(), 2);
@@ -751,7 +758,7 @@ async function paletteClose(browserType, engine) {
     await byId("recent-1").waitFor();
     assert(await byId("file-search").evaluate(el => el.matches(":focus")));
     assert.equal(await byId(/^tab-/).count(), 0);
-    await tab.reload();
+    await reloadApp(tab);
     await byId("recent-1").click();
     await ready(0);
     await tab.locator(".layers button").first().click();
@@ -813,7 +820,7 @@ async function paletteSettings(browser, engine) {
     await byId("undo").click();
     await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
     assert.equal(await x.inputValue(), "16");
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     assert.equal(await field.inputValue(), "37");
   } finally {
@@ -821,7 +828,40 @@ async function paletteSettings(browser, engine) {
   }
 }
 
+// Published buttons are clickable before the workspace module mounts.
+async function earlyClicks(browser, engine) {
+  for (const clicks of [1, 2]) {
+    const tab = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    tab.setDefaultTimeout(6000);
+    tab.on("pageerror", error => errors.push(error.message));
+    try {
+      await tab.route("**/*", localOnly);
+      // WebKit reloads the module from memory without asking the route, so
+      // hold a first load instead.
+      await tab.addInitScript(() => localStorage.setItem("pencil.welcome.v1", "done"));
+      let clicked = false;
+      await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+        await byId("home-new-design").click({ clickCount: clicks });
+        clicked = true;
+        await route.continue();
+      }, { times: 1 });
+      await tab.goto(origin);
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      assert.ok(clicked);
+      assert.equal(await byId(/^tab-/).count(), 1, engine + " early clicks " + clicks);
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      if (clicks === 1) await tab.screenshot({ path: capture + "/" + engine + "-early-click.png" });
+      assert.deepEqual(errors, []);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function startupRaces(browser, engine) {
+  await earlyClicks(browser, engine);
   const tab = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   tab.setDefaultTimeout(6000);
@@ -1378,7 +1418,7 @@ async function localizedWelcome(browser, engine) {
     assert.equal(await dialog.getAttribute("aria-label"), "Bienvenue dans OpenPencil");
     for (const [code, packed] of Object.entries(welcomeLabels)) {
       await tab.evaluate(value => localStorage.setItem("open-pencil-locale", value), code);
-      await tab.reload();
+      await reloadApp(tab);
       await dialog.waitFor();
       const [title, start, , intro, offline] = packed.split("|");
       assert.equal(await dialog.getAttribute("aria-label"), title);
@@ -1391,7 +1431,7 @@ async function localizedWelcome(browser, engine) {
       if (code === "fr") await tab.screenshot({ path: capture + "/" + engine + "-welcome-fr.png" });
     }
     await tab.evaluate(() => localStorage.setItem("open-pencil-locale", "fr"));
-    await tab.reload();
+    await reloadApp(tab);
     const [, , proceed, , , demo, , retry] = welcomeLabels.fr.split("|");
     await tab.route("**/engine/worker.js", route => route.abort(), { times: 1 });
     await byId("welcome-tour").click();
@@ -1937,7 +1977,7 @@ async function launchHistory(browser, engine) {
     await tab.locator("canvas:focus").waitFor();
     assert.equal(await length(), launched);
     assert.equal(tab.url(), demo);
-    await tab.reload();
+    await reloadApp(tab);
     await byId("tour-next").waitFor();
     assert.equal(await tabs.count(), 1);
     assert.notEqual(await tabs.first().getAttribute("id"), "tab-" + id);
@@ -2839,7 +2879,7 @@ async function mirrorToolbar(browser, engine) {
       });
     };
     await checkHome();
-    await tab.reload();
+    await reloadApp(tab);
     await byId("file-search").waitFor();
     await checkHome();
     for (const mirrored of [false, true]) {
@@ -3221,7 +3261,7 @@ async function sizeSettings(browser, engine) {
     await byId("settings-language").selectOption("en");
     await byId("settings").screenshot({ path: capture + "/" + engine + "-size.png" });
     await byId("app-settings-done").click();
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     await check("125");
     await byId("app-settings-done").click();
@@ -3251,14 +3291,14 @@ async function sizeSettings(browser, engine) {
     }
     assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.interfaceScale")), "100");
     await tab.evaluate(() => localStorage.setItem("pencil.interfaceScale", "999"));
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     await check("100");
     await tab.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
     await control.selectOption("110");
     await byId("scale-error").waitFor();
     await check("110");
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     await check("100");
   } finally {
@@ -3443,7 +3483,7 @@ async function savedSidebars(browser, engine) {
       }
       localStorage.setItem("pencil.interfaceScale", scale);
     }, [layoutKey, widthsKey, layout, widths, scale]);
-    await tab.reload();
+    await reloadApp(tab);
     await byId("home-new-design").click();
     await tab.locator("canvas:focus").waitFor();
     for (const [id, expected] of [["#layer-panel", left], ["#design-panel", right]]) {
@@ -3531,7 +3571,7 @@ async function sidebarHandles(browser, engine) {
       assert(await width(other) >= 299);
       await tab.setViewportSize({ width: 1280, height: 800 });
       await scale("150");
-      await tab.reload();
+      await reloadApp(tab);
       await open();
       await scale("125");
       assert(Math.abs(await width(own) - resized) < 1);
@@ -3790,7 +3830,7 @@ async function recentMenu(browser, engine) {
         assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + key + " " + id);
       }
     };
-    await tab.reload();
+    await reloadApp(tab);
     await recent.waitFor();
     await tab.locator('[data-testid="file-search"]:focus').waitFor();
     assert(await search.evaluate(el => el.matches(":focus")));
@@ -3825,7 +3865,7 @@ async function recentMenu(browser, engine) {
     assert.equal(await fill(list), accent);
     assert.notEqual(await fill(grid), accent);
     await tab.screenshot({ path: capture + "/" + engine + "-list.png" });
-    await tab.reload();
+    await reloadApp(tab);
     await recent.waitFor();
     assert.equal(await list.getAttribute("aria-pressed"), "true");
     assert(await delta() >= 56);
@@ -3893,7 +3933,7 @@ async function recentMenu(browser, engine) {
     await button.click();
     await item.click();
     await byId("recent-empty").waitFor();
-    await tab.reload();
+    await reloadApp(tab);
     await byId("recent-empty").waitFor();
     await tab.locator("select.copies").waitFor();
     assert.equal(await tab.locator("select.copies option").count(), 2);
@@ -3983,7 +4023,7 @@ async function themeSettings(browser, engine) {
     assert.notEqual(dark, light);
     assert.equal(await tab.evaluate(() => localStorage.getItem("open-pencil:theme")), "dark");
     await byId("settings").screenshot({ path: capture + "/" + engine + "-appearance.png" });
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     assert.equal(await theme.inputValue(), "dark");
     assert.equal(await panel(), dark);
@@ -4008,7 +4048,7 @@ async function themeSettings(browser, engine) {
     await tab.emulateMedia({ colorScheme: "light" });
     assert.equal(await panel(), light);
     await tab.evaluate(() => localStorage.setItem("open-pencil:theme", "invalid"));
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     assert.equal(await theme.inputValue(), "auto");
     await tab.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
@@ -4063,7 +4103,7 @@ async function motionSettings(browser, engine) {
     await byId("settings-language").selectOption("de");
     await byId("settings").screenshot({ path: capture + "/" + engine + "-motion.png" });
     await byId("app-settings-done").click();
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     await policy("off");
     assert.equal(await motion.inputValue(), "off");
@@ -4086,10 +4126,10 @@ async function motionSettings(browser, engine) {
     assert(await byId("motion-error").isVisible());
     assert(await reset.isVisible());
     assert(await motion.evaluate(el => el.matches(":focus")));
-    await tab.reload();
+    await reloadApp(tab);
     await policy("full");
     await tab.evaluate(() => localStorage.setItem("pencil.animations", "invalid"));
-    await tab.reload();
+    await reloadApp(tab);
     await policy("full");
     await byId("settings-open").click();
     assert.equal(await motion.inputValue(), "system");
@@ -4267,7 +4307,7 @@ async function mirrorSettings(browser, engine) {
     await language.selectOption("ar");
     await check(false);
     await byId("app-settings-done").click();
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     await check(false);
     assert(await language.evaluate(el => el.matches(":focus")));
@@ -4286,7 +4326,7 @@ async function mirrorSettings(browser, engine) {
     await reset.press("Enter");
     await check(true);
     assert(await mirror.evaluate(el => el.matches(":focus")));
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     await check(true);
     await tab.evaluate(() => {
@@ -4363,7 +4403,7 @@ async function languageSettings(browser, engine) {
     await byId("clear-search").click();
     await checkEmpty("pt-BR");
     assert.equal(await field.getAttribute("placeholder"), searchLabels["pt-BR"]);
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     assert.equal(await choice.inputValue(), "pt-BR");
     assert.equal(await field.getAttribute("placeholder"), searchLabels["pt-BR"]);
@@ -4387,7 +4427,7 @@ async function languageSettings(browser, engine) {
     await choice.selectOption("fr");
     assert.equal(await field.getAttribute("placeholder"), searchLabels.fr);
     assert.equal(await saved(), "pt-BR");
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     assert.equal(await choice.inputValue(), "pt-BR");
     assert.equal(await field.getAttribute("placeholder"), searchLabels["pt-BR"]);
@@ -4799,7 +4839,7 @@ async function localizedCopyFailures(browser, engine) {
     assert.equal(await output.textContent(), documentErrors.de.refresh + " list unavailable");
     assert.equal(await board.getAttribute("data-dirty"), "false");
     assert.equal(await board.getAttribute("data-saved"), "2");
-    await tab.reload();
+    await reloadApp(tab);
     await tab.setViewportSize({ width: 320, height: 640 });
     const copies = tab.locator("select.copies");
     await copies.waitFor();
@@ -4956,7 +4996,7 @@ async function localizedFiles(browser, engine) {
     await byId("home").click();
     await byId("recent-3").getByText("Untitled copie Kopie.fig", { exact: true }).waitFor();
     await tab.screenshot({ path: capture + "/" + engine + "-copy-names.png" });
-    await tab.reload();
+    await reloadApp(tab);
     await byId("recent-1").getByText("Untitled copie.fig", { exact: true }).waitFor();
     await byId("recent-3").click();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
@@ -7496,7 +7536,7 @@ async function zoomSpeedSettings(browser, engine) {
     assert.deepEqual(await speed.locator("option:enabled").allTextContents(),
       ["0.1×", "0.25×", "0.5×", "0.75×", "1×", "1.5×", "2×"]);
     await speed.selectOption("0.5");
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     assert.equal(await speed.inputValue(), "0.5");
     await tab.screenshot({ path: capture + "/" + engine + "-zoom-speed.png" });
@@ -7534,7 +7574,7 @@ async function zoomSpeedSettings(browser, engine) {
     assert(await speed.evaluate(el => el.matches(":focus")));
     assert.equal(await tab.evaluate(() => localStorage.getItem("pencil.zoomSpeed")), "1");
     await tab.evaluate(() => localStorage.setItem("pencil.zoomSpeed", "invalid"));
-    await tab.reload();
+    await reloadApp(tab);
     await byId("settings-open").click();
     assert.equal(await speed.inputValue(), "1");
     await tab.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
@@ -8756,7 +8796,7 @@ async function pixelSnapOptions(browser, engine) {
     await zoom.selectOption("pixel-snap");
     assert.equal(await zoom.inputValue(), "current");
     assert.equal(await option.textContent(), label);
-    await tab.reload();
+    await reloadApp(tab);
     await start();
     assert.equal(await option.textContent(), label);
     const field = tab.getByRole("spinbutton").first();
@@ -9332,7 +9372,7 @@ async function minimapOptions(browser, engine) {
     await zoom.selectOption({ label: "Hide minimap" });
     assert.equal(await map.count(), 0);
     assert.equal(await zoom.inputValue(), "current");
-    await tab.reload();
+    await reloadApp(tab);
     await start();
     assert.equal(await tab.locator(".minimap:visible").count(), 0, engine + " hidden on reload");
     await zoom.selectOption({ label: "Minimap" });
@@ -14704,11 +14744,11 @@ async function homeFocus(browser, engine) {
         assert.equal(await search.inputValue(), "draft");
         await tab.screenshot({ path: capture + "/" + engine + "-startup.png" });
       }
-      await tab.reload();
+      await reloadApp(tab);
       await home();
       assert.equal(await search.inputValue(), "");
       await tab.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
-      await tab.reload();
+      await reloadApp(tab);
       await byId("welcome-skip").waitFor();
       await tab.keyboard.press("Escape");
       await byId("welcome").waitFor({ state: "hidden" });
@@ -15794,7 +15834,7 @@ if (paintOnly || process.argv[6] === "--viewport") {
   await page.screenshot({ path: capture + "/welcome.png" });
   await click("welcome-skip");
   await welcome.waitFor({ state: "hidden" });
-  await page.reload();
+  await reloadApp(page);
   await page.getByTestId("home-new-design").waitFor();
   assert.equal(await welcome.isVisible(), false);
   await toolbarTheme(page, "chromium", "home");
@@ -15826,13 +15866,13 @@ if (paintOnly || process.argv[6] === "--viewport") {
   log.push({ stage: "palette-save-copy" });
   log.push({ stage: "palette-close-tab" });
   await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
-  await page.reload();
+  await reloadApp(page);
   await welcome.waitFor();
   await page.keyboard.press("Escape");
   await welcome.waitFor({ state: "hidden" });
   await page.waitForFunction(() => localStorage.getItem("pencil.welcome.v1") === "done");
   await page.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
-  await page.reload();
+  await reloadApp(page);
   await page.route("**/engine/worker.js", route => route.abort(), { times: 1 });
   await click("welcome-tour");
   await page.getByTestId("welcome-error").waitFor();
@@ -16324,7 +16364,7 @@ if (paintOnly || process.argv[6] === "--viewport") {
   await older.getByTestId("recent-menu-remove").click();
   await page.getByTestId("recent-3").waitFor({ state: "detached" });
   await older.close();
-  await page.reload();
+  await reloadApp(page);
   await page.getByTestId("recent-4").waitFor();
   assert.deepEqual(await page.getByTestId(/^recent-\d+$/).evaluateAll(rows =>
     rows.map(row => row.getAttribute("data-testid"))), ["recent-1", "recent-4"]);
@@ -16407,7 +16447,7 @@ if (paintOnly || process.argv[6] === "--viewport") {
   await setting(10);
   await peer.getByTestId("recent-5").waitFor({ state: "detached" });
   await click("app-settings-done");
-  await page.reload();
+  await reloadApp(page);
   await page.getByTestId("recent-16").waitFor();
   assert.equal(await rows.count(), 10);
   await click("settings-open");
@@ -16418,7 +16458,7 @@ if (paintOnly || process.argv[6] === "--viewport") {
   await page.getByTestId("recent-5").waitFor();
   await peer.getByTestId("recent-5").waitFor();
   await peer.close();
-  await page.reload();
+  await reloadApp(page);
   await page.getByTestId("recent-5").waitFor();
   assert.equal(await rows.count(), 12);
   await click("settings-open");
@@ -16451,7 +16491,7 @@ if (paintOnly || process.argv[6] === "--viewport") {
   assert.equal(await page.evaluate(() => localStorage.getItem("pencil.recent.limit")), "25");
   await click("app-settings-done");
   await page.getByTestId("settings").waitFor({ state: "hidden" });
-  await page.reload();
+  await reloadApp(page);
   await page.getByTestId("recent-5").waitFor();
   await click("settings-open");
   await setting(37);
@@ -16472,7 +16512,7 @@ if (paintOnly || process.argv[6] === "--viewport") {
   await click("reset-limit");
   await setting(10);
   await click("app-settings-done");
-  await page.reload();
+  await reloadApp(page);
   await page.getByRole("option", { name: "Copy 16", exact: true }).waitFor({ state: "attached" });
   assert.equal(await rows.count(), 0);
   assert.equal(await page.getByRole("combobox", { name: "Saved copies" }).getByRole("option").count(), 16);

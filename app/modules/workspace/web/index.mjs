@@ -937,6 +937,9 @@ class Workspace {
     window.addEventListener("blur", this.cancelMove);
     this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
     const demo = /^\/demo\/?$/.test(location.pathname);
+    // Exact replays clicks made before mount. Hold them until the language
+    // and saved settings below are ready.
+    this.early = [];
     queueMicrotask(() => {
       if (this.closed) return;
       this.observeTabs();
@@ -961,11 +964,14 @@ class Workspace {
       this.mirror = mirror !== "off";
       this.events.emit("mirror", this.mirror ? "on" : "off");
       this.publishLanguage(resolveLocale(languages, saved));
+      const { early } = this;
+      this.early = null;
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
       if (!done) this.events.emit("welcome", demo ? "demo" : "home");
       if (demo) this.command("tour");
       else if (done && document.activeElement === document.body) this.focusHome();
+      for (const [name, args] of early) this.command(name, args);
     });
     this.observer = new ResizeObserver(() => {
       if (this.drag?.mapPane) return this.cancelMove();
@@ -1346,6 +1352,7 @@ class Workspace {
     this.command("focusPane", { index });
   }
   command(name, args = {}) {
+    if (this.early) return void this.early.push([name, args]);
     if (name === "scrollTabs") return this.pageTabs();
     if (name === "setInterfaceScale") {
       if (!sizes.includes(args.value)) return;

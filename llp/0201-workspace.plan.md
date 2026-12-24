@@ -366,3 +366,5 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 [Wait for the welcome dialog before keyboard input](../evidence/0201.md#wait-for-the-welcome-dialog-before-keyboard-input) records a WebKit file chooser race and six isolated repeats. Check the full replay for the separate canvas focus timeout.
 
 [Wait for canvas focus before editing after a tab switch](../evidence/0201.md#wait-for-canvas-focus-before-editing-after-a-tab-switch) reproduces the later WebKit timeout at revision 13 by holding the focus frame.
+
+[Keep commands made before the workspace starts](../evidence/0201.md#keep-commands-made-before-the-workspace-starts) fixes a web page that stayed busy after a click during loading.
