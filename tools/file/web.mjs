@@ -13086,6 +13086,44 @@ async function paintShader(browser, engine) {
     const changed = await sample();
     console.log(engine, "shader replacement", JSON.stringify(changed));
     assert.deepEqual(changed, [[255, 255, 0, 255], [255, 0, 255, 255], red, red]);
+
+    // Supply the missing frame, hold its decode during navigation and
+    // queue a second wheel step while the first request is outstanding.
+    await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const frame = graph.getChildren(graph.getPages()[0].id)[0];
+      const keys = graph.getChildren(frame.id).map(card =>
+        self.testShaderOfEffect(card, card.effects[0]).image);
+      const card = graph.getChildren(frame.id)[1];
+      graph.images.set(keys[1], graph.images.get(keys[0]).slice());
+      graph.updateNode(card.id, { pluginData: structuredClone(card.pluginData) });
+    });
+    const start = await canvas.evaluate(c => {
+      const create = window.createImageBitmap;
+      window.createImageBitmap = async (...args) => {
+        window.createImageBitmap = create;
+        await new Promise(resolve => { window.resumeDecode = resolve; });
+        return create(...args);
+      };
+      return c.getContext("2d").getTransform().e;
+    });
+    const pan = dx => canvas.evaluate((c, deltaX) =>
+      c.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaX })), dx);
+    assert.equal(await pan(-8), false);
+    await tab.waitForFunction(() => window.resumeDecode !== undefined);
+    assert.equal(await pan(-12), false);
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await sample(), changed);
+    await tab.evaluate(() => window.resumeDecode());
+    await tab.waitForFunction(x => {
+      const c = document.querySelector("[data-revision]").shadowRoot.querySelector("canvas");
+      return c.getContext("2d").getTransform().e === x;
+    }, start + 40);
+    await idle.waitFor();
+    const settled = await sample();
+    console.log(engine, "shader mid-pan", start, start + 40, JSON.stringify(settled));
+    assert.deepEqual(settled, [...changed.slice(0, 2), ...changed.slice(0, 2)]);
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-pan.png" });
   });
 }
 

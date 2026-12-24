@@ -227,4 +227,6 @@
 
 [Refresh shader images under a stable key](../evidence/0205.md#refresh-shader-images-under-a-stable-key) checks the next web paint after PNG replacement.
 
-Next in step 1, deliver a missing shader frame during a pan.
+[Deliver the missing frame during a pan](../evidence/0205.md#deliver-the-missing-frame-during-a-pan) checks the old and settled web samples.
+
+Next in step 1, reopen stored and missing shader frames after a web save.
