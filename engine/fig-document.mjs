@@ -142,6 +142,18 @@ let chapter = 0;
 function hitRows(rows) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
+    if (n.type === "FRAME" && !n.flipX && !n.flipY && !n.skew && n.layoutMode === "NONE") {
+      const children = graph.getChildren(n.id);
+      if (children.length && children.every(c => c.type === "RECTANGLE" && !c.isMask && !c.internalOnly)) {
+        row.clip = n.clipsContent;
+        row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
+        row.parts = children.map(c => ({
+          id: c.id, name: c.name, nested: true, locked: c.locked,
+          x: n.x + c.x, y: n.y + c.y, width: c.width, height: c.height,
+        }));
+        hitRows(row.parts);
+      }
+    }
     if (n.type !== "RECTANGLE") continue;
     if (!n.visible) {
       row.hidden = true;
@@ -152,7 +164,7 @@ function hitRows(rows) {
       // axes and the enclosing page box for overlays and input.
       const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
       row.axes = [a, b, c, d, tx, ty];
-      row.bounds = getNodeWorldBounds(n);
+      row.bounds = getNodeWorldBounds({ ...n, x: row.x, y: row.y });
     }
     const visible = { visible: true, opacity: 1 };
     row.outline = {

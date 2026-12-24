@@ -113,4 +113,10 @@
 
 [Frame child selection in a session](../evidence/0203.md#frame-child-selection-in-a-session) checks page and edit boundaries for nested IDs.
 
-Next in step 2, check a direct rectangle hit inside a frame.
+[Frame child clicks on web](../evidence/0203.md#frame-child-clicks-on-web) checks frame clipping, overflow and inactive selection.
+
+[Marquee inside a web frame](../evidence/0203.md#marquee-inside-a-web-frame) checks container scope and cancellation.
+
+[Frame background paint and secondary presses](../evidence/0203.md#frame-background-paint-and-secondary-presses) checks the page boundary.
+
+Next in step 2, check Shift clicks with a child selected.

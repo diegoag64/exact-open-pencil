@@ -1292,7 +1292,9 @@ class Workspace {
     this.paint();
   }
   selected() {
-    if (this.state?.selection.length === 1) return this.state.rows.find(row => row.id === this.state.selection[0]);
+    if (this.state?.selection.length !== 1) return;
+    const id = this.state.selection[0];
+    return this.state.rows.find(row => row.id === id) ?? this.state.rows[0]?.parts?.find(row => row.id === id);
   }
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
@@ -1304,7 +1306,8 @@ class Workspace {
   }
   updateSelectionName(row = this.selected()) {
     this.find("#name").textContent = this.state?.selection.length > 1
-      ? this.state.rows.filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
+      ? this.state.rows.flatMap(item => item.parts ? [item, ...item.parts] : [item])
+        .filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
       : row?.name ?? this.panelText.noSelection;
   }
   inspect() {
@@ -1312,7 +1315,7 @@ class Workspace {
     const row = this.selected();
     this.updateSelectionName(row);
     this.fields.forEach((field, index) => {
-      field.disabled = (this.busy && !this.editing) || !row || (this.state.framed && row === this.state.rows[0]);
+      field.disabled = (this.busy && !this.editing) || !row || row.nested || (this.state.framed && row === this.state.rows[0]);
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
       const axis = index ? "y" : "x";
       const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
@@ -1598,6 +1601,9 @@ class Workspace {
       const raster = this.images.get(row.id);
       if (raster) ctx.drawImage(raster.bitmap, x + raster.dx, y + raster.dy);
       if (selection.includes(row.id)) outlines.push({ x, y, row });
+      for (const child of row.parts ?? []) {
+        if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
+      }
     }
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
@@ -1654,21 +1660,34 @@ class Workspace {
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
-  canvasHit(index, e, includeLocked = false) {
+  canvasHit(index, e, includeLocked = false, background = false) {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
     const pad = LAYER_HIT_PAD / pane.scale;
-    return (this.state.panePages?.[index] ?? this.state).rows.findLast(r => {
+    const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
       const reach = pad + strokeReach(r.outline);
       const box = r.bounds ?? r;
       if (x < box.x - reach || x > box.x + box.width + reach ||
           y < box.y - reach || y > box.y + box.height + reach) return false;
-      // The projection is flat. Its page contributes no ancestor transform.
+      // Frame children are already in page coordinates.
       return hitsShape(null, { ...r.outline, x: r.x, y: r.y }, x, y, pad);
-    });
+    };
+    const rows = (this.state.panePages?.[index] ?? this.state).rows;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (row.parts && !row.locked && (!row.clip ||
+          (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
+        const child = row.parts.findLast(hits);
+        if (child) return child;
+      }
+      if (hits(row)) {
+        if (row.parts && !row.locked && (!background || !row.hasPaint)) continue;
+        return row;
+      }
+    }
   }
   beginZoom(index, event) {
     const pane = this.panes[index];
@@ -1958,7 +1977,7 @@ class Workspace {
     c.oncontextmenu = e => {
       if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
       this.cancelWheel();
-      const hit = this.canvasHit(index, e, true);
+      const hit = this.canvasHit(index, e, true, true);
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const ids = !hit ? [] : selected.includes(hit.id) ? selected : [hit.id];
       this.fields.find(field => field.matches(":focus"))?.blur();
@@ -1970,11 +1989,12 @@ class Workspace {
         canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const member = selected.includes(hit.id);
-      const shift = e.shiftKey && e.pointerType === "mouse" && !hit.locked && !this.busy;
+      const page = this.state.panePages?.[index] ?? this.state;
+      const hasChild = page.rows[0]?.parts?.some(row => selected.includes(row.id));
+      const shift = !hasChild && e.shiftKey && e.pointerType === "mouse" && !hit.locked && !this.busy;
       if (shift && member) drag.removeOnClick = selected.filter(id => id !== hit.id);
       let ids = member ? selected : shift ? [...selected, hit.id] : [hit.id];
       if (ids.length > 1) {
-        const page = this.state.panePages?.[index] ?? this.state;
         drag.group = new Set(ids);
         for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
         drag.toggleOnly = page.framed && drag.group.has(page.rows[0].id);
@@ -2031,7 +2051,9 @@ class Workspace {
         return;
       }
       this.cancelWheel();
-      const hit = this.canvasHit(index, e);
+      const target = this.canvasHit(index, e, false, true);
+      const scope = target?.parts;
+      const hit = scope ? null : target;
       if (!hit && e.pointerType === "mouse" && !this.busy) {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();
@@ -2042,7 +2064,7 @@ class Workspace {
           ? { id: draft.id, axis: draft.field === this.fields[0] ? "x" : "y", value } : null;
         c.setPointerCapture(e.pointerId);
         const { left, top, scale } = pane;
-        this.drag = { canvas: c, pointer: e.pointerId, boxIds: [], edit, pressView: { left, top, scale },
+        this.drag = { canvas: c, pointer: e.pointerId, boxIds: [], scope, edit, pressView: { left, top, scale },
           startX: (e.offsetX - left) / scale, startY: (e.offsetY - top) / scale };
         return this.paintPane(pane, index);
       }
@@ -2055,7 +2077,7 @@ class Workspace {
         this.fields.find(field => field.matches(":focus"))?.blur();
         const ids = hit ? [hit.id] : [];
         const page = this.state.panePages?.[index] ?? this.state;
-        if (!this.busy && e.pointerType === "mouse" && hit && !(page.framed && hit === page.rows[0]))
+        if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !(page.framed && hit === page.rows[0]))
           return beginMove(e, hit, true);
         e.preventDefault();
         if (e.pointerType === "touch" && !this.busy) {
@@ -2074,7 +2096,7 @@ class Workspace {
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
       if (e.pointerType === "touch" && !hit && !this.state.selection.length) return;
-      if (!hit || (e.pointerType === "touch" && hit !== this.selected()) || (this.state.framed && hit === this.state.rows[0])) {
+      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || (this.state.framed && hit === this.state.rows[0])) {
         const ids = hit ? [hit.id] : [];
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -2109,12 +2131,12 @@ class Workspace {
         this.drag.marquee = { x, y, width, height };
         const page = this.state.panePages?.[index] ?? this.state;
         const edit = this.drag.edit;
-        this.drag.boxIds = page.rows.filter((item, i) => {
+        this.drag.boxIds = (this.drag.scope ?? page.rows).filter((item, i) => {
           if (item.hidden || item.locked) return false;
           const box = item.bounds ?? item;
           const row = edit?.id === item.id
             ? { ...box, [edit.axis]: box[edit.axis] + (edit.value - item[edit.axis]) } : box;
-          if (page.framed && i === 0 && !row.emptyFrame)
+          if (!this.drag.scope && page.framed && i === 0 && !row.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
         }).map(row => row.id);

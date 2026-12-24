@@ -103,3 +103,33 @@ diagonal.createNode("RECTANGLE", diagonal.getPages()[0].id, {
   x: 40, y: 60, width: 160, height: 40, rotation: 45, fills: [solid(1, 0, 0)],
 });
 await Bun.write(process.env.GEOMETRY + ".diagonal.fig", (await figFormat.writeDocument(diagonal)).data);
+
+for (const clipsContent of [true, false]) {
+  const nested = new SceneGraph();
+  const frame = nested.createNode("FRAME", nested.getPages()[0].id, {
+    x: 50, y: 30, width: 200, height: 160, clipsContent, fills: [solid(1, 0, 0)],
+  });
+  nested.createNode("RECTANGLE", frame.id, {
+    name: "Inner", x: 150, y: 60, width: 120, height: 40, fills: [solid(0, 1, 0)],
+  });
+  await Bun.write(process.env.GEOMETRY + (clipsContent ? ".clip.fig" : ".overflow.fig"),
+    (await figFormat.writeDocument(nested)).data);
+}
+
+const scope = new SceneGraph();
+const canvasPage = scope.getPages()[0];
+const holder = scope.createNode("FRAME", canvasPage.id, {
+  x: 50, y: 30, width: 300, height: 200, clipsContent: true, fills: [solid(1, 0, 0)],
+});
+for (const [x, name] of [[30, "First"], [100, "Second"], [170, "Locked"], [240, "Hidden"]]) {
+  scope.createNode("RECTANGLE", holder.id, {
+    name, x, y: 30, width: 50, height: 50, visible: name !== "Hidden", locked: name === "Locked",
+    fills: [solid(0, 1, 0)],
+  });
+}
+scope.createNode("RECTANGLE", canvasPage.id, {
+  x: 150, y: 140, width: 50, height: 50, fills: [solid(0, 0, 1)],
+});
+await Bun.write(process.env.GEOMETRY + ".scope.fig", (await figFormat.writeDocument(scope)).data);
+scope.updateNode(holder.id, { fills: [] });
+await Bun.write(process.env.GEOMETRY + ".clearscope.fig", (await figFormat.writeDocument(scope)).data);

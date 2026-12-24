@@ -6500,6 +6500,88 @@ async function turnedHit(browser, engine) {
   }
 }
 
+async function clearScope(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.clearscope.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const { x, y, width, height } = await canvas.boundingBox();
+    const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
+    const [, sibling] = (await board.getAttribute("data-children")).split(",");
+    assert(sibling);
+    await tab.mouse.move(left + 15, top + 15);
+    await tab.mouse.down();
+    await tab.mouse.move(left + 315, top + 210);
+    await tab.mouse.up();
+    assert.equal(await board.getAttribute("data-selection"), sibling, engine + " page scope");
+    await tab.mouse.click(left + 15, top + 15, { button: "right" });
+    assert.equal(await board.getAttribute("data-selection"), "", engine + " clear background");
+  } finally {
+    await tab.close();
+  }
+}
+
+async function insideBox(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.scope.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const { x, y, width, height } = await canvas.boundingBox();
+    const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
+    const selection = () => board.getAttribute("data-selection");
+    const pick = async dx => {
+      await tab.mouse.click(left + dx, top + 55);
+      return selection();
+    };
+    const first = await pick(55), second = await pick(125);
+    assert(first && second && first !== second);
+    const [frame] = (await board.getAttribute("data-children")).split(",");
+    await tab.mouse.click(left + 15, top + 15, { button: "right" });
+    assert.equal(await selection(), frame, engine + " frame background context");
+    await tab.mouse.click(left + 15, top + 15);
+    assert.equal(await selection(), "", engine + " empty frame background");
+    const start = async () => {
+      await tab.mouse.move(left + 15, top + 15);
+      await tab.mouse.down();
+      await tab.mouse.move(left + 315, top + 210);
+    };
+    await start();
+    await tab.mouse.up();
+    assert.equal(await selection(), [first, second].join(","), engine + " frame scope");
+    assert.equal(await tab.locator("#name").textContent(), "First, Second");
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    await start();
+    await tab.mouse.move(left + 60, top + 50);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.equal(await selection(), [first, second].join(","), engine + " cancel");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function hiddenHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6770,6 +6852,55 @@ async function mixedPress(browser, engine) {
       assert.equal(await idle.getAttribute("data-selection"), rect, engine + " mixed " + kind);
       assert.equal(await idle.getAttribute("data-revision"), "2");
       assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "46");
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
+async function frameChild(browser, engine) {
+  for (const kind of ["clip", "overflow"]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+    const byId = id => tab.getByTestId(id);
+    const canvas = tab.locator("canvas:visible");
+    tab.setDefaultTimeout(6000);
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      const pending = tab.waitForEvent("filechooser");
+      await byId("home-open").click();
+      await (await pending).setFiles(capture + "/geometry.fig." + kind + ".fig");
+      await canvas.waitFor();
+      const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await board.waitFor();
+      const frame = await board.getAttribute("data-children");
+      const { width, height } = await canvas.boundingBox();
+      const left = Math.round((width - 200) / 2), top = Math.round((height - 160) / 2);
+      const click = async dx => {
+        await canvas.click({ position: { x: left + dx, y: top + 80 } });
+        await board.waitFor();
+        return board.getAttribute("data-selection");
+      };
+      const child = await click(170);
+      assert(child && child !== frame, engine + " frame child");
+      assert.equal(await tab.locator("#name").textContent(), "Inner");
+      assert(await tab.getByRole("spinbutton").first().isDisabled());
+      const border = await canvas.evaluate((c, [x, y]) =>
+        [...c.getContext("2d").getImageData(x, y, 1, 1).data], [left + 150, top + 80]);
+      assert(border[2] > border[1], engine + " child outline");
+      assert.equal(await click(230), kind === "clip" ? "" : child, engine + " " + kind);
+      assert.equal(await click(170), child);
+      await byId("view-menu").click();
+      await byId("split-right").click();
+      await canvas.nth(1).waitFor();
+      const first = canvas.first();
+      const box = await first.boundingBox();
+      await first.click({ position: { x: Math.round((box.width - 200) / 2) + 170,
+        y: Math.round((box.height - 160) / 2) + 80 } });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), child, engine + " inactive child");
     } finally {
       await tab.close();
     }
@@ -7924,6 +8055,9 @@ async function localeSearch(browser, engine) {
   await shiftPick(browser, engine);
   await groupDrag(browser, engine);
   await mixedPress(browser, engine);
+  await clearScope(browser, engine);
+  await insideBox(browser, engine);
+  await frameChild(browser, engine);
   await frameBox(browser, engine);
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
