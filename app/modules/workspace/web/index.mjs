@@ -2085,7 +2085,7 @@ class Workspace {
       const { x, y, width, height, axes } = this.hover.row;
       const outline = this.hover.row.hoverOutline ?? this.hover.row.outline;
       ctx.lineWidth = 1 / scale;
-      ctx.strokeStyle = "#285df6";
+      ctx.strokeStyle = selectionColor;
       const radii = outline && nodeCornerRadii(outline);
       ctx.save();
       ctx.translate(x, y);
@@ -2124,8 +2124,8 @@ class Workspace {
       const view = this.drag.pressView;
       ctx.save();
       ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
-      ctx.fillStyle = "#285df622";
-      ctx.strokeStyle = "#285df6";
+      ctx.fillStyle = selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
+      ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
       ctx.fillRect(x, y, width, height);
       ctx.strokeRect(x, y, width, height);

@@ -11965,7 +11965,7 @@ async function paintOverlap(browser, engine) {
         if (a !== devicePixelRatio) throw Error("Expected 100% zoom");
         return points.map(([x, y]) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
       }, expected.points);
-      const { scene, full, overlays } = expected[deviceScaleFactor];
+      const { scene, full, overlays, hover, marquee } = expected[deviceScaleFactor];
       const name = capture + "/" + engine + "-overlap-" + deviceScaleFactor;
       assert.deepEqual(await sample(), scene);
       const clean = await canvas.evaluate(c => c.toDataURL());
@@ -11974,6 +11974,28 @@ async function paintOverlap(browser, engine) {
         const { a, e, f } = c.getContext("2d").getTransform();
         return { x: (e + 60 * a) / devicePixelRatio, y: (f + 60 * a) / devicePixelRatio };
       });
+      const compareEdge = (pixel, target, filled = false) => {
+        if (deviceScaleFactor === 2) return assert.deepEqual(pixel, target);
+        // Half coverage rounds down by one red level on Canvas2D.
+        // Over the marquee fill, blue can also round up by one.
+        const [r, g, b, a] = target;
+        assert([r - 1, r].includes(pixel[0]), engine + " edge red");
+        assert.equal(pixel[1], g);
+        assert(pixel[2] === b || (filled && pixel[2] === b + 1), engine + " edge blue");
+        assert.equal(pixel[3], a);
+      };
+      const compareOutline = (pixels, reference) => {
+        for (const [i, pixel] of pixels.entries()) {
+          if (i === 2) compareEdge(pixel, reference[i]);
+          else assert.deepEqual(pixel, reference[i]);
+        }
+      };
+      await canvas.hover({ position });
+      const hovered = await sample();
+      console.log(engine, deviceScaleFactor, "hover", hovered[2], "Core", hover[2]);
+      compareOutline(hovered, hover);
+      await tab.mouse.move(10, 10);
+      assert.equal(await canvas.evaluate(c => c.toDataURL()), clean);
       await canvas.click({ position });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), expected.id);
@@ -11981,15 +12003,24 @@ async function paintOverlap(browser, engine) {
       await tab.screenshot({ path: name + "-selected.png" });
       console.log(engine, deviceScaleFactor, "selection edge", selected[2], "Core", full[2]);
       assert.equal(overlays[2][3], deviceScaleFactor === 1 ? 128 : 255);
-      // The half-covered edge blends red to 29 on Canvas2D and 30 on Skia.
-      // Allow that single rounding difference only at this sample.
-      for (const [i, pixel] of selected.entries()) {
-        if (deviceScaleFactor === 1 && i === 2) {
-          assert(Math.abs(pixel[0] - full[i][0]) <= 1, engine + " selection edge red");
-          assert.deepEqual(pixel.slice(1), full[i].slice(1));
-        } else assert.deepEqual(pixel, full[i]);
-      }
+      compareOutline(selected, full);
       await canvas.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      assert.equal(await canvas.evaluate(c => c.toDataURL()), clean);
+      const box = await canvas.boundingBox();
+      const move = (x, y) => tab.mouse.move(box.x + position.x + x - 60, box.y + position.y + y - 60);
+      await move(180, 140);
+      await tab.mouse.down();
+      await move(118, 70);
+      const drag = await sample();
+      console.log(engine, deviceScaleFactor, "marquee", drag[5], drag[3], "Core", marquee[5], marquee[3]);
+      // Avoid the live selection outline at x=120 beneath the marquee.
+      assert.deepEqual(drag[3], marquee[3]);
+      compareEdge(drag[5], marquee[5], true);
+      await tab.screenshot({ path: name + "-marquee.png" });
+      await tab.keyboard.press("Escape");
+      await tab.mouse.up();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
       assert.equal(await canvas.evaluate(c => c.toDataURL()), clean);

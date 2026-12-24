@@ -21,7 +21,7 @@ if (!path) throw Error("Missing paint fixture path");
 await Bun.write(path + ".fig", (await figFormat.writeDocument(graph)).data);
 
 // Sample the red layer, overlap, selected right edge and blue layer.
-// Also check the size label background, clear of handles and text.
+// Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];
 const expected = { points, id: back.id };
 for (const dpr of [1, 2]) {
@@ -40,8 +40,12 @@ for (const dpr of [1, 2]) {
     renderer.setSelectionTheme(deriveAccentPalette(accentBaseColor(DEFAULT_ACCENT), "light").selection);
     Object.assign(renderer, { viewportWidth: 240, viewportHeight: 180, dpr, pageId: page.id, showRulers: false });
     const frames = expected[dpr] = {};
-    for (const layer of ["scene", "overlays", "full"]) {
-      renderer.render(graph, new Set([back.id]), {}, 1, layer);
+    for (const layer of ["scene", "overlays", "full", "hover", "marquee"]) {
+      if (layer === "hover") renderer.render(graph, new Set(), { hoveredNodeId: back.id }, 1, "full");
+      else if (layer === "marquee") renderer.render(graph, new Set(), {
+        marquee: { x: 118, y: 70, width: 62, height: 70 }
+      }, 1, "full");
+      else renderer.render(graph, new Set([back.id]), {}, 1, layer);
       const image = renderer.surface.makeImageSnapshot();
       try {
         frames[layer] = points.map(([x, y]) => Array.from(image.readPixels(x * dpr, y * dpr, {
