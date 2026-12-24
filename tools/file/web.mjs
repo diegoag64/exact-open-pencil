@@ -2035,6 +2035,20 @@ async function closedDocuments(browser, engine) {
       const cards = await tab.locator('[data-revision="0"][aria-busy="false"]').getAttribute("data-children");
       assert.equal(cards.split(",").length, leaves / 10, engine + " card count");
       assert.deepEqual(opened, [2, 1 + leaves / 10], engine + " cycle " + cycle);
+      // Split each size once, before the repeated unsplit opens.
+      if (cycle <= 2) {
+        const panes = tab.locator("canvas[tabindex]:visible");
+        await byId("view-menu").click();
+        await byId("split-right").click();
+        await panes.nth(1).waitFor();
+        await ready(0);
+        assert.deepEqual(await counts(), opened, engine + " split must share the worker and bitmaps");
+        await tab.locator(".close-pane:visible").first().click();
+        await panes.nth(1).waitFor({ state: "hidden" });
+        await ready(0);
+        assert.equal(await panes.count(), 1);
+        assert.deepEqual(await counts(), opened, engine + " remaining pane still owns the document");
+      }
       await byId("close").click();
       await ready(1);
       const closed = await counts();
