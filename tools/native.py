@@ -823,11 +823,33 @@ def blend_samples(target, filename, width, y, xs):
     return scale, samples
 
 
+def verify_wide_frame(product, work):
+    points = json.loads((work / "overlap-wide.json").read_text())
+    assert len(points) == 10
+    target = work / "wide"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    (work / "overlap-wide.fig").rename(target / "gold-preview.fig")
+    # Reuse the blend witness's 850 by 340 crop. All sample rows lie inside.
+    result = launch(product, target, "paint-modes", "wait:5000", "light")
+    assert "paint roots passed" in result, result
+    for filename in ("roots.png", "direct.png"):
+        for y in sorted({point["y"] for point in points}):
+            row = [point for point in points if point["y"] == y]
+            scale, samples = blend_samples(target, filename, 850, y, [p["x"] for p in row])
+            assert all(len(rgb) == 3 for rgb in samples)
+            errors = [max(abs(a - b) for a, b in zip(rgb, point["rgba"]))
+                      for rgb, point in zip(samples, row)]
+            print(filename, "wide frame", scale, y, samples, errors, flush=True)
+            assert max(errors) <= 3, errors
+
+
 def verify_paint(product, work):
     work.mkdir(exist_ok=True)
     (work / "welcome.done").touch()
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "PAINT": str(work / "overlap")})
+    verify_wide_frame(product, work)
     blends = json.loads((work / "overlap-roots.json").read_text())
     for mode, name in [("MULTIPLY", "roots"), ("SCREEN", "screen")]:
         target = work / name

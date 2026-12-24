@@ -181,4 +181,6 @@
 
 [Compare P3 blends and masks through viewport changes](../evidence/0205.md#compare-p3-blends-and-masks-through-viewport-changes) checks the web preview at two backing scales.
 
-Next in step 1, compare the P3 blend and mask frame on AppKit.
+[Check P3 frame pixels on AppKit](../evidence/0205.md#check-p3-frame-pixels-on-appkit) checks two 2× drawing paths.
+
+Next in step 1, match web tab cover size and page paint.
