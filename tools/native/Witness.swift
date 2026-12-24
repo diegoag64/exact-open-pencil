@@ -362,6 +362,11 @@ extension Board {
           return
         }
         if trial == "temporary-zoom" {
+          for cursor in [Self.zoomInCursor, Self.zoomAwayCursor, Self.panCursor, Self.draggingCursor] {
+            guard cursor !== NSCursor.crosshair, cursor !== NSCursor.openHand, cursor !== NSCursor.closedHand,
+                  cursor.hotSpot == CGPoint(x: 16, y: 16), cursor.image.size == CGSize(width: 32, height: 32),
+                  cursor.image.tiffRepresentation != nil else { throw Failure("Missing viewport cursor") }
+          }
           guard let window, let row = state?.rows.first, window.makeFirstResponder(self) else {
             throw Failure("Missing zoom scene")
           }
@@ -384,6 +389,7 @@ extension Board {
             else { mouseUp(with: event) }
           }
           keyZoom(.keyDown)
+          guard navigationCursor === Self.zoomInCursor else { throw Failure("Missing zoom cursor") }
           pointerZoom(.leftMouseDown, 120, 120)
           pointerZoom(.leftMouseDragged, 122, 122)
           pointerZoom(.leftMouseUp, 122, 122)
@@ -428,8 +434,10 @@ extension Board {
           flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [.option],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58)!)
+          guard navigationCursor === Self.zoomAwayCursor else { throw Failure("Missing Option cursor") }
           keyZoom(.keyUp)
           pointerZoom(.leftMouseUp, 300, 200, out: true)
+          guard navigationCursor == nil else { throw Failure("Retained zoom cursor") }
           try await settle()
           guard scale == 2, state?.selection == [row.id], state?.revision == 0 else {
             throw Failure("Stationary Option during tool drag")

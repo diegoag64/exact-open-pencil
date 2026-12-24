@@ -343,4 +343,6 @@
 
 [Use temporary zoom on macOS](../evidence/0203.md#use-temporary-zoom-on-macos) checks Z clicks, Option, Escape, rapid presses and drag fit.
 
-Next in step 3, match the macOS viewport cursors.
+[Match the macOS viewport cursors](../evidence/0203.md#match-the-macos-viewport-cursors) checks artwork, hotspots and Option changes.
+
+Next in step 3, profile macOS frame hits.

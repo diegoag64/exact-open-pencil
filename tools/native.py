@@ -18,6 +18,8 @@ def package(work, out, test):
     assets = module / "Resources/Engine.bundle"
     bundle(work, assets, test, "mac-host.mjs", "engine.js")
     web.bundle_web_helpers(app / "modules/workspace/web")
+    for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
+        shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
     web.bundle_palette(assets / "palette.js", native=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", module.parent / "web/locale.mjs",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",

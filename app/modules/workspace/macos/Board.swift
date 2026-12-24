@@ -338,6 +338,25 @@ final class Board: NSView, NSTextFieldDelegate {
   private var zoomKey: UInt16? {
     didSet { window?.invalidateCursorRects(for: self) }
   }
+  private var zoomOutCursor = false {
+    didSet { if oldValue != zoomOutCursor { window?.invalidateCursorRects(for: self) } }
+  }
+  private static func viewportCursor(_ name: String, fallback: NSCursor) -> NSCursor {
+    let path = Bundle.main.resourceURL?.appendingPathComponent("Engine.bundle/" + name + ".svg")
+    guard let path, let image = NSImage(contentsOf: path), image.isValid else { return fallback }
+    image.size = CGSize(width: 32, height: 32)
+    return NSCursor(image: image, hotSpot: CGPoint(x: 16, y: 16))
+  }
+  private static let zoomInCursor = viewportCursor("zoom-in", fallback: .crosshair)
+  private static let zoomAwayCursor = viewportCursor("zoom-out", fallback: .crosshair)
+  private static let panCursor = viewportCursor("hand", fallback: .openHand)
+  private static let draggingCursor = viewportCursor("hand-grab", fallback: .closedHand)
+  private var navigationCursor: NSCursor? {
+    if panDrag != nil { return Self.draggingCursor }
+    if hand { return Self.panCursor }
+    if zoomKey != nil || toolZoom != nil { return zoomOutCursor ? Self.zoomAwayCursor : Self.zoomInCursor }
+    return nil
+  }
   private var toolZoom: ToolZoom?
   private var hand = false {
     didSet { if hand != oldValue { window?.invalidateCursorRects(for: self) } }
@@ -875,16 +894,11 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    if zoomKey != nil || toolZoom != nil {
+    if let cursor = navigationCursor {
       for pane in panes.isEmpty ? [singlePane] : panes {
-        addCursorRect(pane.bounds, cursor: .crosshair)
+        addCursorRect(pane.bounds, cursor: cursor)
       }
-    } else if panDrag != nil || hand {
-      for pane in panes.isEmpty ? [singlePane] : panes {
-        addCursorRect(pane.bounds, cursor: panDrag == nil ? .openHand : .closedHand)
-      }
-    }
-    if !hand && panDrag == nil, let axis = guideDrag?.axis ?? guideCursorAxis {
+    } else if let axis = guideDrag?.axis ?? guideCursorAxis {
       let surfaces = panes.isEmpty ? [singlePane] : panes
       let index = state?.activePane ?? 0
       if surfaces.indices.contains(index) {
@@ -1898,7 +1912,10 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   override func flagsChanged(with event: NSEvent) {
-    toolZoom?.out = event.modifierFlags.contains(.option)
+    if zoomKey != nil || toolZoom != nil {
+      zoomOutCursor = event.modifierFlags.contains(.option)
+      toolZoom?.out = zoomOutCursor
+    }
     super.flagsChanged(with: event)
   }
 
@@ -1914,6 +1931,7 @@ final class Board: NSView, NSTextFieldDelegate {
        state?.tour == false, window?.firstResponder === self {
       if !hand && !event.isARepeat && start == nil && resizing == nil {
         clearHover()
+        zoomOutCursor = false
         zoomKey = event.keyCode
       }
       return
@@ -2244,7 +2262,8 @@ final class Board: NSView, NSTextFieldDelegate {
       guard !busy || (sendingWheel && afterEdit == nil), start == nil, pane.scale >= minZoom else { return }
       selectedGuide = nil
       start = p
-      toolZoom = ToolZoom(index: index, out: event.modifierFlags.contains(.option))
+      zoomOutCursor = event.modifierFlags.contains(.option)
+      toolZoom = ToolZoom(index: index, out: zoomOutCursor)
       return
     }
     if hand && !secondary { beginPan(event, middle: false); return }
@@ -2412,6 +2431,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let p = convert(event.locationInWindow, from: nil)
     if var tool = toolZoom {
       tool.out = event.modifierFlags.contains(.option)
+      zoomOutCursor = tool.out
       if tool.box != nil || hypot(p.x - start.x, p.y - start.y) >= 3 {
         tool.box = CGRect(x: min(p.x, start.x), y: min(p.y, start.y),
                           width: abs(p.x - start.x), height: abs(p.y - start.y))
