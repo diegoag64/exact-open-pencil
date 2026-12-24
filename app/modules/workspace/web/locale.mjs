@@ -247,18 +247,18 @@ export const homeIntro = {
 // One Contract event keeps the View title and its six command labels together.
 // The catalog check verifies the field order and separators used by part().
 export const viewLabels = {
-  "en": "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down|Previous page|Next page",
-  "ar": "عرض|تكبير/تصغير إلى 100%|تكبير/تصغير للملاءمة|تكبير|تصغير|تقسيم إلى اليمين|تقسيم إلى الأسفل|الصفحة السابقة|الصفحة التالية",
-  "de": "Ansicht|Zoom 100 %|Einpassen|Vergrößern|Verkleinern|Nach rechts teilen|Nach unten teilen|Vorherige Seite|Nächste Seite",
-  "es": "Ver|Zoom 100 %|Ajustar a pantalla|Ampliar|Reducir|Dividir a la derecha|Dividir hacia abajo|Página anterior|Página siguiente",
-  "fr": "Affichage|Zoom 100 %|Ajuster à l'écran|Zoom avant|Zoom arrière|Diviser à droite|Diviser vers le bas|Page précédente|Page suivante",
-  "it": "Visualizza|Zoom 100%|Adatta allo schermo|Ingrandisci|Riduci|Dividi a destra|Dividi in basso|Pagina precedente|Pagina successiva",
-  "ja": "表示|100%にズーム|画面に合わせる|拡大|縮小|右に分割|下に分割|前のページ|次のページ",
-  "ko": "보기|100%로 확대/축소|화면에 맞춤|확대|축소|오른쪽으로 분할|아래로 분할|이전 페이지|다음 페이지",
-  "pl": "Widok|Zoom 100%|Dopasuj do ekranu|Powiększ|Pomniejsz|Podziel w prawo|Podziel w dół|Poprzednia strona|Następna strona",
-  "pt-BR": "Visualizar|Zoom para 100%|Ajustar zoom|Aumentar zoom|Diminuir zoom|Dividir à direita|Dividir abaixo|Página anterior|Próxima página",
-  "ru": "Вид|Масштаб 100%|Вписать в экран|Увеличить|Уменьшить|Разделить вправо|Разделить вниз|Предыдущая страница|Следующая страница",
-  "zh-CN": "视图|缩放到 100%|适应屏幕|放大|缩小|向右拆分|向下拆分|上一页|下一页",
+  "en": "View|Zoom to 100%|Zoom to fit|Zoom in|Zoom out|Split right|Split down|Previous page|Next page|Zoom to selection|Zoom to previous frame|Zoom to next frame",
+  "ar": "عرض|تكبير/تصغير إلى 100%|تكبير/تصغير للملاءمة|تكبير|تصغير|تقسيم إلى اليمين|تقسيم إلى الأسفل|الصفحة السابقة|الصفحة التالية|تكبير/تصغير إلى التحديد|تكبير/تصغير إلى الإطار السابق|تكبير/تصغير إلى الإطار التالي",
+  "de": "Ansicht|Zoom 100 %|Einpassen|Vergrößern|Verkleinern|Nach rechts teilen|Nach unten teilen|Vorherige Seite|Nächste Seite|Auswahl einpassen|Zum vorherigen Rahmen zoomen|Zum nächsten Rahmen zoomen",
+  "es": "Ver|Zoom 100 %|Ajustar a pantalla|Ampliar|Reducir|Dividir a la derecha|Dividir hacia abajo|Página anterior|Página siguiente|Zoom a selección|Zoom al marco anterior|Zoom al siguiente marco",
+  "fr": "Affichage|Zoom 100 %|Ajuster à l'écran|Zoom avant|Zoom arrière|Diviser à droite|Diviser vers le bas|Page précédente|Page suivante|Zoom sur la sélection|Zoom sur le cadre précédent|Zoom sur le cadre suivant",
+  "it": "Visualizza|Zoom 100%|Adatta allo schermo|Ingrandisci|Riduci|Dividi a destra|Dividi in basso|Pagina precedente|Pagina successiva|Zoom sulla selezione|Zoom sulla cornice precedente|Zoom sulla cornice successiva",
+  "ja": "表示|100%にズーム|画面に合わせる|拡大|縮小|右に分割|下に分割|前のページ|次のページ|選択範囲にズーム|前のフレームにズーム|次のフレームにズーム",
+  "ko": "보기|100%로 확대/축소|화면에 맞춤|확대|축소|오른쪽으로 분할|아래로 분할|이전 페이지|다음 페이지|선택 항목에 맞춤|이전 프레임으로 확대/축소|다음 프레임으로 확대/축소",
+  "pl": "Widok|Zoom 100%|Dopasuj do ekranu|Powiększ|Pomniejsz|Podziel w prawo|Podziel w dół|Poprzednia strona|Następna strona|Zoom do zaznaczenia|Zoom do poprzedniej ramki|Zoom do następnej ramki",
+  "pt-BR": "Visualizar|Zoom para 100%|Ajustar zoom|Aumentar zoom|Diminuir zoom|Dividir à direita|Dividir abaixo|Página anterior|Próxima página|Zoom na seleção|Zoom no frame anterior|Zoom no próximo frame",
+  "ru": "Вид|Масштаб 100%|Вписать в экран|Увеличить|Уменьшить|Разделить вправо|Разделить вниз|Предыдущая страница|Следующая страница|Масштаб по выделению|Масштаб к предыдущему фрейму|Масштаб к следующему фрейму",
+  "zh-CN": "视图|缩放到 100%|适应屏幕|放大|缩小|向右拆分|向下拆分|上一页|下一页|适应所选内容|缩放到上一个画框|缩放到下一个画框",
 };
 
 // The last field describes the port’s local Save Copy action. Other fields use menu messages.

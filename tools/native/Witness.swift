@@ -2891,6 +2891,71 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial == "frame-menu" {
+          // The script presses Next frame, then Zoom to selection.
+          for _ in 0..<800 where state?.selected?.name != "Left" || busy { try await Task.sleep(nanoseconds: 10_000_000) }
+          guard state?.selected?.name == "Left" else { throw Failure("Next frame did nothing") }
+          layoutSubtreeIfNeeded()
+          let fitted = singlePane.scale
+          zoomActive(to: 1)
+          try await settle()
+          guard singlePane.scale == 1, fitted != 1 else { throw Failure("Frame was not zoomed") }
+          for _ in 0..<800 where singlePane.scale != fitted { try await Task.sleep(nanoseconds: 10_000_000) }
+          guard singlePane.scale == fitted else { throw Failure("Zoom to selection did nothing") }
+          print("frame menu passed")
+          return
+        }
+        if trial == "frame-zoom" {
+          window.makeFirstResponder(self)
+          layoutSubtreeIfNeeded()
+          func expect(_ name: String, _ box: CGRect) throws {
+            guard state?.selected?.name == name else { throw Failure("Selected \(state?.selected?.name ?? "nothing"), not \(name)") }
+            layoutSubtreeIfNeeded()
+            let pane = panes.isEmpty ? singlePane : panes[state?.activePane ?? 0]
+            // SELECTION_INSETS keeps 60/40 across and 60/50 down.
+            let area = CGRect(x: pane.bounds.minX + 60, y: pane.bounds.minY + 60,
+                              width: pane.bounds.width - 100, height: pane.bounds.height - 110)
+            let scale = min(area.width / box.width, area.height / box.height)
+            let center = CGPoint(x: pane.origin.x + box.midX * pane.scale, y: pane.origin.y + box.midY * pane.scale)
+            guard abs(pane.scale - scale) < 0.01, abs(center.x - area.midX) < 1, abs(center.y - area.midY) < 1 else {
+              throw Failure("\(name) drawn at \(pane.scale), \(center), not \(scale) in \(area)")
+            }
+          }
+          let boxes = [("Left", CGRect(x: 0, y: 100, width: 100, height: 300)), ("Upper", CGRect(x: 320, y: 90, width: 100, height: 50)),
+                       ("Lower", CGRect(x: 320, y: 300, width: 100, height: 100)), ("Right", CGRect(x: 900, y: 0, width: 200, height: 100))]
+          let idle = singlePane.scale
+          guard shortcut("@", code: 19, flags: .shift) else { throw Failure("Shift+2 ignored") }
+          try await settle()
+          guard singlePane.scale == idle, state?.selection.isEmpty == true else { throw Failure("Zoomed to nothing") }
+          for (name, box) in boxes + [boxes[0]] {
+            guard shortcut("n", code: 45, flags: []) else { throw Failure("N ignored") }
+            try await settle()
+            try expect(name, box)
+          }
+          for (name, box) in boxes.reversed() {
+            guard shortcut("N", code: 45, flags: .shift) else { throw Failure("Shift+N ignored") }
+            try await settle()
+            try expect(name, box)
+          }
+          zoomActive(to: 1)
+          try await settle()
+          guard shortcut("2", code: 19) else { throw Failure("Cmd+2 ignored") }
+          try await settle()
+          try expect("Left", boxes[0].1)
+          split(down: false)
+          try await settle()
+          let other = panes[0].scale
+          frameCommand("nextFrame")
+          try await settle()
+          // A new view has no selection, so it starts at the first frame.
+          try expect("Left", boxes[0].1)
+          frameCommand("nextFrame")
+          try await settle()
+          try expect("Upper", boxes[1].1)
+          guard panes[0].scale == other, state?.revision == 0, state?.dirty == false else { throw Failure("Split view moved") }
+          print("frame zoom passed")
+          return
+        }
         if trial == "canvas-aids" {
           let id = active
           for _ in 0..<800 where !hiddenRulers.contains(id) || !hiddenGuides.contains(id) || !hiddenGrids.contains(id) {

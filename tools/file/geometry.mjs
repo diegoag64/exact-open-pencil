@@ -634,3 +634,52 @@ await Bun.write(process.env.GEOMETRY + ".nested-board.fig", (await figFormat.wri
 
 depthCards.updateNode(roundCard, { cornerRadius: 24 });
 await Bun.write(process.env.GEOMETRY + ".round-card.fig", (await figFormat.writeDocument(depthCards)).data);
+
+// Let the pinned editor walk every frame. It skips the hidden one. The port also
+// passes over the Mixed section, whose frames it cannot show as selected yet.
+import { createEditor } from "@open-pencil/core";
+const tour = new SceneGraph(), tourPage = tour.getPages()[0].id;
+const tourFrame = (parent, name, x, y, width, height, more) => tour.createNode("FRAME", parent, {
+  name, x, y, width, height, fills: [solid(0.9, 0.9, 0.9)], ...more,
+});
+const tourSection = tour.createNode("SECTION", tourPage, {
+  name: "Group", x: 300, y: 50, width: 500, height: 400, fills: [solid(1, 1, 1)],
+});
+const lower = tourFrame(tourSection.id, "Lower", 20, 250, 100, 100);
+tourFrame(tourSection.id, "Upper", 20, 40, 100, 50);
+tourFrame(tourSection.id, "Hidden", 200, 40, 100, 50, { visible: false });
+tourFrame(tourPage, "Right", 900, 0, 200, 100);
+const mixedSection = tour.createNode("SECTION", tourPage, {
+  name: "Mixed", x: 1200, y: 0, width: 400, height: 200, fills: [solid(1, 1, 1)],
+});
+const unshown = [
+  tour.createNode("COMPONENT", mixedSection.id, { name: "Part", x: 20, y: 40, width: 80, height: 80 }).id,
+  tourFrame(mixedSection.id, "Beside", 200, 40, 80, 80).id,
+];
+const chip = tour.createNode("RECTANGLE", lower.id, { name: "Chip", x: 10, y: 10, width: 20, height: 20,
+  fills: [solid(0.2, 0.3, 0.6)] });
+tourFrame(tourPage, "Left", 0, 100, 100, 300);
+// The reference keeps 50 px clear for its bottom toolbar. Ours sits above the canvas.
+const tourSize = { width: 1056, height: 700 };
+const guide = createEditor({ graph: tour, getViewportSize: () => ({ ...tourSize, height: tourSize.height + 50 }) });
+const seen = [];
+const record = op => {
+  const { selectedIds, zoom, panX, panY } = guide.state;
+  seen.push({ op, name: tour.getNode([...selectedIds][0]).name, zoom, panX, panY });
+};
+const go = op => {
+  const run = { nextFrame: guide.zoomToNextFrame, previousFrame: guide.zoomToPreviousFrame }[op];
+  run();
+  while (unshown.some(id => guide.state.selectedIds.has(id))) run();
+  record(op);
+};
+for (let i = 0; i < 5; i++) go("nextFrame");
+for (let i = 0; i < 5; i++) go("previousFrame");
+guide.select([chip.id]);
+guide.zoomToSelection();
+record("zoomSelection");
+go("nextFrame");
+if (seen.map(step => step.name).join() !== "Left,Upper,Lower,Right,Left,Right,Lower,Upper,Left,Right,Chip,Right")
+  throw Error("Reference frame order changed " + seen.map(step => step.name));
+await Bun.write(process.env.GEOMETRY + ".frame-tour.json", JSON.stringify({ size: tourSize, steps: seen }));
+await Bun.write(process.env.GEOMETRY + ".frame-tour.fig", (await figFormat.writeDocument(tour)).data);

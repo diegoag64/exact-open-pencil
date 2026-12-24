@@ -873,6 +873,14 @@ final class Board: NSView, NSTextFieldDelegate {
     paneCommand("zoomPane", index: state?.activePane ?? 0, zoom: level)
   }
 
+  func frameCommand(_ op: String) {
+    if op == "zoomSelection", state?.selection.isEmpty != false {
+      window?.makeFirstResponder(self)
+      return
+    }
+    paneCommand(op, index: state?.activePane ?? 0)
+  }
+
   func stepZoom(out: Bool) {
     layoutSubtreeIfNeeded()
     if out && scale <= minZoom {
@@ -903,6 +911,11 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       var message: [String: Any] = ["op": op, "revision": state.revision, "visit": state.visit, "index": index]
       if let ids { message["ids"] = ids }
+      if ["zoomSelection", "previousFrame", "nextFrame"].contains(op) {
+        self.layoutSubtreeIfNeeded()
+        let size = (self.panes.isEmpty ? self.singlePane : self.panes[index]).bounds.size
+        message["size"] = ["width": size.width, "height": size.height]
+      }
       if op == "zoomPane" {
         self.layoutSubtreeIfNeeded()
         let pane = self.panes.isEmpty ? self.singlePane : self.panes[index]
@@ -1721,6 +1734,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func present(_ next: Snapshot) {
+    hasSelection?(!next.tour && !next.selection.isEmpty)
     canSplit?(!next.tour && (next.paneSelections?.count ?? 1) < 4)
     publishCanvasAids()
     publishHistory(next)
@@ -2151,6 +2165,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   // AppKit sends plain keys to keyDown and command chords to performKeyEquivalent.
   var canvasAids: ((String) -> Void)?
+  var hasSelection: ((Bool) -> Void)?
   private func publishCanvasAids() {
     canvasAids?([("rulers", hiddenRulers), ("guides", hiddenGuides), ("pixel-grid", hiddenGrids)]
       .filter { !$0.1.contains(active) }.map(\.0).joined(separator: "|"))
@@ -2192,6 +2207,10 @@ final class Board: NSView, NSTextFieldDelegate {
     } else if (flags == [.command] || flags == [.shift]), event.keyCode == 29 || event.keyCode == 18 {
       // The digit row can produce symbols on non-US layouts.
       zoomActive(to: event.keyCode == 29 ? 1 : nil)
+    } else if flags == [.command] || flags == [.shift], event.keyCode == 19 {
+      frameCommand("zoomSelection")
+    } else if flags.isEmpty || flags == [.shift], event.keyCode == 45 {
+      frameCommand(flags.isEmpty ? "nextFrame" : "previousFrame")
     } else if (flags == [.command] || flags == [.command, .shift] || flags == [.shift]),
               key == "=" || key == "+" || (flags.contains(.shift) && event.keyCode == 24) {
       stepZoom(out: false)

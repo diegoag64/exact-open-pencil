@@ -1,8 +1,9 @@
 import { frameLabelPlacement } from "selection-placement";
+import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
-import { GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
+import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
 import { readShaderPaints, shaderEffectChain, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -668,6 +669,42 @@ function visit(pane, id) {
   if (reply.reason) throw Error(reply.reason);
 }
 
+const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
+function topLevelFrames(parent) {
+  return graph.getChildren(parent).flatMap(node => {
+    if (!node.visible) return [];
+    if (node.type === "SECTION") return topLevelFrames(node.id);
+    return frameTypes.has(node.type) ? [node] : [];
+  });
+}
+
+// As in bridges/frames.ts, frames go left to right, then top to bottom, and
+// wrap. A layer inside a frame counts as that frame.
+function selectAdjacentFrame(page, selection, step) {
+  const frames = topLevelFrames(page)
+    .map(node => ({ id: node.id, at: graph.getAbsolutePosition(node.id) }))
+    .sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y);
+  const ids = frames.map(frame => frame.id);
+  // Pass over frames without a layer row, such as those in a section that
+  // also holds components. Neither host could show them as selected.
+  const { rows } = view.snapshot();
+  hitRows(rows);
+  const shown = new Set();
+  const visit = row => {
+    shown.add(row.id);
+    (row.parts ?? row.contents)?.forEach(visit);
+  };
+  rows.forEach(visit);
+  const current = selection.length ? graph.closest(selection[0], node => ids.includes(node.id)) : undefined;
+  let index = current ? ids.indexOf(current.id) : step > 0 ? -1 : ids.length;
+  for (let tries = ids.length; tries--;) {
+    index = (index + step + ids.length) % ids.length;
+    if (!shown.has(ids[index])) continue;
+    if (!view.apply(view.request({ kind: "select", ids: [ids[index]] })).reason) return true;
+  }
+  return false;
+}
+
 export async function dispatch(message, rasterizer) {
   // Only the bundled, digest-checked tour may bypass the editable layer subset.
   if (message.op === "tour" && !session) {
@@ -737,6 +774,18 @@ export async function dispatch(message, rasterizer) {
     if (!Number.isInteger(index) || !panes[index]) throw Error("Unknown pane");
     setCamera(panes[index], camera);
     view = panes[index];
+    return projection();
+  }
+  if (["zoomSelection", "nextFrame", "previousFrame"].includes(message.op)) {
+    const { width, height } = message.size ?? {};
+    if (!(width > 0 && height > 0 && Number.isFinite(width + height))) throw Error("Invalid canvas size");
+    if (message.op !== "zoomSelection" &&
+        !selectAdjacentFrame(current.page, current.selection, message.op === "nextFrame" ? 1 : -1)) return projection();
+    const nodes = view.snapshot().selection.map(id => graph.getNode(id)).filter(Boolean);
+    if (!nodes.length) return projection();
+    const bounds = computeBounds(nodes.map(node => getAxisAlignedWorldBounds(node, graph)));
+    const { zoom, panX, panY } = fitViewport(bounds, { width, height }, SELECTION_INSETS);
+    setCamera(view, { x: (width / 2 - panX) / zoom, y: (height / 2 - panY) / zoom, zoom });
     return projection();
   }
   if (message.op === "focusPane" || message.op === "closePane") {

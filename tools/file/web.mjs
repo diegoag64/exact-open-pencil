@@ -3262,7 +3262,7 @@ async function mirrorView(browser, engine) {
       await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
       await open();
       const items = menu.getByRole("menuitem");
-      assert.equal(await items.count(), 9);
+      assert.equal(await items.count(), 12);
       for (const item of await items.all()) {
         const right = await item.evaluate(el => {
           const label = el.firstElementChild.getBoundingClientRect(), box = el.getBoundingClientRect();
@@ -5093,7 +5093,7 @@ async function localizedToolbar(browser, engine) {
     const menu = tab.getByRole("menu", { name: "Affichage" });
     await menu.waitFor();
     assert.deepEqual(await menu.getByRole("menuitem").allTextContents(),
-      ["Zoom 100 %", "Ajuster à l'écran", "Zoom avant", "Zoom arrière", "Page précédente", "Page suivante", "Basculer l’interface", "Diviser à droite", "Diviser vers le bas"]);
+      ["Zoom 100 %", "Ajuster à l'écran", "Zoom sur la sélection", "Zoom avant", "Zoom arrière", "Zoom sur le cadre précédent", "Zoom sur le cadre suivant", "Page précédente", "Page suivante", "Basculer l’interface", "Diviser à droite", "Diviser vers le bas"]);
     await tab.keyboard.press("ArrowDown");
     await tab.locator('[data-testid="zoom-fit"]:focus').waitFor();
     await menu.screenshot({ path: capture + "/" + engine + "-view-fr.png" });
@@ -10392,6 +10392,112 @@ async function canvasAids(browser, engine) {
   }
 }
 
+// Frames, selections and cameras must match the pinned editor in geometry.mjs.
+async function frameZoom(browser, engine) {
+  const { size, steps } = JSON.parse(await readFile(capture + "/geometry.fig.frame-tour.json"));
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1600, height: 900 } });
+  tab.setDefaultTimeout(7000);
+  const byId = id => tab.getByTestId(id);
+  const board = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+  const canvas = tab.locator("canvas:focus");
+  const name = async () => (await tab.locator(".inspector #name").innerText()).trim();
+  const camera = target => target.evaluate(c => {
+    const m = c.getContext("2d").getTransform(), ratio = c.width / c.clientWidth;
+    return { zoom: m.a / ratio, panX: m.e / ratio, panY: m.f / ratio };
+  });
+  const near = (actual, step, label) => {
+    for (const key of ["zoom", "panX", "panY"])
+      assert(Math.abs(actual[key] - step[key]) < 0.51, label + " " + key + " " + JSON.stringify([actual, step]));
+  };
+  const menu = async id => { await byId("view-menu").click(); await byId(id).click(); };
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.frame-tour.fig");
+    await board.waitFor();
+    const single = tab.locator("canvas[tabindex]:visible");
+    // Give the canvas the size used by the reference.
+    const now = await single.evaluate(c => ({ width: c.clientWidth, height: c.clientHeight }));
+    await tab.setViewportSize({ width: 1600, height: 900 + size.height - now.height });
+    const fitted = await single.evaluate(c => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() =>
+      done({ width: c.clientWidth, height: c.clientHeight })))));
+    assert.deepEqual(fitted, size, engine + " canvas from " + JSON.stringify(now));
+    await byId("view-menu").click();
+    assert(!(await byId("zoom-selection").isEnabled()), engine + " nothing selected");
+    await tab.keyboard.press("Escape");
+    await single.focus();
+    const before = await camera(single);
+    await tab.keyboard.press("Shift+2");
+    await board.waitFor();
+    assert.deepEqual(await camera(single), before, engine + " empty zoom");
+    const keys = { nextFrame: "n", previousFrame: "Shift+N", zoomSelection: "Shift+2" };
+    const ids = { nextFrame: "next-frame", previousFrame: "previous-frame", zoomSelection: "zoom-selection" };
+    for (const [i, step] of steps.entries()) {
+      if (step.op === "zoomSelection") {
+        await byId("layers").count();
+        const { x, y } = await single.boundingBox();
+        await tab.keyboard.press("Shift+1");
+        await board.waitFor();
+        const m = await camera(single);
+        // Chip sits at 340, 320 on the page. Meta selects through its frame.
+        await tab.keyboard.down("Meta");
+        await tab.mouse.click(x + m.panX + 340 * m.zoom, y + m.panY + 320 * m.zoom);
+        await tab.keyboard.up("Meta");
+        await board.waitFor();
+        assert.equal(await name(), "Chip");
+      }
+      // Alternate the keys and the menu. Both must leave focus on the canvas.
+      if (i % 3 === 2) await menu(ids[step.op]);
+      else await tab.keyboard.press(keys[step.op]);
+      await canvas.waitFor();
+      await board.waitFor();
+      await tab.waitForFunction(name => [...document.querySelectorAll("*")].some(host =>
+        host.shadowRoot?.querySelector(".inspector #name")?.textContent.trim() === name), step.name);
+      assert.equal(await name(), step.name, engine + " step " + i);
+      near(await camera(single), step, engine + " step " + i + " " + step.name);
+    }
+    await tab.screenshot({ path: capture + "/" + engine + "-frame-zoom.png" });
+    // A split keeps the other view where it was.
+    await tab.keyboard.press("Control+Shift+Backslash");
+    await tab.getByLabel("Right view", { exact: true }).waitFor();
+    await board.waitFor();
+    const left = tab.getByLabel("Left view", { exact: true }), right = tab.getByLabel("Right view", { exact: true });
+    const still = await camera(left);
+    await byId("commands").click();
+    await byId("command-search").fill("next frame");
+    await byId("command-search").press("Enter");
+    await canvas.waitFor();
+    await board.waitFor();
+    assert.deepEqual(await camera(left), still, engine + " other view");
+    assert.notDeepEqual(await camera(right), still, engine + " active view");
+    assert.equal(await name(), "Left");
+    // Typing N in a field stays in the field.
+    await byId("commands").click();
+    await byId("command-search").press("n");
+    assert.equal(await byId("command-search").inputValue(), "n");
+    await tab.keyboard.press("Escape");
+    // A page without frames leaves the canvas alone.
+    await byId("home").click();
+    await byId("home-new-design").click();
+    await board.waitFor();
+    const blank = tab.locator("canvas[tabindex]:visible");
+    await blank.focus();
+    const origin0 = await camera(blank);
+    await tab.keyboard.press("n");
+    await board.waitFor();
+    await tab.keyboard.press("Shift+N");
+    await board.waitFor();
+    assert.deepEqual(await camera(blank), origin0, engine + " no frames");
+    assert.equal(await board.getAttribute("data-selection"), "");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function pixelGrid(browser, engine) {
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
@@ -15197,6 +15303,7 @@ async function localeSearch(browser, engine) {
   await dropFiles(browser, engine);
   await fileShortcuts(browser, engine);
   await canvasAids(browser, engine);
+  await frameZoom(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await closedDocuments(browser, engine, true);
@@ -15686,7 +15793,8 @@ const commandHints = [
   ["Select previous tab", "Ctrl + Shift + Tab"], ["Select next tab", "Ctrl + Tab"], ["Settings…", "Cmd + ,"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
-  ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
+  ["Zoom to selection", "Shift + 2"], ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
+  ["Zoom to previous frame", "Shift + N"], ["Zoom to next frame", "N"],
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
@@ -15748,9 +15856,9 @@ async function checkRanking(tab, engine) {
   const options = tab.getByTestId("palette").getByRole("option");
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
-    ["new", [0, 1]], ["  ZoOm ", [12, 13, 10, 11]], ["zoom ot", [13, 10, 11]], ["zoomout", [13]],
-    ["zoon", []], ["splti", [20, 21]], ["hotkys", [22]], ["help", [22]],
-    ["o", [2, 3, 4, 8, 9, 12, 13, 14, 16, 18, 21, 22]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["new", [0, 1]], ["  ZoOm ", [13, 14, 10, 11, 12, 15, 16]], ["zoom ot", [14, 10, 11, 12, 15, 16]], ["zoomout", [14]],
+    ["zoon", []], ["splti", [23, 24]], ["hotkys", [25]], ["help", [25]],
+    ["o", [2, 3, 4, 8, 9, 13, 14, 17, 19, 21, 24, 25]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -15857,10 +15965,10 @@ async function commandPalette() {
   assert(await search.evaluate(el => el === document.activeElement));
   assert.equal(await options.count(), 12);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), [12, 13, 10, 11].map(i => commandHints[i].join("")));
+  assert.deepEqual(await options.allTextContents(), [13, 14, 10, 11, 12, 15, 16].map(i => commandHints[i].join("")));
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-in");
   await search.press("ArrowUp");
-  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-fit");
+  assert.equal(await search.getAttribute("aria-activedescendant"), "choice-next-frame");
   await search.fill("missing");
   await search.press("Enter");
   await page.getByTestId("palette-empty").waitFor();
@@ -15910,13 +16018,14 @@ async function commandPalette() {
 }
 
 async function checkViewMenu(canSplit, tab = page, engine = "chromium") {
-  const ids = ["zoom-100", "zoom-fit", "zoom-in", "zoom-out", "previous-page", "next-page", "theme-light", "theme-dark", "theme-auto", "toggle-ui", "view-rulers", "view-guides", "view-minimap", "view-pixel-grid", "split-right", "split-down"];
-  const enabled = canSplit ? ids : ids.slice(0, -2);
+  const ids = ["zoom-100", "zoom-fit", "zoom-selection", "zoom-in", "zoom-out", "previous-frame", "next-frame", "previous-page", "next-page", "theme-light", "theme-dark", "theme-auto", "toggle-ui", "view-rulers", "view-guides", "view-minimap", "view-pixel-grid", "split-right", "split-down"];
+  const selected = await tab.locator("[data-selection]").first().getAttribute("data-selection");
+  const enabled = (canSplit ? ids : ids.slice(0, -2)).filter(id => id !== "zoom-selection" || selected);
   await tab.getByTestId("view-menu").press("Enter");
   await tab.locator('[data-testid="zoom-100"]:focus').waitFor();
   const items = tab.getByRole("menuitem");
   assert.deepEqual(await items.allTextContents(),
-    ["Zoom to 100%", "Zoom to fit", "Zoom in", "Zoom out", "Previous page", "Next page", "Toggle UI", "Split right", "Split down"]);
+    ["Zoom to 100%", "Zoom to fit", "Zoom to selection", "Zoom in", "Zoom out", "Zoom to previous frame", "Zoom to next frame", "Previous page", "Next page", "Toggle UI", "Split right", "Split down"]);
   for (const id of ids) assert.equal(await tab.getByTestId(id).isEnabled(), enabled.includes(id));
   const menu = tab.getByTestId("view-actions");
   await checkThemes(tab, engine, async (scheme, check) => {

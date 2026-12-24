@@ -145,6 +145,24 @@ def verify_view_keys(product, folder):
     assert "view-keys true" in result
 
 
+def verify_frame_zoom(product, folder):
+    work = folder / "frame-zoom"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    geometry = work / "geometry.fig"
+    subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    (work / "geometry.fig.frame-tour.fig").rename(work / "gold-preview.fig")
+    result = launch(product, work, "frame-zoom", "wait:9000", "light")
+    assert "frame zoom passed" in result, result
+    result = launch(product, work, "frame-menu", "wait:2500;press:view-menu;wait:400;press:next-frame;wait:2000;"
+                    "press:view-menu;wait:400;press:zoom-selection;wait:1500;press:view-menu;wait:400", "light")
+    assert "frame menu passed" in result, result
+    labels = json.loads((work / "frame-menu.json").read_text())["texts"]
+    assert {"Zoom to selection", "Zoom to previous frame", "Zoom to next frame"} <= set(labels), labels
+
+
 def verify_history_focus(product, folder):
     # Tab and programmatic focus take different paths in the pinned Mac host.
     for source in ["focus:insert;tab", "focus:undo"]:
@@ -185,8 +203,9 @@ def verify_palette_ranking(product, folder):
     labels = report["texts"]
     assert "No commands found." not in labels
     start = labels.index("View")
-    assert labels[start:start + 7] == [
+    assert labels[start:start + 13] == [
         "View", "Zoom out", "Cmd + −", "Zoom to 100%", "Cmd + 0", "Zoom to fit", "Shift + 1",
+        "Zoom to selection", "Shift + 2", "Zoom to previous frame", "Shift + N", "Zoom to next frame", "N",
     ]
 
 
@@ -2068,6 +2087,7 @@ def verify(product, folder, bun):
     verify_history_focus(product, folder)
     verify_theme_command(product, folder)
     verify_palette_ranking(product, folder)
+    verify_frame_zoom(product, folder)
     verify_palette_empty(product, folder)
     verify_palette_files(product, folder)
     verify_palette_open(product, folder)

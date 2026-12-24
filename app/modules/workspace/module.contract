@@ -19,6 +19,10 @@ module:
     command toggleUI() once
     command zoom100() once
     command zoomFit() once
+    event hasSelection(value: bool)
+    command zoomSelection() once
+    command previousFrame() once
+    command nextFrame() once
     command previousPage() once
     command nextPage() once
     command zoomIn() once

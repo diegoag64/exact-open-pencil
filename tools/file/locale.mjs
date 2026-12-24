@@ -79,7 +79,8 @@ for (const code of AVAILABLE_LOCALES) {
   assert(file[7].trim() && !fileLabels[code].includes("\n"));
   if (code !== "en") assert.notEqual(file[7], "Save Copy");
   assert.deepEqual(viewLabels[code].split("|"), [menu.view, commands.zoomTo100, commands.zoomToFit,
-    menu.zoomIn, menu.zoomOut, menu.splitRight, menu.splitDown, commands.previousPage, commands.nextPage]);
+    menu.zoomIn, menu.zoomOut, menu.splitRight, menu.splitDown, commands.previousPage, commands.nextPage,
+    commands.zoomToSelection, commands.zoomToPreviousFrame, commands.zoomToNextFrame]);
   assert(!viewLabels[code].includes("\n"));
   assert.deepEqual(editLabels[code], { rectangle: tools.rectangle, undo: commands.undo, redo: commands.redo });
   assert.equal(homeIntro[code].home, messages.home);

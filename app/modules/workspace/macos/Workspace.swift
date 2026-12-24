@@ -144,6 +144,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.localize = { [weak self] languages, saved in
       self?.localize(languages, saved, persist: false)
     }
+    board.hasSelection = { [weak self] value in try? self?.emitHasSelection(value) }
     board.canvasAids = { [weak self] value in try? self?.emitCanvasAids(value) }
     board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
     board.minimapChanged = { [weak self] shown in try? self?.emitMinimapShown(shown) }
@@ -225,6 +226,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .zoom100: board.zoomActive(to: 1)
       case .previousPage, .nextPage: break
       case .zoomFit: board.zoomActive(to: nil)
+      case .zoomSelection: board.frameCommand("zoomSelection")
+      case .previousFrame: board.frameCommand("previousFrame")
+      case .nextFrame: board.frameCommand("nextFrame")
       case .zoomIn: board.stepZoom(out: false)
       case .zoomOut: board.stepZoom(out: true)
       case .splitRight: board.split(down: false)

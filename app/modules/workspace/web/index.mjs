@@ -1531,7 +1531,7 @@ class Workspace {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
     }
-    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "toggleMinimap", "focusPane", "closePane", "zoomPane", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "toggleMinimap", "focusPane", "closePane", "zoomPane", "zoomSelection", "previousFrame", "nextFrame", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -1610,6 +1610,15 @@ class Workspace {
       if (!available) return this.activeCanvas().focus();
       const id = this.active;
       return void this.apply(null, { op: name, revision: this.state.revision }).then(() => {
+        if (!this.closed && this.active === id) this.activeCanvas().focus();
+      });
+    }
+    if (["zoomSelection", "previousFrame", "nextFrame"].includes(name)) {
+      const canvas = this.activeCanvas();
+      if (name === "zoomSelection" && !this.state.selection.length) return canvas.focus();
+      const id = this.active;
+      return void this.apply(null, { op: name, revision: this.state.revision,
+        size: { width: canvas.clientWidth, height: canvas.clientHeight } }).then(() => {
         if (!this.closed && this.active === id) this.activeCanvas().focus();
       });
     }
@@ -1910,6 +1919,7 @@ class Workspace {
     }
     if (tab?.anchors && request) {
       if (request.op === "zoomPane") delete tab.anchors[request.index];
+      if (["zoomSelection", "previousFrame", "nextFrame"].includes(request.op)) delete tab.anchors[state.activePane ?? 0];
       if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
       else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
         delete tab.anchors[this.state.activePane ?? 0];
@@ -1925,7 +1935,7 @@ class Workspace {
       const guides = from ? state.rows.find(row => row.id === from)?.guides : state.guides;
       const index = intent.kind === "moveGuide" && intent.from === from ? intent.index : guides.length - 1;
       tab.selectedGuide = { from, index, revision: state.revision };
-    } else if (!keepGuide && (intent || request?.op !== "zoomPane" || state.activePane !== this.state.activePane)) {
+    } else if (!keepGuide && (intent || !["zoomPane", "zoomSelection"].includes(request?.op) || state.activePane !== this.state.activePane)) {
       delete tab.selectedGuide;
     }
     this.update(state);
@@ -2088,6 +2098,7 @@ class Workspace {
     for (const button of this.mobileHistory)
       button.setAttribute("aria-disabled", String(value !== "both" && value !== button.dataset.action));
     this.events.emit("webHistory", value);
+    this.events.emit("hasSelection", this.state.selection.length > 0);
   }
   updateSelectionName(row = this.selected()) {
     this.find("#name").textContent = this.state?.selection.length > 1
@@ -3661,9 +3672,12 @@ class Workspace {
         return;
       }
       // Use the digit row even on layouts where Shift prints a symbol.
-      if (mod !== e.shiftKey && (e.code === "Digit0" || e.code === "Digit1")) {
+      if (mod !== e.shiftKey && ["Digit0", "Digit1", "Digit2"].includes(e.code)) {
         e.preventDefault();
-        this.command(e.code === "Digit0" ? "zoom100" : "zoomFit");
+        this.command({ Digit0: "zoom100", Digit1: "zoomFit", Digit2: "zoomSelection" }[e.code]);
+      } else if (!mod && e.code === "KeyN") {
+        e.preventDefault();
+        this.command(e.shiftKey ? "previousFrame" : "nextFrame");
       } else if ((mod || e.shiftKey) && (key === "=" || key === "+" || (e.shiftKey && e.code === "Equal"))) {
         e.preventDefault();
         this.command("zoomIn");
