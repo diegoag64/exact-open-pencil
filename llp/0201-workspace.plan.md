@@ -349,7 +349,9 @@
 
 [Background close focus](../evidence/0201.md#background-close-focus) covers web focus after middle-click close and fallback when the focused row disappears.
 
-Next in step 2, return focus to Home and New tab search on Mac after canceling an inactive close. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
+[Mac search after Cancel](../evidence/0201.md#mac-search-after-cancel) covers focus after Cancel and Escape in the Mac close prompt.
+
+Next in step 2, check accessible names and states of workspace actions, tabs and menus in keyboard and touch layouts. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

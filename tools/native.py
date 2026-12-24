@@ -32,6 +32,8 @@ def package(work, out, test):
             raise RuntimeError("Expected one save panel call to replace in the test board")
         board.write_text(board.read_text().replace(call, "testSaveURL {")
                          .replace("var failure: Error?", "try await holdDialogSave()\n      var failure: Error?")
+                         .replace("active = UUID().uuidString",
+                                  'active = trial.hasPrefix("search-close-") ? "probeDoc" : UUID().uuidString')
                          .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
@@ -212,6 +214,20 @@ def verify_startup_focus(product, folder):
         assert report["dialogs_presented"] == dialogs
         assert report["dialogs_open"] == int(name == "first")
         assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
+
+
+def verify_search_close(product, folder):
+    work = folder / "search-close"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    shutil.copy(folder / "gold-preview.fig", work / "gold-preview.fig")
+    for target, finish in [("home", "press:close-cancel"), ("tabbar-new", "key:\x1b:53")]:
+        trial = "search-close-" + target
+        launch(product, work, trial, f"wait:2600;press:insert;wait:700;press:{target};wait:600;"
+               f"type:file-search:draft;wait:450;press:dismiss-probeDoc;wait:600;{finish};wait:650", "light")
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_presented"] == 1 and report["dialogs_open"] == 0
+        assert "draft" in report["texts"] and report["focused_test_id"] == "file-search", report["focused_test_id"]
 
 
 def verify_home_focus(product, folder):
@@ -1477,6 +1493,7 @@ def verify(product, folder, bun):
     verify_palette_open(product, folder)
     verify_palette_adjacent(product, folder)
     verify_home_focus(product, folder)
+    verify_search_close(product, folder)
     verify_palette_save(product, folder)
     verify_palette_hints(product, folder)
     verify_dialog_traversal(product, folder)
