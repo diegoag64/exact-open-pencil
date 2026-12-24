@@ -27,6 +27,10 @@ def bundle_palette(destination, native=False):
 
 def bundle_web_helpers(folder):
     bundle_palette(folder / "palette.mjs")
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
+                   input=(b'export { hitsShape, strokeReach } from "./packages/scene-graph/src/outline/hit.ts";'
+                          b'export { LAYER_HIT_PAD } from "./packages/core/src/constants.ts";'))
     # Only the four viewport cursors. Avoid the image decoders imported by
     # the full tool-cursor registry.
     cursors = 'export { IS_WEBKITGTK } from "./packages/core/src/constants.ts";'
@@ -52,6 +56,7 @@ def bundle_web_helpers(folder):
 
 
 def palette_notices(folder):
+    shutil.copyfile(SOURCE / "packages/scene-graph/node_modules/es-toolkit/LICENSE", folder / "es-toolkit-LICENSE.txt")
     shutil.copyfile(SOURCE / "LICENSE", folder / "OpenPencil-LICENSE.txt")
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 

@@ -55,3 +55,14 @@ for (const [x, locked] of [[0, false], [40, false], [80, true]]) {
   });
 }
 await Bun.write(process.env.GEOMETRY + ".stack.fig", (await figFormat.writeDocument(stack)).data);
+
+const shapes = new SceneGraph();
+const shapesPage = shapes.getPages()[0];
+shapes.createNode("RECTANGLE", shapesPage.id, {
+  x: 0, y: 0, width: 100, height: 100, cornerRadius: 40, fills: [solid(0, 1, 0)],
+});
+shapes.createNode("RECTANGLE", shapesPage.id, {
+  x: 160, y: 0, width: 100, height: 100, fills: [],
+  strokes: [{ ...solid(0, 0, 1), weight: 12, align: "OUTSIDE" }],
+});
+await Bun.write(process.env.GEOMETRY + ".shapes.fig", (await figFormat.writeDocument(shapes)).data);

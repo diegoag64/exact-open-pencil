@@ -1,3 +1,4 @@
+import { paintShows } from "@open-pencil/scene-graph/paints";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -135,6 +136,27 @@ async function open({ name, data }) {
 // Keep its Core raster in the view across selection, moves and history replay.
 let chapters;
 let chapter = 0;
+// Keep texture bytes and full paints on the worker. A rectangle's hit
+// outline needs only visible paint presence, stroke widths and placement.
+function hitRows(rows) {
+  for (const row of rows) {
+    const n = graph.getNode(row.id);
+    if (n.type !== "RECTANGLE") continue;
+    const visible = { visible: true, opacity: 1 };
+    row.outline = {
+      type: n.type, width: n.width, height: n.height, flipX: n.flipX, flipY: n.flipY,
+      cornerRadius: n.cornerRadius, independentCorners: n.independentCorners,
+      topLeftRadius: n.topLeftRadius, topRightRadius: n.topRightRadius,
+      bottomLeftRadius: n.bottomLeftRadius, bottomRightRadius: n.bottomRightRadius,
+      independentStrokeWeights: n.independentStrokeWeights, strokeWeight: n.strokeWeight,
+      borderTopWeight: n.borderTopWeight, borderRightWeight: n.borderRightWeight,
+      borderBottomWeight: n.borderBottomWeight, borderLeftWeight: n.borderLeftWeight,
+      fills: n.fills.some(paintShows) ? [visible] : [],
+      strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
+    };
+  }
+}
+
 async function projection(index = chapter, prepared) {
   const state = view.snapshot();
   const pages = graph.getPages();
@@ -160,6 +182,10 @@ async function projection(index = chapter, prepared) {
     state.rows = [chapters[index]];
     state.dirty = false;
     state.pageName = chapters[index].name;
+  }
+  if (!chapters) {
+    hitRows(state.rows);
+    for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
   }
   const images = prepared ?? await render(state.rows);
   for (const image of images) rendered.add(image.id);

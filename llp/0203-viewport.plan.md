@@ -93,4 +93,6 @@
 
 [Overlapping rectangle hits](../evidence/0203.md#overlapping-rectangle-hits) checks primary and secondary clicks through a locked sibling.
 
-Next in step 1, check rectangle paint and stroke hit areas at different zoom levels.
+[Paint-aware rectangle hits](../evidence/0203.md#paint-aware-rectangle-hits) checks rounded corners, hollow strokes and screen-space tolerance.
+
+Next in step 1, check the hover outline against the rectangle contour.

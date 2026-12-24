@@ -6249,6 +6249,49 @@ async function layerHover(browser, engine) {
   }
 }
 
+async function paintHit(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.shapes.fig");
+    await canvas.waitFor();
+    const board = tab.locator('[data-revision="0"][aria-busy="false"]');
+    await board.waitFor();
+    const [rounded, outline] = (await board.getAttribute("data-children")).split(",");
+    assert(rounded && outline);
+    const hit = async (x, y, expected) => {
+      await canvas.click({ position: { x: 32 + x, y: 40 + y } });
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), expected, engine + " " + x + "," + y);
+    };
+    await hit(50, 50, rounded);
+    await hit(1, 1, "");
+    await hit(103, 50, rounded);
+    await hit(104, 50, "");
+    await hit(210, 50, "");
+    await hit(150, 50, outline);
+    await hit(144, 50, "");
+    await tab.keyboard.down("z");
+    await canvas.click({ position: { x: 132, y: 90 } });
+    await tab.keyboard.up("z");
+    await board.waitFor();
+    await hit(103, 50, rounded);
+    await hit(104, 50, "");
+    await hit(200, 50, outline);
+    await hit(192, 50, "");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function overlapHit(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7528,6 +7571,7 @@ async function localeSearch(browser, engine) {
   await frameBox(browser, engine);
   await lockedHit(browser, engine);
   await overlapHit(browser, engine);
+  await paintHit(browser, engine);
   await splitBox(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);

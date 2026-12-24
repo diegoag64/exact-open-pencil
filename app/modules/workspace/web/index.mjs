@@ -1,3 +1,4 @@
+import { hitsShape, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
@@ -1598,8 +1599,16 @@ class Workspace {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
-    return (this.state.panePages?.[index] ?? this.state).rows.findLast(r =>
-      (includeLocked || !r.locked) && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+    const pad = LAYER_HIT_PAD / pane.scale;
+    return (this.state.panePages?.[index] ?? this.state).rows.findLast(r => {
+      if (!includeLocked && r.locked) return false;
+      if (!r.outline) return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+      const reach = pad + strokeReach(r.outline);
+      if (x < r.x - reach || x > r.x + r.width + reach ||
+          y < r.y - reach || y > r.y + r.height + reach) return false;
+      // The projection is flat. Its page contributes no ancestor transform.
+      return hitsShape(null, { ...r.outline, x: r.x, y: r.y }, x, y, pad);
+    });
   }
   beginZoom(index, event) {
     const pane = this.panes[index];
