@@ -129,8 +129,74 @@
       "selector": "tests/e2e/canvas/gesture-cancel.spec.ts::a move the host cancels mid-drag goes back and leaves no new step",
       "owner": "0203",
       "expected": "Restore position with zero new history steps",
+      "evidence": "evidence/0203.md#verify-cancelled-move-history",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.grid.zoom",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/viewport/zoom-pan.spec.ts::wheel zoom updates viewport correctly",
+      "owner": "0203",
+      "expected": "Control wheel increases zoom around the pointer",
+      "evidence": "evidence/0203.md#replay-viewport-input-on-two-hundred-rectangles",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.grid.pan",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/viewport/zoom-pan.spec.ts::wheel pan updates viewport correctly",
+      "owner": "0203",
+      "expected": "Wheel pan decreases both origin coordinates",
+      "evidence": "evidence/0203.md#replay-viewport-input-on-two-hundred-rectangles",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.grid.burst",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/viewport/zoom-pan.spec.ts::rapid wheel events are coalesced without errors",
+      "owner": "0203",
+      "expected": "Fifty pinch steps increase zoom below the cap without errors",
+      "evidence": "evidence/0203.md#replay-viewport-input-on-two-hundred-rectangles",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.grid.replace",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/viewport/zoom-pan.spec.ts::shallowReactive: selection replace triggers UI update",
+      "owner": "0203",
+      "expected": "Select only the first child and clear the selection",
+      "evidence": "evidence/0203.md#replay-viewport-input-on-two-hundred-rectangles",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
+    },
+    {
+      "id": "viewport.grid.fill",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/viewport/zoom-pan.spec.ts::useRafFn loop picks up renderVersion changes",
+      "owner": "0203",
+      "expected": "Changing a fill invalidates the canvas",
       "target": null,
       "result": "unmeasured"
+    },
+    {
+      "id": "viewport.grid.outline",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/e2e/viewport/zoom-pan.spec.ts::useRafFn loop picks up selection changes",
+      "owner": "0203",
+      "expected": "Selecting the first child changes the canvas pixels",
+      "evidence": "evidence/0203.md#replay-viewport-input-on-two-hundred-rectangles",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
     },
     {
       "id": "history.interleave",

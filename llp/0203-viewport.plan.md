@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/locale.mjs`, `tools/file/locale.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/style.mjs`, `tools/file/web.mjs`
+**Governs:** `tools/parity/ledger.json`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/locale.mjs`, `tools/file/locale.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/web/previews.mjs`, `tools/native/Witness.swift`, `engine/fig-document.mjs`, `tools/file/geometry.mjs`, `engine/session.mjs`, `tools/file.py`, `tools/native.py`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/style.mjs`, `tools/file/web.mjs`
 **Source:** `packages/vue/src/canvas/useCanvasInput.ts`, `packages/vue/src/shared/input`, `packages/core/src/editor/selection`, `packages/scene-graph/src/hit-test.ts`, `tests/e2e/canvas/gesture-cancel.spec.ts`, `tests/e2e/viewport`, `tests/fixtures/navigation`
 **Related:** LLP 0103
 
@@ -557,4 +557,6 @@
 
 [Fit resized frames on first open](../evidence/0203.md#fit-resized-frames-on-first-open) updates clipping and initial fit from resolved auto-layout bounds.
 
-Next in step 3, check position and undo history after cancellation against the web parity ledger.
+[Verify cancelled move history](../evidence/0203.md#verify-cancelled-move-history) connects web cancellation and grid navigation results to the parity ledger.
+
+Next in step 3, check card stacking and clipped overflow on macOS.

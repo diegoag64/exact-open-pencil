@@ -11000,6 +11000,17 @@ async function dragCancellation(browser, engine) {
     const start = [x + 32 + 16 + 40, y + 40 + 20 + 30];
     const pixels = () => canvas.evaluate(c => c.toDataURL());
     const initial = await pixels();
+    const selected = await board.getAttribute("data-selection");
+    assert(selected);
+    const unchanged = async label => {
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      assert.equal(await board.getAttribute("data-selection"), selected, label);
+      assert.equal(await board.getAttribute("data-undo"), "Create rectangle", label);
+      assert.equal(await board.getAttribute("data-redo"), "", label);
+      assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(fields =>
+        fields.slice(0, 2).map(field => field.value)), ["16", "20"], label);
+    };
+    await unchanged(engine + " initial");
     for (const reason of ["window", "focus", "escape", "cancel", "release", "hidden", "switch", "commit"]) {
       const label = engine + " " + reason;
       await tab.mouse.move(...start);
@@ -11031,14 +11042,14 @@ async function dragCancellation(browser, engine) {
         await byId(/^tab-/).click();
         await tab.locator("canvas:focus").waitFor();
         assert(await pixels() === initial, label + " restored document");
-        assert.equal(await board.getAttribute("data-revision"), "1", label);
+        await unchanged(label);
         continue;
       }
       if (reason === "window") await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
       if (reason === "focus") await byId("commands").focus();
       if (reason === "escape") await tab.keyboard.press("Escape");
       if (reason === "cancel") await canvas.evaluate(c =>
-        c.dispatchEvent(new PointerEvent("pointercancel", { pointerId: Number(c.dataset.pointer) })));
+        c.dispatchEvent(new PointerEvent("pointercancel", { pointerType: "mouse", pointerId: Number(c.dataset.pointer) })));
       if (reason === "release") {
         await canvas.evaluate(c => c.releasePointerCapture(Number(c.dataset.pointer)));
         await tab.mouse.move(start[0] + 44, start[1] + 12);
@@ -11051,7 +11062,7 @@ async function dragCancellation(browser, engine) {
       await tab.mouse.up();
       if (reason !== "commit") {
         assert(await pixels() === initial, label + " late move");
-        assert.equal(await board.getAttribute("data-revision"), "1", label);
+        await unchanged(label);
       }
     }
     await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
