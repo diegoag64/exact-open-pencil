@@ -6364,6 +6364,63 @@ async function shiftPick(browser, engine) {
   }
 }
 
+async function draftBox(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const id = await board.getAttribute("data-selection");
+    const idle = () => tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    await byId("insert").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    const second = await board.getAttribute("data-selection");
+    const field = tab.getByRole("spinbutton").first();
+    const { x, y } = await canvas.boundingBox();
+    for (const mode of ["late", "cancel", "early"]) {
+      const value = mode === "late" ? "180" : mode === "cancel" ? "200" : "220";
+      await field.fill(value);
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.finishEdit = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.mouse.move(x + 10, y + 10);
+      await tab.mouse.down();
+      if (mode === "late") {
+        await tab.evaluate(() => window.finishEdit());
+        await idle();
+      }
+      await tab.mouse.move(x + 100, y + 100);
+      if (mode === "cancel") await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+      if (mode !== "late") await tab.evaluate(() => window.finishEdit());
+      await idle();
+      assert.equal(await board.getAttribute("data-selection"), mode === "cancel" ? second : id, engine + " " + mode);
+      if (mode !== "cancel") {
+        await tab.locator(".layers button").last().click();
+        await idle();
+      }
+      assert.equal(await field.inputValue(), value);
+    }
+    assert.equal(await board.getAttribute("data-revision"), "5");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function selectBox(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -7240,6 +7297,7 @@ async function localeSearch(browser, engine) {
   await firstMove(browser, engine);
   await splitMove(browser, engine);
   await selectBox(browser, engine);
+  await draftBox(browser, engine);
   await shiftPick(browser, engine);
   await frameBox(browser, engine);
   await splitBox(browser, engine);

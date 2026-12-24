@@ -83,4 +83,6 @@
 
 [Shift selection](../evidence/0203.md#shift-selection) checks adding and removing rectangles with the mouse.
 
-Next in step 1, check moving multiple selected rectangles together.
+[Marquee after a coordinate edit](../evidence/0203.md#marquee-after-a-coordinate-edit) checks releasing before and after the coordinate reply.
+
+Next in step 1, check dragging selected rectangles as a group.
