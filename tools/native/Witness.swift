@@ -3159,6 +3159,22 @@ extension Board {
     try await check(nil)
     press(1, .command)
     try await check(label)
+    for beforePan in [0, 2] {
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+      try await check(nil)
+      if beforePan == 2 {
+        press(1)
+        try await check(grid)
+        press(2)
+        try await check(cell)
+      }
+      queueNavigation(at: CGPoint(x: singlePane.bounds.midX, y: singlePane.bounds.midY), dy: -2)
+      guard sendingWheel else { throw Failure("Missing queued pan") }
+      for count in (beforePan + 1)...3 { press(count) }
+      try await check(label)
+    }
     point = project(CGRect(x: 110, y: 270, width: 0, height: 0)).origin
     press(1)
     try await check(nil)

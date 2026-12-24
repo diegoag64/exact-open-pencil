@@ -579,4 +579,6 @@
 
 [Replay navigation on a reflected selection](../evidence/0203.md#replay-navigation-on-a-reflected-selection) checks fit, selection and label placement at every pause.
 
-Next in step 3, advance nested clicks during a pending AppKit pan.
+[Advance nested clicks during a pending AppKit pan](../evidence/0203.md#advance-nested-clicks-during-a-pending-appkit-pan) retains the pending level for a third press during a camera reply.
+
+Next in step 3, replay reflected navigation in background AppKit.

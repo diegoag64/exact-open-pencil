@@ -2481,8 +2481,11 @@ final class Board: NSView, NSTextFieldDelegate {
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    let pending = sendingWheel && event.clickCount >= 2 && !secondary &&
+      event.modifierFlags.intersection([.shift, .command]).isEmpty &&
+      nestedPress?.index == index ? nestedPress.map { [$0.id] } : nil
     let hit = state.layerHit(in: index, at: world, scale: pane.scale, secondary: secondary,
-                             deep: !secondary && event.modifierFlags.contains(.command))
+                             deep: !secondary && event.modifierFlags.contains(.command), pendingSelection: pending)
     if !secondary && !sendingWheel && (xField.currentEditor() != nil || yField.currentEditor() != nil) {
       guard window?.makeFirstResponder(self) == true else { return }
     }
@@ -2492,19 +2495,20 @@ final class Board: NSView, NSTextFieldDelegate {
       // after the button may already have been released.
       let selected = state.paneSelections?[index] ?? state.selection
       let ids: [String]
-      // Replace only the matching first press queued behind this wheel.
+      // Advance only the matching press queued behind this wheel.
       // A different command already waiting for the camera keeps priority.
       if sendingWheel, !secondary, event.modifierFlags.intersection([.shift, .command]).isEmpty,
          let hit, hit.nested == true, event.clickCount == 1, afterEdit == nil {
         nestedPress = (index, hit.id)
       }
       if sendingWheel, !secondary, event.modifierFlags.intersection([.shift, .command]).isEmpty,
-         let hit, hit.nested == true, event.clickCount == 2,
+         let hit, hit.nested == true, event.clickCount >= 2,
          (nestedPress?.index == index && nestedPress?.id == hit.id) ||
            (afterEdit == nil && index == (state.activePane ?? 0) && selected.contains(hit.id)),
-         let target = state.layerHit(in: index, at: world, scale: pane.scale, drill: true) {
+         let target = state.layerHit(in: index, at: world, scale: pane.scale,
+                                     drill: true, pendingSelection: pending) {
         afterEdit = nil
-        nestedPress = nil
+        nestedPress = (index, target.id)
         ids = [target.id]
       } else if let hit, finishingEdit, !secondary, event.modifierFlags.contains(.shift) {
         let layers = state.panePages?[index].rows ?? state.rows
@@ -2514,7 +2518,7 @@ final class Board: NSView, NSTextFieldDelegate {
       } else {
         ids = hit.map { (secondary || $0.nested == true) && selected.contains($0.id) ? selected : [$0.id] } ?? []
       }
-      // The second press may arrive after the pan settles, while the
+      // A later press may arrive after the pan settles, while the
       // first selection is still pending. Carry only its matching marker.
       let pendingPress = nestedPress
       afterInspector { [weak self] in
