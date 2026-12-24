@@ -62,7 +62,7 @@ struct Layer: Decodable {
   }
 
   // Fit each corner to its two adjacent edges, as in scene-graph/corners.ts.
-  var roundedPath: CGPath? {
+  private var fittedRadii: [CGFloat]? {
     guard let o = outline else { return nil }
     var r = o.independentCorners
       ? [o.topLeftRadius, o.topRightRadius, o.bottomRightRadius, o.bottomLeftRadius]
@@ -79,6 +79,11 @@ struct Layer: Decodable {
       if o.flipX { r.swapAt(0, 1); r.swapAt(3, 2) }
       if o.flipY { r.swapAt(0, 3); r.swapAt(1, 2) }
     }
+    return r
+  }
+
+  var roundedPath: CGPath? {
+    guard let r = fittedRadii else { return nil }
     let path = CGMutablePath()
     let corners = [CGPoint.zero, CGPoint(x: width, y: 0), CGPoint(x: width, y: height), CGPoint(x: 0, y: height)]
     path.move(to: CGPoint(x: r[0], y: 0))
@@ -124,13 +129,25 @@ struct Layer: Decodable {
     let bounds = worldBox.insetBy(dx: -reach, dy: -reach)
     guard point.x >= bounds.minX, point.x <= bounds.maxX,
           point.y >= bounds.minY, point.y <= bounds.maxY else { return nil }
-    let curve = roundedPath
-    let inside = localBox.contains(local) && curve?.contains(local) != false
-    if inside && !outline.fills.isEmpty { return self }
-    let distance = pad + (inside ? inner : outer)
-    let path = curve ?? CGPath(rect: localBox, transform: nil)
-    let band = path.copy(strokingWithWidth: 2 * distance, lineCap: .round, lineJoin: .round, miterLimit: 1)
-    return band.contains(local) ? self : nil
+    let distance = edgeDistance(local)
+    if distance <= 0 && !outline.fills.isEmpty { return self }
+    return distance >= -(inner + pad) && distance <= outer + pad ? self : nil
+  }
+
+  // Negative inside. A widened CGPath can leave holes when the padding
+  // exceeds the radius or round off a narrow band at very high zoom.
+  private func edgeDistance(_ point: CGPoint) -> CGFloat {
+    let left = point.x, right = width - left
+    let top = point.y, bottom = height - top
+    let dx = -min(left, right), dy = -min(top, bottom)
+    var distance = dx > 0 && dy > 0 ? hypot(dx, dy) : max(dx, dy)
+    guard let radii = fittedRadii else { return distance }
+    let x = [left, right, right, left], y = [top, top, bottom, bottom]
+    for i in 0..<4 where x[i] < radii[i] && y[i] < radii[i] {
+      let r = radii[i]
+      distance = max(distance, hypot(r - x[i], r - y[i]) - r)
+    }
+    return distance
   }
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
   func transform(at origin: CGPoint) -> CGAffineTransform {

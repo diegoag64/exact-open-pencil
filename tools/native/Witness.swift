@@ -848,6 +848,22 @@ extension Board {
             move(4, box.height / 2)
             guard hover == nil else { throw Failure("Outside stroke reached interior") }
           }
+          // Probe Layer directly so the test does not depend on camera limits.
+          for (radius, zoom) in [(CGFloat(40), CGFloat(0.02)), (0, 24), (0, 256)] {
+            let json = """
+            {"id":"extreme","name":"Box","x":0,"y":0,"width":100,"height":100,
+             "outline":{"cornerRadius":\(radius),"topLeftRadius":0,"topRightRadius":0,
+             "bottomLeftRadius":0,"bottomRightRadius":0,"independentCorners":false,
+             "flipX":false,"flipY":false,"fills":[{}],"strokes":[]}}
+            """
+            let sample = try JSONDecoder().decode(Layer.self, from: Data(json.utf8))
+            let corner = radius * (1 - 1 / sqrt(2))
+            for delta in [CGFloat(0.05), 1, 2, 3] {
+              let v = corner - delta / zoom
+              let hit = sample.hit(at: CGPoint(x: v, y: v), scale: zoom)
+              guard (hit != nil) == (delta < 3) else { throw Failure("Extreme corner padding") }
+            }
+          }
           print("rounded hover passed")
           return
         }

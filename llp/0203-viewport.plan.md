@@ -237,4 +237,6 @@
 
 [Check macOS smoothed corner pixels](../evidence/0203.md#check-macos-smoothed-corner-pixels) checks the curve and circular fallback separately.
 
-Next in step 3, check macOS hit padding at extreme zoom.
+[Keep macOS hit padding at extreme zoom](../evidence/0203.md#keep-macos-hit-padding-at-extreme-zoom) checks tiny shapes, sharp corners and thick strokes.
+
+Next in step 3, check macOS independent border weights.
