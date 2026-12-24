@@ -145,4 +145,6 @@
 
 [Refresh the overlap when children reverse order](../evidence/0205.md#refresh-the-overlap-when-children-reverse-order) checks the overlap in both orders.
 
-Next in step 1, compare gradient fills on AppKit.
+[Check both image orientations together](../evidence/0205.md#check-both-image-orientations-together) checks ordinary and custom drawing in the same frame.
+
+Next in step 1, refresh the overlap when auto layout switches off.
