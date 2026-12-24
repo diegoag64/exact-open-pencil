@@ -6343,6 +6343,50 @@ async function frameGuide(browser, engine) {
   }
 }
 
+async function pixelSnap(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const idle = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await byId("insert").click();
+    await idle(1);
+    const field = tab.getByRole("spinbutton").first();
+    await field.fill("16.25");
+    await field.press("Enter");
+    await idle(2);
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const { x, y } = await canvas.boundingBox();
+    const move = async (delta, n, expected, bypass = false) => {
+      await tab.mouse.move(x + 90, y + 80);
+      await tab.mouse.down();
+      if (bypass) await tab.keyboard.down("Control");
+      await tab.mouse.move(x + 90 + delta, y + 80);
+      await tab.mouse.up();
+      if (bypass) await tab.keyboard.up("Control");
+      await idle(n);
+      assert.equal(await field.inputValue(), String(expected), engine + " pixel snap " + n);
+    };
+    await move(20, 3, 36);
+    await tab.keyboard.down("z");
+    await tab.mouse.click(x + 90, y + 80);
+    await tab.keyboard.up("z");
+    await tab.locator(".single-zoom option:checked").filter({ hasText: "200%" }).waitFor({ state: "attached" });
+    await move(21, 4, 46.5, true);
+    await move(-20, 5, 37);
+    await byId("undo").click();
+    await idle(6);
+    assert.equal(await field.inputValue(), "46.5");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function objectSnap(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -8976,6 +9020,7 @@ async function localeSearch(browser, engine) {
   await overlapHit(browser, engine);
   await lockedPair(browser, engine);
   await frameGuide(browser, engine);
+  await pixelSnap(browser, engine);
   await objectSnap(browser, engine);
   await pageGuideSnap(browser, engine);
   await pageGuide(browser, engine);

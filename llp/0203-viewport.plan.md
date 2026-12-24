@@ -185,4 +185,6 @@
 
 [Align moving web layers with objects](../evidence/0203.md#align-moving-web-layers-with-objects) checks alignment and page guide precedence.
 
-Next in step 2, check pixel-grid rounding on fractional moves.
+[Snap web moves to design pixels](../evidence/0203.md#snap-web-moves-to-design-pixels) checks fractional starts and Control bypass.
+
+Next in step 2, expose the pixel snapping preference in Zoom.

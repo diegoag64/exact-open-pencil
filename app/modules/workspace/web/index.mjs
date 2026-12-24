@@ -104,7 +104,11 @@ function moveSnap(drag, page, zoom, dx, dy) {
   }
   const bounds = computeSelectionBounds(boxes);
   if (!bounds) return;
-  const editor = { state: { zoom, snappingPreferences: { objects: true, pixelGrid: false } } };
+  const editor = { state: {
+    zoom, documentKind: "design", canvasView: { id: "edit" },
+    hostRestrictions: { tools: null, readOnly: false },
+    snappingPreferences: { objects: true, pixelGrid: true },
+  } };
   const guides = (page.guides ?? []).map(({ axis, position }) =>
     ({ kind: "canvas-guide", axis, position, from: -1e6, to: 1e6 }));
   return resolveObjectPixelSnap(ids, bounds, targets, editor, guides);
@@ -2697,7 +2701,7 @@ class Workspace {
       dx /= pane.scale;
       dy /= pane.scale;
       const page = this.state.panePages?.[index] ?? this.state;
-      const snap = !e.ctrlKey && (page.rows.length > 1 || page.guides?.length) ? moveSnap(this.drag, page, pane.scale, dx, dy) : null;
+      const snap = e.ctrlKey ? null : moveSnap(this.drag, page, pane.scale, dx, dy);
       this.drag.snaps = snap?.guides;
       // OpenPencil chooses the dominant axis again after applying both corrections.
       dx += snap?.correction.x ?? 0;
@@ -2706,8 +2710,8 @@ class Workspace {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
         else dx = 0;
       }
-      this.drag.dx = snap?.guides.some(g => g.axis === "x") ? dx : Math.round(dx);
-      this.drag.dy = snap?.guides.some(g => g.axis === "y") ? dy : Math.round(dy);
+      this.drag.dx = dx;
+      this.drag.dy = dy;
       this.drag.x = row.x + this.drag.dx;
       this.drag.y = row.y + this.drag.dy;
       this.paint();
