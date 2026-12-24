@@ -315,4 +315,6 @@
 
 [Align macOS moves with objects](../evidence/0203.md#align-macos-moves-with-objects) checks edge pairs, bypass and page guide precedence.
 
+[Delete web guides during layer clearing](../evidence/0203.md#delete-web-guides-during-layer-clearing) checks a delayed worker reply.
+
 Next in step 3, handle keys during macOS guide selection.

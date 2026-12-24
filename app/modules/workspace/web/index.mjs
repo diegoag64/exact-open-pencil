@@ -1381,7 +1381,7 @@ class Workspace {
       try {
         await this.applyOnce(intent, request, { keepGuide: !!clearingGuide });
       } finally {
-        if (clearingGuide) clearingGuide.clearing = false;
+        if (clearingGuide) this.clearingGuide = null;
       }
       if (clearingGuide?.drop && !this.closed) {
         await this.applyOnce(clearingGuide.drop, null, { visibility: clearingGuide.visibility });
@@ -2574,7 +2574,7 @@ class Workspace {
         const drag = this.drag = { canvas: c, pointer: e.pointerId, guideAxis, source: e.altKey ? null : source,
           revision: this.state.revision, page: this.state.page, startX: e.clientX, startY: e.clientY };
         if (source && this.state.selection.length) {
-          drag.clearing = true;
+          this.clearingGuide = drag;
           this.apply({ kind: "select", ids: [] }, null, drag);
         }
         return;
@@ -2758,14 +2758,14 @@ class Workspace {
         const drag = this.drag;
         const { guidePreview: guide, source, revision, page } = drag;
         const drop = intent => {
-          if (!drag.clearing) return this.apply(intent);
+          if (drag !== this.clearingGuide) return this.apply(intent);
           drag.visibility = this.tabs.get(this.active).guideVisibility ?? 0;
           drag.drop = intent;
         };
         this.drag = null;
         c.style.cursor = "";
         this.paintPane(pane, index);
-        if (!guide || (this.busy && !drag.clearing) || revision !== this.state.revision || page !== this.state.page ||
+        if (!guide || (this.busy && drag !== this.clearingGuide) || revision !== this.state.revision || page !== this.state.page ||
             index !== (this.state.activePane ?? 0)) return;
         if (!this.tabs.get(this.active)?.hideRulers && (e.offsetX < 20 || e.offsetY < 20))
           return source ? drop({ kind: "removeGuide", ...source }) : undefined;
@@ -2883,13 +2883,18 @@ class Workspace {
           }
         }
       }
-      if (!mod && !e.shiftKey && !this.drag && !this.busy && !e.repeat &&
+      if (!mod && !e.shiftKey && !this.drag && !e.repeat &&
           index === (this.state.activePane ?? 0) && ["Backspace", "Delete"].includes(e.code)) {
         const tab = this.tabs.get(this.active);
         const selected = !tab?.hideGuides && tab?.selectedGuide;
         if (selected && selected.revision === this.state.revision) {
           e.preventDefault();
-          return this.apply({ kind: "removeGuide", from: selected.from, index: selected.index });
+          const remove = { kind: "removeGuide", from: selected.from, index: selected.index };
+          if (!this.busy) return this.apply(remove);
+          // A click may still be clearing the previous layer selection.
+          // A released drag already owns its queued move or copy.
+          if (this.clearingGuide && !this.clearingGuide.drop) this.clearingGuide.drop = remove;
+          return;
         }
       }
       if (mod && e.shiftKey && e.code === "Quote") {

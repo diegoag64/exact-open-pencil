@@ -6611,6 +6611,22 @@ async function frameGuide(browser, engine) {
     }
     assert.deepEqual(await positions(), both);
     assert.equal(Number(await lines.last().getAttribute("y1")), top);
+    await selectLayer();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "select") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeGuidePress = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.mouse.click(x + left + 55, y + top + 55);
+    await tab.waitForFunction(() => !!window.resumeGuidePress);
+    await tab.keyboard.press("Backspace");
+    await tab.evaluate(() => window.resumeGuidePress());
+    await tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    assert.deepEqual(await positions(), [["y", 160]], engine + " immediate guide Backspace");
+    await idle(7);
   } finally {
     await profile.close();
   }
