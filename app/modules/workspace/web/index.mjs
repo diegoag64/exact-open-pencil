@@ -540,6 +540,7 @@ class Workspace {
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
       this.pendingEdits.length = 0;
+      this.queuedMove = false;
       if (this.pendingMove) {
         this.pendingMove = null;
         if (!this.closed) this.paint();
@@ -819,7 +820,7 @@ class Workspace {
     // A tab can be activated without first moving DOM focus away from the canvas.
     if (this.drag && name === "activate" && args.key !== this.active &&
         (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
-    if ((this.editing || this.pendingMove) && (name === "undo" || name === "redo")) {
+    if ((this.editing || this.queuedMove) && (name === "undo" || name === "redo")) {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
     }
@@ -2064,6 +2065,7 @@ class Workspace {
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
           this.pendingMove = move;
+          this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.selected()?.id === id) this.apply(move);
       }

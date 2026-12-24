@@ -6438,8 +6438,27 @@ async function splitMove(browser, engine) {
         await idle();
       }
       await tab.mouse.up({ clickCount: mode === "repeat" ? 2 : 1 });
-      if (mode === "undo") await tab.keyboard.press("Control+z");
+      if (mode === "undo") {
+        await tab.keyboard.press("Control+z");
+        await tab.evaluate(() => {
+          const post = Worker.prototype.postMessage;
+          Worker.prototype.postMessage = function (message, ...args) {
+            if (message.intent?.kind !== "undo") return post.call(this, message, ...args);
+            Worker.prototype.postMessage = post;
+            window.sendUndo = () => post.call(this, message, ...args);
+          };
+        });
+      }
       if (mode !== "late") await tab.evaluate(reject => window.sendFocus(reject), mode === "reject");
+      if (mode === "undo") {
+        await tab.waitForFunction(() => !!window.sendUndo);
+        await tab.keyboard.press("Control+Shift+z");
+        await tab.evaluate(() => window.sendUndo());
+        await idle();
+        assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "46");
+        assert.equal(await board.getAttribute("data-revision"), "4", engine + " queued redo");
+        await tab.keyboard.press("Control+z");
+      }
       await idle();
       if (mode === "reject") {
         await canvas.nth(1-index).and(tab.locator("section.current canvas:focus")).waitFor();
@@ -6449,7 +6468,7 @@ async function splitMove(browser, engine) {
       await canvas.nth(index).and(tab.locator("section.current canvas:focus")).waitFor();
       assert.equal(await board.getAttribute("data-selection"), id);
       assert.equal(await tab.getByRole("spinbutton").first().inputValue(), mode === "undo" ? "16" : mode === "late" ? "76" : "46", engine + " " + mode);
-      assert.equal(await board.getAttribute("data-revision"), mode === "undo" ? "3" : mode === "late" ? "5" : "4");
+      assert.equal(await board.getAttribute("data-revision"), mode === "undo" ? "5" : mode === "late" ? "7" : "6");
     }
   } finally {
     await tab.close();

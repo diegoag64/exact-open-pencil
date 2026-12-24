@@ -79,4 +79,6 @@
 
 [Empty and populated frames](../evidence/0203.md#empty-and-populated-frames) checks a partial marquee, full enclosure and locked siblings.
 
-Next in step 1, check Shift clicks on top-level rectangles.
+[History during a queued move](../evidence/0203.md#history-during-a-queued-move) checks Redo while the first Undo is still pending.
+
+Next in step 1, check adding and removing rectangles with Shift.
