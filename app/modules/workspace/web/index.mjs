@@ -2688,6 +2688,8 @@ class Workspace {
           !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
       const zoom = this.gesture.zoom * event.scale ** (PINCH_SCALE_EXPONENT * Number(this.zoomSpeed ?? 1));
       this.queueWheel(index, { kind: "gesture", zoom }, event);
+      const box = c.getBoundingClientRect();
+      this.hoverPoint = { index, offsetX: event.clientX - box.left, offsetY: event.clientY - box.top };
     }, { passive: false });
     c.addEventListener("gestureend", event => {
       if (this.gesture?.index !== index) return;
@@ -2733,6 +2735,7 @@ class Workspace {
         if (this.canvasHit(index, e, false, true, false, false, pending)?.id !== nestedPress) return;
         const hit = this.canvasHit(index, e, false, true, false, true, pending);
         if (!hit) return;
+        this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
         nestedPress = hit.id;
         this.pendingEdits.push({ selection: [hit.id] });
         e.preventDefault();
@@ -2970,6 +2973,9 @@ class Workspace {
     };
     c.onpointermove = (e) => {
       if (!this.drag) {
+        // Nested selection has no drag preview. Retire the press point
+        // if the mouse moves before lift.
+        if (e.buttons && e.pointerType === "mouse") this.clearHover();
         if (this.closed || !this.state || this.state.tour || this.hand || this.zoomKey ||
             this.resizing || this.navigating || e.buttons || e.pointerType === "touch") return;
         const target = guideTarget(e);

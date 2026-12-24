@@ -10374,13 +10374,13 @@ async function nestedBoard(browser, engine) {
     assert.deepEqual(await edges(), [grid, plainLabel], engine + " release Command");
     await canvas.click({ position });
     await check("Grid");
-    const stationary = async reason => {
+    const stationary = async (reason, selected = "Grid") => {
       const before = (await edges())[1];
       await tab.keyboard.down("Meta");
       assert.notDeepEqual((await edges())[1], before, engine + " Command after " + reason);
       await tab.keyboard.up("Meta");
       assert.deepEqual((await edges())[1], before);
-      await check("Grid");
+      await check(selected);
     };
     await stationary("click");
     const zoomAtPointer = async deltaY => {
@@ -10396,6 +10396,45 @@ async function nestedBoard(browser, engine) {
     await zoomAtPointer(-50);
     await stationary("zoom");
     await zoomAtPointer(50);
+    await canvas.evaluate((c, position) => {
+      const box = c.getBoundingClientRect();
+      for (const type of ["start", "change", "end"]) {
+        const event = Object.assign(new Event("gesture" + type, { cancelable: true }), {
+          clientX: box.x + position.x, clientY: box.y + position.y, scale: Math.exp(0.5),
+        });
+        if (c.dispatchEvent(event)) throw Error("Unhandled gesture " + type);
+      }
+    }, position);
+    await tab.waitForFunction(c => Math.abs(c.getContext("2d").getTransform().a - 2) < 0.001,
+      await canvas.elementHandle());
+    await board.waitFor();
+    await stationary("gesture");
+    await zoomAtPointer(50);
+    const rect = await canvas.boundingBox();
+    await tab.mouse.move(rect.x + position.x, rect.y + position.y);
+    await tab.mouse.down();
+    await check("Grid");
+    await tab.mouse.move(rect.x + position.x + 90, rect.y + position.y);
+    await tab.mouse.up();
+    const resting = (await edges())[1];
+    await tab.keyboard.down("Meta");
+    assert.deepEqual((await edges())[1], resting, engine + " stale press point");
+    await tab.keyboard.up("Meta");
+    await check("Grid");
+    await canvas.press("Escape");
+    await check("");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "select") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseFirst = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.dblclick({ position });
+    await tab.evaluate(() => window.releaseFirst());
+    await check("Cell");
+    await stationary("queued drill", "Cell");
     await canvas.press("Escape");
     await check("");
     for (const layer of ["Grid", "Grid", "Cell", "Label"]) {

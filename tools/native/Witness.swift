@@ -3154,12 +3154,12 @@ extension Board {
       modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
     guard hover?.id == grid.id else { throw Failure("Grid hover") }
-    func modifiers(_ held: Bool, plain: String?) throws {
+    func modifiers(_ held: Bool, plain: String?, deep: Bool = true) throws {
       flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero,
         modifierFlags: held ? [.command] : [], timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
         isARepeat: false, keyCode: 55)!)
-      guard hover?.id == (held ? label.id : plain) else { throw Failure("Command hover held=\(held) scale=\(singlePane.scale) actual=\(String(describing: hover?.id)) selection=\(String(describing: state?.selection))") }
+      guard hover?.id == (held && deep ? label.id : plain) else { throw Failure("Command hover held=\(held) scale=\(singlePane.scale) actual=\(String(describing: hover?.id)) selection=\(String(describing: state?.selection))") }
     }
     for held in [true, false] { try modifiers(held, plain: grid.id) }
     press(1)
@@ -3171,6 +3171,18 @@ extension Board {
     for held in [true, false] { try modifiers(held, plain: nil) }
     queueNavigation(at: point, zoom: 0.5)
     try await check(grid)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+      let location = type == .leftMouseDown ? point : CGPoint(x: point.x + 90, y: point.y)
+      let event = NSEvent.mouseEvent(with: type, location: convert(location, to: nil), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      if type == .leftMouseDown { mouseDown(with: event) }
+      else if type == .leftMouseDragged { mouseDragged(with: event) }
+      else { mouseUp(with: event) }
+    }
+    try await check(grid)
+    try modifiers(true, plain: nil, deep: false)
+    try modifiers(false, plain: nil)
     for (count, row) in [(1, grid), (1, grid), (1, grid), (2, cell), (1, cell), (2, label)] {
       press(count)
       try await check(row)
@@ -3183,6 +3195,15 @@ extension Board {
     }
     press(2)
     try await check(cell)
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+    try await check(nil)
+    press(1)
+    press(2)
+    try modifiers(true, plain: nil, deep: false)
+    try await check(cell)
+    for held in [false, true, false] { try modifiers(held, plain: nil) }
     window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)

@@ -595,4 +595,6 @@
 
 [Navigate after a cancelled split touch move](../evidence/0203.md#navigate-after-a-cancelled-split-touch-move) keeps the next pinch independent of the cancelled move.
 
-Next in step 3, verify the complete viewport suite on both hosts.
+[Refresh hover after gestures and queued clicks](../evidence/0203.md#refresh-hover-after-gestures-and-queued-clicks) drops a stale press point and checks Command after a pinch or a pending drill.
+
+Next in step 3, check imported circle outlines inside a clear frame.

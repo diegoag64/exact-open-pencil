@@ -2074,7 +2074,7 @@ final class Board: NSView, NSTextFieldDelegate {
       zoomOutCursor = event.modifierFlags.contains(.option)
       toolZoom?.out = zoomOutCursor
     }
-    if let hoverLocation {
+    if !busy, let hoverLocation {
       updateHover(at: hoverLocation, command: event.modifierFlags.contains(.command))
     }
     super.flagsChanged(with: event)
@@ -2395,6 +2395,7 @@ final class Board: NSView, NSTextFieldDelegate {
               state.layerHit(in: frame.index, at: world, scale: pane.scale, pendingSelection: [previous])?.id == previous,
               let target = state.layerHit(in: frame.index, at: world, scale: pane.scale,
                                           drill: true, pendingSelection: [previous]) else { return }
+        hoverLocation = event.locationInWindow
         if let queuedDrill {
           queuedDrill.id = target.id
           return
@@ -2651,6 +2652,7 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    if hoverLocation != nil { clearHover() }
     if let panDrag { if !panDrag.middle { updatePan(event) }; return }
     if let d = resizing {
       let point = convert(event.locationInWindow, from: nil)
