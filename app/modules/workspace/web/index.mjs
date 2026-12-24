@@ -1847,6 +1847,15 @@ class Workspace {
     c.onpointerleave = () => {
       if (this.hover?.index === index) this.clearHover();
     };
+    c.onmousedown = e => {
+      // MouseDown carries the system click count after PointerDown has
+      // armed capture. A repeated press on a leaf selects it without moving it.
+      const drag = this.drag;
+      if (e.button !== 0 || e.shiftKey || e.detail < 2 ||
+          drag?.canvas !== c || !drag.id || drag.touch) return;
+      e.preventDefault();
+      this.cancelMove();
+    };
     c.oncontextmenu = e => {
       if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
       this.cancelWheel();
