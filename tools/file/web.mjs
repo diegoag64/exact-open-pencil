@@ -5411,6 +5411,58 @@ async function splitWheel(browser, engine) {
   }
 }
 
+async function pinchMomentum(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    const transform = () => canvas.evaluate(c => {
+      const m = c.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    });
+    const before = await transform();
+    const swipe = distance => canvas.evaluate((c, distance) => {
+      const box = c.getBoundingClientRect();
+      const now = performance.now();
+      const finger = x => ({ clientX: box.left + x, clientY: box.top + 100 });
+      const send = (type, xs, time, lifted) => {
+        const event = new Event("touch" + type, { cancelable: true });
+        Object.defineProperty(event, "timeStamp", { value: now + time });
+        c.dispatchEvent(Object.assign(event, { targetTouches: xs.map(finger),
+          changedTouches: lifted === undefined ? [] : [finger(lifted)] }));
+      };
+      send("start", [80, 160], -110);
+      send("end", [160], -100, 80);
+      send("move", [160 + distance], -5);
+      send("end", [], 0, 160 + distance);
+    }, distance);
+    const idle = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    await swipe(20);
+    await idle.waitFor();
+    await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    assert.equal((await transform())[1], before[1] + 20, engine + " incidental drift");
+    await swipe(80);
+    await tab.waitForFunction(min => document.querySelector("[data-revision]").shadowRoot
+      .querySelector("canvas").getContext("2d").getTransform().e > min, before[1] + 120);
+    await canvas.evaluate(c => c.dispatchEvent(Object.assign(new Event("touchstart"), { targetTouches: [{}] })));
+    await idle.waitFor();
+    const stopped = await transform();
+    await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    assert.deepEqual(await transform(), stopped, engine + " new contact stops glide");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function pinchContinuation(browser, engine) {
   const tab = await browser.newPage({ locale: "en", hasTouch: true, viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6152,6 +6204,7 @@ async function localeSearch(browser, engine) {
   await gestureZoom(browser, engine);
   await touchPinch(browser, engine);
   await pinchContinuation(browser, engine);
+  await pinchMomentum(browser, engine);
   await splitWheel(browser, engine);
   await dragPan(browser, engine);
   await splitDragPan(browser, engine);

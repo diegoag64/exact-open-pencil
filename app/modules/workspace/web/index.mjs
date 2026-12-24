@@ -1,4 +1,4 @@
-import { createWheelSteps, PINCH_SCALE_EXPONENT } from "./wheel.mjs";
+import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -1524,6 +1524,8 @@ class Workspace {
   }
   wheelFrames = new Map();
   cancelWheel() {
+    this.fling?.stop();
+    this.fling = null;
     cancelAnimationFrame(this.wheelFrame);
     this.wheelFrame = undefined;
     this.wheelFrames.clear();
@@ -1602,6 +1604,9 @@ class Workspace {
   bindPinch(c, index) {
     const pane = this.panes[index];
     const tracking = () => this.drag?.canvas === c && this.drag.pinch;
+    const momentum = createPanMomentum((dx, dy) => {
+      this.queueWheel(index, { kind: "pan", dx: -dx, dy: -dy });
+    }, { onEnd: () => { this.fling = null; } });
     const measure = ([a, b]) => {
       const rect = c.getBoundingClientRect();
       return {
@@ -1611,6 +1616,7 @@ class Workspace {
       };
     };
     c.addEventListener("touchstart", event => {
+      if (this.fling) this.cancelWheel();
       const continuing = tracking();
       if (event.targetTouches.length !== 2) {
         if (continuing) this.cancelMove();
@@ -1638,6 +1644,7 @@ class Workspace {
         if (event.targetTouches.length !== 1) return;
         event.preventDefault();
         const [finger] = event.targetTouches;
+        momentum.track(finger.clientX, finger.clientY, event.timeStamp);
         this.drag.pan.left = finger.clientX - start.x;
         this.drag.pan.top = finger.clientY - start.y;
         return this.paint();
@@ -1658,10 +1665,18 @@ class Workspace {
       const { left, top, zoom } = this.drag.pan;
       if (event.targetTouches.length === 1) {
         const [finger] = event.targetTouches;
-        this.drag.pinch = { remaining: true, x: finger.clientX - left, y: finger.clientY - top };
+        const remaining = { x: finger.clientX, y: finger.clientY, time: event.timeStamp };
+        momentum.reset();
+        momentum.track(remaining.x, remaining.y, remaining.time);
+        this.drag.pinch = { remaining, x: remaining.x - left, y: remaining.y - top };
         return;
       }
+      const { remaining } = this.drag.pinch;
+      const lifted = event.changedTouches?.[0];
       this.drag = null;
+      if (remaining && lifted && pannedAfterPinch(remaining, {
+        x: lifted.clientX, y: lifted.clientY, time: event.timeStamp,
+      }) && momentum.release(event.timeStamp)) this.fling = momentum;
       if (zoom === pane.scale && left === pane.left && top === pane.top) return;
       this.navigate(index, {
         zoom, x: (c.clientWidth / 2 - left) / zoom, y: (c.clientHeight / 2 - top) / zoom,
@@ -1679,6 +1694,7 @@ class Workspace {
     c.addEventListener("gesturestart", event => {
       if (event.defaultPrevented || !canNavigate()) return;
       event.preventDefault();
+      if (this.fling) this.cancelWheel();
       // A fresh sequence replaces an unpainted gesture on the same pane.
       if (this.wheelFrames.get(index)?.absolute !== undefined) {
         this.wheelFrames.delete(index);
@@ -1702,6 +1718,7 @@ class Workspace {
     c.onwheel = event => {
       if (event.defaultPrevented || !canNavigate()) return;
       event.preventDefault();
+      if (this.fling) this.cancelWheel();
       this.queueWheel(index, wheelStep(event), event);
     };
     c.onfocus = () => {
@@ -1709,6 +1726,7 @@ class Workspace {
         this.focusPane(index);
     };
     c.onpointerdown = (e) => {
+      if (this.fling) this.cancelWheel();
       if (e.pointerType === "touch" && !e.isPrimary) return;
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
       if (e.button === 1 || this.hand) {

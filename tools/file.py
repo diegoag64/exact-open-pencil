@@ -27,10 +27,11 @@ def bundle_palette(destination, native=False):
 
 def bundle_web_helpers(folder):
     bundle_palette(folder / "palette.mjs")
-    # Tree shaking keeps the wheel step calculator without the Vue event bindings.
+    # Keep the wheel calculator and touch inertia without Vue event bindings.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "wheel.mjs")], cwd=SOURCE, check=True,
-                   input=b'export { createWheelSteps, PINCH_SCALE_EXPONENT } from "./packages/vue/src/shared/input/wheel.ts";')
+                   input=(b'export { createWheelSteps, PINCH_SCALE_EXPONENT } from "./packages/vue/src/shared/input/wheel.ts";'
+                          b'export { createPanMomentum, pannedAfterPinch } from "./packages/vue/src/shared/input/pan/momentum.ts";'))
 
 
 def palette_notices(folder):
@@ -49,6 +50,9 @@ def build(work, dist, fixed):
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js")
     palette_notices(engine)
+    motion = (SOURCE / "packages/vue/node_modules/motion-dom").resolve()
+    for package in ("motion-dom", "motion-utils"):
+        shutil.copyfile(motion.parent / package / "LICENSE.md", engine / (package + "-LICENSE.txt"))
     # Static servers resolve /demo to /demo/. Keep the same root assets.
     (dist / "demo").mkdir()
     index = (dist / "index.html").read_text()
