@@ -335,7 +335,9 @@
 
 [General settings keyboard access](../evidence/0201.md#general-settings-keyboard-access) covers forward and reverse keyboard access and Mac preset traversal.
 
-Next in step 2, check keyboard access to Home and recent file actions. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
+[Home keyboard access](../evidence/0201.md#home-keyboard-access) covers keyboard navigation from search through Home and recent actions.
+
+Next in step 2, check Tab navigation in Welcome, keyboard help and the unsaved changes dialog. Full document direction, remaining chrome and bidirectional punctuation are still open. On Mac, confirm Space repeat after Reset with a physical keyboard when foreground checks are permitted.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 

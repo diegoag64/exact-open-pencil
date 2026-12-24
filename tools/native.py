@@ -35,6 +35,7 @@ def package(work, out, test):
                          .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
+                            .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
                             .replace("board.saveCopy()", "board.testSave()")
                             .replace("board.dispose()", 'board.reportEditorStatus(); board.dispose(); print("retired", board.closed)'))
     for args in [["check", "app.contract"], ["check", "web"], ["check", "macos"], ["test"],
@@ -412,6 +413,23 @@ def verify_search(product, folder):
             launch(product, folder, trial + "-clear", search + ";press:clear-search;wait:400", appearance)
             cleared = json.loads((folder / (trial + "-clear.json")).read_text())
             assert "No recent files yet" in cleared["texts"] and "Clear" not in cleared["texts"]
+
+
+def verify_recent_traversal(product, folder):
+    # The built-in tab step bypasses the active AppKit field editor.
+    work = folder / "recent-traversal"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    for count in range(1, 5):
+        trial = "welcome-rtl-home-event-" + str(count)
+        output = launch(product, work, trial, "wait:2300")
+        assert "field traversal finished" in output
+        focus = json.loads((work / (trial + ".json")).read_text())["focused_test_id"]
+        if count % 2:
+            assert focus.startswith("recent-"), focus
+        else:
+            assert focus == "file-actions-" + str(count // 2 - 1), focus
 
 
 def verify_recent_layout(product, folder):
@@ -1349,6 +1367,7 @@ def verify(product, folder, bun):
     picker = json.loads((folder / "welcome-picker.json").read_text())
     assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
     verify_search(product, folder)
+    verify_recent_traversal(product, folder)
     verify_recent_layout(product, folder)
     verify_recent_menu(product, folder)
     verify_recent_theme(product, folder)

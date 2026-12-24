@@ -3631,6 +3631,27 @@ async function recentMenu(browser, engine) {
     await byId("home").click();
     const recent = byId("recent-1");
     await recent.waitFor();
+    const search = byId("file-search");
+    const route = async (key, ids) => {
+      for (const id of ids) {
+        await tab.keyboard.press(key);
+        assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + key + " " + id);
+      }
+    };
+    await tab.reload();
+    await recent.waitFor();
+    await tab.locator('[data-testid="file-search"]:focus').waitFor();
+    assert(await search.evaluate(el => el.matches(":focus")));
+
+    const controls = ["settings-open", "home-new-design", "home-open", "recent-grid", "recent-list", "home-tour"];
+    await route("Shift+Tab", [...controls].reverse());
+    await route("Tab", [...controls.slice(1), "file-search", "recent-2", "file-actions-0", "recent-1", "file-actions-1"]);
+    await route("Shift+Tab", ["recent-1", "file-actions-0", "recent-2", "file-search"]);
+    await tab.keyboard.type("missing");
+    await route("Tab", ["clear-search"]);
+    await tab.keyboard.press("Enter");
+    assert(await search.evaluate(el => el.matches(":focus")));
+    assert.equal(await search.inputValue(), "");
     const grid = byId("recent-grid"), list = byId("recent-list");
     assert.equal(await grid.getAttribute("aria-pressed"), "true");
     assert.equal(await grid.getAttribute("aria-label"), "Grid view");

@@ -38,6 +38,22 @@ private final class TestRecents {
 }
 
 extension Board {
+  func testFieldTraversal() {
+    guard trial.hasPrefix("welcome-rtl-home-event-"), let count = Int(trial.suffix(1)), (1...4).contains(count) else { return }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(900))
+      guard let window = self?.window, window.firstResponder is NSTextView else { return }
+      for _ in 0..<count {
+        guard let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48) else { return }
+        window.sendEvent(tab)
+        try? await Task.sleep(for: .milliseconds(150))
+      }
+      print("field traversal finished")
+    }
+  }
+
   func reportEditorStatus() {
     print("editor-status", notice.stringValue)
     guard trial.hasPrefix("pane-labels") else { return }
