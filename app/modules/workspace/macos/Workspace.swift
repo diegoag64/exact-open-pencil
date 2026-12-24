@@ -54,6 +54,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let newDesign = actions["newDesign"], let open = actions["open"], let close = actions["close"],
           let settings = actions["settings"], let tour = actions["tour"],
           let recent = module.forProperty("recentLabels")?.forProperty(code)?.toDictionary() as? [String: String],
+          let grid = recent["gridView"], let list = recent["listView"],
           let recentActions = recent["actions"],
           let remove = recent["remove"], let location = recent["macLocation"],
           let heading = recent["heading"], let title = recent["empty"], let hint = recent["desktop"],
@@ -108,6 +109,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitRecentHeading(heading)
     try? emitRecentEmpty(title)
     try? emitRecentHint(hint)
+    try? emitRecentViews(grid + "|" + list)
     try? emitRecentActions(recentActions)
     try? emitRecentRemove(remove)
     try? emitRecentLocation(location)

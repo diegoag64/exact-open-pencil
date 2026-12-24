@@ -47,6 +47,8 @@ export const noMatchLabels = {
 // OpenPencil files catalog. The browser stores local copies, so its hint is port-specific.
 export const recentLabels = {
   "en": {
+    gridView: "Grid view",
+    listView: "List view",
     heading: "Recent files",
     empty: "No recent files yet",
     actions: "Actions for {name}",
@@ -57,6 +59,8 @@ export const recentLabels = {
     browser: "Save a local copy to find it here."
   },
   "ar": {
+    gridView: "عرض الشبكة",
+    listView: "عرض القائمة",
     heading: "الملفات الأخيرة",
     empty: "لا توجد ملفات حديثة بعد",
     actions: "إجراءات {name}",
@@ -67,6 +71,8 @@ export const recentLabels = {
     browser: "احفظ نسخة محلية لتجدها هنا."
   },
   "de": {
+    gridView: "Rasteransicht",
+    listView: "Listenansicht",
     heading: "Zuletzt verwendete Dateien",
     empty: "Noch keine zuletzt verwendeten Dateien",
     actions: "Aktionen für {name}",
@@ -77,6 +83,8 @@ export const recentLabels = {
     browser: "Speichere eine lokale Kopie, um sie hier zu finden."
   },
   "es": {
+    gridView: "Vista de cuadrícula",
+    listView: "Vista de lista",
     heading: "Archivos recientes",
     empty: "Aún no hay archivos recientes",
     actions: "Acciones de {name}",
@@ -87,6 +95,8 @@ export const recentLabels = {
     browser: "Guarda una copia local para encontrarla aquí."
   },
   "fr": {
+    gridView: "Vue en grille",
+    listView: "Vue en liste",
     heading: "Fichiers récents",
     empty: "Aucun fichier récent",
     actions: "Actions pour {name}",
@@ -97,6 +107,8 @@ export const recentLabels = {
     browser: "Enregistrez une copie locale pour la retrouver ici."
   },
   "it": {
+    gridView: "Vista griglia",
+    listView: "Vista elenco",
     heading: "File recenti",
     empty: "Nessun file recente",
     actions: "Azioni per {name}",
@@ -107,6 +119,8 @@ export const recentLabels = {
     browser: "Salva una copia locale per ritrovarla qui."
   },
   "ja": {
+    gridView: "グリッド表示",
+    listView: "リスト表示",
     heading: "最近使用したファイル",
     empty: "最近使用したファイルはありません",
     actions: "{name} の操作",
@@ -117,6 +131,8 @@ export const recentLabels = {
     browser: "ローカルコピーを保存すると、ここに表示されます。"
   },
   "ko": {
+    gridView: "그리드 보기",
+    listView: "목록 보기",
     heading: "최근 파일",
     empty: "최근 파일이 아직 없습니다",
     actions: "{name} 작업",
@@ -127,6 +143,8 @@ export const recentLabels = {
     browser: "로컬 사본을 저장하면 여기에 표시됩니다."
   },
   "pl": {
+    gridView: "Widok siatki",
+    listView: "Widok listy",
     heading: "Ostatnie pliki",
     empty: "Brak ostatnich plików",
     actions: "Działania dla {name}",
@@ -137,6 +155,8 @@ export const recentLabels = {
     browser: "Zapisz lokalną kopię, aby znaleźć ją tutaj."
   },
   "pt-BR": {
+    gridView: "Visualização em grade",
+    listView: "Visualização em lista",
     heading: "Arquivos recentes",
     empty: "Ainda não há arquivos recentes",
     actions: "Ações para {name}",
@@ -147,6 +167,8 @@ export const recentLabels = {
     browser: "Salve uma cópia local para encontrá-la aqui."
   },
   "ru": {
+    gridView: "Сетка",
+    listView: "Список",
     heading: "Недавние файлы",
     empty: "Недавних файлов пока нет",
     actions: "Действия с {name}",
@@ -157,6 +179,8 @@ export const recentLabels = {
     browser: "Сохраните локальную копию, чтобы она появилась здесь."
   },
   "zh-CN": {
+    gridView: "网格视图",
+    listView: "列表视图",
     heading: "最近使用的文件",
     empty: "暂无最近使用的文件",
     actions: "{name} 的操作",

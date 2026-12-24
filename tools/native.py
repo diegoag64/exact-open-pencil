@@ -414,6 +414,26 @@ def verify_search(product, folder):
             assert "No recent files yet" in cleared["texts"] and "Clear" not in cleared["texts"]
 
 
+def verify_recent_layout(product, folder):
+    for name, steps in [("grid", ""), ("list", "press:recent-list;wait:500;"),
+                        ("restore", "press:recent-list;wait:500;press:recent-grid;wait:500;")]:
+        trial = "welcome-rtl-home-" + name
+        launch(product, folder, trial, "wait:600;" + steps + "wait:300", "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        assert {"Design-تصميم-42.fig", "Other.fig"}.issubset(report["texts"])
+        assert report["texts"].count("⋯") == 2
+        # At 1540 points, the center cuts through the grid gutter or the white list row.
+        image = folder / (trial + "-host.png")
+        scale = int.from_bytes(image.read_bytes()[16:20], "big") // 1540
+        patch = folder / (trial + "-center.bmp")
+        subprocess.run(["sips", "-c", "1", "1", "--cropOffset", str(480 * scale), str(770 * scale),
+                        "-s", "format", "bmp", image, "--out", patch], stdout=subprocess.DEVNULL, check=True)
+        data = patch.read_bytes()
+        offset = int.from_bytes(data[10:14], "little")
+        rgb = data[offset:offset + 3][::-1]
+        assert len(rgb) == 3 and (min(rgb) > 250) == (name == "list"), (trial, list(rgb))
+
+
 def verify_recent_menu(product, folder):
     trial = "recent-context"
     launch(product, folder, trial, "wait:2600;press:home;wait:650;contextmenu:file-type-0;wait:500", "light")
@@ -1300,6 +1320,7 @@ def verify(product, folder, bun):
     picker = json.loads((folder / "welcome-picker.json").read_text())
     assert "New tab" in picker["texts"] and picker["focused_test_id"] == "file-search", picker
     verify_search(product, folder)
+    verify_recent_layout(product, folder)
     verify_recent_menu(product, folder)
     verify_recent_theme(product, folder)
     verify_resize_commands(product, folder)

@@ -12,6 +12,7 @@ import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.t
 import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/commands.ts";
 import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
+import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/panels/libraries.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
@@ -123,6 +124,10 @@ for (const code of AVAILABLE_LOCALES) {
   const recent = recentLabels[code];
   assert.equal(recent.browserCopy.split("{id}").length, 2);
   assert(recent.macLocation.trim() && !recent.macLocation.includes("{id}"));
+  const library = code === "en" ? libraryPanelMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels/libraries.json`).json();
+  assert.equal(recent.gridView, library.gridView);
+  assert.equal(recent.listView, library.listView);
   assert.equal(recent.actions, code === "en" ? messages.documentActions.input : messages.documentActions);
   assert.equal(recent.remove, messages.removeFromRecent);
   assert.equal(recent.heading, messages.recentFiles);
