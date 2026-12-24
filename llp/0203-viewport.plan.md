@@ -477,4 +477,6 @@
 
 [Select a diagonal caption by point and marquee](../evidence/0203.md#select-a-diagonal-caption-by-point-and-marquee) checks local text hits separately from marquee overlap.
 
-Next in step 3, separate section trials from the macOS open handler and repeat the navigation cases.
+[Run section probes outside the file open task](../evidence/0203.md#run-section-probes-outside-the-file-open-task) separates the macOS trial dispatcher from its section assertions.
+
+Next in step 3, compare selection and camera after repeated section zoom reversals.
