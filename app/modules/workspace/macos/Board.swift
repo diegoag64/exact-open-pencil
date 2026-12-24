@@ -296,6 +296,9 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   private var moveTarget: Layer?
+  private var moveSelection = [String]()
+  private var movable = [String]()
+  private var removeOnClick: [String]?
   private var start: CGPoint?
   private var cardRemoval: (index: Int, ids: [String], dragged: Bool)?
   private var preview: CGRect?
@@ -797,7 +800,11 @@ final class Board: NSView, NSTextFieldDelegate {
       let active = panes[state.activePane ?? 0].bounds
       CGRect(x: active.minX, y: active.minY - 2, width: active.width, height: 2).fill()
     }
-    let moving = preview == nil ? nil : moveTarget?.id
+    let moving = Set(movable)
+    func displayedBox(_ row: Layer) -> CGRect {
+      guard let preview, let target = moveTarget, moving.contains(row.id) else { return row.box }
+      return row.box.offsetBy(dx: preview.minX - target.x, dy: preview.minY - target.y)
+    }
     for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(rect: pane.bounds).addClip()
@@ -807,7 +814,7 @@ final class Board: NSView, NSTextFieldDelegate {
       NSGraphicsContext.current?.cgContext.translateBy(x: delta.x, y: delta.y)
       let selection = state.paneSelections?[index] ?? state.selection
       for row in state.visibleLayers(in: index) {
-        let box = row.id == moving ? preview ?? row.box : row.box
+        let box = displayedBox(row)
         if let (image, offset) = pictures[row.id] {
           let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
           image.draw(in: pane.project(raster), from: .zero, operation: .sourceOver, fraction: 1,
@@ -819,7 +826,7 @@ final class Board: NSView, NSTextFieldDelegate {
         for row in targets where row.hidden != true {
           let highlighted = hover?.index == index && hover?.id == row.id
           guard highlighted || selection.contains(row.id) else { continue }
-          let box = row.id == moving ? preview ?? row.box : row.box
+          let box = displayedBox(row)
           NSColor.controlAccentColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
@@ -1617,9 +1624,19 @@ final class Board: NSView, NSTextFieldDelegate {
     if let hit, hit.nested != true, hit.frame != true {
       // Keep the pressed row while the engine acknowledges its selection.
       // Pointer events can finish the gesture before the reply arrives.
-      if hit.id != state.selected?.id {
-        apply(["kind": "select", "ids": [hit.id]])
+      let rectangles = rows.filter { $0.frame != true && $0.nested != true }
+      let eligible = Set(rectangles.map(\.id))
+      let extend = selected.allSatisfy { eligible.contains($0) }
+      let shift = extend && event.modifierFlags.contains(.shift)
+      if extend && selected.contains(hit.id) {
+        moveSelection = selected
+        if shift { removeOnClick = selected.filter { $0 != hit.id } }
+      } else {
+        moveSelection = shift ? selected + [hit.id] : [hit.id]
+        apply(["kind": "select", "ids": moveSelection])
       }
+      let locked = Set(rectangles.filter { $0.locked == true }.map(\.id))
+      movable = moveSelection.filter { !locked.contains($0) }
       moveTarget = hit
       start = p
     } else {
@@ -1672,14 +1689,21 @@ final class Board: NSView, NSTextFieldDelegate {
     // Match onMouseUp: commit the last displayed move. Modifiers
     // changed without a drag event must not change the result.
     guard let box = preview, let row = moveTarget else {
+      let ids = removeOnClick
       if start != nil { cancelOperation(nil) }
+      if let ids { apply(["kind": "select", "ids": ids]) }
       return
     }
+    let selected = moveSelection, ids = movable
     cancelOperation(nil)
     guard row.box != box else { return }
     let commit = { [weak self] in
-      guard let self, self.state?.selected?.id == row.id else { return }
-      self.apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY])
+      guard let self, self.state?.selection == selected else { return }
+      if selected.count > 1 {
+        self.apply(["kind": "translateSelection", "ids": ids, "dx": box.minX - row.x, "dy": box.minY - row.y])
+      } else {
+        self.apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY])
+      }
     }
     if busy { afterEdit = commit }
     else { commit() }
@@ -1689,6 +1713,9 @@ final class Board: NSView, NSTextFieldDelegate {
     resizing = nil
     cardRemoval = nil
     moveTarget = nil
+    moveSelection = []
+    movable = []
+    removeOnClick = nil
     preview = nil
     start = nil
     needsDisplay = true

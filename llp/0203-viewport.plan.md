@@ -257,4 +257,6 @@
 
 [Move a macOS rectangle on its first press](../evidence/0203.md#move-a-macos-rectangle-on-its-first-press) checks drag events arriving before the selection reply.
 
-Next in step 3, shift-select and move macOS rectangles.
+[Shift-select and move macOS rectangles](../evidence/0203.md#shift-select-and-move-macos-rectangles) checks active group movement, cancellation and Undo.
+
+Next in step 3, move rectangles on the first press in another macOS pane.

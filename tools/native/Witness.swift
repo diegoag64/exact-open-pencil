@@ -899,6 +899,70 @@ extension Board {
           print("turned rectangle passed")
           return
         }
+        if trial == "shift-move" {
+          guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
+          let first = rows[0], second = rows[1]
+          let ids = [first.id, second.id]
+          let box = project(first.box)
+          @MainActor func fire(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat = 0, shift: Bool = false) {
+            let point = convert(CGPoint(x: box.minX + x, y: box.midY + y), to: nil)
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? [.shift] : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            switch type {
+            case .leftMouseDown: mouseDown(with: event)
+            case .leftMouseDragged: mouseDragged(with: event)
+            default: mouseUp(with: event)
+            }
+          }
+          fire(.leftMouseDown, 20)
+          fire(.leftMouseUp, 20)
+          try await settle()
+          fire(.leftMouseDown, 90, shift: true)
+          fire(.leftMouseUp, 90)
+          try await settle()
+          guard state?.selection == ids, !xField.isEnabled else { throw Failure("Missing Shift add") }
+          fire(.leftMouseDown, 20, shift: true)
+          fire(.leftMouseDragged, 22, 1)
+          fire(.leftMouseUp, 22, 1)
+          try await settle()
+          guard state?.selection == [second.id], state?.revision == 0 else { throw Failure("Shift remove") }
+          fire(.leftMouseDown, 20, shift: true)
+          fire(.leftMouseDragged, 29, 6, shift: true)
+          fire(.leftMouseUp, 30, 6)
+          try await settle()
+          guard state?.selection == Array(ids.reversed()), state?.rows.map({ $0.x }) == [9, 49, 80],
+                state?.rows.map({ $0.y }) == [0, 0, 0], state?.revision == 1 else { throw Failure("Shift first move") }
+          fire(.leftMouseDown, 24, shift: true)
+          fire(.leftMouseDragged, 24, 12)
+          fire(.leftMouseUp, 24, 12)
+          try await settle()
+          guard state?.selection == Array(ids.reversed()), state?.rows.map({ $0.y }) == [12, 12, 0],
+                state?.revision == 2 else { throw Failure("Shift member move") }
+          history("undo")
+          try await settle()
+          guard state?.rows.map({ $0.x }) == [9, 49, 80], state?.rows.map({ $0.y }) == [0, 0, 0]
+            else { throw Failure("Group undo") }
+          let group = [rows[2].id, first.id, second.id]
+          apply(["kind": "select", "ids": group])
+          try await settle()
+          let revision = state?.revision
+          fire(.leftMouseDown, 24)
+          fire(.leftMouseDragged, 33, 7)
+          cancelOperation(nil)
+          fire(.leftMouseUp, 33, 7)
+          try await settle()
+          guard state?.revision == revision, state?.selection == group,
+                state?.rows.map({ $0.x }) == [9, 49, 80] else { throw Failure("Group cancellation") }
+          fire(.leftMouseDown, 24)
+          fire(.leftMouseDragged, 33, 7)
+          fire(.leftMouseUp, 33, 7)
+          try await settle()
+          guard state?.selection == group, state?.rows.map({ $0.x }) == [18, 58, 80],
+                state?.rows.map({ $0.y }) == [7, 7, 0] else { throw Failure("Locked group member") }
+          print("shift move passed")
+          return
+        }
         if trial == "locked-rectangles" {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Missing stack") }
           let top = project(rows[2].box)
