@@ -6834,6 +6834,24 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
         return [...ids.map(id => graph.getNode(id).parentId), graph.getPages()[0].id];
       }, [id, ids.get("Dark A chip")]);
       const [light, dark, page] = parents;
+      const section = await worker.evaluate(id => self.viewportTestGraph().getNode(id).parentId, light);
+      for (const target of [id, light, section]) {
+        for (const opacity of [0, 1]) {
+          await press(460, 400, "Dark B chip");
+          await worker.evaluate(({ target, opacity }) => {
+            self.viewportTestGraph().updateNode(target, { opacity });
+          }, { target, opacity });
+          await canvas.press("Escape");
+          await board.waitFor();
+          const [a, b] = await chips();
+          assert.deepEqual(b, original[1]);
+          if (opacity) assert.deepEqual(a, original[0]);
+          else if (target === section) assert.equal(a[3], 0);
+          else assert.notDeepEqual(a, original[0]);
+          assert.equal(await tab.evaluate(() => window.liveBitmaps()), target === section && !opacity ? 1 : 2);
+        }
+      }
+      console.log(engine, "nested and section opacity passed");
       // Move between sections at the same local coordinates. Then lift
       // the chip out to the page and back at the same world coordinates.
       for (const [parent, preserve] of [[dark, false], [light, false], [page, true], [light, true]]) {
@@ -7809,7 +7827,7 @@ async function gridWheel(browser, engine) {
     // without changing the fill to catch stale pixels and stale offsets.
     const blue = { r: 0, g: 0, b: 1, a: 1 };
     const outline = { type: "SOLID", color: blue, visible: true, opacity: 1, align: "OUTSIDE", weight: 4 };
-    async function updateRaster(changes, expected = [selection], preview = false) {
+    async function updateRaster(changes, expected = [selection], preview = false, count = live) {
       await tab.locator('.layers button[data-layer="' + selection + '"]').click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), selection);
@@ -7822,8 +7840,18 @@ async function gridWheel(browser, engine) {
       await canvas.press("Escape");
       await board.waitFor();
       assert.deepEqual(await tab.evaluate(() => window.gridRasters.flat()), expected);
-      assert.equal(await tab.evaluate(() => window.liveBitmaps()), live);
+      assert.equal(await tab.evaluate(() => window.liveBitmaps()), count);
     }
+    for (const [opacity, alpha, transient] of [[0.5, 128, true], [0, 0, false], [1, 255, false]]) {
+      await updateRaster({ opacity }, opacity ? [selection] : [], transient, opacity ? live : live - 1);
+      const sample = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+        return ctx.getImageData(e + 25, f + 25, 1, 1).data[3];
+      });
+      assert.equal(sample, alpha);
+      console.log(engine, "layer opacity", opacity, sample);
+    }
+    assert(await canvas.evaluate(c => c.toDataURL()) === clean);
     // Root translation only changes the placement of an existing image.
     await updateRaster({ x: 4 }, []);
     assert.deepEqual(await canvas.evaluate(c => {

@@ -76,7 +76,7 @@ const rasterFields = new Set([
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
-  "fills", "strokes", "independentStrokeWeights",
+  "opacity", "fills", "strokes", "independentStrokeWeights",
   "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight",
 ]);
 
@@ -464,11 +464,11 @@ async function projection(index = chapter, prepared) {
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
   }
   for (const image of images) rendered.add(image.id);
-  // Remember the absence of paint until a fill or stroke changes.
-  // A transparent layer with paints may instead be waiting for opacity.
+  // Opacity, fill and stroke changes invalidate these empty entries.
+  // A container with no own paint may still gain visible children.
   for (const id of clearedImages) {
     const node = graph.getNode(id);
-    if (!node.fills.length && !node.strokes.length) rendered.add(id);
+    if (node.opacity === 0 || (node.type === "RECTANGLE" && !node.fills.length && !node.strokes.length)) rendered.add(id);
   }
   for (const id of retired) clearedImages.push(id);
   retired.clear();
@@ -491,8 +491,8 @@ async function render(rows) {
       await renderer.prepareForExport(graph, node.parentId, ids);
       withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
         const bounds = exportBounds(graph, ids);
-        // Keep unpainted rectangles selectable without an empty PNG.
-        if (!bounds && node.type === "RECTANGLE") {
+        // Keep unpainted layers selectable without an empty PNG.
+        if (!bounds && (node.type === "RECTANGLE" || container(node))) {
           // The host may still hold the layer's previous painted image.
           clearedImages.push(row.id);
           return;
