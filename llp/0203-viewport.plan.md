@@ -33,4 +33,6 @@
 
 [Wheel navigation in split panes](../evidence/0203.md#wheel-navigation-in-split-panes) checks independent moves and wheel activation.
 
-Next in step 1, check web Space drag panning and cancellation.
+[Drag the active web canvas](../evidence/0203.md#drag-the-active-web-canvas) checks Space and middle-button dragging with cancellation.
+
+Next in step 1, check panning from an inactive split view.

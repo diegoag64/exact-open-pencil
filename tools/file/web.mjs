@@ -5201,6 +5201,65 @@ async function compactDrawer(browser, engine) {
   }
 }
 
+async function dragPan(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("insert").click();
+    const board = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await board.waitFor();
+    await canvas.focus();
+    const selection = await board.getAttribute("data-selection");
+    assert(selection);
+    const box = await canvas.boundingBox();
+    async function check(x, y) {
+      assert.deepEqual(await canvas.evaluate(el => {
+        const m = el.getContext("2d").getTransform();
+        return [m.e, m.f];
+      }), [x, y], engine + " drag origin");
+    }
+    await tab.mouse.move(box.x + 68, box.y + 80);
+    await tab.keyboard.down("Space");
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + 118, box.y + 96);
+    await check(82, 56);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await check(32, 40);
+    await tab.keyboard.press("Escape");
+    // Re-grab the selected rectangle without releasing Space.
+    await tab.mouse.move(box.x + 68, box.y + 80);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + 98, box.y + 100);
+    await check(62, 60);
+    await tab.keyboard.up("Space");
+    await tab.mouse.up();
+    await board.waitFor();
+    await check(62, 60);
+    await tab.mouse.down({ button: "middle" });
+    await tab.mouse.move(box.x + 78, box.y + 70);
+    await tab.mouse.up({ button: "middle" });
+    await board.waitFor();
+    await check(42, 30);
+    assert.equal(await board.getAttribute("data-selection"), selection);
+    await byId("home").click();
+    await byId("file-search").waitFor();
+    await byId(/^tab-/).click();
+    await tab.locator("canvas:focus").waitFor();
+    await check(42, 30);
+  } finally {
+    await tab.close();
+  }
+}
+
 async function splitWheel(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -5829,6 +5888,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
   await splitWheel(browser, engine);
+  await dragPan(browser, engine);
   await wheelPan(browser, engine);
   await dragCancellation(browser, engine);
   await workspaceAccessibility(browser, engine);

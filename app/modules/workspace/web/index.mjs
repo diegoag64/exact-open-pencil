@@ -311,9 +311,15 @@ class Workspace {
       }
     };
     window.addEventListener("beforeunload", this.beforeUnload);
+    this.releaseHand = () => {
+      if (this.hand && !this.drag?.pan) this.hand.style.cursor = "";
+      this.hand = null;
+    };
     this.cancelMove = () => {
+      this.releaseHand();
       if (!this.drag) return;
       const { canvas, pointer } = this.drag;
+      if (this.drag.pan) canvas.style.cursor = "";
       this.drag = null;
       if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
       this.paint();
@@ -494,7 +500,7 @@ class Workspace {
     }
     output.scrollTop = 0;
   }
-  async run(action, editing = false, wheel = false) {
+  async run(action, editing = false, navigating = false) {
     if (this.busy || this.closed) return;
     let followUp;
     this.busy = true;
@@ -502,10 +508,10 @@ class Workspace {
     if (!editing) {
       for (const field of this.fields) field.disabled = true;
     }
-    this.wheeling = wheel;
+    this.navigating = navigating;
     this.editing = editing;
     this.host.setAttribute("aria-busy", "true");
-    if (!wheel) {
+    if (!navigating) {
       this.notice(operationLabels[this.language].working);
       this.showingWorking = true;
     }
@@ -517,7 +523,7 @@ class Workspace {
     } finally {
       this.pendingEdits.length = 0;
       this.afterEdit = undefined;
-      this.wheeling = this.editing = this.busy = false;
+      this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
     }
@@ -776,9 +782,9 @@ class Workspace {
     // A toolbar click can blur a number input and start a move before the click fires.
     // Keep the picker inside the user gesture. Only the selected file can wait for a move.
     if (name === "choose" && this.editing && !this.closed) return this.file.click();
-    // Keep the next command while a wheel frame owns the worker. Camera
+    // Keep the next command while navigation owns the worker. Camera
     // changes must not trigger the unsaved-edit guard.
-    if (this.wheeling && !this.closed) {
+    if (this.navigating && !this.closed) {
       if (name === "choose") return this.file.click();
       this.afterEdit ??= [name, args];
       return;
@@ -1210,7 +1216,7 @@ class Workspace {
       }),
     );
     if (focused) (restore || this.activeCanvas()).focus();
-    if (!this.wheeling) this.showRevision();
+    if (!this.navigating) this.showRevision();
     this.inspect();
     this.paint();
   }
@@ -1498,7 +1504,9 @@ class Workspace {
     };
     const left = pane.left = anchor?.left ?? offset(width, x, w, 32, camera?.x);
     const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
-    ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
+    const preview = this.drag?.canvas === canvas && this.drag.pan;
+    ctx.setTransform(scale * ratio, 0, 0, scale * ratio,
+      (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
     for (const row of rows) {
       const { x, y } = this.drag?.id === row.id ? this.drag : row;
       const { bitmap, dx, dy } = this.images.get(row.id);
@@ -1559,7 +1567,11 @@ class Workspace {
       y: center(pane.canvas.clientHeight, pane.top, dy, point?.y),
       zoom,
     };
-    this.run(async () => {
+    this.navigate(index, camera);
+  }
+  navigate(index, camera) {
+    const pane = this.panes[index];
+    return this.run(async () => {
       await this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision });
       // Keep keyboard zoom and page shortcuts on the newly active canvas.
       if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
@@ -1581,14 +1593,27 @@ class Workspace {
         this.focusPane(index);
     };
     c.onpointerdown = (e) => {
-      if (!this.state || this.state.tour || this.drag || this.resizing || e.button !== 0) return;
+      if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
+      if (e.button === 1 || this.hand === c) {
+        e.preventDefault();
+        if (this.busy || pane.scale < minZoom || index !== (this.state.activePane ?? 0)) return;
+        c.focus();
+        if (this.busy) return;
+        this.cancelWheel();
+        c.setPointerCapture(e.pointerId);
+        c.style.cursor = "grabbing";
+        const { left, top } = pane;
+        this.drag = { canvas: c, pointer: e.pointerId, pan: { left, top },
+          startX: e.clientX - left, startY: e.clientY - top };
+        return;
+      }
       this.cancelWheel();
       const x = (e.offsetX - pane.left) / pane.scale,
         y = (e.offsetY - pane.top) / pane.scale;
       const hit = [...(this.state.panePages?.[index] ?? this.state).rows]
         .reverse()
         .find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
-      if (this.state.paneSelections && (index !== this.state.activePane || this.wheeling)) {
+      if (this.state.paneSelections && (index !== this.state.activePane || this.navigating)) {
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
         e.preventDefault();
@@ -1607,6 +1632,11 @@ class Workspace {
     };
     c.onpointermove = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.pan) {
+        this.drag.pan.left = e.clientX - this.drag.startX;
+        this.drag.pan.top = e.clientY - this.drag.startY;
+        return this.paint();
+      }
       const row = this.selected();
       this.drag.x = row.x + Math.round((e.clientX - this.drag.startX) / pane.scale);
       this.drag.y = row.y + Math.round((e.clientY - this.drag.startY) / pane.scale);
@@ -1615,20 +1645,50 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       c.onpointermove(e);
-      const { x, y, id } = this.drag;
+      const { x, y, id, pan } = this.drag;
       this.drag = null;
+      if (pan) {
+        c.style.cursor = this.hand === c ? "grab" : "";
+        if (pan.left === pane.left && pan.top === pane.top) return;
+        const camera = {
+          x: (c.clientWidth / 2 - pan.left) / pane.scale,
+          y: (c.clientHeight / 2 - pan.top) / pane.scale,
+          zoom: pane.scale,
+        };
+        return this.navigate(index, camera);
+      }
       this.apply({ kind: "move", id, x, y });
     };
+    c.onkeyup = e => {
+      if (e.code === "Space") this.releaseHand();
+    };
     c.onblur = () => {
+      if (this.hand === c) this.releaseHand();
       if (this.drag?.canvas === c) this.cancelMove();
     };
     c.onpointercancel = c.onlostpointercapture = e => {
       if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) this.cancelMove();
     };
     c.onkeydown = (e) => {
-      if (e.key === "Escape" && !e.isComposing) this.cancelMove();
+      if (e.key === "Escape" && !e.isComposing && this.drag) {
+        const hand = this.drag?.pan && this.hand;
+        this.cancelMove();
+        // Cancelling a preview must not turn a held Space into a layer edit.
+        if (hand) {
+          this.hand = hand;
+          hand.style.cursor = "grab";
+        }
+      }
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      if (!mod && e.code === "Space") {
+        e.preventDefault();
+        if (!this.drag && !e.repeat) {
+          this.hand = c;
+          c.style.cursor = "grab";
+        }
+        return;
+      }
       const key = e.key.toLowerCase();
       if (!mod && !e.shiftKey && (key === "pageup" || key === "pagedown")) {
         e.preventDefault();
