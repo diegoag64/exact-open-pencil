@@ -547,6 +547,10 @@ extension Board {
           try testGradientImages()
           return
         }
+        if trial == "paint-filters" {
+          try testImageFilters()
+          return
+        }
         if trial == "paint-images" {
           try testPaintImages()
           return
@@ -3584,6 +3588,41 @@ extension Board {
       print("gradient raster", index, expected.count)
     }
     print("paint ramps passed")
+  }
+
+  private func testImageFilters() throws {
+    struct Sample: Decodable {
+      let y: Int
+      let expected: [[Int]]
+    }
+    let data = try Data(contentsOf: folder.appendingPathComponent("filters.json"))
+    let samples = try JSONDecoder().decode([Sample].self, from: data)
+    guard samples.count == 19, let rows = state?.rows, rows.count == samples.count,
+          let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure("Missing filters") }
+    for (index, sample) in samples.enumerated() {
+      let width = index < 15 ? 16 : 12
+      guard sample.y == index * 4, sample.expected.count == width,
+            let row = rows.first(where: { $0.y == CGFloat(sample.y) }),
+            let (image, offset) = pictures[row.id], offset == .zero,
+            let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+            cg.width == width, cg.height == 1,
+            let context = CGContext(data: nil, width: width, height: 1,
+              bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let storage = context.data else { throw Failure("Missing filter row \(index)") }
+      context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: 1))
+      try withExtendedLifetime(context) {
+        let bytes = storage.assumingMemoryBound(to: UInt8.self)
+        for (x, rgb) in sample.expected.enumerated() {
+          guard rgb.count == 3, bytes[x * 4 + 3] == 255 else { throw Failure("Filter alpha") }
+          for c in 0..<3 where abs(Int(bytes[x * 4 + c]) - rgb[c]) > 1 {
+            throw Failure("Filter row \(index), pixel \(x), channel \(c)")
+          }
+        }
+      }
+      print("filter row", index, width)
+    }
+    print("paint filters passed")
   }
 
   private func testPaintImages() throws {

@@ -159,4 +159,6 @@
 
 [Compare filtered images with Figma samples](../evidence/0205.md#compare-filtered-images-with-figma-samples) checks 19 filter settings.
 
-Next in step 1, check adjusted images on AppKit.
+[Check adjusted images on AppKit](../evidence/0205.md#check-adjusted-images-on-appkit) checks the 19 decoded strips.
+
+Next in step 1, check glass and progressive blur inside frames.

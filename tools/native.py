@@ -881,6 +881,13 @@ def verify_paint(product, work):
     (work / "overlap-gradient.json").rename(ramps / "gradient.json")
     result = launch(product, ramps, "paint-ramps", "wait:5000", "light")
     assert "paint ramps passed" in result, result
+    filters = work / "filters"
+    filters.mkdir()
+    (filters / "welcome.done").touch()
+    (work / "overlap-filters.fig").rename(filters / "gold-preview.fig")
+    (work / "overlap-filters.json").rename(filters / "filters.json")
+    result = launch(product, filters, "paint-filters", "wait:5000", "light")
+    assert "paint filters passed" in result, result
     images = work / "images"
     images.mkdir()
     (images / "welcome.done").touch()
