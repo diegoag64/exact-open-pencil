@@ -87,4 +87,6 @@
 
 [Retry a failed image decode](../evidence/0205.md#retry-a-failed-image-decode) avoids replaying an edit on web.
 
-Next in step 1, check AppKit redo in a split view.
+[Redo in an inactive AppKit pane](../evidence/0205.md#redo-in-an-inactive-appkit-pane) checks the inactive canvas on macOS.
+
+Next in step 1, recover from failed web image batches.

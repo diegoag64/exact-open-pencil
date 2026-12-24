@@ -4324,6 +4324,27 @@ extension Board {
     try await settle()
     try await page(true)
     guard state?.pageName == "Details" else { throw Failure("Second split") }
+    // Cover the top strip of Detail, above the saved rectangle.
+    // Undo here, then redo while the other page still has focus.
+    apply(["kind": "create", "name": "Top strip", "x": 20, "y": 2, "width": 40, "height": 16])
+    try await settle()
+    guard let strip = state?.selection.first, pictures[strip] != nil else { throw Failure("Missing strip") }
+    history("undo")
+    try await settle()
+    guard pictures[strip] == nil else { throw Failure("Retained strip") }
+    paneCommand("focusPane", index: 0)
+    try await settle()
+    history("redo")
+    try await settle()
+    guard state?.activePane == 0, state?.revision == 3, pictures[strip] != nil,
+          state?.visibleLayers(in: 1).contains(where: { $0.id == strip }) == true
+      else { throw Failure("Inactive page image") }
+    cacheDisplay(in: bounds, to: rep)
+    let restored = try pixel(1, CGPoint(x: 40, y: 10))
+    guard restored.blueComponent - restored.greenComponent > 0.1,
+          restored.greenComponent - restored.redComponent > 0.1
+      else { throw Failure("Inactive page pixel: \(restored)") }
+    print("inactive page redo", restored)
     print("page-visits passed")
   }
 
