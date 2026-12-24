@@ -249,4 +249,6 @@
 
 [Hold Space to pan the macOS canvas](../evidence/0203.md#hold-space-to-pan-the-macos-canvas) checks keyboard hand panning and early key release.
 
+[Check flipped macOS border winding](../evidence/0203.md#check-flipped-macos-border-winding) checks the two mirrored maximum edges.
+
 Next in step 3, check the macOS split pan preview.

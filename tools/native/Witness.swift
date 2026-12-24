@@ -863,6 +863,23 @@ extension Board {
               move(x, y)
               guard (hover?.id == row.id) == expected else { throw Failure("Side hit mismatch at \(x), \(y)") }
             }
+            // A flip swaps the half-open winding edge in display space.
+            for horizontal in [true, false] {
+              let json = """
+              {"id":"flip","name":"Box","x":0,"y":0,"width":100,"height":100,
+               "outline":{"cornerRadius":0,"topLeftRadius":0,"topRightRadius":0,
+               "bottomLeftRadius":0,"bottomRightRadius":0,"independentCorners":false,
+               "flipX":\(horizontal),"flipY":\(!horizontal),"fills":[],
+               "strokes":[{"weight":1,"align":"OUTSIDE"}],"independentStrokeWeights":true,
+               "borderTopWeight":\(horizontal ? 12 : 0),"borderLeftWeight":\(horizontal ? 0 : 12)}}
+              """
+              let layer = try JSONDecoder().decode(Layer.self, from: Data(json.utf8))
+              for position: CGFloat in [0, 100] {
+                let p = horizontal ? CGPoint(x: position, y: 4) : CGPoint(x: 4, y: position)
+                guard (layer.hit(at: p, scale: 1) != nil) == (position == 0)
+                  else { throw Failure("Flipped winding") }
+              }
+            }
             print("sides hover passed")
             return
           }

@@ -126,7 +126,10 @@ struct Layer: Decodable {
       if !outline.fills.isEmpty && distance <= pad { return self }
       // Core winding excludes the maximum edges. On an unpainted
       // side this determines which adjacent stroke can reach the point.
-      let inside = distance <= 0 && local.x < width && local.y < height
+      // With axes, the inverse transform already removed the flip.
+      let insideX = axes == nil && outline.flipX ? local.x > 0 : local.x < width
+      let insideY = axes == nil && outline.flipY ? local.y > 0 : local.y < height
+      let inside = distance <= 0 && insideX && insideY
       let radii = fittedRadii ?? [0, 0, 0, 0]
       let offsets = [local.y, width - local.x, height - local.y, local.x]
       for i in 0..<4 where weights[i] > 0 {
