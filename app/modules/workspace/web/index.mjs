@@ -2102,7 +2102,7 @@ class Workspace {
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
-  canvasHit(index, e, includeLocked = false, background = false, guide = false, drill = false) {
+  canvasHit(index, e, includeLocked = false, background = false, guide = false, drill = false, pendingSelection) {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
@@ -2149,7 +2149,7 @@ class Workspace {
         // A frame in a section is already open. Its empty interior starts
         // a local marquee, while a secondary press selects the frame.
         if (row.section) {
-          const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+          const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
           // Find painted content first. A normal click stops at the first
           // closed frame, a double-click enters just one more level.
           const sectionHit = (parent, enter) => {
@@ -2226,7 +2226,7 @@ class Workspace {
           if (row.locked) return row;
           // Keep ancestors of the selection open. A double-click enters
           // the first closed frame, while Command follows the full path.
-          const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+          const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
           const deep = !includeLocked && (e.metaKey || e.ctrlKey);
           let current = child, enter = drill;
           while (!guide && current.contents && !current.locked) {
@@ -2690,8 +2690,14 @@ class Workspace {
       const drag = this.drag;
       if (e.button !== 0 || e.shiftKey || e.detail < 2) return;
       // The first press can still be selecting this frame in the worker.
-      if (!drag && nestedPress && this.canvasHit(index, e, false, true)?.id === nestedPress) {
-        const hit = this.canvasHit(index, e, false, true, false, true);
+      if (!drag && nestedPress) {
+        // A third press may arrive before either selection reply. Hit-test
+        // against the last queued level without changing the visible state.
+        const pending = [nestedPress];
+        if (this.canvasHit(index, e, false, true, false, false, pending)?.id !== nestedPress) return;
+        const hit = this.canvasHit(index, e, false, true, false, true, pending);
+        if (!hit) return;
+        nestedPress = hit.id;
         this.pendingEdits.push({ selection: [hit.id] });
         e.preventDefault();
         return;

@@ -10205,6 +10205,10 @@ async function nestedBoard(browser, engine) {
     await check("Cell");
     await canvas.press("Escape");
     await check("");
+    await canvas.click({ position, clickCount: 3 });
+    await check("Label");
+    await canvas.press("Escape");
+    await check("");
     await canvas.click({ position, modifiers: ["Meta"] });
     await check("Label");
   } finally {

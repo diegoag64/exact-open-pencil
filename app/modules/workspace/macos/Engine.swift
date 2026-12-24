@@ -424,10 +424,10 @@ struct Snapshot: Decodable {
   // Layer.hit rejects hidden rows. Scan front to back without first
   // copying every visible layer, including for a hit on the front card.
   func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false,
-                deep: Bool = false, drill: Bool = false) -> Layer? {
+                deep: Bool = false, drill: Bool = false, pendingSelection: [String]? = nil) -> Layer? {
     // Double-click searches inside the plain hit. Only Command looks through it.
     for row in (panePages?[index].rows ?? rows).reversed() {
-      let ids = paneSelections?[index] ?? selection
+      let ids = pendingSelection ?? paneSelections?[index] ?? selection
       guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep,
                               drill: drill, selected: ids) else {
         if (row.section == true || row.contents != nil) && row.marqueeScope(at: point, scale: scale) != nil { return nil }

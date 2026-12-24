@@ -579,6 +579,13 @@ final class Board: NSView, NSTextFieldDelegate {
     let map: Pane
     let viewport: CGRect
   }
+  // A subsequent click can advance an outstanding drill before its
+  // first selection reply. Never replace a different queued command.
+  private final class DrillTarget {
+    var id: String
+    init(_ id: String) { self.id = id }
+  }
+  private var queuedDrill: DrillTarget?
   private var nestedPress: (index: Int, id: String)?
   private var activatingMap: Int?
   private var mapGrab: (view: Overview, ratio: CGFloat, offset: CGPoint)?
@@ -1579,6 +1586,7 @@ final class Board: NSView, NSTextFieldDelegate {
       steppingSibling = false
       activatingMap = nil
       nestedPress = nil
+      queuedDrill = nil
       pendingPosition = nil
       editingPosition = false
       applyingHistory = false
@@ -2350,7 +2358,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if busy && !editingPosition && !sendingWheel {
       // Queue only a selection. Replaying a full press after mouse-up
       // could arm a drag if the second click straddled a layer edge.
-      if let frame = nestedPress, !secondary, event.clickCount == 2, afterEdit == nil,
+      if let frame = nestedPress, !secondary, event.clickCount >= 2, afterEdit == nil || queuedDrill != nil,
          event.modifierFlags.intersection([.shift, .command]).isEmpty {
         let surfaces = panes.isEmpty ? [singlePane] : panes
         guard surfaces.indices.contains(frame.index) else { return }
@@ -2359,13 +2367,22 @@ final class Board: NSView, NSTextFieldDelegate {
         let delta = displayedPan(in: frame.index)
         let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                             y: (p.y - pane.origin.y - delta.y) / pane.scale)
+        let previous = queuedDrill?.id ?? frame.id
         guard pane.bounds.contains(p),
-              state.layerHit(in: frame.index, at: world, scale: pane.scale)?.id == frame.id,
-              let target = state.layerHit(in: frame.index, at: world, scale: pane.scale, drill: true) else { return }
+              state.layerHit(in: frame.index, at: world, scale: pane.scale, pendingSelection: [previous])?.id == previous,
+              let target = state.layerHit(in: frame.index, at: world, scale: pane.scale,
+                                          drill: true, pendingSelection: [previous]) else { return }
+        if let queuedDrill {
+          queuedDrill.id = target.id
+          return
+        }
+        let queued = DrillTarget(target.id)
+        queuedDrill = queued
         afterEdit = { [weak self] in
           guard let self, let current = self.state, (current.activePane ?? 0) == frame.index,
                 current.selection.contains(frame.id) else { return }
-          self.apply(["kind": "select", "ids": [target.id]])
+          self.apply(["kind": "select", "ids": [queued.id]])
+          if self.busy { self.nestedPress = (frame.index, queued.id) }
         }
         return
       }
@@ -2501,10 +2518,11 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     let selected = state.paneSelections?[index] ?? state.selection
     let rows = state.panePages?[index].rows ?? state.rows
-    if event.clickCount == 2, !event.modifierFlags.contains(.shift),
+    if event.clickCount >= 2, !event.modifierFlags.contains(.shift),
        let hit, hit.nested == true, selected.contains(hit.id), index == (state.activePane ?? 0),
        let target = state.layerHit(in: index, at: world, scale: pane.scale, drill: true) {
       apply(["kind": "select", "ids": [target.id]])
+      if busy { nestedPress = (index, target.id) }
       return
     }
     if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {

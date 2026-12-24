@@ -569,4 +569,6 @@
 
 [Enter a nested board](../evidence/0203.md#enter-a-nested-board) keeps a selected frame closed and follows one level per double-click.
 
-Next in step 3, keep rapid clicks in order across delayed selection replies.
+[Keep rapid nested clicks in order](../evidence/0203.md#keep-rapid-nested-clicks-in-order) advances the pending selection on the third press even when replies are outstanding.
+
+Next in step 3, refresh nested hover on Command without pointer motion.
