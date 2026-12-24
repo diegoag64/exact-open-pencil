@@ -791,6 +791,40 @@ extension Board {
           print("page guide passed")
           return
         }
+        if trial == "frame-guide" {
+          guard let window, let frame = state?.rows.first, frame.parts != nil, scale == 1
+            else { throw Failure("Missing guide owner") }
+          let box = project(frame.box)
+          @MainActor func drop(_ x: CGFloat, _ y: CGFloat) async throws {
+            let point = CGPoint(x: box.minX + x, y: box.minY + y)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+              let at = type == .leftMouseDown ? CGPoint(x: 10, y: point.y) : point
+              let e = NSEvent.mouseEvent(with: type, location: convert(at, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              if type == .leftMouseDown { mouseDown(with: e) }
+              else if type == .leftMouseDragged { mouseDragged(with: e) }
+              else { mouseUp(with: e) }
+            }
+            try await settle()
+          }
+          try await drop(55, 55)
+          guard state?.rows.first?.guides?.first?.position == 55, state?.guides?.isEmpty == true
+            else { throw Failure("Child guide ownership") }
+          try await drop(125, 130)
+          guard state?.guides?.first?.position == frame.x + 125 else { throw Failure("Sibling guide") }
+          if frame.hasPaint == true {
+            try await drop(153, 130)
+            guard state?.rows.first?.guides?.last?.position == 153 else { throw Failure("Guide hit padding") }
+          } else {
+            try await drop(400, 50)
+            guard state?.revision == 2 else { throw Failure("Read-only guide drop") }
+            try await drop(153, 130)
+            guard state?.guides?.last?.position == frame.x + 153 else { throw Failure("Clear frame guide") }
+          }
+          print("frame guide passed")
+          return
+        }
         if trial == "guide-lines" {
           guard let window, let frame = state?.rows.first, frame.parts != nil, scale == 1
             else { throw Failure("Expected guide frame") }

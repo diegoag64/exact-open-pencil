@@ -310,6 +310,8 @@ final class Board: NSView, NSTextFieldDelegate {
     let index: Int
     let pane: Pane
     let axis: String
+    var owner: Layer?
+    var started = false
     var position: CGFloat?
   }
   private var guideDrag: GuideDrag?
@@ -1038,17 +1040,24 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       if let drag = guideDrag, drag.index == index, let position = drag.position {
         NSColor(srgbRed: 26/255, green: 115/255, blue: 242/255, alpha: 1).setStroke()
-        let path = NSBezierPath()
-        if drag.axis == "x" {
-          let x = pane.origin.x + position * pane.scale
-          path.move(to: CGPoint(x: x, y: pane.bounds.minY))
-          path.line(to: CGPoint(x: x, y: pane.bounds.maxY))
-        } else {
-          let y = pane.origin.y + position * pane.scale
-          path.move(to: CGPoint(x: pane.bounds.minX, y: y))
-          path.line(to: CGPoint(x: pane.bounds.maxX, y: y))
+        let area = drag.owner.map { pane.project($0.box) }
+        let origin = area?.origin ?? pane.origin
+        func line(in bounds: CGRect, dashed: Bool) {
+          let path = NSBezierPath()
+          if dashed { path.setLineDash([3, 4], count: 2, phase: 0) }
+          if drag.axis == "x" {
+            let x = origin.x + position * pane.scale
+            path.move(to: CGPoint(x: x, y: bounds.minY))
+            path.line(to: CGPoint(x: x, y: bounds.maxY))
+          } else {
+            let y = origin.y + position * pane.scale
+            path.move(to: CGPoint(x: bounds.minX, y: y))
+            path.line(to: CGPoint(x: bounds.maxX, y: y))
+          }
+          path.stroke()
         }
-        path.stroke()
+        if let area { line(in: area, dashed: false) }
+        line(in: pane.bounds, dashed: area != nil)
       }
       if rulersVisible { drawRulers(in: pane, delta: delta, selection: selectedBounds) }
       NSGraphicsContext.restoreGraphicsState()
@@ -1797,7 +1806,8 @@ final class Board: NSView, NSTextFieldDelegate {
     if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
       if let active = state.activePane, active != index {
         paneCommand("focusPane", index: index)
-      } else if !secondary, !busy, !state.framed, !hiddenGuides.contains(active),
+      } else if !secondary, !busy, !hiddenGuides.contains(active),
+                !state.framed || state.rows.first?.parts != nil,
                 (p.x < pane.bounds.minX + 20) != (p.y < pane.bounds.minY + 20),
                 window?.makeFirstResponder(self) == true, !busy {
         start = p
@@ -1931,8 +1941,19 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
     if let drag = guideDrag {
-      guard drag.position != nil || hypot(p.x - start.x, p.y - start.y) >= 3 else { return }
-      guideDrag?.position = (drag.axis == "x" ? p.x - drag.pane.origin.x : p.y - drag.pane.origin.y) / drag.pane.scale
+      guard drag.started || hypot(p.x - start.x, p.y - start.y) >= 3 else { return }
+      guideDrag?.started = true
+      let pane = drag.pane
+      let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
+      let hit = state?.rows.reversed().lazy.compactMap { $0.hit(at: world, scale: pane.scale, guide: true) }.first
+      let owner = hit?.nested == true || hit?.parts != nil ? state?.rows.first : nil
+      guideDrag?.owner = owner
+      if hit?.frame == true && hit?.parts == nil {
+        // A read-only card blocks the drop, including page fallback.
+        guideDrag?.position = nil
+      } else {
+        guideDrag?.position = drag.axis == "x" ? world.x - (owner?.x ?? 0) : world.y - (owner?.y ?? 0)
+      }
       needsDisplay = true
       return
     }
@@ -1981,7 +2002,11 @@ final class Board: NSView, NSTextFieldDelegate {
       let area = drag.pane.bounds
       guard let position = drag.position, position.isFinite, area.contains(point),
             point.x >= area.minX + 20, point.y >= area.minY + 20 else { return }
-      apply(["kind": "addPageGuide", "axis": drag.axis, "position": position])
+      if let frame = drag.owner {
+        apply(["kind": "addFrameGuide", "id": frame.id, "axis": drag.axis, "position": position])
+      } else {
+        apply(["kind": "addPageGuide", "axis": drag.axis, "position": position])
+      }
       return
     }
     if let box = marquee {

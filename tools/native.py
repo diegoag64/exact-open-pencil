@@ -782,6 +782,8 @@ def verify_page_visits(product, folder):
     cards.mkdir()
     (cards / "welcome.done").touch()
     (work / "geometry.fig.cards.fig").rename(cards / "gold-preview.fig")
+    result = launch(product, cards, "frame-guide", "wait:5000", "light")
+    assert "frame guide passed" in result, result
     result = launch(product, cards, "mixed-card", "wait:5000", "light")
     assert "mixed card passed" in result, result
     result = launch(product, cards, "card-inspector", "wait:5000", "light")
@@ -808,6 +810,8 @@ def verify_page_visits(product, folder):
     keys.mkdir()
     (keys / "welcome.done").touch()
     (work / "geometry.fig.scope.fig").rename(keys / "gold-preview.fig")
+    result = launch(product, keys, "frame-guide", "wait:5000", "light")
+    assert "frame guide passed" in result, result
     result = launch(product, keys, "child-shift", "wait:5000", "light")
     assert "child shift passed" in result, result
     result = launch(product, keys, "guide-lines", "wait:5000", "light")

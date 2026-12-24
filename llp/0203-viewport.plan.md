@@ -293,4 +293,6 @@
 
 [Activate a macOS pane through a secondary ruler press](../evidence/0203.md#activate-a-macos-pane-through-a-secondary-ruler-press) checks right-click and Control-click.
 
-Next in step 3, drag guides onto macOS frames.
+[Drag guides onto macOS frames](../evidence/0203.md#drag-guides-onto-macos-frames) checks ownership and read-only drops.
+
+Next in step 3, check the last macOS guide preview before release.

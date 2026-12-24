@@ -102,15 +102,15 @@ struct Layer: Decodable {
     return path
   }
 
-  func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false) -> Layer? {
+  func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
     if let parts {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
                              point.y >= box.minY && point.y <= box.maxY) else { return nil }
       for child in parts.reversed() {
-        if let hit = child.hit(at: point, scale: scale, secondary: secondary) { return locked == true ? self : hit }
+        if let hit = child.hit(at: point, scale: scale, secondary: secondary, guide: guide) { return locked == true ? self : hit }
       }
-      guard secondary, hasPaint == true else { return nil }
+      guard secondary || guide, hasPaint == true else { return nil }
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
@@ -121,7 +121,7 @@ struct Layer: Decodable {
       else { return localBox.contains(local) ? self : nil }
     // Core LAYER_HIT_PAD is in screen points. Keep container clipping
     // exact. Match the web bounds check, then probe in local coordinates.
-    let pad = 3.5 / scale
+    let pad = guide ? 0 : 3.5 / scale
     if outline.independentStrokeWeights == true && !outline.strokes.isEmpty {
       var weights = [outline.borderTopWeight ?? 0, outline.borderRightWeight ?? 0,
                      outline.borderBottomWeight ?? 0, outline.borderLeftWeight ?? 0]
