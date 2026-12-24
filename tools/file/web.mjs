@@ -6085,6 +6085,85 @@ async function wheelPan(browser, engine) {
   }
 }
 
+async function layerHover(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const canvas = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await canvas.waitFor();
+    await byId("insert").click();
+    const board = tab.locator("[data-revision]");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const { x, y } = await canvas.boundingBox();
+    // Blank design at 100%, 32 × 40 margin, rectangle at (16, 20).
+    const start = [x + 32 + 16 + 40, y + 40 + 20 + 30];
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const selected = await pixels();
+    await tab.mouse.move(...start);
+    assert(await pixels() === selected, engine + " selected hover");
+    await canvas.click({ position: { x: 200, y: 170 } });
+    await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+    const initial = await pixels();
+    await tab.mouse.move(...start);
+    assert(await pixels() !== initial, engine + " hover missing");
+    const pixel = () => canvas.evaluate(c => [...c.getContext("2d").getImageData(47, 90, 1, 1).data]);
+    const edge = await pixel();
+    assert(edge[2] > edge[0] && edge[3] >= 120 && edge[3] < 140, engine + " one pixel outline " + edge);
+    await tab.mouse.move(10, 10);
+    assert(await pixels() === initial, engine + " hover on leave");
+    for (const key of ["Space", "z"]) {
+      await tab.mouse.move(...start);
+      await tab.keyboard.down(key);
+      assert(await pixels() === initial, engine + " hover with " + key);
+      await tab.keyboard.up(key);
+      await tab.mouse.move(10, 10);
+    }
+    assert.equal(await board.getAttribute("data-selection"), "");
+    assert.equal(await board.getAttribute("data-revision"), "1");
+    assert.equal(await board.getAttribute("data-undo"), "Create rectangle");
+    if (engine === "chromium") {
+      await byId("save").click();
+      await tab.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+      await byId("close").focus();
+      await tab.mouse.move(...start);
+      assert(await pixels() !== initial, "hover before closing");
+      await tab.keyboard.press("Enter");
+      await byId("file-search").waitFor();
+      assert.equal(await canvas.count(), 0, "released canvas still visible");
+
+      // Repeating the close with an unsaved neighbour must leave its worker usable.
+      await byId("home-new-design").click();
+      await canvas.waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+      await byId("tabbar-new").click();
+      await byId("home-new-design").click();
+      await canvas.waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await canvas.click({ position: { x: 200, y: 170 } });
+      await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+      await byId("save").click();
+      await tab.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+      await byId("close").focus();
+      await tab.mouse.move(...start);
+      assert(await pixels() !== initial, "hover before closing beside dirty tab");
+      await tab.keyboard.press("Enter");
+      await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+      await byId("insert").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function dragCancellation(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -6507,6 +6586,7 @@ async function localeSearch(browser, engine) {
   await pageCanvas(browser, engine);
   await wheelZoom(browser, engine);
   await heldZoom(browser, engine);
+  await layerHover(browser, engine);
   await rapidZoom(browser, engine);
   await viewportCursors(browser, engine);
   await splitHeldZoom(browser, engine);

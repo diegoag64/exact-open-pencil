@@ -55,4 +55,6 @@
 
 [Rapid zoom clicks](../evidence/0203.md#rapid-zoom-clicks) checks delayed camera replies and changing anchors.
 
-Next in step 1, check pointer hover feedback on supported layers.
+[Canvas hover outline](../evidence/0203.md#canvas-hover-outline) checks transient feedback without selection changes.
+
+Next in step 1, check hover feedback between layers and split canvases.

@@ -330,6 +330,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = () => {
+      this.clearHover();
       this.releaseZoom();
       this.cancelWheel();
       this.releaseHand();
@@ -965,6 +966,9 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
+      // removeTab may already have released the outgoing bitmaps. The
+      // incoming view will clear or repaint every canvas itself.
+      this.hover = null;
       this.cancelWheel();
       this.closeFileMenu();
       this.setDrawer("");
@@ -1200,6 +1204,7 @@ class Workspace {
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
     this.previews.updated(this.active);
+    this.hover = null;
     this.state = state;
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
@@ -1537,6 +1542,12 @@ class Workspace {
         ctx.strokeRect(x, y, row.width, row.height);
       }
     }
+    if (this.hover?.index === index) {
+      const { x, y, width, height } = this.hover.row;
+      ctx.lineWidth = 1 / scale;
+      ctx.strokeStyle = "#285df6";
+      ctx.strokeRect(x, y, width, height);
+    }
     const marquee = this.drag?.canvas === canvas && this.drag.marquee;
     if (marquee) {
       const { x, y, width, height } = marquee;
@@ -1552,6 +1563,19 @@ class Workspace {
       ctx.strokeRect(x, y, width, height);
       ctx.restore();
     }
+  }
+  clearHover() {
+    if (!this.hover) return;
+    const { index } = this.hover;
+    this.hover = null;
+    if (!this.closed && this.state) this.paintPane(this.panes[index], index);
+  }
+  canvasHit(index, e) {
+    const pane = this.panes[index];
+    const x = (e.offsetX - pane.left) / pane.scale;
+    const y = (e.offsetY - pane.top) / pane.scale;
+    return (this.state.panePages?.[index] ?? this.state).rows.findLast(r =>
+      x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
   }
   beginZoom(index, event) {
     const pane = this.panes[index];
@@ -1606,6 +1630,7 @@ class Workspace {
       this.wheelFrame ??= requestAnimationFrame(() => this.flushWheel());
   }
   queueWheel(index, step, event) {
+    this.clearHover();
     const pane = this.panes[index];
     const pending = this.wheelFrames.get(index) ?? { dx: 0, dy: 0, factor: 1 };
     // Process the most recently wheeled pane last so it ends up active.
@@ -1814,7 +1839,11 @@ class Workspace {
       if (this.state?.paneSelections && index !== this.state.activePane)
         this.focusPane(index);
     };
+    c.onpointerleave = () => {
+      if (this.hover?.index === index) this.clearHover();
+    };
     c.onpointerdown = (e) => {
+      this.clearHover();
       if (this.fling) this.cancelWheel();
       if (e.pointerType === "touch" && !e.isPrimary) return;
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
@@ -1840,11 +1869,7 @@ class Workspace {
         return;
       }
       this.cancelWheel();
-      const x = (e.offsetX - pane.left) / pane.scale,
-        y = (e.offsetY - pane.top) / pane.scale;
-      const hit = [...(this.state.panePages?.[index] ?? this.state).rows]
-        .reverse()
-        .find((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+      const hit = this.canvasHit(index, e);
       if (this.state.paneSelections && (index !== this.state.activePane || this.navigating)) {
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
@@ -1875,6 +1900,19 @@ class Workspace {
       this.drag = { ...hit, touch: e.pointerType === "touch", canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
     };
     c.onpointermove = (e) => {
+      if (!this.drag) {
+        if (this.closed || !this.state || this.state.tour || this.hand || this.zoomKey ||
+            this.resizing || this.navigating || e.buttons || e.pointerType === "touch") return;
+        const row = this.canvasHit(index, e);
+        const page = this.state.panePages?.[index] ?? this.state;
+        const selected = this.state.paneSelections?.[index] ?? this.state.selection;
+        if (!row || (page.framed && row === page.rows[0]) || selected.includes(row.id))
+          return this.clearHover();
+        if (this.hover?.index === index && this.hover.row === row) return;
+        this.clearHover();
+        this.hover = { index, row };
+        return this.paintPane(pane, index);
+      }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.zoomTool) return this.drag.zoomTool.update(this.drag.point(e), e.altKey);
       if (this.drag.tap) return;
@@ -1957,6 +1995,7 @@ class Workspace {
       if (!mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (!this.hand && !this.drag && !e.repeat) {
+          this.clearHover();
           this.zoomKey = { code: e.code, canvas: c };
           this.setZoomCursor(magnifyIn);
         }
@@ -1965,6 +2004,7 @@ class Workspace {
       if (!mod && !this.zoomKey && e.code === "Space") {
         e.preventDefault();
         if (!this.drag && !e.repeat) {
+          this.clearHover();
           this.hand = c;
           c.style.cursor = grab;
         }
