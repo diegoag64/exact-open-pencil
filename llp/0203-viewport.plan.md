@@ -35,4 +35,6 @@
 
 [Drag the active web canvas](../evidence/0203.md#drag-the-active-web-canvas) checks Space and middle-button dragging with cancellation.
 
-Next in step 1, check panning from an inactive split view.
+[Drag across split views](../evidence/0203.md#drag-across-split-views) checks inactive starts, cancellation and transfer of focus.
+
+Next in step 1, check WebKit gesture zoom around a fixed point.

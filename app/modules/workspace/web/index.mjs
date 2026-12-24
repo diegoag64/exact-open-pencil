@@ -312,7 +312,7 @@ class Workspace {
     };
     window.addEventListener("beforeunload", this.beforeUnload);
     this.releaseHand = () => {
-      if (this.hand && !this.drag?.pan) this.hand.style.cursor = "";
+      if (this.hand && this.drag?.canvas !== this.hand) this.hand.style.cursor = "";
       this.hand = null;
     };
     this.cancelMove = () => {
@@ -881,7 +881,9 @@ class Workspace {
       }
       const id = this.active;
       return void this.apply(null, request).then(() => {
-        if (!this.closed && this.active === id) this.activeCanvas().focus();
+        if (this.closed || this.active !== id) return;
+        if (name === "focusPane" && this.hand) this.focusAfterPan(this.activeCanvas());
+        else this.activeCanvas().focus();
       });
     }
     if (name === "saveCopy") return void this.run(() => this.save());
@@ -1569,13 +1571,21 @@ class Workspace {
     };
     this.navigate(index, camera);
   }
+  focusAfterPan(canvas) {
+    const held = this.hand;
+    canvas.focus({ preventScroll: true });
+    if (held && this.host.shadowRoot.activeElement === canvas) {
+      this.hand = canvas;
+      canvas.style.cursor = "grab";
+    }
+  }
   navigate(index, camera) {
     const pane = this.panes[index];
     return this.run(async () => {
       await this.applyOnce(null, { op: "zoomPane", index, camera, revision: this.state.revision });
       // Keep keyboard zoom and page shortcuts on the newly active canvas.
       if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
-        pane.canvas.focus({ preventScroll: true });
+        this.focusAfterPan(pane.canvas);
     }, false, true);
   }
   bindInput(c, index) {
@@ -1594,10 +1604,12 @@ class Workspace {
     };
     c.onpointerdown = (e) => {
       if (!this.state || this.state.tour || this.drag || this.resizing || e.button > 1) return;
-      if (e.button === 1 || this.hand === c) {
+      if (e.button === 1 || this.hand) {
         e.preventDefault();
-        if (this.busy || pane.scale < minZoom || index !== (this.state.activePane ?? 0)) return;
-        c.focus();
+        if (this.busy || pane.scale < minZoom) return;
+        // Keep keyboard cancellation on the active pane until the camera
+        // commits, so a cancelled preview never switches the worker view.
+        this.activeCanvas().focus();
         if (this.busy) return;
         this.cancelWheel();
         c.setPointerCapture(e.pointerId);
@@ -1649,7 +1661,10 @@ class Workspace {
       this.drag = null;
       if (pan) {
         c.style.cursor = this.hand === c ? "grab" : "";
-        if (pan.left === pane.left && pan.top === pane.top) return;
+        if (pan.left === pane.left && pan.top === pane.top) {
+          if (index !== (this.state.activePane ?? 0)) this.focusPane(index);
+          return;
+        }
         const camera = {
           x: (c.clientWidth / 2 - pan.left) / pane.scale,
           y: (c.clientHeight / 2 - pan.top) / pane.scale,
@@ -1664,7 +1679,7 @@ class Workspace {
     };
     c.onblur = () => {
       if (this.hand === c) this.releaseHand();
-      if (this.drag?.canvas === c) this.cancelMove();
+      if (this.drag?.canvas === c || this.drag?.pan) this.cancelMove();
     };
     c.onpointercancel = c.onlostpointercapture = e => {
       if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) this.cancelMove();

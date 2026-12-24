@@ -5260,6 +5260,59 @@ async function dragPan(browser, engine) {
   }
 }
 
+async function splitDragPan(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  const panes = tab.locator("canvas:visible");
+  tab.setDefaultTimeout(6000);
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    await byId("home-new-design").click();
+    await tab.locator("canvas:focus").waitFor();
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await panes.nth(1).waitFor();
+    const read = () => panes.evaluateAll(els => els.map(el => {
+      const m = el.getContext("2d").getTransform();
+      return [m.a, m.e, m.f];
+    }));
+    const before = await read();
+    async function drag(index, middle, cancel) {
+      const box = await panes.nth(index).boundingBox();
+      const button = middle ? "middle" : "left";
+      await tab.mouse.move(box.x + 64, box.y + 85);
+      if (!middle) await tab.keyboard.down("Space");
+      await tab.mouse.down({ button });
+      await tab.mouse.move(box.x + 90, box.y + 61);
+      const preview = await read();
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up({ button });
+      await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+      const active = cancel ? 1 - index : index;
+      if (!middle) {
+        assert.equal(await panes.nth(active).evaluate(c => c.style.cursor), "grab", engine + " hand retained");
+        await tab.keyboard.up("Space");
+        assert.equal(await panes.nth(active).evaluate(c => c.style.cursor), "");
+      }
+      assert(await panes.nth(active).evaluate(c => c.matches("section.current canvas:focus")), engine + " pan activation");
+      return preview;
+    }
+    const shift = ([scale, x, y]) => [scale, x + 26, y - 24];
+    const left = [shift(before[0]), before[1]];
+    assert.deepEqual(await drag(0, false, true), left, engine + " preview left");
+    assert.deepEqual(await read(), before, engine + " cancel");
+    await drag(0, false, false);
+    assert.deepEqual(await read(), left, engine + " space");
+    await drag(1, true, false);
+    assert.deepEqual(await read(), left.map((m, i) => i ? shift(m) : m), engine + " middle");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function splitWheel(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
@@ -5889,6 +5942,7 @@ async function localeSearch(browser, engine) {
   await wheelZoom(browser, engine);
   await splitWheel(browser, engine);
   await dragPan(browser, engine);
+  await splitDragPan(browser, engine);
   await wheelPan(browser, engine);
   await dragCancellation(browser, engine);
   await workspaceAccessibility(browser, engine);
