@@ -588,6 +588,34 @@ extension Board {
           print(trial + " passed")
           return
         }
+        if trial == "child-shift" {
+          guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
+                children.count == 4 else { throw Failure("Expected child selection scene") }
+          let first = children[0].id, second = children[1].id, sibling = rows[1].id
+          @MainActor func press(_ x: CGFloat, _ y: CGFloat, _ expected: [String], shift: Bool = true) async throws {
+            let box = project(rows[0].box)
+            let p = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: shift ? [.shift] : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            mouseDown(with: event)
+            release(event)
+            try await settle()
+            guard state?.selection == expected, state?.revision == 0, state?.dirty == false
+              else { throw Failure("Child Shift selection") }
+          }
+          try await press(125, 55, [second], shift: false)
+          try await press(55, 55, [second, first])
+          try await press(125, 55, [first])
+          try await press(125, 130, [first, sibling])
+          try await press(55, 55, [sibling])
+          try await press(55, 55, [sibling, first])
+          apply(["kind": "select", "ids": [rows[0].id]])
+          try await settle()
+          try await press(55, 55, [first])
+          print("child shift passed")
+          return
+        }
         if trial == "frame-box" {
           guard let window, let rows = state?.rows, rows.count == 2, let children = rows[0].parts,
                 children.count == 4 else { throw Failure("Expected scoped marquee scene") }

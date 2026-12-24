@@ -1625,6 +1625,20 @@ final class Board: NSView, NSTextFieldDelegate {
       needsDisplay = true
       return
     }
+    // A nested selection cannot start a rectangle move. As on web,
+    // Shift adds the child in place of its parent, keeping other IDs.
+    if let hit, event.modifierFlags.contains(.shift), !busy,
+       let frame = rows.first, let children = frame.parts,
+       hit.nested == true || children.contains(where: { selected.contains($0.id) }) {
+      let ids = selected.contains(hit.id) ? selected.filter { $0 != hit.id }
+        : selected.filter { hit.nested != true || $0 != frame.id } + [hit.id]
+      if state.activePane != nil {
+        paneCommand("focusPane", index: index, ids: ids)
+      } else {
+        afterInspector { [weak self] in self?.apply(["kind": "select", "ids": ids]) }
+      }
+      return
+    }
     // Read-only cards can participate in a selection but never move.
     if let hit, hit.frame == true, hit.parts == nil, event.modifierFlags.contains(.shift),
        selected.allSatisfy({ id in rows.contains { $0.id == id && $0.frame == true } }) {

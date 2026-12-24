@@ -263,4 +263,6 @@
 
 [Select macOS rectangles with a marquee](../evidence/0203.md#select-macos-rectangles-with-a-marquee) checks overlap, frame enclosure and cancellation.
 
-Next in step 3, shift-select macOS frame children.
+[Shift-select macOS frame children](../evidence/0203.md#shift-select-macos-frame-children) checks sibling and parent changes.
+
+Next in step 3, cancel macOS selections on divider focus.
