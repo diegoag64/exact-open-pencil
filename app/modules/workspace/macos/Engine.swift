@@ -83,21 +83,31 @@ struct Layer: Decodable {
     return path
   }
 
-  func hit(at point: CGPoint, secondary: Bool = false) -> Layer? {
+  func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
     if let parts {
       guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
                              point.y >= box.minY && point.y <= box.maxY) else { return nil }
       for child in parts.reversed() {
-        if let hit = child.hit(at: point, secondary: secondary) { return locked == true ? self : hit }
+        if let hit = child.hit(at: point, scale: scale, secondary: secondary) { return locked == true ? self : hit }
       }
       guard secondary, hasPaint == true else { return nil }
     }
-    let local = point.applying(transform(at: box.origin).inverted())
-    guard localBox.contains(local) else { return nil }
-    if let outline, !outline.fills.isEmpty, outline.strokes.isEmpty,
-       let path = roundedPath, !path.contains(local) { return nil }
-    return self
+    let placement = transform(at: box.origin)
+    let local = point.applying(placement.inverted())
+    guard let outline, !outline.fills.isEmpty, outline.strokes.isEmpty, scale > 0
+      else { return localBox.contains(local) ? self : nil }
+    // Core LAYER_HIT_PAD is in screen points. Keep container clipping
+    // exact. Match the web bounds check, then probe in local coordinates.
+    let pad = 3.5 / scale
+    let bounds = worldBox.insetBy(dx: -pad, dy: -pad)
+    guard point.x >= bounds.minX, point.x <= bounds.maxX,
+          point.y >= bounds.minY, point.y <= bounds.maxY else { return nil }
+    let curve = roundedPath
+    if localBox.contains(local), curve?.contains(local) != false { return self }
+    let path = curve ?? CGPath(rect: localBox, transform: nil)
+    let band = path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1)
+    return band.contains(local) ? self : nil
   }
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
   func transform(at origin: CGPoint) -> CGAffineTransform {

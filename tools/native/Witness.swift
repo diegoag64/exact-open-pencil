@@ -783,7 +783,7 @@ extension Board {
         }
         if trial == "rounded-hover" || trial == "smooth-hover" {
           guard let window, let row = state?.rows.first else { throw Failure("Missing rounded rectangle") }
-          let box = project(row.box)
+          var box = project(row.box)
           @MainActor func move(_ x: CGFloat, _ y: CGFloat) {
             let point = convert(CGPoint(x: box.minX + x, y: box.minY + y), to: nil)
             mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
@@ -812,6 +812,22 @@ extension Board {
           move(50, 50)
           guard hover?.id == row.id, try crop(0) == corner, try crop(46) != edge,
                 state?.revision == 0 else { throw Failure("Square hover on rounded layer") }
+          for level: CGFloat in [1, 2] {
+            if level != 1 {
+              wheelInput(at: origin, dx: 0, dy: 50, flags: [.control])
+              try await settle()
+              box = project(row.box)
+            }
+            move(-3, box.height / 2)
+            guard hover?.id == row.id else { throw Failure("Missing edge padding") }
+            move(-4, box.height / 2)
+            guard hover == nil else { throw Failure("Excess edge padding") }
+            let cornerPoint = (40 - 40 / sqrt(2.0)) * level
+            move(cornerPoint - 2, cornerPoint - 2)
+            guard hover?.id == row.id else { throw Failure("Missing curve padding") }
+            move(cornerPoint - 3, cornerPoint - 3)
+            guard hover == nil, state?.revision == 0 else { throw Failure("Excess curve padding") }
+          }
           print("rounded hover passed")
           return
         }

@@ -640,7 +640,7 @@ final class Board: NSView, NSTextFieldDelegate {
           hitTest(convert(p, to: superview)) === self else { clearHover(); return }
     let pane = surfaces[index]
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
-    guard let row = state.visibleLayers(in: index).reversed().lazy.compactMap({ $0.hit(at: world) }).first,
+    guard let row = state.visibleLayers(in: index).reversed().lazy.compactMap({ $0.hit(at: world, scale: pane.scale) }).first,
           row.frame != true, !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
     if hover?.index == index && hover?.id == row.id { return }
@@ -1465,7 +1465,7 @@ final class Board: NSView, NSTextFieldDelegate {
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return }
     let pane = surfaces[index]
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
-    let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world, secondary: secondary) }.first
+    let hit = state.visibleLayers(in: index).reversed().lazy.compactMap { $0.hit(at: world, scale: pane.scale, secondary: secondary) }.first
     if secondary || sendingWheel {
       // Select what was visible at press time, without starting a drag
       // after the button may already have been released.
