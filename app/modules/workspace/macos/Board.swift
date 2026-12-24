@@ -336,7 +336,14 @@ final class Board: NSView, NSTextFieldDelegate {
   private var engine: Engine?
   private var pending: Engine?
   private var filename = ""
-  private(set) var state: Snapshot? { didSet { clearHover() } }
+  private(set) var state: Snapshot? {
+    didSet {
+      // A selection or camera reply invalidates the outline, but the
+      // pointer can stay in place until the next modifier change.
+      clearHover(resetPointer: oldValue?.page != state?.page || oldValue?.visit != state?.visit ||
+        oldValue?.activePane != state?.activePane || oldValue?.revision != state?.revision)
+    }
+  }
   private(set) var busy = false
   private(set) var closed = false
   private var pictures = [String: (NSImage, CGPoint)]()
@@ -883,8 +890,8 @@ final class Board: NSView, NSTextFieldDelegate {
     didSet { if oldValue != guideCursorAxis { window?.invalidateCursorRects(for: self) } }
   }
 
-  private func clearHover() {
-    hoverLocation = nil
+  private func clearHover(resetPointer: Bool = true) {
+    if resetPointer { hoverLocation = nil }
     guideCursorAxis = nil
     guard hover != nil || hoveredGuide != nil else { return }
     hoveredGuide = nil
@@ -958,7 +965,9 @@ final class Board: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    clearHover()
+    // Selection and zoom also lay out the board. The stored window
+    // point is converted and hit-tested again on the next flags change.
+    clearHover(resetPointer: false)
     defer {
       for handle in handles.dropFirst(dividers.count) where !handle.isHidden {
         if window?.firstResponder === handle { window?.makeFirstResponder(self) }
@@ -2228,6 +2237,7 @@ final class Board: NSView, NSTextFieldDelegate {
       step.delta.y += y * factor
     }
     wheelSteps.append(step)
+    hoverLocation = world == nil ? convert(point, to: nil) : nil
     if !sendingWheel { flushWheel() }
   }
 
@@ -2258,7 +2268,7 @@ final class Board: NSView, NSTextFieldDelegate {
       y = (box.midY - pane.origin.y) / pane.scale
     }
     let camera = ["x": x, "y": y, "zoom": zoom]
-    clearHover()
+    clearHover(resetPointer: false)
     sendingWheel = true
     run { [self] in
       defer {
@@ -2539,7 +2549,10 @@ final class Board: NSView, NSTextFieldDelegate {
        let hit, hit.nested == true, selected.contains(hit.id), index == (state.activePane ?? 0),
        let target = state.layerHit(in: index, at: world, scale: pane.scale, drill: true) {
       apply(["kind": "select", "ids": [target.id]])
-      if busy { nestedPress = (index, target.id) }
+      if busy {
+        hoverLocation = event.locationInWindow
+        nestedPress = (index, target.id)
+      }
       return
     }
     if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
@@ -2592,7 +2605,10 @@ final class Board: NSView, NSTextFieldDelegate {
     if activating && (hit == nil || hit?.nested == true || hit?.frame == true ||
                       busy || xField.currentEditor() != nil || yField.currentEditor() != nil) {
       paneCommand("focusPane", index: index, ids: pressIDs)
-      if busy, let hit, hit.nested == true { nestedPress = (index, hit.id) }
+      if busy, let hit, hit.nested == true {
+        hoverLocation = event.locationInWindow
+        nestedPress = (index, hit.id)
+      }
       return
     }
     window?.makeFirstResponder(self)
@@ -2628,7 +2644,10 @@ final class Board: NSView, NSTextFieldDelegate {
       start = p
     } else {
       apply(["kind": "select", "ids": pressIDs])
-      if busy, let hit, hit.nested == true { nestedPress = (index, hit.id) }
+      if busy, let hit, hit.nested == true {
+        hoverLocation = event.locationInWindow
+        nestedPress = (index, hit.id)
+      }
     }
   }
   override func mouseDragged(with event: NSEvent) {

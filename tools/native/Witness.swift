@@ -3154,13 +3154,23 @@ extension Board {
       modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
     guard hover?.id == grid.id else { throw Failure("Grid hover") }
-    for held in [true, false] {
+    func modifiers(_ held: Bool, plain: String?) throws {
       flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero,
         modifierFlags: held ? [.command] : [], timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
         isARepeat: false, keyCode: 55)!)
-      guard hover?.id == (held ? label.id : grid.id) else { throw Failure("Command hover") }
+      guard hover?.id == (held ? label.id : plain) else { throw Failure("Command hover held=\(held) scale=\(singlePane.scale) actual=\(String(describing: hover?.id)) selection=\(String(describing: state?.selection))") }
     }
+    for held in [true, false] { try modifiers(held, plain: grid.id) }
+    press(1)
+    try await check(grid)
+    for held in [true, false] { try modifiers(held, plain: nil) }
+    queueNavigation(at: point, zoom: 2)
+    try await check(grid)
+    guard abs(singlePane.scale - 2) < 0.001 else { throw Failure("Nested zoom") }
+    for held in [true, false] { try modifiers(held, plain: nil) }
+    queueNavigation(at: point, zoom: 0.5)
+    try await check(grid)
     for (count, row) in [(1, grid), (1, grid), (1, grid), (2, cell), (1, cell), (2, label)] {
       press(count)
       try await check(row)

@@ -10255,6 +10255,32 @@ async function nestedBoard(browser, engine) {
     await tab.screenshot({ path: capture + "/" + engine + "-depth-hover.png" });
     await tab.keyboard.up("Meta");
     assert.deepEqual(await edges(), [grid, plainLabel], engine + " release Command");
+    await canvas.click({ position });
+    await check("Grid");
+    const stationary = async reason => {
+      const before = (await edges())[1];
+      await tab.keyboard.down("Meta");
+      assert.notDeepEqual((await edges())[1], before, engine + " Command after " + reason);
+      await tab.keyboard.up("Meta");
+      assert.deepEqual((await edges())[1], before);
+      await check("Grid");
+    };
+    await stationary("click");
+    const zoomAtPointer = async deltaY => {
+      await canvas.evaluate((c, { position, deltaY }) => {
+        const box = c.getBoundingClientRect();
+        c.dispatchEvent(new WheelEvent("wheel", { clientX: box.x + position.x, clientY: box.y + position.y,
+          ctrlKey: true, deltaY, bubbles: true, cancelable: true }));
+      }, { position, deltaY });
+      await tab.waitForFunction(([c, level]) => Math.abs(c.getContext("2d").getTransform().a - level) < 0.001,
+        [await canvas.elementHandle(), deltaY < 0 ? 2 : 1]);
+      await board.waitFor();
+    };
+    await zoomAtPointer(-50);
+    await stationary("zoom");
+    await zoomAtPointer(50);
+    await canvas.press("Escape");
+    await check("");
     for (const layer of ["Grid", "Grid", "Cell", "Label"]) {
       if (layer === "Grid") await canvas.click({ position });
       else await canvas.dblclick({ position });

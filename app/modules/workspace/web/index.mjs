@@ -710,6 +710,8 @@ class Workspace {
       const point = this.hoverPoint;
       if (!point || this.closed || !this.state || this.state.tour || this.hand || this.zoomKey ||
           this.resizing || this.navigating) return;
+      const pane = this.panes[point.index];
+      if (!pane?.canvas.matches(":hover") || pane.guideTarget({ ...point, pointerType: "mouse" })) return;
       this.hoverLayer(point.index, { ...point, metaKey: event.metaKey, ctrlKey: event.ctrlKey });
     };
     window.addEventListener("keydown", this.refreshHover);
@@ -1644,7 +1646,10 @@ class Workspace {
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
     this.previews.updated(this.active);
-    this.hover = this.hoverPoint = null;
+    this.hover = null;
+    if (this.state?.page !== state.page || this.state?.revision !== state.revision ||
+        this.state?.activePane !== state.activePane || this.state?.visit !== state.visit)
+      this.hoverPoint = null;
     this.state = state;
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
@@ -2690,12 +2695,13 @@ class Workspace {
       event.preventDefault();
       if (this.fling) this.cancelWheel();
       this.queueWheel(index, wheelStep(event), event);
+      this.hoverPoint = { index, offsetX: event.offsetX, offsetY: event.offsetY };
     };
     c.onfocus = () => {
       if (this.state?.paneSelections && index !== this.state.activePane)
         this.focusPane(index);
     };
-    const guideTarget = e => {
+    const guideTarget = pane.guideTarget = e => {
       const tab = this.tabs.get(this.active);
       // Leave ordinary selection and pane activation available wherever
       // this canvas cannot determine the guide owner.
@@ -2950,6 +2956,7 @@ class Workspace {
           c.setPointerCapture(e.pointerId);
           this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
         } else if (hit?.nested && e.pointerType === "mouse") {
+          this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
           nestedPress = hit.id;
           this.apply({ kind: "select", ids }).finally(() => { nestedPress = null; });
         } else this.apply({ kind: "select", ids });

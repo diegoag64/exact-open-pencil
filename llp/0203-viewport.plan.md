@@ -585,4 +585,6 @@
 
 [Check marquee bounds in a reflected section](../evidence/0203.md#check-marquee-bounds-in-a-reflected-section) checks enclosure of the section and intersection of a nested child.
 
-Next in step 3, refresh deep hover after a click or zoom.
+[Refresh deep hover after a click or zoom](../evidence/0203.md#refresh-deep-hover-after-a-click-or-zoom) retains the stationary pointer when selection or zoom changes.
+
+Next in step 3, release replaced layer bitmaps.
