@@ -533,4 +533,6 @@
 
 [Keep guide mutations in history order](../evidence/0203.md#keep-guide-mutations-in-history-order) queues a guide release or deletion behind earlier edits and rejects stale guide indices after a revision change.
 
-Next in step 3, check overlapping frames around visible and hidden circles.
+[Hit painted circles inside clear frames](../evidence/0203.md#hit-painted-circles-inside-clear-frames) keeps the frame atomic while allowing clicks in the gaps to reach painted siblings.
+
+Next in step 3, narrow a nested selection during split activation on web.

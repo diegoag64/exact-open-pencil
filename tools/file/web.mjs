@@ -9329,6 +9329,9 @@ async function nestedFrame(browser, engine, turned = false) {
     };
     if (turned) {
       await click(235, 125, "Clear");
+      const topId = await click(254, 119, "Top");
+      assert.equal(await click(250, 141, "Top"), topId, "hidden dot");
+      assert.equal(await click(224, 114, "Top"), topId, "outside padded circle");
       await tab.keyboard.down("Meta");
       const turn = await click(190, 50, "Turn");
       await tab.keyboard.up("Meta");

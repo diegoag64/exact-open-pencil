@@ -2203,6 +2203,8 @@ class Workspace {
         const child = row.parts.findLast(part => {
           if (!hits(part)) return false;
           if (!part.frame || part.hasPaint || part.contents?.some(hits)) return true;
+          if (part.circles?.some(c => (includeLocked || !c.locked) &&
+              Math.hypot(x - c.x, y - c.y) <= c.radius + pad)) return true;
           empty ??= part;
           return false;
         }) ?? empty;

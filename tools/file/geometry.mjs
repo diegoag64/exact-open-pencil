@@ -376,6 +376,13 @@ await Bun.write(process.env.GEOMETRY + ".depth.fig", (await figFormat.writeDocum
 depth.createNode("ELLIPSE", clearFrame.id, {
   name: "Dot", x: 5, y: 35, width: 20, height: 20, fills: [solid(0.5, 0.25, 0.8)],
 });
+depth.createNode("ELLIPSE", clearFrame.id, {
+  name: "Hidden dot", x: 22, y: 53, width: 16, height: 16, visible: false, fills: [solid(1, 0, 0)],
+});
+for (const [x, y, expected] of [[235, 125, "Clear"], [254, 119, "Top"], [250, 141, "Top"], [224, 114, "Top"]]) {
+  const hit = depth.hitTestSelectable(50 + x, 30 + y, depth.getPages()[0].id, new Set(), { pad: 3.5 });
+  if (hit?.name !== expected) throw Error("Reference overlap " + [x, y, hit?.name, expected]);
+}
 // Rotate around the centre on Inset's right edge. Half the painted leaf is clipped.
 depth.createNode("RECTANGLE", inset.id, {
   name: "Turn", x: 120, y: 30, width: 80, height: 40, rotation: 90, fills: [solid(1, 0.75, 0.25)],

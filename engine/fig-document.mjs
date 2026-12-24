@@ -198,9 +198,16 @@ function hitRows(rows, sectionDepth = 0) {
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && !row.nested && c.clipsContent && c.layoutMode === "NONE")));
       const supported = children.every(supportedChild);
-      // Without child hit geometry, keep the frame atomic. Its visible
-      // contents must not pass clicks to the layer behind it.
-      row.hasPaint = !supported || n.fills.some(paintShows) || n.strokes.some(paintShows);
+      // Keep a nested frame of simple circles atomic, but let a painted
+      // sibling win in the gaps. Never export hidden geometry as a hit.
+      if (!supported && row.nested && !sectionDepth && children.every(c =>
+        !c.isMask && !c.internalOnly && (!c.visible || (c.type === "ELLIPSE" && !c.arcData &&
+          c.width === c.height && c.width > 0 && !c.skew && !c.strokes.some(paintShows))))) {
+        row.circles = children.filter(c => c.visible && c.fills.some(paintShows)).map(c => ({
+          x: row.x + c.x + c.width / 2, y: row.y + c.y + c.height / 2, radius: c.width / 2, locked: c.locked,
+        }));
+      }
+      row.hasPaint = (!supported && !row.circles) || n.fills.some(paintShows) || n.strokes.some(paintShows);
       if (children.length && supported) {
         const parts = children.map(c => ({
           id: c.id, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,

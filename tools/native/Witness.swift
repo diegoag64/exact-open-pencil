@@ -1176,6 +1176,9 @@ extension Board {
           }
           if trial == "nested-turn" {
             try await press(235, 125, [children[2].id])
+            try await press(254, 119, [children[1].id])
+            try await press(250, 141, [children[1].id])
+            try await press(224, 114, [children[1].id])
             guard let layers = children[0].contents, layers.count == 2 else { throw Failure("Turn layers") }
             try await press(190, 50, [layers[1].id], flags: [.command])
             guard Double(xField.stringValue) == 140, Double(yField.stringValue) == 10

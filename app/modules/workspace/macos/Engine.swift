@@ -38,6 +38,11 @@ struct Layer: Decodable {
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
   let axes, sizeAnchor: [CGFloat]?
+  struct Circle: Decodable {
+    let x, y, radius: CGFloat
+    let locked: Bool
+  }
+  let circles: [Circle]?
   let parts, contents: [Layer]?
   var selectionRows: [Layer] {
     guard let children = parts ?? contents else { return [self] }
@@ -217,7 +222,9 @@ struct Layer: Decodable {
           }
           return locked == true ? self : hit
         }
-        if hit.frame == true && hit.hasPaint == false && hit.contents?.contains(where: {
+        if hit.frame == true && hit.hasPaint == false && hit.circles?.contains(where: {
+          (secondary || !$0.locked) && hypot(point.x - $0.x, point.y - $0.y) <= $0.radius + (guide ? 0 : 3.5 / scale)
+        }) != true && hit.contents?.contains(where: {
           $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil
         }) != true {
           if empty == nil { empty = hit }
