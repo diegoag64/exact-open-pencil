@@ -3605,6 +3605,7 @@ async function themeSettings(browser, engine) {
   const tab = await browser.newPage({ locale: "en", colorScheme: "light", viewport: { width: 920, height: 780 } });
   const byId = id => tab.getByTestId(id);
   const theme = byId("settings-theme");
+  const reset = byId("settings-theme-reset");
   const panel = () => byId("settings").evaluate(el => getComputedStyle(el).backgroundColor);
   const { themeLabels } = await import("../../app/modules/workspace/web/locale.mjs");
   tab.setDefaultTimeout(5000);
@@ -3628,6 +3629,7 @@ async function themeSettings(browser, engine) {
     for (const [locale, labels] of Object.entries(themeLabels)) {
       await byId("settings-language").selectOption(locale);
       const [title, ...options] = labels.split("|");
+      assert.equal(await reset.innerText(), options.pop());
       assert.equal(await theme.getAttribute("aria-label"), title);
       assert.deepEqual(await theme.locator("option:enabled").allTextContents(), options);
       assert.equal(await theme.inputValue(), "dark");
@@ -3636,7 +3638,11 @@ async function themeSettings(browser, engine) {
     await tab.emulateMedia({ colorScheme: "dark" });
     await theme.selectOption("light");
     assert.equal(await panel(), light);
-    await theme.selectOption("auto");
+    await reset.press("Enter");
+    await reset.waitFor({ state: "hidden" });
+    assert(await theme.evaluate(el => el.matches(":focus")));
+    assert.equal(await theme.inputValue(), "auto");
+    assert.equal(await tab.evaluate(() => localStorage.getItem("open-pencil:theme")), "auto");
     assert.equal(await panel(), dark);
     await tab.emulateMedia({ colorScheme: "light" });
     assert.equal(await panel(), light);
@@ -3647,6 +3653,10 @@ async function themeSettings(browser, engine) {
     await tab.evaluate(() => { Storage.prototype.setItem = () => { throw Error("unavailable"); }; });
     await theme.selectOption("dark");
     await byId("theme-error").waitFor();
+    await reset.click();
+    assert.equal(await panel(), light);
+    await reset.waitFor();
+    await theme.selectOption("dark");
     assert.equal(await panel(), dark);
     await byId("app-settings-done").click();
     await byId("home-new-design").click();

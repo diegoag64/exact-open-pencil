@@ -137,6 +137,9 @@ component App:
   action chooseTheme(value: string):
     appearance = value
     drawing-view.setTheme(target="board", value=value)
+  action resetTheme():
+    chooseTheme("auto")
+    focus("settings-theme")
   action receiveTheme(value: string):
     themeError = value == "unavailable"
     if value != "unavailable":
@@ -874,6 +877,9 @@ component App:
                     option (part(themeLabels, 1)) value="auto"
                     option (part(themeLabels, 2)) value="light"
                     option (part(themeLabels, 3)) value="dark"
+                if appearance != "auto" || themeError:
+                  button(style=[Tool], justify-content="center", press=resetTheme, keydown=guardActivationRepeat, testId="settings-theme-reset", background-color="panel.field", color="surface", height=36):
+                    text(part(themeLabels, 4))
                 if themeError:
                   text(part(settingsLabels, 10), role="alert", testId="theme-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
               row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=12):

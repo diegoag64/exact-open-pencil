@@ -41,7 +41,7 @@ for (const code of AVAILABLE_LOCALES) {
   assert.equal(toggleLabels[code], menu.toggleUI);
   assert.equal(showUiLabels[code], code === "en" ? editor.showUI.input : editor.showUI);
   assert.deepEqual(scaleLabels[code], [settings.interfaceScale, settings.resetToDefault]);
-  assert.deepEqual(themeLabels[code].split("|"), [menu.theme, menu.themeAuto, menu.themeLight, menu.themeDark]);
+  assert.deepEqual(themeLabels[code].split("|"), [menu.theme, menu.themeAuto, menu.themeLight, menu.themeDark, settings.resetToDefault]);
   assert.deepEqual(motionLabels[code].split("|"), [settings.animations, settings.animationsSystem, settings.animationsOff]);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;

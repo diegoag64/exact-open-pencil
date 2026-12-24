@@ -815,7 +815,7 @@ export const scaleLabels = {
   "zh-CN": ["界面大小", "恢复默认"]
 };
 
-export const themeLabels = {
+const themeOptions = {
   "en": "Theme|Auto|Light|Dark",
   "ar": "السمة|تلقائي|فاتح|داكن",
   "de": "Thema|Automatisch|Hell|Dunkel",
@@ -829,6 +829,9 @@ export const themeLabels = {
   "ru": "Тема|Автоматически|Светлая|Тёмная",
   "zh-CN": "主题|跟随系统|浅色|深色"
 };
+
+export const themeLabels = Object.fromEntries(Object.entries(themeOptions).map(([code, options]) =>
+  [code, options + "|" + scaleLabels[code][1]]));
 
 export const motionLabels = {
   "en": "Animations|Follow system|Off",

@@ -977,10 +977,12 @@ def verify_mirror_home(product, folder):
 
 
 def check_settings_panel(work, trial, dark):
-    # The fixed-size background capture has an empty panel patch at its center.
+    # The fixed-size background capture has clear left padding even when Reset shifts the fields.
     image = work / (trial + "-host.png")
-    patch = work / (trial + "-center.bmp")
-    subprocess.run(["sips", "-c", "1", "1", "-s", "format", "bmp", image, "--out", patch],
+    scale = int.from_bytes(image.read_bytes()[16:20], "big") // 1540
+    patch = work / (trial + "-padding.bmp")
+    subprocess.run(["sips", "-c", "1", "1", "--cropOffset", str(480 * scale), str(560 * scale),
+                    "-s", "format", "bmp", image, "--out", patch],
                    stdout=subprocess.DEVNULL, check=True)
     data = patch.read_bytes()
     offset = int.from_bytes(data[10:14], "little")
@@ -1001,18 +1003,22 @@ def verify_theme_preference(product, folder):
         ("dark", "light", "dark", "dark", True),
         ("restart", "light", "", "dark", True),
         ("light", "dark", "light", "light", False),
-        ("auto", "dark", "auto", "auto", True),
+        ("auto", "dark", "reset", "auto", True),
         ("follow", "light", "", "auto", False),
     ]:
         trial = "welcome-appearance-" + name
         script = "press:settings-open;wait:700"
-        if change:
+        if change == "reset":
+            script += ";press:settings-theme-reset;wait:650"
+        elif change:
             script += ";select:settings-theme:" + change + ";wait:650"
         launch(product, work, trial, script, host)
         report = json.loads((work / (trial + ".json")).read_text())
         assert report["dialogs_open"] == 1 and "Theme" in report["texts"], trial
         assert report["is_dark"] == dark and preference.read_text() == saved, trial
         check_settings_panel(work, trial, dark)
+        if change == "reset":
+            assert report["focused_test_id"] == "settings-theme", trial
 
 
 def verify_motion(product, folder):
