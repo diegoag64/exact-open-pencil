@@ -403,4 +403,6 @@
 
 [Keep mixed selections until a double click](../evidence/0203.md#keep-mixed-selections-until-a-double-click) checks mixed nested groups and the empty frame fallback.
 
-Next in step 3, measure first worker reply and ready state for navigation scenes.
+[Measure navigation document startup on web](../evidence/0203.md#measure-navigation-document-startup-on-web) records the first reply and the ready board for each size.
+
+Next in step 3, check navigation resource release after a split view closes.

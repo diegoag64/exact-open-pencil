@@ -1973,8 +1973,21 @@ async function closedDocuments(browser, engine) {
       window.resources = () => [workers.size, bitmaps.size];
       window.Worker = class extends window.Worker {
         constructor(...args) {
+          const start = performance.now();
           super(...args);
           workers.add(this);
+          if (window.measureOpen) {
+            const board = document.querySelector("[data-revision]");
+            let reply;
+            this.addEventListener("message", () => { reply = performance.now(); }, { once: true });
+            const observer = new MutationObserver(() => {
+              if (board.dataset.revision !== "0" || board.getAttribute("aria-busy") !== "false") return;
+              observer.disconnect();
+              const ready = performance.now();
+              window.openSample = { replyMs: reply - start, readyMs: ready - start };
+            });
+            observer.observe(board, { attributes: true, attributeFilter: ["aria-busy", "data-revision"] });
+          }
           if (window.failDecode) this.addEventListener("message", ({ data }) => {
             data.result.images.push({ id: "corrupt", data: new Uint8Array([0]) });
           }, { once: true });
@@ -2015,6 +2028,7 @@ async function closedDocuments(browser, engine) {
     const cycles = [];
     for (let cycle = 1; cycle <= 20; cycle++) {
       const leaves = cycle % 2 ? 500 : 2000;
+      await tab.evaluate(() => { window.measureOpen = true; window.openSample = null; });
       await open(capture + "/geometry.fig." + leaves + ".fig");
       await ready(0);
       const opened = await counts();
@@ -2024,10 +2038,24 @@ async function closedDocuments(browser, engine) {
       await byId("close").click();
       await ready(1);
       const closed = await counts();
+      const sample = await tab.evaluate(() => { window.measureOpen = false; return window.openSample; });
+      assert(sample && Number.isFinite(sample.readyMs) && sample.replyMs >= 0 && sample.readyMs >= sample.replyMs);
       assert.deepEqual(closed, [1, 1], engine + " retained resources after cycle " + cycle);
-      cycles.push({ cycle, leaves, opened, closed });
+      cycles.push({ cycle, leaves, opened, closed, ...sample });
     }
     await writeFile(capture + "/" + engine + "-resources.json", JSON.stringify(cycles, null, 2));
+    const summary = [500, 2000].map(leaves => {
+      // Each open uses a fresh worker in the same browser page. Separate
+      // the first open per size and retain all nine subsequent samples.
+      const [first, ...warm] = cycles.filter(c => c.leaves === leaves);
+      const ranks = key => {
+        const times = warm.map(item => item[key]).sort((a, b) => a - b);
+        const at = fraction => times[Math.ceil(fraction * times.length) - 1];
+        return { p50: at(0.5), p95: at(0.95), p99: at(0.99), worst: times.at(-1) };
+      };
+      return { leaves, first, samples: warm.length, replyMs: ranks("replyMs"), readyMs: ranks("readyMs") };
+    });
+    await writeFile(capture + "/" + engine + "-open.json", JSON.stringify(summary, null, 2));
     await tab.evaluate(() => { window.failDecode = true; });
     await open();
     await tab.getByText(/Could not open FIG/).first().waitFor();
