@@ -495,4 +495,6 @@
 
 [Interrupt a live touch selection](../evidence/0203.md#interrupt-a-live-touch-selection) checks capture release before touchEnd on Escape, simulated blur and a switch to Home.
 
-Next in step 3, check a cancelled touch on a selectable layer in an inactive pane while an edit is pending.
+[Cancel an inactive layer tap during an edit](../evidence/0203.md#cancel-an-inactive-layer-tap-during-an-edit) extends the release rule to touches on selectable layers, including when leaving the field starts the edit.
+
+Next in step 3, replay zoom and pan on the 200 rectangle scene from the pinned viewport test.

@@ -2756,9 +2756,9 @@ class Workspace {
       }
       // A pending coordinate edit can queue focusPane on release. Keep
       // the preview cancellable instead of activating the pane on press.
-      const queueBox = this.editing && !this.afterEdit && this.state.paneSelections &&
+      const canQueueFocus = () => this.editing && !this.afterEdit && this.state.paneSelections &&
         index !== this.state.activePane;
-      if (!hit && canMarquee && (!this.busy || queueBox)) {
+      if (!hit && canMarquee && (!this.busy || canQueueFocus())) {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();
         const draft = this.draft;
@@ -2785,7 +2785,8 @@ class Workspace {
         if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !hit.frame)
           return beginMove(e, hit, true);
         e.preventDefault();
-        if (e.pointerType === "touch" && !this.busy) {
+        // Blur itself may have started the edit. Recheck before capturing.
+        if (e.pointerType === "touch" && (!this.busy || canQueueFocus())) {
           this.activeCanvas().focus();
           c.setPointerCapture(e.pointerId);
           this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
