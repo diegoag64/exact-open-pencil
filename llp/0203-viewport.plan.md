@@ -145,4 +145,6 @@
 
 [Drag page guides from web rulers](../evidence/0203.md#drag-page-guides-from-web-rulers) checks cancellation, undo and saving both axes.
 
+[Marquee outside the ruler strip](../evidence/0203.md#marquee-outside-the-ruler-strip) keeps the one pixel overlap test on the drawing surface.
+
 Next in step 2, check frame ownership of web guides.

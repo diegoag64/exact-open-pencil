@@ -7464,8 +7464,8 @@ async function selectBox(browser, engine) {
     assert(await pixels() === initial, engine + " cancelled box");
     await box(330, 170, 60, 90, both);
     assert(await field.isDisabled());
-    await box(10, 20, 48, 100, "");
-    await box(10, 20, 49, 100, id);
+    await box(24, 24, 48, 100, "");
+    await box(24, 24, 49, 100, id);
     assert.equal(await field.inputValue(), "16");
   } finally {
     await tab.close();
