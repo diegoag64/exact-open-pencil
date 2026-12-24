@@ -345,4 +345,6 @@
 
 [Match the macOS viewport cursors](../evidence/0203.md#match-the-macos-viewport-cursors) checks artwork, hotspots and Option changes.
 
-Next in step 3, profile macOS frame hits.
+[Profile macOS frame hits](../evidence/0203.md#profile-macos-frame-hits) checks two fixture sizes after warm-up.
+
+Next in step 3, clear web guide selection on zoom.

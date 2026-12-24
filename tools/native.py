@@ -750,6 +750,24 @@ def verify_minimap_marker(folder):
     assert blue and blue[-1] - blue[0] >= 80 * scale, ("Minimap marker edges", blue)
 
 
+def verify_card_profiles(work):
+    profiles = []
+    for count in (500, 2000):
+        runs = json.loads((work / str(count) / "pointer.json").read_text())
+        assert len(runs) == 5
+        medians = {}
+        for field in ("missMs", "hitMs", "pathMs"):
+            times = sorted(run[field] for run in runs)
+            assert all(0 < value < float("inf") for value in times), times
+            medians[field] = times[2]
+        profiles.append(medians)
+        print("card profile", count, medians)
+    small, large = profiles
+    ratio = 2000 / 500
+    assert large["missMs"] <= max(1, small["missMs"] * ratio * 2), profiles
+    assert large["pathMs"] <= max(10, small["pathMs"] * ratio * 2), profiles
+
+
 def verify_page_visits(product, folder):
     work = folder / "page-visits"
     work.mkdir()
@@ -765,6 +783,7 @@ def verify_page_visits(product, folder):
         trial = f"frame-cards-{count}"
         result = launch(product, case, trial, "wait:12500", "light")
         assert trial + " passed" in result, result
+    verify_card_profiles(work)
     for kind in ("hidden", "clear", "turnclip", "turnoverflow"):
         case = work / kind
         case.mkdir()

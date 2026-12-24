@@ -1711,6 +1711,7 @@ extension Board {
         if trial == "frame-cards-500" || trial == "frame-cards-2000" {
           guard let window, let rows = state?.rows, rows.count == (trial == "frame-cards-500" ? 50 : 200)
             else { throw Failure("Expected all frame cards") }
+          try profileCardHits(rows)
           for row in [rows[1], rows[rows.count - 1]] {
             let box = project(row.box)
             let point = convert(CGPoint(x: box.midX, y: box.midY), to: nil)
@@ -3157,6 +3158,44 @@ extension Board {
         record("saved")
       } catch { print("probe failure", error) }
     }
+  }
+
+  // Measure the same reverse scan as mouseMoved, without event delivery,
+  // repaint or guides. The non-leading cards are atomic in this fixture.
+  private func profileCardHits(_ rows: [Layer]) throws {
+    guard let snapshot = state, let last = rows.last else { throw Failure("Missing profile") }
+    let pane = singlePane
+    func hit(_ point: CGPoint) -> String? {
+      let world = CGPoint(x: (point.x - pane.origin.x) / pane.scale, y: (point.y - pane.origin.y) / pane.scale)
+      return snapshot.visibleLayers(in: 0).reversed().lazy.compactMap {
+        $0.hit(at: world, scale: pane.scale)
+      }.first?.id
+    }
+    let path = (0...40).map { i in
+      let fraction = CGFloat(i) / 40
+      return CGPoint(x: 10 + (pane.bounds.width - 20) * fraction, y: 10 + (pane.bounds.height - 20) * fraction)
+    }
+    let ids = path.map(hit)
+    let miss = CGPoint(x: pane.origin.x - 100 * pane.scale, y: pane.origin.y - 100 * pane.scale)
+    let card = pane.project(last.box)
+    let center = CGPoint(x: card.midX, y: card.midY)
+    func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+    var runs = [[String: Double]]()
+    for run in 0...5 {
+      let start = clock()
+      for _ in 0..<10 {
+        for (point, id) in zip(path, ids) where hit(point) != id { throw Failure("Unstable frame path") }
+      }
+      let pathMs = (clock() - start) / 10
+      let before = clock()
+      for _ in 0..<50 where hit(miss) != nil { throw Failure("Frame miss") }
+      let missMs = (clock() - before) / 50
+      let lastStart = clock()
+      for _ in 0..<50 where hit(center) != last.id { throw Failure("Frame center") }
+      let hitMs = (clock() - lastStart) / 50
+      if run > 0 { runs.append(["pathMs": pathMs, "missMs": missMs, "hitMs": hitMs]) }
+    }
+    try JSONEncoder().encode(runs).write(to: folder.appendingPathComponent("pointer.json"))
   }
 
   private func settle() async throws {
