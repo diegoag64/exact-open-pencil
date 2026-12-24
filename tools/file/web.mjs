@@ -6565,6 +6565,13 @@ async function turnedHit(browser, engine) {
     await tab.keyboard.press("Control+z");
     await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
     assert.equal(await fields.first().inputValue(), "70");
+    await tab.mouse.move(x + 240, y + 200);
+    await tab.mouse.down({ button: "middle" });
+    await tab.mouse.move(x + 145, y + 145);
+    assert.deepEqual(await labels(), ["70", "110", "-40", "120"], engine + " edges under rulers");
+    await tab.mouse.up({ button: "middle" });
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await labels(), ["70", "110", "-40", "120"]);
   } finally {
     await tab.close();
   }

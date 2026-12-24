@@ -66,9 +66,13 @@ function drawRulers(svg, width, height, scale, left, top, visible, outlines, ctx
       ctx.font = "10px system-ui";
       const sizes = names.map(name => ctx.measureText(name).width + 6);
       ctx.restore();
-      const gap = Math.max(0, (sizes[0] + sizes[1]) / 2 + 2 - (edges[1] - edges[0]));
+      // Clamp before separating, then keep the full near label clear
+      // of the corner. Only the badge moves, never its world value.
+      const separation = (sizes[0] + sizes[1]) / 2 + 2;
+      const gap = Math.max(0, separation - (edges[1] - near));
+      const first = Math.max(20 + sizes[0] / 2, near - gap / 2);
       for (let i = 0; i < 2; i++) {
-        const at = edges[i] + (i ? gap : -gap) / 2;
+        const at = i ? Math.max(first + separation, edges[1] + gap / 2) : first;
         if (at < 20 || at > extent) continue;
         const place = vertical ? `translate(10 ${at}) rotate(-90)` : `translate(${at} 10)`;
         marks.push(`<g class="edge" transform="${place}"><rect x="${-sizes[i] / 2}" y="-7"

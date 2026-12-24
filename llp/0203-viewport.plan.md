@@ -141,4 +141,6 @@
 
 [Page guide history](../evidence/0203.md#page-guide-history) checks session access, undo and page isolation.
 
+[Ruler labels near the corner](../evidence/0203.md#ruler-labels-near-the-corner) checks a selection extending under both scales.
+
 Next in step 2, check input on web ruler bands.
