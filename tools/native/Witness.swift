@@ -3625,6 +3625,26 @@ extension Board {
     try capture("restored")
     guard state?.revision == 0, state?.dirty == false, state?.undo == nil else { throw Failure("Paint changed document") }
     print("paint overlap passed")
+    try await testPaintHistory()
+  }
+
+  private func testPaintHistory() async throws {
+    let original = Set(pictures.keys)
+    insert()
+    try await settle()
+    guard let id = state?.selection.first, state?.revision == 1, !original.contains(id),
+          Set(pictures.keys) == original.union([id]), let (image, _) = pictures[id],
+          let pixels = image.tiffRepresentation else { throw Failure("Insert image") }
+    for (i, action) in ["undo", "redo", "undo", "redo"].enumerated() {
+      history(action)
+      try await settle()
+      let expected = action == "undo" ? original : original.union([id])
+      guard state?.revision == i + 2, Set(pictures.keys) == expected,
+            action == "undo" || pictures[id]?.0.tiffRepresentation == pixels
+        else { throw Failure("History image " + action) }
+      print("paint history", action, pictures.count)
+    }
+    print("paint history passed")
   }
 
   private func testGridSize() async throws {

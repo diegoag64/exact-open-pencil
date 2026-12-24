@@ -83,4 +83,6 @@
 
 [Present both section images together](../evidence/0205.md#present-both-section-images-together) checks a delayed decode on web.
 
-Next in step 1, verify AppKit undo and redo.
+[Release AppKit images on undo](../evidence/0205.md#release-appkit-images-on-undo) checks cache contents at every revision.
+
+Next in step 1, check AppKit redo in a split view.

@@ -828,6 +828,7 @@ def verify_paint(product, work):
     reference = json.loads((work / "overlap.json").read_text())
     result = launch(product, work, "paint-overlap", "wait:5000", "light")
     assert "paint overlap passed" in result, result
+    assert "paint history passed" in result, result
     for stage in ("scene", "hover", "unhovered", "marquee", "cancelled", "selected", "restored"):
         report = json.loads((work / f"{stage}.json").read_text())
         selected = stage == "selected"
