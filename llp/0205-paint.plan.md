@@ -209,4 +209,6 @@
 
 [Tag the AppKit page clear with its document profile](../evidence/0205.md#tag-the-appkit-page-clear-with-its-document-profile) compares bare and blended page samples at 2×.
 
-Next in step 1, check P3 Normal layers on web without another blend mode.
+[Blend Normal layers in Display P3 on web](../evidence/0205.md#blend-normal-layers-in-display-p3-on-web) checks source-over on the board and both previews.
+
+Next in step 1, check P3 Normal layers in direct and cached AppKit drawing.

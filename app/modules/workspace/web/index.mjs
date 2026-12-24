@@ -42,8 +42,23 @@ function resetMinimap(pane) {
   pane.overview = null;
 }
 
+// Keep the CSS clear in the same sRGB preview as covered pixels. Use
+// the original document color for mixing, including translucent edges.
+function previewPage(pane, color) {
+  if (pane.previewPage?.color !== color) {
+    const pixel = document.createElement("canvas");
+    pixel.width = pixel.height = 1;
+    const ctx = pixel.getContext("2d");
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    pane.previewPage = { color, css: `rgb(${r}, ${g}, ${b})` };
+  }
+  return pane.previewPage.css;
+}
+
 // Reuse the page rasters, including their overflow, without selection chrome.
-function drawMinimap(pane, rows, images, content, view, width, height, color, page, repaint) {
+function drawMinimap(pane, rows, images, content, view, width, height, color, wide, page, repaint) {
   const { map } = pane;
   const size = minimapSize(content);
   // Stay inside the editing surface, clear of pane controls and rulers.
@@ -71,7 +86,7 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
   const box = boundsOnMinimap(fit, viewport);
   map.style.width = size.width + "px";
   map.style.height = size.height + "px";
-  map.style.backgroundColor = color;
+  map.style.backgroundColor = wide && color ? previewPage(pane, color) : color;
   const marker = map.lastElementChild;
   marker.style.width = box.width + "px";
   marker.style.height = box.height + "px";
@@ -83,7 +98,7 @@ function drawMinimap(pane, rows, images, content, view, width, height, color, pa
   const ctx = canvas.getContext("2d");
   ctx.setTransform(fit.scale * ratio, 0, 0, fit.scale * ratio, fit.offsetX * ratio, fit.offsetY * ratio);
   ctx.imageSmoothingQuality = "high";
-  if (color && rows.some(row => row.p3Blend)) {
+  if (color && wide) {
     const layers = [];
     for (const row of rows) {
       const image = images.get(row.id);
@@ -220,7 +235,7 @@ function releaseTiles(pane) {
 
 // Unit-scale, pixel-aligned scenes only. The worker replaces the snapshot
 // on every projection. Keep at most twelve visible 512px tiles per pane.
-function paintTiles(pane, ctx, snapshot, rows, images, moving, selection) {
+function paintTiles(pane, ctx, snapshot, rows, images, moving, selection, wide, color) {
   const { a, e, f } = ctx.getTransform();
   if (a !== 1 || !Number.isInteger(e) || !Number.isInteger(f) || rows.length < 64 ||
       moving?.group || moving?.id != null || selection.length || typeof OffscreenCanvas === "undefined")
@@ -251,7 +266,7 @@ function paintTiles(pane, ctx, snapshot, rows, images, moving, selection) {
       const tile = surface.getContext("2d");
       tile.setTransform(1, 0, 0, 1, -x, -y);
       paintBackdrop(tile, rows, ctx.canvas.style.backgroundColor);
-      drawScene(tile, snapshot, rows, images, null, [], ctx.canvas.style.backgroundColor);
+      drawScene(tile, snapshot, rows, images, null, [], color, wide);
       if (tile.isContextLost?.()) {
         releaseTiles(pane);
         return false;
@@ -268,8 +283,8 @@ function paintTiles(pane, ctx, snapshot, rows, images, moving, selection) {
 
 // Collect overlay placements alongside the bitmaps so a later sibling
 // cannot cover the outline of an earlier selection.
-function drawScene(ctx, snapshot, rows, images, moving, selection, color) {
-  const layers = color && rows.some(row => row.p3Blend) ? [] : null;
+function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide) {
+  const layers = color && wide ? [] : null;
   // The pane camera is a positive uniform scale and translation.
   // Cull the exported ink, including overflow, independently of overlays.
   const { a, e, f } = ctx.getTransform();
@@ -2175,11 +2190,9 @@ class Workspace {
     const page = this.state.panePages?.[index] ?? this.state;
     const { framed, pageColor } = page;
     const rows = page.rows.filter(row => !row.hidden);
-    // Keep page paint under the transparent artwork and out of its raster.
-    if (pageColor) {
-      // OpenPencil clears the editor surface opaquely even for translucent page paint.
-      canvas.style.backgroundColor = pagePaint(pageColor, this.state.colorSpace);
-    } else canvas.style.backgroundColor = "";
+    const wide = this.state.colorSpace === "display-p3";
+    const color = pageColor ? pagePaint(pageColor, this.state.colorSpace) : "";
+    canvas.style.backgroundColor = wide && color ? previewPage(pane, color) : color;
     if (!width || !height) return;
     let { x, y, width: w, height: h } = rows[0]?.bounds ?? rows[0] ?? { x: 0, y: 0, width: 1, height: 1 };
     // Top-level boxes include siblings outside the frame, not its raster overflow.
@@ -2243,9 +2256,9 @@ class Workspace {
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
     let outlines = [];
-    if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection)) {
+    if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
-      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, canvas.style.backgroundColor);
+      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide);
     }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
@@ -2253,7 +2266,7 @@ class Workspace {
     else {
       drawMinimap(pane, rows, this.images, { minX: x, minY: y, maxX: x + w, maxY: y + h },
         { panX: preview?.left ?? left, panY: preview?.top ?? top, zoom: displayScale },
-        width, height, canvas.style.backgroundColor, page.page, () => this.paintPane(pane, index));
+        width, height, color, wide, page.page, () => this.paintPane(pane, index));
     }
     const guidesHidden = this.state.tour || this.tabs.get(this.active)?.hideGuides;
     if (guidesHidden || index !== (this.state.activePane ?? 0)) delete canvas.dataset.guideAxis;

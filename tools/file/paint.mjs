@@ -740,11 +740,29 @@ const hue = stripSamples[modes.indexOf("HUE")].rgba;
 const color = stripSamples[modes.indexOf("COLOR")].rgba;
 if (!hue.slice(0, 3).some((v, i) => Math.abs(v - color[i]) >= 20))
   throw Error("P3 Hue and Color samples are too close");
-const p3Strips = new SceneGraph();
-p3Strips.documentColorSpace = "display-p3";
-const stripsPage = p3Strips.getPages()[0].id;
-const { frameId: stripHost } = createBlendStrips(p3Strips, stripsPage);
-for (const child of [...p3Strips.getChildren(stripHost)])
-  p3Strips.reparentNode(child.id, stripsPage);
-p3Strips.deleteNode(stripHost);
-await Bun.write(path + "-p3-layers.fig", (await figFormat.writeDocument(p3Strips)).data);
+async function writePageLayers(name, build) {
+  const scene = new SceneGraph();
+  scene.documentColorSpace = "display-p3";
+  const page = scene.getPages()[0].id;
+  const { frameId } = build(scene, page);
+  for (const child of [...scene.getChildren(frameId)]) scene.reparentNode(child.id, page);
+  scene.deleteNode(frameId);
+  await Bun.write(path + "-" + name + ".fig", (await figFormat.writeDocument(scene)).data);
+}
+await writePageLayers("p3-layers", createBlendStrips);
+
+// With only Normal layers no other blend mode can select the wide-gamut path.
+function normalPair(scene, id) {
+  setPageBackgrounds(scene, scene.getNode(id), [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true }]);
+  const frame = scene.createNode("FRAME", id, { width: 850, height: 180, fills: [] });
+  scene.createNode("RECTANGLE", frame.id, {
+    width: 550, height: 180, fills: [ink(1, 0, 0)],
+  });
+  scene.createNode("RECTANGLE", frame.id, {
+    x: 200, y: 20, width: 650, height: 140, opacity: 0.5, blendMode: "NORMAL", fills: [ink(0.2, 0.7, 0.7)],
+  });
+  return { frameId: frame.id };
+}
+await p3Frame("p3-pair", normalPair, [[100, 80], [425, 80]]);
+await writePageLayers("p3-normal", normalPair);

@@ -23,7 +23,7 @@ function cover(tab) {
   const canvas = document.createElement("canvas");
   canvas.width = 800;
   canvas.height = 450;
-  const wide = rows.some(row => row.p3Blend);
+  const wide = tab.state.colorSpace === "display-p3";
   const ctx = canvas.getContext("2d", { colorSpace: wide ? "display-p3" : "srgb" });
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const item of rows) {

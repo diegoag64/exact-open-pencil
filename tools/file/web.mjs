@@ -12773,39 +12773,51 @@ async function paintRoots(browser, engine) {
     assert.deepEqual(pixels, [blue, blue, [255, 0, 0, 255], blue, blue]);
     await tab.screenshot({ path: capture + "/" + engine + "-cover-stroke.png" });
   });
-  await withPaintFixture(browser, engine, "p3-layers", async (canvas, tab) => {
-    const samples = JSON.parse(await readFile(capture + "/overlap-p3-strips.json", "utf8"));
-    assert.equal(samples.length, 17);
-    const check = (name, pixels) => {
-      const errors = pixels.map((v, i) => Math.max(...v.map((n, j) => Math.abs(n - samples[i].rgba[j]))));
-      console.log(engine, "P3 strips", name, errors, pixels);
-      assert(Math.max(...errors) <= 3);
-    };
-    const read = (c, points) => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      return points.map(({ x, y }) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
-    };
-    check("board", await canvas.evaluate(read, samples));
-    await tab.getByTestId(/^tab-/).first().hover();
-    const cover = tab.getByTestId("tabbar-preview").locator("img");
-    check("cover", await cover.evaluate(async (image, points) => {
-      await image.decode();
-      const c = document.createElement("canvas");
-      c.width = image.naturalWidth;
-      c.height = image.naturalHeight;
-      const ctx = c.getContext("2d");
-      ctx.drawImage(image, 0, 0);
-      const scale = c.width / 850;
-      return points.map(({ x, y }) =>
-        [...ctx.getImageData(x * scale, c.height / 2 + (y - 90) * scale, 1, 1).data]);
-    }, samples));
-    await tab.mouse.move(1, 1);
-    await tab.setViewportSize({ width: 1500, height: 530 });
-    const map = tab.locator(".minimap:visible canvas");
-    // At least four device pixels across each 42-unit strip.
-    await tab.waitForFunction(c => c.getContext("2d").getTransform().a * 42 >= 4, await map.elementHandle());
-    check("map", await map.evaluate(read, samples));
-  });
+  for (const [fixture, reference, count] of [["p3-layers", "p3-strips", 17], ["p3-normal", "p3-pair", 2]]) {
+    await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
+      const samples = JSON.parse(await readFile(capture + "/overlap-" + reference + ".json", "utf8"));
+      assert.equal(samples.length, count);
+      const check = (name, pixels) => {
+        const errors = pixels.map((v, i) => Math.max(...v.map((n, j) => Math.abs(n - samples[i].rgba[j]))));
+        console.log(engine, fixture, name, errors, pixels);
+        assert(Math.max(...errors) <= 3);
+      };
+      const read = (c, points) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return points.map(({ x, y }) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+      };
+      check("board", await canvas.evaluate(read, samples));
+      await tab.getByTestId(/^tab-/).first().hover();
+      const cover = tab.getByTestId("tabbar-preview").locator("img");
+      check("cover", await cover.evaluate(async (image, points) => {
+        await image.decode();
+        const c = document.createElement("canvas");
+        c.width = image.naturalWidth;
+        c.height = image.naturalHeight;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const scale = c.width / 850;
+        return points.map(({ x, y }) =>
+          [...ctx.getImageData(x * scale, c.height / 2 + (y - 90) * scale, 1, 1).data]);
+      }, samples));
+      await tab.mouse.move(1, 1);
+      await tab.setViewportSize({ width: 1500, height: 530 });
+      const map = tab.locator(".minimap:visible canvas");
+      // At least four device pixels across each 42-unit strip.
+      await tab.waitForFunction(c => c.getContext("2d").getTransform().a * 42 >= 4, await map.elementHandle());
+      check("map", await map.evaluate(read, samples));
+      if (fixture === "p3-normal") {
+        for (const view of [canvas, map]) {
+          const [overPage] = await view.evaluate(read, [{ x: 700, y: 80 }]);
+          const css = await view.evaluate(c =>
+            getComputedStyle(c.matches("[tabindex]") ? c : c.parentElement).backgroundColor);
+          console.log(engine, fixture, "over page", overPage, css);
+          assert.equal(css, "rgb(255, 0, 0)");
+          assert(overPage.every((v, i) => Math.abs(v - samples[1].rgba[i]) <= 3));
+        }
+      }
+    });
+  }
   await withPaintFixture(browser, engine, "separate", async (canvas, tab) => {
     await tab.getByTestId(/^tab-/).first().hover();
     const cover = tab.getByTestId("tabbar-preview").locator("img");
@@ -12883,7 +12895,7 @@ async function paintRoots(browser, engine) {
     }
   });
   // Leave unpainted pixels
-  // transparent over the wide-gamut CSS page in both views.
+  // transparent over the sRGB preview of the P3 page in both views.
   await withPaintFixture(browser, engine, "p3-roots", async (canvas, tab) => {
     for (const view of [canvas, tab.locator(".minimap:visible canvas")]) {
       const [color, alpha] = await view.evaluate(c => {
@@ -12892,7 +12904,7 @@ async function paintRoots(browser, engine) {
         return [getComputedStyle(background).backgroundColor,
           ctx.getImageData(e + 75 * a, f + 160 * a, 1, 1).data[3]];
       });
-      assert.match(color, /display-p3/);
+      assert.equal(color, "rgb(193, 68, 101)");
       assert.equal(alpha, 0);
     }
     await tab.getByTestId(/^tab-/).first().hover();
