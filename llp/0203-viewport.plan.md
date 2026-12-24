@@ -525,4 +525,6 @@
 
 [Apply minimap wheel events after pending navigation](../evidence/0203.md#apply-minimap-wheel-events-after-pending-navigation) retains world anchors and composes them against the camera returned by the worker.
 
-Next in step 3, handle Shift with both guide deletion keys in AppKit.
+[Delete AppKit guides with Shift](../evidence/0203.md#delete-appkit-guides-with-shift) accepts Shift with Backspace and forward Delete on the focused board while preserving the Escape modifier check.
+
+Next in step 3, check a minimap Control click when Control is released first.

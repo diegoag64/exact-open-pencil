@@ -1418,9 +1418,9 @@ extension Board {
           try await settle()
           guard state?.guides?.first?.position == frame.x + 340 else { throw Failure("Overshoot undo") }
           guard window.makeFirstResponder(self) else { throw Failure("Guide keyboard focus") }
-          @MainActor func press(_ code: UInt16, repeatKey: Bool = false) async throws {
+          @MainActor func press(_ code: UInt16, repeatKey: Bool = false, shift: Bool = false) async throws {
             let text = code == 51 ? "\u{7f}" : "\u{f728}"
-            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeatKey, keyCode: code)!)
             try await settle()
@@ -1463,6 +1463,17 @@ extension Board {
               guard state?.revision == 13, state?.rows.first?.id == frame.id,
                     state?.rows.first?.guides == nil else { throw Failure("Lost immediate Delete") }
             }
+          }
+          for code: UInt16 in [51, 117] {
+            history("undo")
+            try await settle()
+            guard state?.rows.first?.guides?.map({ $0.position }) == [95] else { throw Failure("Guide key undo") }
+            try await drag(95, 15, 95)
+            try await press(code, repeatKey: true, shift: true)
+            guard state?.rows.first?.guides?.count == 1 else { throw Failure("Modified guide repeat") }
+            try await press(code, shift: true)
+            guard state?.rows.first?.id == frame.id, state?.rows.first?.guides == nil,
+                  state?.revision == (code == 51 ? 15 : 17) else { throw Failure("Modified guide deletion") }
           }
           print("guide move passed")
           return

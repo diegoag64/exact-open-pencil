@@ -2081,8 +2081,8 @@ final class Board: NSView, NSTextFieldDelegate {
       cancelOperation(nil)
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
               !hiddenGuides.contains(active), start == nil, resizing == nil,
-              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
-              [51, 117, 53].contains(event.keyCode) {
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              [51, 117].contains(event.keyCode) || (event.keyCode == 53 && !event.modifierFlags.contains(.shift)) {
       guard !event.isARepeat else { return }
       if busy {
         guard clearingGuideLayers, afterEdit == nil else { return }
