@@ -2079,7 +2079,10 @@ class Workspace {
               if (child.hidden || (child.locked && !includeLocked)) continue;
               const inside = hits(child);
               if (!inside && child.clip) continue;
-              const open = child.contents?.some(part => layerRows(part).some(item => selected.includes(item.id)));
+              // A secondary press searches a selected frame directly.
+              // A normal press can still drag the selected frame.
+              const open = (includeLocked && selected.includes(child.id)) ||
+                child.contents?.some(part => layerRows(part).some(item => selected.includes(item.id)));
               const hit = child.contents && sectionHit(child, enter && open);
               if (hit) return !child.locked && (open || enter || (!includeLocked && (e.metaKey || e.ctrlKey))) ? hit : child;
               if (inside && child.hasPaint) {

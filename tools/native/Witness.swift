@@ -1617,6 +1617,10 @@ extension Board {
             try await check([title.id])
             click(100, 110)
             try await check([stack.id])
+            rightMouseDown(with: event(.rightMouseDown, 100, 60))
+            try await check([title.id])
+            rightMouseDown(with: event(.rightMouseDown, 100, 110))
+            try await check([stack.id])
             print(trial + " passed")
             return
           }

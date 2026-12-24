@@ -159,6 +159,8 @@ for (const [y, text] of [[0, "Title"], [100, "Copy"]])
 for (const selected of [new Set(), new Set([stackFrame.id]), new Set([labels.getChildren(stackFrame.id)[0].id])])
   if (labels.hitTestSelectable(100, 110, labelPage, selected, { pad: 3.5 })?.id !== stackFrame.id)
     throw Error("Reference text stack gap changed");
+if (labels.hitTestSelectable(100, 60, labelPage, new Set([stackFrame.id]), { pad: 3.5, locked: true })?.name !== "Title")
+  throw Error("Reference secondary press inside selected Stack changed");
 await Bun.write(process.env.GEOMETRY + ".text-stack.fig", (await figFormat.writeDocument(labels)).data);
 
 // Negative spacing overlaps adjacent cards. FIG preserves both first-on-top

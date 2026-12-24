@@ -6282,6 +6282,8 @@ async function sectionClicks(browser, engine, scene = "section-clicks") {
       await tab.keyboard.down("Meta");
       try { await press(100, 60, "Title"); } finally { await tab.keyboard.up("Meta"); }
       await press(100, 110, "Stack");
+      await press(100, 60, "Title", "right");
+      await press(100, 110, "Stack", "right");
       return;
     }
     if (scene === "painted-parent") {

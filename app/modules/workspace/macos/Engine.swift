@@ -160,7 +160,8 @@ struct Layer: Decodable {
     guard frame == true else { return candidate }
     if candidate == nil && clip == true { return nil }
     if let contents {
-      let open = contents.contains { part in part.selectionRows.contains { selected.contains($0.id) } }
+      let open = (secondary && selected.contains(id)) ||
+        contents.contains { part in part.selectionRows.contains { selected.contains($0.id) } }
       for i in contents.indices {
         let child = contents[firstOnTop == true ? i : contents.count - 1 - i]
         if let target = child.sectionHit(at: point, scale: scale, secondary: secondary,
