@@ -12583,6 +12583,15 @@ async function paintModes(browser, engine) {
       return delta;
     });
     assert(Math.max(...errors) <= 2);
+    const seam = JSON.parse(await readFile(capture + "/overlap-seam.json", "utf8"));
+    const actual = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw new Error("Expected unit scale");
+      return [511, 512, 609, 610, 620].map(x => [...ctx.getImageData(e + x, f + 215, 1, 1).data]);
+    });
+    console.log(engine, "linear burn seam", actual, seam);
+    const expected = seam.flat();
+    assert(actual.flat().every((v, i) => Math.abs(v - expected[i]) <= 2));
   });
 }
 

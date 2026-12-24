@@ -191,14 +191,14 @@ await Bun.write(path + "-p3-roots.fig", (await figFormat.writeDocument(roots)).d
 // Cross a colored sibling and the page with one translucent strip per mode.
 const modes = ["DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN",
   "COLOR_DODGE", "OVERLAY", "HARD_LIGHT", "DIFFERENCE",
-  "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY"];
+  "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY", "LINEAR_DODGE", "LINEAR_BURN"];
 const strips = new SceneGraph();
 const stripPage = strips.getPages()[0];
 const ink = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
 const ground = ink(0.24, 0.48, 0.72);
 setPageBackgrounds(strips, stripPage, [ground]);
 strips.createNode("RECTANGLE", stripPage.id, {
-  x: 0, y: 0, width: 650, height: 100, fills: [ink(0.87, 0.43, 0.19)],
+  x: 0, y: 0, width: 750, height: 100, fills: [ink(0.87, 0.43, 0.19)],
 });
 for (const [index, blendMode] of modes.entries()) {
   strips.createNode("RECTANGLE", stripPage.id, {
@@ -206,12 +206,21 @@ for (const [index, blendMode] of modes.entries()) {
     opacity: 0.7, blendMode, fills: [ink(0.33, 0.21, 0.92)],
   });
 }
+// Cross a 512px scratch boundary and leave the last pixels unpainted.
+strips.createNode("RECTANGLE", stripPage.id, {
+  x: 0, y: 200, width: 610, height: 32, opacity: 0.7, blendMode: "LINEAR_BURN",
+  fills: [ink(0.33, 0.21, 0.92)],
+});
 await Bun.write(path + "-modes.fig", (await figFormat.writeDocument(strips)).data);
-const modeView = new SkiaRenderer(ck, ck.MakeSurface(650, 200));
+const modeView = new SkiaRenderer(ck, ck.MakeSurface(750, 240));
 try {
-  Object.assign(modeView, { viewportWidth: 650, viewportHeight: 200, dpr: 1,
+  Object.assign(modeView, { viewportWidth: 750, viewportHeight: 240, dpr: 1,
     pageId: stripPage.id, pageColor: ground.color, showRulers: false });
-  modeView.render(strips, new Set(), {}, 1, "scene");
+  // The tiled renderer can return a background-only first frame.
+  const sceneCanvas = modeView.surface.getCanvas();
+  sceneCanvas.clear(ck.Color4f(ground.color.r, ground.color.g, ground.color.b, 1));
+  modeView.renderSceneToCanvas(sceneCanvas, strips, stripPage.id);
+  modeView.surface.flush();
   const image = modeView.surface.makeImageSnapshot();
   try {
     const rows = modes.map((mode, i) => ({
@@ -221,6 +230,12 @@ try {
           alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
         }))),
     }));
+    const seam = [511, 512, 609, 610, 620].map(x =>
+      Array.from(image.readPixels(x, 215, {
+        width: 1, height: 1, colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB,
+      })));
+    await Bun.write(path + "-seam.json", JSON.stringify(seam));
     await Bun.write(path + "-modes.json", JSON.stringify(rows));
   } finally {
     image.delete();
