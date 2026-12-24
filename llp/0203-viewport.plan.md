@@ -499,4 +499,6 @@
 
 [Replay viewport input on two hundred rectangles](../evidence/0203.md#replay-viewport-input-on-two-hundred-rectangles) uses the pinned zoom and pan grid with browser wheel delivery and a synthetic burst.
 
-Next in step 3, replay the same 200 rectangle grid through the macOS wheel handler.
+[Measure the grid wheel sequence on macOS](../evidence/0203.md#measure-the-grid-wheel-sequence-on-macos) checks the viewport anchor, pan cap and clean document at three pauses.
+
+Next in step 3, show the selection size under one unrotated layer on web.

@@ -502,6 +502,36 @@ extension Board {
           print("zoom speed passed")
           return
         }
+        if trial == "grid-wheel" {
+          let point = CGPoint(x: 400, y: 300)
+          guard state?.rows.count == 200, bounds.contains(point), mapPoint(at: point) == nil,
+                scale > 0, scale <= 1 else { throw Failure("Missing grid or anchor") }
+          var expected = origin
+          var level = scale
+          @MainActor func checkpoint(_ factor: CGFloat) async throws {
+            expected.x = point.x + (expected.x - point.x) * factor
+            expected.y = point.y + (expected.y - point.y) * factor
+            level *= factor
+            try await settle()
+            print("grid camera", scale, origin.x, origin.y)
+            guard abs(scale - level) < 0.00001,
+                  hypot(origin.x - expected.x, origin.y - expected.y) < 0.01,
+                  state?.selection == [], state?.revision == 0, state?.dirty == false,
+                  state?.undo == nil else { throw Failure("Grid camera checkpoint") }
+          }
+          // AppKit content motion has the opposite sign from DOM wheel deltas.
+          wheelInput(at: point, dx: 0, dy: 100, flags: [.control])
+          try await checkpoint(4)
+          wheelInput(at: point, dx: -100, dy: -50, flags: [])
+          let unit: CGFloat = 120 / hypot(CGFloat(100), CGFloat(50))
+          expected.x -= 100 * unit
+          expected.y -= 50 * unit
+          try await checkpoint(1)
+          for _ in 0..<50 { wheelInput(at: point, dx: 0, dy: 5, flags: [.control]) }
+          try await checkpoint(32)
+          print("grid wheel passed")
+          return
+        }
         if trial == "wheel-zoom" {
           struct Trace: Decodable {
             struct Step: Decodable { let deltaY: CGFloat }

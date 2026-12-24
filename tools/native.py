@@ -937,6 +937,12 @@ def verify_page_visits(product, folder):
         result = launch(product, stack, trial, "wait:5000", "light")
         assert trial + " passed" in result, result
     verify_card_reversals(product, work / "diagonal-caption", caption=True)
+    grid = work / "grid-wheel"
+    grid.mkdir()
+    (grid / "welcome.done").touch()
+    (work / "geometry.fig.viewport.fig").rename(grid / "gold-preview.fig")
+    result = launch(product, grid, "grid-wheel", "wait:7500", "light")
+    assert "grid wheel passed" in result, result
     low = work / "low-zoom"
     low.mkdir()
     (low / "welcome.done").touch()
