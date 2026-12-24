@@ -66,6 +66,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.arabic = code == "ar"
     board.savePanel = .init(prompt: prompt, suffix: suffix, message: message)
     board.operationLabels = operations
+    board.documentErrors = module.forProperty("documentErrors")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
     if let labels = module.forProperty("minimapLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {
       board.minimapLabels = labels
       try? emitMinimapLabel(labels[0])

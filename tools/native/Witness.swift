@@ -2814,6 +2814,10 @@ extension Board {
                 FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.fig").path))
           return
         }
+        if trial == "drop" {
+          try await verifyDrops()
+          return
+        }
         if trial == "tabs" {
           let original = active
           insert()
@@ -5011,6 +5015,72 @@ extension Board {
       }
     }
   }
+  private func verifyDrops() async throws {
+    final class Drag: NSObject, NSDraggingInfo {
+      let draggingPasteboard = NSPasteboard(name: .init("pencil-test-" + UUID().uuidString))
+      var draggingSourceOperationMask: NSDragOperation = .copy
+      weak var draggingDestinationWindow: NSWindow?
+      var draggingLocation = NSPoint.zero
+      var draggedImageLocation = NSPoint.zero
+      var draggedImage: NSImage? { nil }
+      var draggingSource: Any? { nil }
+      var draggingSequenceNumber = 1
+      var draggingFormation = NSDraggingFormation.default
+      var animatesToDestination = false
+      var numberOfValidItemsForDrop = 1
+      var springLoadingHighlight = NSSpringLoadingHighlight.none
+      func slideDraggedImage(to screenPoint: NSPoint) {}
+      func resetSpringLoading() {}
+      func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass],
+                                  searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                  using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    }
+    func files(_ names: [String]) -> Drag {
+      let drag = Drag()
+      drag.draggingPasteboard.clearContents()
+      drag.draggingPasteboard.writeObjects(names.map { folder.appendingPathComponent($0) as NSURL })
+      return drag
+    }
+    func expect(_ value: Bool, _ label: String) throws {
+      guard value else { throw Failure("Drop " + label + ": " + notice.stringValue) }
+      print("drop", label)
+    }
+    let original = active
+    let plain = Drag()
+    plain.draggingPasteboard.clearContents()
+    plain.draggingPasteboard.setString("text", forType: .string)
+    try expect(registeredDraggedTypes.contains(.fileURL) && draggingEntered(plain) == [] && !performDragOperation(plain),
+               "ignores text")
+    // A typed X belongs to the outgoing design, even though the drop opens another.
+    insert()
+    try await settle()
+    window?.makeFirstResponder(xField)
+    guard let editor = xField.currentEditor() else { throw Failure("Missing X editor") }
+    editor.selectAll(nil)
+    editor.insertText("91")
+    let batch = files(["one.fig", "notes.txt", "broken.fig", "two.fig"])
+    try expect(draggingEntered(batch) == .copy && performDragOperation(batch), "accepts files")
+    try expect(busy && active == original, "commits X first")
+    // A second drop during the batch waits, then shows the file that is already open.
+    try expect(performDragOperation(files(["gold-preview.fig"])), "queues")
+    for _ in 0..<800 where order.count < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
+    try await settle()
+    try expect(order.count == 3 && order.first == original && active == original, "opens in order")
+    try expect(state?.selected?.x == 91 && state?.dirty == true, "kept X")
+    let names = order.dropFirst().compactMap { tabs[$0]?.filename }
+    try expect(names == ["one.fig", "two.fig"] && order.dropFirst().allSatisfy { tabs[$0]?.state.dirty == false },
+               "keeps other tabs clean")
+    try expect(performDragOperation(files(["gold-preview.fig"])), "repeats")
+    try await settle()
+    try expect(order.count == 3 && notice.stringValue.contains("Revision"), "repeats an open file")
+    try expect(performDragOperation(files(["notes.txt", "broken.fig"])), "refuses")
+    try await settle()
+    let text = notice.stringValue
+    try expect(order.count == 3 && active == original && text.contains("notes.txt") && text.contains("broken.fig") &&
+               text.contains("Unsupported file.") && text.contains("Could not open FIG."), "names failures")
+    print("drops true")
+  }
+
   private func release(_ press: NSEvent) {
     mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: press.locationInWindow,
       modifierFlags: press.modifierFlags, timestamp: ProcessInfo.processInfo.systemUptime,

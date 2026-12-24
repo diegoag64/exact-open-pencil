@@ -452,6 +452,18 @@ def verify_close(product, folder, palette=False):
         assert (folder / "closed.fig").exists() == (trial == "close-saved")
 
 
+def verify_drop(product, folder):
+    work = folder / "drop"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    for name in ["gold-preview.fig", "one.fig", "two.fig"]:
+        shutil.copy(SOURCE / FIXTURE, work / name)
+    (work / "notes.txt").write_text("hello")
+    (work / "broken.fig").write_bytes((SOURCE / FIXTURE).read_bytes()[:-10])
+    result = launch(product, work, "drop", "wait:12000", "light")
+    assert "drops true" in result, result
+
+
 def verify_search(product, folder):
     for appearance in ["light", "dark"]:
         for place, opening in [("home", ""), ("new", "press:tabbar-new;wait:450;")]:
@@ -2026,6 +2038,7 @@ def verify(product, folder, bun):
     verify_tour_language(product, folder)
     verify_toolbar(product, folder)
     verify_close(product, folder)
+    verify_drop(product, folder)
     verify_palette_close(product, folder)
     if FOREGROUND:
         verify_command_key(product, folder)

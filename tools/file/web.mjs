@@ -1991,6 +1991,99 @@ async function editMenu(browser, engine) {
   }
 }
 
+// Drop files the way a desktop drag delivers them. Chromium also runs its own
+// drag path, which shows the raw file when a page does not claim the drop.
+async function dropFiles(browser, engine) {
+  const context = await browser.newContext({ locale: "en", viewport: { width: 1200, height: 780 } });
+  const tab = await context.newPage();
+  const byId = id => tab.getByTestId(id);
+  const tabs = byId(/^tab-/);
+  const output = tab.locator("output");
+  tab.setDefaultTimeout(8000);
+  const bytes = await readFile(fixture);
+  const send = (selector, files, types) => tab.locator(selector).first().evaluate((target, { files, types }) => {
+    const transfer = new DataTransfer();
+    for (const { name, data } of files)
+      transfer.items.add(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name));
+    for (const type of types ?? []) transfer.setData(type, "text");
+    return ["dragover", "drop"].map(type => {
+      const event = new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: transfer });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  }, { files: files.map(({ name, data }) => ({ name, data: data.toString("base64") })), types });
+  const good = name => ({ name, data: bytes });
+  const bad = { name: "broken.fig", data: bytes.subarray(0, -10) };
+  const text = { name: "notes.txt", data: Buffer.from("hello") };
+  const names = () => tabs.evaluateAll(items => items.map(item => item.textContent.split(/\s+[·•]/)[0].trim()));
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const welcome = byId("welcome-skip");
+    await welcome.waitFor();
+    // A dialog keeps the page, but does not open files behind itself.
+    assert.deepEqual(await send("body", [good("hidden.fig")]), [true, true]);
+    await welcome.click();
+    await byId("file-search").waitFor();
+    assert.equal(await tabs.count(), 0);
+    // Other drags stay with the browser.
+    assert.deepEqual(await send("body", [], ["text/plain"]), [false, false]);
+    // Home, over a text field.
+    assert.deepEqual(await send('[data-testid="file-search"]', [good("first.fig")]), [true, true]);
+    await tab.locator('[data-nodes="2369"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await names(), ["first.fig"]);
+    await byId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    // Failures do not stop the batch and name their files. The typed X stays
+    // with the design it was typed in.
+    const x = tab.getByLabel("X", { exact: true });
+    await x.fill("91");
+    await send("[data-page]", [good("second.fig"), text, bad, good("third.fig")]);
+    // A second drop waits for the first.
+    await send("body", [good("fourth.fig")]);
+    await tabs.filter({ hasText: "fourth.fig" }).waitFor();
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await names(), ["first.fig", "second.fig", "third.fig", "fourth.fig"]);
+    await tab.locator("canvas:focus").waitFor();
+    await tabs.first().click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.equal(await x.inputValue(), "91");
+    await send("body", [text, bad]);
+    await tab.locator("output.error").waitFor();
+    assert.equal(await output.textContent(),
+      "Could not open FIG. \u2068notes.txt\u2069 \u2068broken.fig\u2069: Incomplete FIG directory");
+    await send("body", [text]);
+    await output.filter({ hasText: "Unsupported file" }).waitFor();
+    assert.equal(await output.textContent(), "Unsupported file. Choose a .fig document. \u2068notes.txt\u2069");
+    assert.equal(await tabs.count(), 4);
+    if (engine === "chromium") {
+      const client = await context.newCDPSession(tab);
+      const drag = async (path, x, y) => {
+        for (const type of ["dragEnter", "dragOver", "drop"])
+          await client.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files: [path], dragOperationsMask: 1 } });
+      };
+      await drag(fixture, 600, 400);
+      await tabs.nth(4).waitFor();
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await tabs.first().click();
+      await byId("close").click();
+      await byId("unsaved").waitFor();
+      await drag(fixture, 20, 760);
+      await settledDrop(tab);
+      assert.equal(await tabs.count(), 5);
+      assert(await byId("close-cancel").evaluate(el => el.matches(":focus")));
+      await byId("close-cancel").click();
+    }
+    assert.equal(tab.url(), origin + "/");
+  } finally {
+    await context.close();
+  }
+}
+
+// Long enough for a navigation or a new tab to start.
+const settledDrop = tab => tab.waitForTimeout(600);
+
 async function launchHistory(browser, engine) {
   const tab = await browser.newPage({ locale: "en" });
   const byId = id => tab.getByTestId(id);
@@ -14858,6 +14951,7 @@ async function localeSearch(browser, engine) {
   await helpMenu(browser, engine);
   await fileMenu(browser, engine);
   await editMenu(browser, engine);
+  await dropFiles(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await closedDocuments(browser, engine, true);

@@ -832,6 +832,25 @@ class Workspace {
       this.file.value = "";
       if (file) this.command("openSelected", { file });
     };
+    // Claim every file drag, even refused ones. The browser would otherwise
+    // show the file itself.
+    this.drops = [];
+    const hasFiles = event => event.dataTransfer?.types.includes("Files");
+    const modal = () => document.querySelector("dialog[open]");
+    this.dragFiles = event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = modal() ? "none" : "copy";
+    };
+    this.dropFiles = event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (modal()) return;
+      this.drops.push(...event.dataTransfer.files);
+      this.openDrops();
+    };
+    window.addEventListener("dragover", this.dragFiles);
+    window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
     this.fields.forEach((field, index) => {
       const axis = index ? "y" : "x";
@@ -972,6 +991,7 @@ class Workspace {
       if (demo) this.command("tour");
       else if (done && document.activeElement === document.body) this.focusHome();
       for (const [name, args] of early) this.command(name, args);
+      this.openDrops();
     });
     this.observer = new ResizeObserver(() => {
       if (this.drag?.mapPane) return this.cancelMove();
@@ -1157,6 +1177,30 @@ class Workspace {
       this.inspect();
     }
     if (followUp && !this.closed) this.command(...followUp);
+    this.openDrops();
+  }
+  // Open dropped files in order, each in a new tab, once other work is done.
+  openDrops() {
+    if (!this.drops.length || this.closed || this.early || this.busy) return;
+    // Commit a typed coordinate to its own document. That move opens the files when it ends.
+    const field = this.fields.find(field => field === this.host.shadowRoot.activeElement);
+    field?.blur();
+    if (this.busy) return;
+    this.cancelMove();
+    const files = this.drops.splice(0);
+    return this.run(async () => {
+      const failures = [];
+      for (const file of files) {
+        if (this.closed) return;
+        try { await this.open(file); }
+        catch (error) { failures.push({ file, error }); }
+      }
+      if (!failures.length) return;
+      const [{ error }] = failures;
+      const kind = failures.every(failure => failure.error.kind === error.kind) ? error.kind : "open";
+      throw new DocumentFailure(kind, failures.map(({ file, error }) =>
+        `\u2068${file.name}\u2069` + (error.message ? `: ${error.message}` : "")).join(" "));
+    });
   }
   stepZoom(index, out) {
     const { scale } = this.panes[index];
@@ -3610,6 +3654,8 @@ class Workspace {
     document.removeEventListener("contextmenu", this.retargetRecent, true);
     document.removeEventListener("pointerup", this.recentRelease, true);
     window.removeEventListener("storage", this.refreshShelf);
+    window.removeEventListener("dragover", this.dragFiles);
+    window.removeEventListener("drop", this.dropFiles);
     window.removeEventListener("beforeunload", this.beforeUnload);
     this.cancelDrawer();
     window.removeEventListener("blur", this.cancelDrawer);

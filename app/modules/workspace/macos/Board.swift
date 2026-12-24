@@ -806,6 +806,7 @@ final class Board: NSView, NSTextFieldDelegate {
   override var acceptsFirstResponder: Bool { true }
   override init(frame: NSRect) {
     super.init(frame: frame)
+    registerForDraggedTypes([.fileURL])
     for (field, label) in [(xField, "X"), (yField, "Y")] {
       field.placeholderString = label
       field.setAccessibilityLabel(label)
@@ -1757,6 +1758,7 @@ final class Board: NSView, NSTextFieldDelegate {
         if let state { publishHistory(state) }
         inspect()
         followUp?()
+        openDrops()
       }
     }
   }
@@ -1782,7 +1784,11 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   func activate(_ id: String, focusTab: Bool = false) {
-    guard !busy, !closed, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
+    guard !busy else { return }
+    switchTab(id, focusTab: focusTab)
+  }
+  private func switchTab(_ id: String, focusTab: Bool = false) {
+    guard !closed, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
     // A delayed mouse-up belongs to the outgoing document. Cancel
     // before parking it, even when the board keeps first responder.
     wheelSteps.removeAll()
@@ -1896,32 +1902,84 @@ final class Board: NSView, NSTextFieldDelegate {
     load(path, name: url.lastPathComponent)
   }
   private func load(_ path: URL?, name: String, tour: Bool = false) {
+    run { [self] in try await loadDocument(path, name: name, tour: tour) }
+  }
+  private func loadDocument(_ path: URL?, name: String, tour: Bool = false) async throws {
+    let next = Engine()
+    pending = next
+    defer {
+      if next !== engine {
+        next.close()
+        if tour && !closed { welcome?("failed") }
+      }
+      pending = nil
+    }
+    try await next.start()
+    guard !closed else { return }
+    var message: [String: Any] = ["op": tour ? "tour" : "new"]
+    if let path {
+      message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
+    }
+    let snapshot: Snapshot = try await next.request(message)
+    guard !closed else { return }
+    park()
+    let previous = filename
+    filename = name
+    do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
+    catch { tabs.removeValue(forKey: active); filename = previous; throw error }
+    if let path { paths[active] = path; remember(path) }
+    engine = next
+    if path != nil { window?.makeFirstResponder(self) }
+  }
+
+  // Exact's own drop host takes only text fields, so files land on the canvas.
+  var documentErrors: [String: String] = [:]
+  private var drops: [URL] = []
+  private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
+    guard !closed, window?.attachedSheet == nil, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
+    return sender.draggingPasteboard.readObjects(
+      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+  }
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    droppedFiles(sender).isEmpty ? [] : .copy
+  }
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    let files = droppedFiles(sender)
+    drops += files
+    openDrops()
+    return !files.isEmpty
+  }
+  // Open dropped files in order, each in a new tab, once other work is done.
+  private func openDrops() {
+    guard !drops.isEmpty, !closed, !busy else { return }
+    // Commit a typed coordinate to its own document. That move opens the files when it ends.
+    if xField.currentEditor() != nil || yField.currentEditor() != nil { window?.makeFirstResponder(self) }
+    guard !busy else { return }
+    if start != nil { cancelOperation(nil) }
+    let files = drops
+    drops = []
     run { [self] in
-      let next = Engine()
-      pending = next
-      defer {
-        if next !== engine {
-          next.close()
-          if tour && !closed { welcome?("failed") }
+      var failures: [String] = []
+      for file in files {
+        guard !closed else { return }
+        let path = file.standardizedFileURL
+        let name = "\u{2068}" + path.lastPathComponent + "\u{2069}"
+        if let existing = paths.first(where: { $0.value == path }) {
+          // The batch already owns the board. Showing the tab again clears Working…
+          if existing.key != active { switchTab(existing.key) } else if let state { present(state) }
+          remember(path)
+        } else if path.pathExtension.lowercased() != "fig" {
+          failures.append((documentErrors["unsupported"] ?? "Unsupported file. Choose a .fig document.") + " " + name)
+        } else {
+          do { try await loadDocument(path, name: path.lastPathComponent) }
+          catch {
+            let detail = error is UnsupportedPage ? operationLabels["page"] ?? "This page has unsupported layers." : error.localizedDescription
+            failures.append((documentErrors["open"] ?? "Could not open FIG.") + " " + name + ": " + detail)
+          }
         }
-        pending = nil
       }
-      try await next.start()
-      guard !closed else { return }
-      var message: [String: Any] = ["op": tour ? "tour" : "new"]
-      if let path {
-        message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
-      }
-      let snapshot: Snapshot = try await next.request(message)
-      guard !closed else { return }
-      park()
-      let previous = filename
-      filename = name
-      do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
-      catch { tabs.removeValue(forKey: active); filename = previous; throw error }
-      if let path { paths[active] = path; remember(path) }
-      engine = next
-      if path != nil { window?.makeFirstResponder(self) }
+      if !failures.isEmpty { throw Failure(failures.joined(separator: " ")) }
     }
   }
 
@@ -3073,6 +3131,7 @@ final class Board: NSView, NSTextFieldDelegate {
     closed = true
     restoreAppearance()
     afterEdit = nil
+    drops = []
     for tab in tabs.values { tab.engine.close() }
     tabs.removeAll()
     paths.removeAll()
