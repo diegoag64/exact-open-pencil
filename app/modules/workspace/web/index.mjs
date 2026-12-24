@@ -2846,6 +2846,21 @@ class Workspace {
         return this.paintPane(pane, index);
       }
       if (this.state.paneSelections && (index !== this.state.activePane || this.navigating)) {
+        // Keep the mouse click count while activating a nested selection.
+        // The existing mousedown path can queue drill-in behind focusPane.
+        if (hit?.nested && e.pointerType === "mouse" && !e.shiftKey) {
+          if (nestedPress && this.busy) return;
+          this.fields.find(field => field.matches(":focus"))?.blur();
+          if (!this.busy) {
+            nestedPress = hit.id;
+            const active = this.active;
+            this.apply(null, { op: "focusPane", index, ids: pressIds, revision: this.state.revision }).finally(() => {
+              nestedPress = null;
+              if (!this.closed && this.active === active && this.activeCanvas() === c) c.focus();
+            });
+            return;
+          }
+        }
         // Preserve mousedown and its click count while the first press activates this group.
         if (this.busy && e.pointerType === "mouse" && this.activatingGroup?.canvas === c &&
             hit && this.activatingGroup.group.has(hit.id)) return;

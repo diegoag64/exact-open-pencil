@@ -535,4 +535,6 @@
 
 [Hit painted circles inside clear frames](../evidence/0203.md#hit-painted-circles-inside-clear-frames) keeps the frame atomic while allowing clicks in the gaps to reach painted siblings.
 
-Next in step 3, narrow a nested selection during split activation on web.
+[Narrow a selection during split activation](../evidence/0203.md#narrow-a-selection-during-split-activation) preserves a nested group on a single press and drills into the clicked layer on a double press.
+
+Next in step 3, check nested selection during a pending AppKit wheel request.

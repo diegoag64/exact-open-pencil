@@ -9447,6 +9447,44 @@ async function nestedFrame(browser, engine, turned = false) {
     await tab.keyboard.up("Meta");
     await board.waitFor();
     assert.equal(await selection(), inset, engine + " secondary click stays shallow");
+    await tab.keyboard.down("Meta");
+    await click(110, 90, "Leaf");
+    await tab.keyboard.up("Meta");
+    await tab.keyboard.down("Shift");
+    await click(190, 130, "Leaf, Top");
+    await tab.keyboard.up("Shift");
+    const group = await selection();
+    await byId("view-menu").click();
+    await byId("split-right").click();
+    await canvas.nth(1).waitFor();
+    await board.waitFor();
+    const first = canvas.first();
+    const point = await first.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      const box = c.getBoundingClientRect();
+      return [box.left + e + 160 * a, box.top + f + 120 * a];
+    });
+    for (const clicks of [1, 2]) {
+      assert(await first.evaluate(c => !c.closest("section").matches(".current")));
+      await tab.evaluate(() => {
+        window.resumePane = null;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.op !== "focusPane") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.resumePane = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.mouse.click(...point, { clickCount: clicks });
+      await tab.waitForFunction(() => !!window.resumePane);
+      await tab.evaluate(() => window.resumePane());
+      await board.waitFor();
+      assert.equal(await selection(), clicks === 1 ? group : leaf, engine + " pending split clicks " + clicks);
+      if (clicks === 1) {
+        await tab.locator("section:not(.current) .activate").first().click();
+        await board.waitFor();
+      }
+    }
   } finally {
     await tab.close();
   }
