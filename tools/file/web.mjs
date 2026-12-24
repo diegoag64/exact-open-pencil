@@ -12773,6 +12773,17 @@ async function paintRoots(browser, engine) {
     assert.deepEqual(pixels, [blue, blue, [255, 0, 0, 255], blue, blue]);
     await tab.screenshot({ path: capture + "/" + engine + "-cover-stroke.png" });
   });
+  await withPaintFixture(browser, engine, "p3-layers", async canvas => {
+    const samples = JSON.parse(await readFile(capture + "/overlap-p3-strips.json", "utf8"));
+    assert.equal(samples.length, 17);
+    const pixels = await canvas.evaluate((c, points) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return points.map(({ x, y }) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    }, samples);
+    const errors = pixels.map((v, i) => Math.max(...v.map((n, j) => Math.abs(n - samples[i].rgba[j]))));
+    console.log(engine, "P3 strips", errors, pixels);
+    assert(Math.max(...errors) <= 3);
+  });
   await withPaintFixture(browser, engine, "separate", async (canvas, tab) => {
     await tab.getByTestId(/^tab-/).first().hover();
     const cover = tab.getByTestId("tabbar-preview").locator("img");

@@ -57,7 +57,8 @@ function drawPatches(ctx, image, x, y, mode) {
   const surface = document.createElement("canvas");
   surface.width = width;
   surface.height = height;
-  const src = surface.getContext("2d");
+  const colorSpace = ctx.getContextAttributes?.().colorSpace ?? "srgb";
+  const src = surface.getContext("2d", { colorSpace });
   if (!src) return ctx.drawImage(image, x, y);
   src.fillStyle = "white";
   src.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
@@ -76,8 +77,8 @@ function drawPatches(ctx, image, x, y, mode) {
         src.drawImage(image, x, y);
         src.resetTransform();
         if (mode !== "LINEAR_BURN") {
-          const dest = ctx.getImageData(i, j, w, h);
-          mixPixels(dest.data, src.getImageData(0, 0, w, h).data, mode);
+          const dest = ctx.getImageData(i, j, w, h, { colorSpace });
+          mixPixels(dest.data, src.getImageData(0, 0, w, h, { colorSpace }).data, mode);
           ctx.putImageData(dest, i, j);
           continue;
         }

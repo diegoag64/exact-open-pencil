@@ -105,8 +105,7 @@ function releaseDepartedPages(visited, images, clearedImages) {
   visiblePages = visited;
   for (const image of images) published.add(image.id);
 }
-// Root modes with a web compositing path over an opaque sRGB page.
-const p3Modes = new Set(["MULTIPLY", "SCREEN", "OVERLAY", "COLOR_DODGE", "HUE", "LUMINOSITY"]);
+// Root modes with a web compositing path over an opaque page.
 const compositeModes = new Set([
   "DARKEN", "MULTIPLY", "LIGHTEN", "SCREEN", "COLOR_DODGE",
   "OVERLAY", "HARD_LIGHT", "DIFFERENCE", "EXCLUSION",
@@ -317,11 +316,11 @@ function savedCircle(node) {
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
-    // Native blend modes and web patch operators currently assume sRGB.
+    // Native blend modes currently assume sRGB.
     if (graph.documentColorSpace === "srgb" && compositeModes.has(n.blendMode))
       row.blendMode = n.blendMode;
     // The web compositor implements these modes on a separate P3 surface.
-    if (graph.documentColorSpace === "display-p3" && p3Modes.has(n.blendMode))
+    if (graph.documentColorSpace === "display-p3" && compositeModes.has(n.blendMode))
       row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };

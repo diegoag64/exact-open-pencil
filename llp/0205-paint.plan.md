@@ -199,4 +199,6 @@
 
 [Blend six P3 modes across web views](../evidence/0205.md#blend-six-p3-modes-across-web-views) checks the same six modes in three web views.
 
-Next in step 1, compare all seventeen P3 blends at partial opacity on the web board.
+[Blend seventeen P3 modes at partial opacity](../evidence/0205.md#blend-seventeen-p3-modes-at-partial-opacity) checks 17 translucent strips against Core.
+
+Next in step 1, compare all seventeen P3 blends on AppKit.

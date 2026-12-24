@@ -714,3 +714,30 @@ await Bun.write(path + "-rounded-page.fig", (await figFormat.writeDocument(round
 const screened = toExtendedSRGB({ r: 0.7, g: 0.3, b: 0.7, a: 1 }, "display-p3");
 await Bun.write(path + "-rounded-page.json", JSON.stringify(
   [screened.r, screened.g, screened.b].map(v => Math.round(255 * v))));
+
+// Use the same saved profile and layer opacity inside a single Core group
+// and across separate page roots in the host.
+function createBlendStrips(scene, id) {
+  const frame = scene.createNode("FRAME", id, {
+    width: 850, height: 180, fills: [],
+  });
+  scene.createNode("RECTANGLE", frame.id, {
+    width: 850, height: 180, fills: [ink(0.87, 0.43, 0.19)],
+  });
+  for (const [i, blendMode] of modes.entries()) {
+    scene.createNode("RECTANGLE", frame.id, {
+      x: i * 50 + 4, y: 20, width: 42, height: 140,
+      opacity: 0.7, blendMode, fills: [ink(0.33, 0.21, 0.92)],
+    });
+  }
+  return { frameId: frame.id };
+}
+await p3Frame("p3-strips", createBlendStrips, modes.map((_, i) => [i * 50 + 25, 80]));
+const p3Strips = new SceneGraph();
+p3Strips.documentColorSpace = "display-p3";
+const stripsPage = p3Strips.getPages()[0].id;
+const { frameId: stripHost } = createBlendStrips(p3Strips, stripsPage);
+for (const child of [...p3Strips.getChildren(stripHost)])
+  p3Strips.reparentNode(child.id, stripsPage);
+p3Strips.deleteNode(stripHost);
+await Bun.write(path + "-p3-layers.fig", (await figFormat.writeDocument(p3Strips)).data);
