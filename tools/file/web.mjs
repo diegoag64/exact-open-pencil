@@ -5201,6 +5201,49 @@ async function compactDrawer(browser, engine) {
   }
 }
 
+async function workspaceAccessibility(browser, engine) {
+  for (const touch of [false, true]) {
+    const tab = await browser.newPage({ locale: touch ? "ar" : "en", hasTouch: touch,
+      viewport: { width: touch ? 390 : 1200, height: 780 } });
+    tab.setDefaultTimeout(6000);
+    const byId = id => tab.getByTestId(id);
+    const toolbar = byId("toolbar");
+    const [saved, close, next, edit, undo, redo, drawing] = touch
+      ? ["محفوظ", "إغلاق", "علامة تبويب جديدة", "تحرير", "تراجع", "إعادة", "الرسم"]
+      : ["Saved", "Close", "New tab", "Edit", "Undo", "Redo", "Drawing"];
+    try {
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await byId("welcome-skip").click();
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      await byId("tabbar-new").press("Enter");
+      await byId("home-new-design").click();
+      await tab.locator("canvas:focus").waitFor();
+      for (const [name, pressed] of [["Untitled.fig · " + saved, false], ["Untitled 2.fig · " + saved, true]])
+        await toolbar.getByRole("button", { name, exact: true, pressed }).waitFor();
+      for (const name of [next, close + " · Untitled.fig"])
+        await toolbar.getByRole("button", { name, exact: true }).waitFor();
+      await toolbar.getByRole("button", { name: edit, exact: true }).press("Enter");
+      const menu = toolbar.getByRole("menu", { name: edit, exact: true });
+      for (const name of [undo, redo])
+        await menu.getByRole("menuitem", { name, exact: true, disabled: true }).waitFor();
+      if (engine === "chromium") {
+        // Playwright's role snapshot omits the drawing canvas.
+        const session = await tab.context().newCDPSession(tab);
+        const { nodes } = await session.send("Accessibility.getFullAXTree");
+        await session.detach();
+        assert(nodes.some(n => n.role.value === "Canvas" && n.name.value === drawing));
+        const trigger = nodes.find(n => n.role.value === "button" && n.name.value === edit);
+        assert(trigger.properties.some(p => p.name === "expanded" && p.value.value === true));
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function workspaceScenario(browser, engine) {
   for (const [locale, touch] of [["de", false], ["ar", true]]) {
     const tab = await browser.newPage({ locale, hasTouch: touch, reducedMotion: "reduce",
@@ -5496,6 +5539,7 @@ async function pageWorker(browser, engine) {
 async function localeSearch(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
+  await workspaceAccessibility(browser, engine);
   await workspaceScenario(browser, engine);
   await compactDrawer(browser, engine);
   await drawerHeight(browser, engine);
