@@ -267,4 +267,6 @@
 
 [Cancel macOS selections on divider focus](../evidence/0203.md#cancel-macos-selections-on-divider-focus) checks marquee and move cancellation.
 
-Next in step 3, start a marquee at the frame edge.
+[Start a marquee at the frame edge](../evidence/0203.md#start-a-marquee-at-the-frame-edge) checks right and bottom frame edges on both hosts.
+
+Next in step 3, shift-select a child during a macOS position edit.

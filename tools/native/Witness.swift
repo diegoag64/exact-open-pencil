@@ -633,6 +633,10 @@ extension Board {
           }
           try await drag(60, 40, 340, 180)
           guard state?.selection == [children[0].id, children[1].id] else { throw Failure("Child scope") }
+          try await drag(350, 40, 60, 180)
+          guard state?.selection == [children[0].id, children[1].id] else { throw Failure("Right frame edge") }
+          try await drag(60, 230, 340, 40)
+          guard state?.selection == [children[0].id, children[1].id] else { throw Failure("Bottom frame edge") }
           try await drag(370, 250, 100, 50)
           guard state?.selection == [rows[1].id] else { throw Failure("Partial frame") }
           try await drag(370, 250, 40, 20)

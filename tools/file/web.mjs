@@ -7797,6 +7797,13 @@ async function insideBox(browser, engine) {
       await tab.mouse.down();
       await tab.mouse.move(left + 315, top + 210);
     };
+    for (const [x, y, endX, endY] of [[300, 10, 10, 150], [10, 200, 290, 10]]) {
+      await tab.mouse.move(left + x, top + y);
+      await tab.mouse.down();
+      await tab.mouse.move(left + endX, top + endY);
+      await tab.mouse.up();
+      assert.equal(await selection(), [first, second].join(","), engine + " frame edge scope");
+    }
     await start();
     await tab.mouse.up();
     assert.equal(await selection(), [first, second].join(","), engine + " frame scope");

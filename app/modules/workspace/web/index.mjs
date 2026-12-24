@@ -1994,7 +1994,7 @@ class Workspace {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (!r.outline) {
         const dx = x - r.x, dy = y - r.y;
-        return dx >= 0 && dy >= 0 && (guide
+        return dx >= 0 && dy >= 0 && (guide || (background && r.parts)
           ? dx <= r.width && dy <= r.height
           : dx < r.width && dy < r.height);
       }

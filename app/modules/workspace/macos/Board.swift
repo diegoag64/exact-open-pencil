@@ -1619,7 +1619,9 @@ final class Board: NSView, NSTextFieldDelegate {
     if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
       guard window?.makeFirstResponder(self) == true else { return }
       let container = rows.first { $0.parts != nil && $0.hasPaint == true &&
-        $0.locked != true && $0.hidden != true && $0.box.contains(world) }
+        $0.locked != true && $0.hidden != true &&
+        world.x >= $0.box.minX && world.x <= $0.box.maxX &&
+        world.y >= $0.box.minY && world.y <= $0.box.maxY }
       start = p
       marquee = Marquee(index: index, pane: pane, rows: container?.parts ?? rows, nested: container != nil)
       needsDisplay = true
