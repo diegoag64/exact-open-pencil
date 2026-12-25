@@ -954,6 +954,37 @@ def verify_installed_case(product, work, case, lines):
         assert wrong < apart / 4, (line, wrong, apart)
 
 
+def verify_font_notice(product, work):
+    """Compare the notice for missing fonts with Core's list for the same file."""
+    want = json.loads((work / "overlap-font-issues.json").read_text())
+    for trial, language, appearance in [("font-notice", "en", "light"), ("font-notice-list", "ar", "dark")]:
+        target = work / trial
+        target.mkdir()
+        (target / "welcome.done").touch()
+        (target / "language.txt").write_text(language)
+        shutil.copy(work / "overlap-font-issues.fig", target / "gold-preview.fig")
+        result = launch(product, target, trial, "wait:9000", appearance)
+        shown = json.loads(result.split("font notice ", 1)[1].splitlines()[0])
+        if language == "ar":
+            assert len(shown) == 1 + 2 * len(want) and "Figma Hand Regular\u200f ← \u200fCaveat" in shown, shown
+            continue
+        assert "font notice passed" in result, result
+        expected = ["3 font faces are unavailable or substituted"]
+        for issue in want:
+            count = len(issue["layers"])
+            detail = (" · looks as saved; edits switch to " if issue["status"] == "saved-glyphs" else " → ")
+            expected += [issue["family"] + " " + issue["name"] + detail + issue["substitute"],
+                         f"{count} affected layer" + ("s" if count > 1 else "")]
+        assert shown == expected, shown
+    target = work / "font-notice-install"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-font-new.fig", target / "gold-preview.fig")
+    shutil.copy(SOURCE / "tests/fixtures/fonts/NotoSansSC-Regular.ttf", target / "new.ttf")
+    result = launch(product, target, "font-notice-install", "wait:9000", "light")
+    assert "font notice after true 0.0 true 0" in result, result
+
+
 def verify_paint(product, work):
     work.mkdir(exist_ok=True)
     (work / "welcome.done").touch()
@@ -961,6 +992,7 @@ def verify_paint(product, work):
                    check=True, env={**os.environ, "PAINT": str(work / "overlap"),
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_installed(product, work)
+    verify_font_notice(product, work)
     # Text in Inter's italics and a stand-in, at points upright Inter gets wrong.
     verify_p3_frame(product, work, "faces", 10)
     verify_p3_frame(product, work, "wide", 10)

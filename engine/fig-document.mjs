@@ -40,8 +40,10 @@ startOnlineFonts();
 // A host with installed or online fonts finds a fallback for Chinese, Japanese, Korean and
 // Arabic text whose own font did not load. Core alone leaves that text blank.
 let installedFonts = false;
-export function useInstalledFonts(load) {
+let forgetInstalledFonts;
+export function useInstalledFonts(load, forget) {
   installedFonts = true;
+  forgetInstalledFonts = forget;
   fontManager.setFallbackUserAgent(navigator.userAgent);
   fontManager.setHostFontLoader(load);
 }
@@ -509,12 +511,13 @@ function missingFonts({ page, revision }) {
     fontIssues = documentFontStatus(graph, page).issues;
     fontsKey = key;
   }
-  return fontIssues.map(({ family, name, status, substituteFamily, nodeIds }) =>
-    ({ family, name, status, substitute: substituteFamily, layers: nodeIds.length }));
+  return fontIssues.map(({ family, name, status, substituteFamily, reason, nodeIds }) =>
+    ({ family, name, status, substitute: substituteFamily, unsupported: reason === "unsupported-format", layers: nodeIds.length }));
 }
 
 function forgetMissingFonts() {
   retryOnlineFonts();
+  forgetInstalledFonts?.();
   for (const { family, style } of fontIssues) {
     fontManager.resetWebFontFailures(family, style);
     fontResolver.reset(fontFaceDemand(family, style));

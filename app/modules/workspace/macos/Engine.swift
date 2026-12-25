@@ -460,7 +460,15 @@ struct PanePage: Decodable {
   let rows: [Layer]
 }
 
+struct FontIssue: Decodable, Equatable {
+  let family, name, status: String
+  let substitute: String?
+  let unsupported: Bool
+  let layers: Int
+}
+
 struct Snapshot: Decodable {
+  let fontIssues: [FontIssue]
   let visit: Int
   let hasPreviousPage, hasNextPage: Bool
   let panePages: [PanePage]?

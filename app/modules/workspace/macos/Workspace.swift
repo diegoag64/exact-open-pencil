@@ -10,6 +10,7 @@ final class WorkspaceModule: ExactModule {
 
 private final class Drawing: LocalWorkspace_DrawingView {
   private let board = Board()
+  private lazy var workspace = WorkspaceView(board: board)
   private lazy var rank: JSValue? = {
     let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/palette.js")
     guard let source = try? String(contentsOf: script, encoding: .utf8),
@@ -78,6 +79,16 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let label = module.forProperty("pixelSnapLabels")?.forProperty(code), label.isString {
       board.pixelSnapLabel = label.toString()
     }
+    workspace.describe = { issues in
+      let list = issues.map { issue in
+        ["family": issue.family, "name": issue.name, "status": issue.status, "substitute": issue.substitute ?? "",
+         "unsupported": issue.unsupported, "layers": issue.layers] as [String: Any]
+      }
+      guard let value = module.forProperty("fontNotice")?.call(withArguments: [code, list]), value.isObject,
+            let json = value.context.objectForKeyedSubscript("JSON")?.invokeMethod("stringify", withArguments: [value]),
+            let text = json.toString() else { return nil }
+      return try? JSONDecoder().decode(FontNoticeText.self, from: Data(text.utf8))
+    }
     let names = module.forProperty("paneNames")
     board.paneNames = { path in
       names?.call(withArguments: [code, path])?.toDictionary() as? [String: String] ?? [:]
@@ -131,7 +142,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitRecentRemove(remove)
     try? emitRecentLocation(location)
   }
-  override var view: NSView { board }
+  override var view: NSView { workspace }
   override func update(_ props: Props) {
     board.welcome = { [weak self] value in try? self?.emitWelcome(value) }
     board.recents = { [weak self] value in try? self?.emitRecents(value) }

@@ -58,6 +58,12 @@ async function data({ file, face }) {
   return { data: await read(file, 0, file.size), index: face.index };
 }
 
+// List the fonts again, in case one was installed since.
+export function forgetInstalledFonts() {
+  every = undefined;
+  for (const found of [known, tries, absent]) found.clear();
+}
+
 export async function loadInstalledFont(family, style = "Regular") {
   const key = family + "|" + style;
   if (absent.has(key)) return null;

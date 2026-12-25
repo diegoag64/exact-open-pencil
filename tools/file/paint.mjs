@@ -1226,6 +1226,9 @@ const pairGraph = new SceneGraph();
 for (const [i, page] of [pairGraph.getPages()[0], pairGraph.addPage("Two")].entries())
   pairGraph.createNode("TEXT", pairGraph.createNode("FRAME", page.id, { name: "Pair " + i, width: 200, height: 60, fills: [ink(1, 1, 1)] }).id,
     { name: "Quick", text: "Quick", fontFamily: "Roboto Mono", fontWeight: 400, fontSize: 36, width: 200, height: 60, fills: [ink(0, 0, 0)] });
+const newGraph = new SceneGraph(), newBoard = newGraph.createNode("FRAME", newGraph.getPages()[0].id, { name: "New", width: 200, height: 60, fills: [ink(1, 1, 1)] });
+newGraph.createNode("TEXT", newBoard.id, { name: "Quick", text: "Quick", fontFamily: "Noto Sans SC", fontWeight: 400, fontSize: 36, width: 200, height: 60, fills: [ink(0, 0, 0)] });
+await Bun.write(path + "-font-new.fig", (await figFormat.writeDocument(newGraph)).data);
 await Bun.write(path + "-font-pair.fig", (await figFormat.writeDocument(pairGraph)).data);
 const issueFile = (await figFormat.writeDocument(issueGraph)).data;
 await Bun.write(path + "-font-issues.fig", issueFile);

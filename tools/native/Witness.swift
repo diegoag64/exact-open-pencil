@@ -195,10 +195,10 @@ extension Board {
         // Engine completion can precede Exact resizing the Home footer to the editor.
         // The probe window is 1540 × 960 with a 58-point toolbar.
         for _ in 0..<100 {
-          if bounds.height == 902 { break }
+          if superview?.bounds.height == 902 { break }
           try await Task.sleep(nanoseconds: 10_000_000)
         }
-        guard bounds.height == 902 else { throw Failure("Editor did not replace Home") }
+        guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
         if trial == "revision-panel" {
@@ -545,6 +545,10 @@ extension Board {
             else { throw Failure("Direct blend pixels") }
           try data.write(to: folder.appendingPathComponent("direct.png"))
           print("paint roots passed")
+          return
+        }
+        if trial.hasPrefix("font-notice") {
+          try await testFontNotice()
           return
         }
         if trial == "paint-cycles" {
@@ -3733,6 +3737,64 @@ extension Board {
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
     print(hidden ? "hidden size passed" : "group size passed")
+  }
+
+  private func testFontNotice() async throws {
+    guard let workspace = superview as? WorkspaceView, let notice = workspace.subviews.first(where: { $0 !== self }),
+          let window else { throw Failure("No font notice") }
+    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func texts() -> [String] { views(notice).filter { !($0.superview is NSButton) }.compactMap { ($0 as? NSTextField)?.stringValue } }
+    func button(_ id: String) -> NSButton {
+      views(notice).compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == id }!
+    }
+    func press(_ id: String) async throws {
+      window.makeFirstResponder(button(id))
+      button(id).performClick(nil)
+      try await settle()
+      workspace.layoutSubtreeIfNeeded()
+    }
+    func capture(_ name: String) throws {
+      workspace.layoutSubtreeIfNeeded()
+      guard let rep = workspace.bitmapImageRepForCachingDisplay(in: workspace.bounds) else { throw Failure("Notice capture") }
+      workspace.cacheDisplay(in: workspace.bounds, to: rep)
+      try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name))
+    }
+    workspace.layoutSubtreeIfNeeded()
+    guard !notice.isHidden, frame.minY == notice.frame.height, frame.maxY == workspace.bounds.height,
+          notice.frame.height >= 30, notice.frame.width == workspace.bounds.width else { throw Failure("Notice layout") }
+    if trial.hasSuffix("install") {
+      // A font installed while the document is open is found by a retry.
+      print("font notice before", texts())
+      let font = folder.appendingPathComponent("new.ttf")
+      try await press("font-status-retry")
+      guard !notice.isHidden, window.firstResponder === button("font-status-retry") else { throw Failure("Retry without the font") }
+      guard CTFontManagerRegisterFontsForURL(font as CFURL, .process, nil) else { throw Failure("Font registration") }
+      try await press("font-status-retry")
+      print("font notice after", notice.isHidden, frame.minY, window.firstResponder === self, state?.revision ?? -1)
+      return
+    }
+    let closed = notice.frame.height
+    try await press("font-status-toggle")
+    print("font notice", String(data: try JSONEncoder().encode(texts()), encoding: .utf8)!)
+    guard frame.minY == notice.frame.height, frame.minY > closed, texts().count > 1,
+          button("font-status-toggle").isAccessibilityExpanded() else { throw Failure("Notice list") }
+    try capture("notice.png")
+    if trial.hasSuffix("list") { return }
+    try await press("font-status-select")
+    let names = state?.selection.compactMap { state?.rows.layer($0)?.name }.sorted() ?? []
+    guard names == ["Board", "Other"], window.firstResponder === self else { throw Failure("Notice selection \(names)") }
+    changePage(next: true)
+    try await settle()
+    workspace.layoutSubtreeIfNeeded()
+    guard notice.isHidden, frame.minY == 0 else { throw Failure("Notice on a complete page") }
+    changePage(next: false)
+    try await settle()
+    workspace.layoutSubtreeIfNeeded()
+    guard !notice.isHidden, texts().count > 1, state?.dirty == false else { throw Failure("Notice after return") }
+    toggleUI()
+    workspace.layoutSubtreeIfNeeded()
+    guard !notice.isHidden, frame.minY > 0 else { throw Failure("Notice without panels") }
+    print("font notice passed")
   }
 
   private func testPaintCycles() async throws {

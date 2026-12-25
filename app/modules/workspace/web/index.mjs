@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontIssueLabels, plural, onlineFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -2093,43 +2093,35 @@ class Workspace {
     link.title = file.name;
     link.hidden = false;
   }
-  // As in FontStatusBanner.vue.
   showFontIssues() {
     const issues = this.state?.fontIssues ?? [];
     const focused = this.fonts.contains(this.fonts.getRootNode().activeElement);
     this.fonts.hidden = !issues.length;
     if (!issues.length) return void (focused && this.activeCanvas().focus());
-    const text = fontIssueLabels[this.language], count = issues.length;
-    const saved = issues.every(issue => issue.status === "saved-glyphs");
+    const text = fontNotice(this.language, issues);
     const heading = this.fonts.querySelector("p"), list = this.fonts.querySelector("ul");
     const [select, retry, toggle] = this.fonts.querySelectorAll("button");
     const open = this.tabs.get(this.active)?.fontsOpen === true;
-    this.fonts.classList.toggle("warning", !saved);
-    heading.setAttribute("role", saved ? "status" : "alert");
-    const headline = saved
-      ? count === 1 ? text.savedIssueFound : plural(this.language, text.savedIssuesFound, count)
-      : count === 1 ? text.issueFound : plural(this.language, text.issuesFound, count);
+    this.fonts.classList.toggle("warning", !text.saved);
+    heading.setAttribute("role", text.saved ? "status" : "alert");
     // Setting the same text again would announce it after every edit.
-    if (heading.textContent !== headline) heading.textContent = headline;
-    select.textContent = text.selectAffectedLayers;
+    if (heading.textContent !== text.headline) heading.textContent = text.headline;
+    select.textContent = text.select;
     retry.textContent = this.retryingFonts ? text.retrying : text.retry;
     retry.setAttribute("aria-disabled", this.retryingFonts === true);
-    toggle.setAttribute("aria-label", open ? text.collapseIssues : text.expandIssues);
+    toggle.setAttribute("aria-label", open ? text.hide : text.show);
     toggle.setAttribute("aria-expanded", open);
     list.hidden = !open;
-    if (!open) return list.replaceChildren();
-    const order = new Intl.Collator(this.language).compare;
-    list.replaceChildren(...issues.toSorted((a, b) => order(a.family, b.family) || order(a.name, b.name)).map(issue => {
-      const row = document.createElement("li"), name = document.createElement("strong");
-      const face = document.createElement("span"), layers = document.createElement("small");
-      name.dir = "auto";
-      name.textContent = issue.family + " " + issue.name;
-      face.append(name, issue.status !== "saved-glyphs"
-        ? issue.substitute ? (this.language === "ar" ? " ← " : " → ") + issue.substitute : " — " + text.noSubstitute
-        : " · " + (issue.substitute ? text.drawsAsSaved.replace("{family}", () => issue.substitute) : text.drawsAsSavedNoSubstitute));
-      layers.textContent = issue.layers === 1 ? text.affectedLayer : plural(this.language, text.affectedLayerCount, issue.layers);
+    list.replaceChildren(...(open ? text.rows : []).map(({ name, detail, hint, layers }) => {
+      const row = document.createElement("li"), face = document.createElement("strong");
+      const line = document.createElement("span"), count = document.createElement("small");
+      face.dir = "auto";
+      face.textContent = name;
+      line.append(face, detail);
+      line.title = hint;
+      count.textContent = layers;
       row.dataset.testid = "font-status-issue";
-      row.append(face, layers);
+      row.append(line, count);
       return row;
     }));
   }

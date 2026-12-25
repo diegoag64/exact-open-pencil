@@ -333,6 +333,18 @@ final class Board: NSView, NSTextFieldDelegate {
     needsLayout = true
     layoutSubtreeIfNeeded()
   }
+  // The notice above the board lists these.
+  var fontsChanged: (() -> Void)?
+  var fontIssues: [FontIssue] { state?.fontIssues ?? [] }
+  private var openFonts = Set<String>()
+  var fontsOpen: Bool { openFonts.contains(active) }
+  private(set) var retryingFonts = false { didSet { fontsChanged?() } }
+  func toggleFonts() {
+    if openFonts.remove(active) == nil { openFonts.insert(active) }
+    fontsChanged?()
+  }
+  func selectFontLayers() { paneCommand("selectFontIssues", index: state?.activePane ?? 0) }
+  func retryFonts() { paneCommand("fonts", index: state?.activePane ?? 0) }
   private var engine: Engine?
   private var pending: Engine?
   private var filename = ""
@@ -342,6 +354,7 @@ final class Board: NSView, NSTextFieldDelegate {
       // pointer can stay in place until the next modifier change.
       clearHover(resetPointer: oldValue?.page != state?.page || oldValue?.visit != state?.visit ||
         oldValue?.activePane != state?.activePane || oldValue?.revision != state?.revision)
+      fontsChanged?()
     }
   }
   private(set) var busy = false
@@ -922,6 +935,7 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       var message: [String: Any] = ["op": op, "revision": state.revision, "visit": state.visit, "index": index]
       if let ids { message["ids"] = ids }
+      if op == "fonts" { message["retry"] = true }
       if ["zoomSelection", "previousFrame", "nextFrame"].contains(op) {
         self.layoutSubtreeIfNeeded()
         let size = (self.panes.isEmpty ? self.singlePane : self.panes[index]).bounds.size
@@ -939,12 +953,15 @@ final class Board: NSView, NSTextFieldDelegate {
         }
       }
       self.run { [self] in
+        self.retryingFonts = op == "fonts"
+        defer { self.retryingFonts = false }
         let result: Snapshot = try await engine.request(message)
         guard !self.closed else { return }
         if splitting || op == "closePane" { self.anchors.removeAll() }
-        else if !["focusPane", "selectAll", "selectInverse"].contains(op) { self.anchors.removeValue(forKey: index) }
+        else if !["focusPane", "selectAll", "selectInverse", "selectFontIssues", "fonts"].contains(op) { self.anchors.removeValue(forKey: index) }
         try self.show(result)
-        self.window?.makeFirstResponder(self)
+        // Focus stays on Retry fonts. The notice moves it when it closes.
+        if op != "fonts" { self.window?.makeFirstResponder(self) }
       }
     }
   }
@@ -3208,6 +3225,7 @@ final class Board: NSView, NSTextFieldDelegate {
     pictures.removeAll()
     state = nil
     paneNames = nil
+    fontsChanged = nil
     formatEditor = nil
     documentStatus = nil
     tourStatus = nil
