@@ -4188,15 +4188,24 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
     };
-    const selectLabel = () => {
-      const { textTarget: id, revision, visit } = this.state;
+    let switchingLabel;
+    const selectLabel = (id = this.state.textTarget, point) => {
       return this.run(async () => {
         this.selectingText = c;
         try {
+          if (point) await this.applyOnce({ kind: "select", ids: [id] });
+          if (this.closed || this.selectingText !== c || this.state.textTarget !== id) return;
+          const { revision, visit } = this.state;
           const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
           if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
               this.state.textTarget !== id) return;
           this.startLabelInput(c, id, result);
+          if (point && !result.text.includes("\r")) {
+            beginLabelRange(this.textSelection);
+            this.textSelection.point = point;
+            if (point.finish) this.textSelection.finish = true;
+            this.previewLabel(this.textSelection);
+          }
         } finally {
           this.selectingText = null;
         }
@@ -4358,6 +4367,31 @@ class Workspace {
           this.canvasHit(index, e, false, true, true)?.id === label.id) {
         wholeLabelPress = e;
         return;
+      }
+      // When editing, a single press in a different fixed label starts
+      // there at the measured caret. Commit the outgoing draft first.
+      if (label?.canvas === c && e.pointerType === "mouse" && !e.button && !this.busy && !label.preedit &&
+          !label.point && !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
+        const hit = this.canvasHit(index, e, false, true, true);
+        if (hit?.editableText && hit.id !== label.id && !this.canvasCheckbox(pane, e, hit)) {
+          e.preventDefault();
+          this.clearHover();
+          const point = switchingLabel = { x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale,
+            anchor: null, edits: [] };
+          const tab = this.active, page = this.state.page;
+          const commit = this.finishLabelInput();
+          this.selectingText = c;
+          return Promise.resolve(commit).then(() => {
+            if (this.closed || this.active !== tab || this.state.page !== page || this.textSelection ||
+                this.selectingText !== c || this.host.shadowRoot.activeElement !== c || this.busy) return;
+            return selectLabel(hit.id, point);
+          }).finally(() => {
+            if (switchingLabel === point) {
+              switchingLabel = null;
+              if (this.selectingText === c) this.selectingText = null;
+            }
+          });
+        }
       }
       this.finishLabelInput();
       this.clearHover();
@@ -4769,6 +4803,22 @@ class Workspace {
       if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) cancelPreview();
     };
     c.onkeydown = (e) => {
+      // The outgoing label may still be committing. Replay ordinary keys
+      // at the new caret just as for a delayed press within one label.
+      if (switchingLabel && this.selectingText === c && !e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const inputType = e.key === "Enter" ? "insertLineBreak" : e.key === "Backspace" ? "deleteContentBackward"
+          : e.key === "Delete" ? "deleteContentForward" : [...e.key].length === 1 ? "insertText" : null;
+        if (inputType && !switchingLabel.finish) {
+          e.preventDefault();
+          switchingLabel.edits.push({ inputType, data: inputType === "insertText" ? e.key : null });
+          return;
+        }
+        if (e.key === "Escape" && switchingLabel.edits.length) {
+          e.preventDefault();
+          switchingLabel.finish = true;
+          return;
+        }
+      }
       if (e.key === "Escape" && !e.isComposing && this.selectingText === c) {
         e.preventDefault();
         return this.clearTextSelection();

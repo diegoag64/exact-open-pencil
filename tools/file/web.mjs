@@ -15514,6 +15514,63 @@ async function styledLabelKeys(browser, engine) {
   }, { persistent: true });
 }
 
+async function switchLabelAtPoint(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const { x, y } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 10, y: f + 30 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const at = async (text, caret) => {
+      await input.waitFor();
+      await tab.waitForFunction(({ el, text, caret }) =>
+        el.value === text && el.selectionStart === caret && el.selectionEnd === caret,
+      { el: await input.elementHandle(), text, caret });
+    };
+    const check = async (revision, texts) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id).slice(1).map(n => n.text);
+      }), texts);
+    };
+    await canvas.dblclick({ position: { x: x + 30, y } });
+    await input.waitFor();
+    await canvas.click({ position: { x: x + 1, y: y + 90 } });
+    await at("1️⃣ Step", 0);
+    await tab.keyboard.type("Z");
+    await canvas.click({ position: { x: x + 260, y } });
+    await at("AB test", 7);
+    await check(1, ["AB test", "Z1️⃣ Step"]);
+    await tab.keyboard.type("!");
+    await tab.keyboard.press("Escape");
+    await check(2, ["AB test!", "Z1️⃣ Step"]);
+    await tab.getByTestId("undo").click();
+    await check(3, ["AB test", "Z1️⃣ Step"]);
+    await tab.getByTestId("undo").click();
+    await check(4, ["AB test", "1️⃣ Step"]);
+    await canvas.dblclick({ position: { x: x + 30, y } });
+    await input.waitFor();
+    await tab.keyboard.type("First");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeSwitch = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position: { x: x + 1, y: y + 90 } });
+    await tab.waitForFunction(() => !!window.resumeSwitch);
+    await tab.keyboard.type("Go ");
+    await tab.keyboard.press("Escape");
+    await tab.evaluate(() => window.resumeSwitch());
+    await check(6, ["First", "Go 1️⃣ Step"]);
+    await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    console.log(engine, "switch edit target on a single click and undo both labels independently");
+  });
+}
+
 async function styledLabelPointer(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const { x, y } = await canvas.evaluate(c => {
@@ -18846,6 +18903,7 @@ async function paintOverlap(browser, engine) {
   await canvasCheckBoxes(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
+  await switchLabelAtPoint(browser, engine);
   await labelTripleClick(browser, engine);
   await labelWords(browser, engine);
   await labelClicks(browser, engine);

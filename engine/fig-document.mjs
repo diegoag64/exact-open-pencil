@@ -508,6 +508,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (n.type === "TEXT") {
       // Text uses its padded layout box, independent of glyph ink.
       row.textBox = true;
+      if (graph.getNode(n.parentId)?.type === "CANVAS" && editableLabel(n, n.parentId) && !n.text.includes("\r")) row.editableText = true;
       continue;
     }
     const visible = { visible: true, opacity: 1 };
