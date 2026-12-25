@@ -555,10 +555,12 @@ function canDrawEffects(page) {
     if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
     const chain = shaderEffectChain(node);
     if (!chain) continue;
+    // A fill with the effect's own image can be a photo that shared its bytes.
     const [fill] = node.fills;
     if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
         node.effects.length !== 1 || node.strokes.length || node.fills.length !== 1 ||
-        !(fill.type === "SOLID" || (fill.type === "IMAGE" && !shaderOfPaint(node, fill) && graph.images.has(fill.imageHash))) ||
+        !(fill.type === "SOLID" || (fill.type === "IMAGE" && fill.imageHash !== chain.shader.image &&
+          (shaderOfPaint(node, fill) || graph.images.has(fill.imageHash)))) ||
         JSON.stringify(chain.preset) !== '{"components":[{"type":"WaveDistortion"}]}') return false;
   }
   return count > 0;

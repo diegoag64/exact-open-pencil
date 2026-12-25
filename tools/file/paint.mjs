@@ -933,6 +933,28 @@ twins.updateNode(part.id, { pluginData: withShaderPaints(part, [], [partShader],
 twins.createInstance(part.id, parts.id, { x: 60 });
 await Bun.write(path + "-twins.fig", (await figFormat.writeDocument(twins)).data);
 
+// A distorted Aurora, the same Aurora alone, and a distorted white layer.
+// The first saved frame is the poster, for hosts that cannot draw it.
+const layered = new SceneGraph(), layeredPage = layered.getPages()[0].id;
+for (const [i, [type, bend]] of [["Aurora", true], ["Aurora", false], [null, true]].entries()) {
+  const fill = type ? createShaderPaint({ components: [{ type }] }) : { paint: ink(1, 1, 1) };
+  const wave = bend ? createShaderEffect({ components: [{ type: "WaveDistortion" }] }) : {};
+  const entries = [fill.shader, wave.shader].filter(Boolean), effects = wave.effect ? [wave.effect] : [];
+  if (fill.shader) layered.images.set(fill.shader.image, posterBytes);
+  const card = layered.createNode("RECTANGLE", layeredPage, { name: (type ?? "White") + (bend ? " bent" : ""),
+    x: 60 * i, width: 40, height: 20, fills: [fill.paint], effects });
+  layered.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, entries, effects) });
+}
+// After import this photo and its effect's saved frame share one image.
+const vague = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+const vaguePage = layered.addPage("Photo");
+layered.images.set(posterHash, posterBytes);
+layered.images.set(vague.shader.image, posterBytes);
+const vagueCard = layered.createNode("RECTANGLE", vaguePage.id, { name: "Photo",
+  width: 40, height: 20, fills: [imageFill(posterHash)], effects: [vague.effect] });
+layered.updateNode(vagueCard.id, { pluginData: withShaderPaints(vagueCard, vagueCard.fills, [vague.shader], [vague.effect]) });
+await Bun.write(path + "-layered.fig", (await figFormat.writeDocument(layered)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],

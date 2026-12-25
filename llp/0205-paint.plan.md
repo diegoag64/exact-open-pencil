@@ -267,4 +267,6 @@
 
 [Save layers with equal shader frames](../evidence/0205.md#save-layers-with-equal-shader-frames) checks layer count, opacity and stored pictures through repeated saves.
 
-Next in step 1, check a layer with both a shader fill and a shader effect.
+[Distort a layer's own shader fill](../evidence/0205.md#distort-a-layers-own-shader-fill) checks a shader fill and effect on one layer through a saved copy.
+
+Next in step 1, draw more than one shader effect on a layer.

@@ -14112,6 +14112,52 @@ async function paintTwins(browser, engine) {
   }
 }
 
+// A shader effect distorts the frame of the layer's own shader fill.
+async function paintLayered(browser, engine) {
+  let name = "layered", first;
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      assert.equal(await tab.locator(".layers button").count(), 3, engine + " layered count");
+      const seen = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [0, 1, 2].map(i => [...ctx.getImageData(
+          Math.round(e + (60 * i + 1) * a), Math.round(f + a), Math.round(38 * a), Math.round(18 * a)).data]);
+      });
+      const [bent, plain, white] = seen.map(String), poster = [0, 255, 0, 255];
+      console.log(engine, "layered shaders", round, gpu, seen.map(pixels => pixels.slice(0, 4)));
+      if (gpu) {
+        assert.equal(new Set([bent, plain, white]).size, 3, engine + " layered shaders");
+        assert.notDeepEqual(seen[0].slice(0, 4), poster, engine + " used the old fill");
+        assert.notDeepEqual(seen[1].slice(0, 4), poster);
+      } else {
+        assert(bent === plain, engine + " fallback");
+        assert.deepEqual(seen[0].slice(0, 4), poster);
+      }
+      first ??= seen;
+      for (const [i, pixels] of seen.entries()) assert(String(pixels) === String(first[i]), engine + " saved layer " + i);
+      // A photo that shares its effect's image keeps its pixels, undistorted.
+      await canvas.press("PageDown");
+      await tab.locator("#page").filter({ hasText: "Photo" }).waitFor();
+      await tab.locator('[aria-busy="false"][data-page]').waitFor();
+      assert.deepEqual((await shaderSamples(canvas)).slice(0, 2), [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " photo");
+      await canvas.press("PageUp");
+      await tab.locator("#page").filter({ hasText: "Page 1" }).waitFor();
+      await tab.locator('[aria-busy="false"][data-page]').waitFor();
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-layered-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15323,6 +15369,7 @@ async function paintOverlap(browser, engine) {
   await paintShared(browser, engine);
   await paintMix(browser, engine);
   await paintTwins(browser, engine);
+  await paintLayered(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);
