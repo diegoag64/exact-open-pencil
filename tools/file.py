@@ -188,11 +188,29 @@ def bundle(work, engine, fixed, entry, output):
         # subset selection, keeping the empty coverage that loads all shards.
         script = engine / output
         source = script.read_text()
-        lookup = "subsets: webFontSubsetsForText(characters),"
-        if source.count(lookup) != 1:
-            raise ValueError("Check Core's fallback pack subset selection")
-        script.write_text(source.replace(lookup,
-            'subsets: webFontSubsetsForText(characters || (self.loadingFallbackPack ? "中あ한ا" : "")),'))
+        # Unifont keys its response by the entire subset list. On an offline
+        # miss try the pack key too, still filtering files by the actual text.
+        # Never accept a partial download as a prepared pack.
+        edits = {
+            "async loadFromProvider({ family, style, provider, characters, reach }, signal) {": """
+      async loadFromProvider(request, signal) {
+        const pack = !!self.loadingFallbackPack;
+        const found = await this.loadSubset(request, signal, pack);
+        if (found.length || pack || request.reach !== "stored" ||
+            !self.fallbackFamilies.has(request.family)) return found;
+        return this.loadSubset(request, signal, true);
+      }
+      async loadSubset({ family, style, provider, characters, reach }, signal, pack) {""",
+            "subsets: webFontSubsetsForText(characters),":
+                'subsets: webFontSubsetsForText(pack ? "中あ한ا" : characters),',
+            'reach === "stored" && !buffers.every(isArrayBuffer)':
+                '(pack || reach === "stored") && !buffers.every(isArrayBuffer)',
+        }
+        for lookup, replacement in edits.items():
+            if source.count(lookup) != 1:
+                raise ValueError("Check Core's fallback pack lookup: " + lookup)
+            source = source.replace(lookup, replacement)
+        script.write_text(source)
     for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
                   "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
                   "core/assets/InterVariable-Italic.ttf", "core/assets/Inter-SemiBold.ttf", "core/assets/CaveatVariable.woff2",

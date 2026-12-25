@@ -61,7 +61,7 @@ window.exchange = async message => {
             raise RuntimeError("Expected one font download to replace in the test engine")
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
                           .replace('let files = FontFile.list(query["family"])',
-                                   'let files = ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-fallback") == true ? [] : FontFile.list(query["family"])'))
+                                   'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])'))
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
@@ -1030,6 +1030,7 @@ const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) 
   console.log(JSON.stringify({ path: url.pathname, headers: Object.fromEntries(request.headers) }));
   await Bun.sleep(Number(process.env.DELAY));
   if (process.env.LARGE && url.pathname.includes("/roboto-mono:")) return new Response(new Uint8Array(9 * 1024 * 1024));
+  if (process.env.DROP_SHARD && url.pathname.includes("/noto-sans-sc:vf@latest/1-")) return new Response(null, { status: 403 });
   const file = await fontsource("https:/" + url.pathname + url.search, "tests/fixtures/fonts", process.env.FALLBACK);
   return file ? new Response(file.body, { headers: { "Content-Type": file.type, "Set-Cookie": "seen=1" } }) : new Response(null, { status: 404 });
 } });
@@ -1099,20 +1100,32 @@ def verify_fallbacks(product, work, script):
     assert "Could not download fallback fonts." not in texts and "Fallback fonts downloaded." not in texts
     (target / "online.txt").write_text("on")
     press("offline", "Could not download fallback fonts.")
-    server = subprocess.Popen([runtime(), "-e", script], cwd=SOURCE, stdout=subprocess.PIPE, text=True,
-                              env={**os.environ, "STAND_IN": str(ROOT / "tools/file/fontsource.mjs"), "DELAY": "0",
-                                   "FALLBACK": "1"})
-    try:
-        os.environ["WITNESS_FONTS"] = "http://127.0.0.1:" + server.stdout.readline().strip()
-        texts = press("download", "Fallback fonts downloaded.")
-        assert not any(text.startswith("0 fonts") for text in texts), texts
-    finally:
-        del os.environ["WITNESS_FONTS"]
-        server.terminate()
-        asked = [json.loads(line)["path"] for line in server.stdout]
-    for family in ("noto-sans-sc", "noto-naskh-arabic"):
-        assert any("/" + family + ":" in path for path in asked), asked
+    for partial in (True, False):
+        server = subprocess.Popen([runtime(), "-e", script], cwd=SOURCE, stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "STAND_IN": str(ROOT / "tools/file/fontsource.mjs"), "DELAY": "0",
+                                       "FALLBACK": "1", "DROP_SHARD": "1" if partial else ""})
+        try:
+            os.environ["WITNESS_FONTS"] = "http://127.0.0.1:" + server.stdout.readline().strip()
+            if partial:
+                press("partial", "Could not download fallback fonts.")
+            else:
+                press("download", "Fallback fonts downloaded.")
+        finally:
+            del os.environ["WITNESS_FONTS"]
+            server.terminate()
+            asked = [json.loads(line)["path"] for line in server.stdout]
+        if partial:
+            for family in ("noto-sans-sc", "noto-sans-tc", "noto-sans-jp", "noto-sans-kr", "noto-naskh-arabic"):
+                assert any("/" + family + ":" in path for path in asked), asked
+        else:
+            assert any("/noto-sans-sc:vf@latest/1-" in path for path in asked), asked
     press("cached", "Fallback fonts downloaded.")
+    # The normal resolver asks for just Chinese, with a different metadata key.
+    (target / "online.txt").write_text("off")
+    shutil.copy(work / "overlap-online.fig", target / "gold-preview.fig")
+    result = launch(product, target, "online-fonts-fallback", "wait:6000", "light")
+    assert "prepared font passed" in result, result
+    compare_lines(target, work, ("online", "online-off"), [1])
 
 
 def verify_font_cache(product, work):

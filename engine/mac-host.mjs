@@ -4,7 +4,7 @@ import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/format
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
 import { dispatch, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
-import { fontManager } from "@open-pencil/core/text";
+import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
 import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
 
@@ -12,6 +12,9 @@ import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
 setFigCanvasCompressor(buildFigCanvas);
 useInstalledFonts(loadInstalledFont, forgetInstalledFonts);
 downloadThroughHost();
+const cjk = fontFallbackEntry("cjk", navigator.userAgent);
+const arabic = fontFallbackEntry("arabic", navigator.userAgent);
+self.fallbackFamilies = new Set([...cjk.remoteFamilies, ...arabic.remoteFamilies]);
 
 function encode(data) {
   const bytes = new Uint8Array(data);
@@ -86,7 +89,11 @@ window.exchange = async (message) => {
     self.loadingFallbackPack = true;
     const pack = await fontManager.ensureFallbackPack();
     await Promise.allSettled(writing);
-    return JSON.stringify(Boolean(!writeFailed && pack.cjk?.length && pack.arabic?.length));
+    // Core chooses a local face first. With no local CJK face the four
+    // remote families serve different scripts. One cannot stand for all.
+    const ready = pack.cjk?.some(name => cjk.localFamilies.includes(name)) ||
+      cjk.remoteFamilies.every(name => pack.cjk?.includes(name));
+    return JSON.stringify(Boolean(!writeFailed && ready && pack.arabic?.length));
   }
   if (message.op === "open") {
     message.data = Uint8Array.from(atob(message.data), (v) => v.charCodeAt(0)).buffer;
