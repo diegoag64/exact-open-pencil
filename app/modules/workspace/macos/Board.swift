@@ -2584,6 +2584,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     guard flags == .command, typesOther(event, comma: true) else { return nil }
     return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
   }
+  private func labelFormat(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> String? {
+    if modifiers == .command || modifiers == .control {
+      return [11: "bold", 34: "italic", 32: "underline"][code]
+    }
+    if modifiers == [.command, .shift] || modifiers == [.control, .shift] {
+      return [26: "numbers", 28: "bullets"][code]
+    }
+    return nil
+  }
   private var measuringLabel = false
   private var labelFormats = [String]()
   private func requestLabelSelection(_ id: String, engine: Engine, format: String? = nil) {
@@ -2642,8 +2651,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if !closed, window?.attachedSheet == nil, window?.firstResponder === self,
        requestingText || selectedText != nil, let id = state?.textTarget, let engine,
-       modifiers == .command || modifiers == .control,
-       let toggle = [11: "bold", 34: "italic", 32: "underline"][Int(event.keyCode)] {
+       let toggle = labelFormat(event.keyCode, modifiers) {
       if !event.isARepeat { requestLabelSelection(id, engine: engine, format: toggle) }
       return true
     }

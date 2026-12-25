@@ -33,6 +33,13 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testLabelLists") {
+    const node = self.viewportTestGraph().getNode(message.id);
+    return JSON.stringify(node.text.split("\\n").map((_, i) => {
+      const p = node.textParagraphs[i];
+      return (p?.listType ?? "NONE") + (p?.checked ? "+" : "");
+    }));
+  }
   if (message.op === "testLabelStyles") {
     const node = self.viewportTestGraph().getNode(message.id);
     return JSON.stringify(Array.from(node.text, (_, i) => {
@@ -1192,6 +1199,15 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_label_lists(product, work):
+    target = work / "list-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-tasks.fig", target / "gold-preview.fig")
+    result = launch(product, target, "list-label", "wait:5500", "light")
+    assert "native label lists passed" in result, result
+
+
 def verify_label_formats(product, work):
     target = work / "format-label"
     target.mkdir()
@@ -1239,6 +1255,7 @@ def verify_paint(product, work):
     verify_link_inspector(product, work)
     verify_label_selection(product, work)
     verify_label_formats(product, work)
+    verify_label_lists(product, work)
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)

@@ -525,6 +525,39 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "list-label" {
+          guard let window, let engine, let id = state?.rows.first(where: { $0.name == "Tasks" })?.id
+            else { throw Failure("No Tasks label") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("List focus") }
+          @MainActor func check(_ revision: Int, _ expected: [String]) async throws {
+            try await settle()
+            let lists: [String] = try await engine.request(["op": "testLabelLists", "id": id])
+            guard state?.revision == revision, lists == expected else {
+              throw Failure("Expected list revision \(revision), got \(state?.revision ?? -1) \(lists)")
+            }
+          }
+          let mixed = ["CHECKLIST", "CHECKLIST+", "NONE"]
+          try await check(0, mixed)
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+          guard shortcut("&", code: 26, flags: [.command, .shift]) else { throw Failure("Numbers") }
+          try await check(1, Array(repeating: "ORDERED", count: 3))
+          guard shortcut("*", code: 28, flags: [.command, .shift]),
+                shortcut("*", code: 28, flags: [.control, .shift]) else { throw Failure("Bullets") }
+          try await check(3, Array(repeating: "NONE", count: 3))
+          guard selectedText?.text == "Pay\nShip\nNotes" else { throw Failure("Lost list text") }
+          history("undo")
+          try await check(4, Array(repeating: "UNORDERED", count: 3))
+          history("undo")
+          try await check(5, Array(repeating: "ORDERED", count: 3))
+          history("undo")
+          try await check(6, mixed)
+          print("native label lists passed")
+          return
+        }
         if trial == "format-label" {
           guard let window, let engine, let id = state?.rows.first(where: { $0.name == "Runs" })?.id
             else { throw Failure("No Runs label") }
