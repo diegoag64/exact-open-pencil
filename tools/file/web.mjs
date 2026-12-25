@@ -17095,6 +17095,21 @@ async function zoomedLabelCaret(browser, engine) {
   const [, point] = JSON.parse(await readFile(capture + "/overlap-turned-carets.json", "utf8"));
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     await zoomTurnedLabel(canvas, tab);
+    // Drive just Vue's 530 ms blink cadence, independent of render time.
+    await tab.emulateMedia({ reducedMotion: "no-preference" });
+    await tab.evaluate(() => {
+      const schedule = window.setInterval, clear = window.clearInterval;
+      window.blinks = new Map();
+      let serial = 0;
+      window.setInterval = (fn, delay, ...args) => {
+        if (delay !== 530) return schedule(fn, delay, ...args);
+        window.blinks.set(--serial, fn);
+        return serial;
+      };
+      window.clearInterval = id => {
+        if (!window.blinks.delete(id)) clear(id);
+      };
+    });
     const position = await canvas.evaluate((c, point) => {
       const { a, e, f } = c.getContext("2d").getTransform();
       return { x: e + a * point.x, y: f + a * point.y };
@@ -17122,9 +17137,31 @@ async function zoomedLabelCaret(browser, engine) {
       return false;
     }, { c: await canvas.elementHandle(), top: point.top, bottom: point.bottom });
     await canvas.screenshot({ path: capture + "/" + engine + "-turned-caret.png" });
+    const blink = () => canvas.evaluate((c, point) => {
+      if (window.blinks.size !== 1) throw Error("Expected one caret interval");
+      [...window.blinks.values()][0]();
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const [r, , b] = ctx.getImageData(Math.round(e + a * point.x), Math.floor(f + a * point.top.y) + 1, 1, 1).data;
+      return b - r > 120;
+    }, point);
+    assert.equal(await blink(), false);
+    assert.equal(await blink(), true);
+    assert.equal(await blink(), false);
+    await tab.emulateMedia({ reducedMotion: "reduce" });
+    await tab.waitForFunction(() => document.documentElement.dataset.motion === "off" && !window.blinks.size);
+    await tab.waitForFunction(({ c, point }) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const [r, , b] = ctx.getImageData(Math.round(e + a * point.x), Math.floor(f + a * point.top.y) + 1, 1, 1).data;
+      return b - r > 120;
+    }, { c: await canvas.elementHandle(), point });
+    await tab.emulateMedia({ reducedMotion: "no-preference" });
+    await tab.waitForFunction(() => window.blinks.size === 1);
+    const timer = await tab.evaluate(() => [...window.blinks.keys()][0]);
     await tab.keyboard.type("!");
+    await tab.waitForFunction(timer => window.blinks.size === 1 && !window.blinks.has(timer), timer);
     await tab.keyboard.press("Escape");
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.evaluate(() => window.blinks.size), 0);
     const text = () => tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
       return graph.getChildren(graph.getPages()[0].id)[1].text;

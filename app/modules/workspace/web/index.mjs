@@ -756,6 +756,10 @@ class Workspace {
     this.motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
     this.updateMotion = () => {
       html.dataset.motion = this.motionOff || this.motionQuery.matches ? "off" : "full";
+      if (this.textSelection?.caret) {
+        this.resetCaretBlink(this.textSelection);
+        this.paint();
+      }
     };
     this.motionQuery.addEventListener("change", this.updateMotion);
     this.initialLanguage = html.getAttribute("lang");
@@ -1364,6 +1368,19 @@ class Workspace {
     return [failure.earlier && this.failureText(failure.earlier), this.documentErrors[failure.kind], failure.message]
       .filter(Boolean).join(" ");
   }
+  resetCaretBlink(selection) {
+    clearInterval(selection.blink);
+    selection.caretHidden = false;
+    if (!selection.caret || this.motionOff || this.motionQuery.matches) return;
+    // Match Vue createCaretBlink. Repaint the overlay without requesting
+    // another paragraph measurement or replacing the draft bitmap.
+    selection.blink = setInterval(() => {
+      if (this.textSelection !== selection || !this.state || document.hidden) return;
+      selection.caretHidden = !selection.caretHidden;
+      const index = this.state.activePane ?? 0;
+      this.paintPane(this.panes[index], index);
+    }, 530);
+  }
   startLabelInput(canvas, id, result, rejected) {
     const input = document.createElement("textarea");
     input.className = "label-input";
@@ -1383,6 +1400,7 @@ class Workspace {
       selection.next = null;
       selection.raster?.bitmap.close();
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
+      this.resetCaretBlink(selection);
       this.paint();
     };
     // Once Save commits a rich edit, only document history can restore
@@ -1796,6 +1814,7 @@ class Workspace {
           }
           selection.raster?.bitmap.close();
           Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
+          this.resetCaretBlink(selection);
           this.paint();
         } catch (error) {
           if (point && selection.point === point) {
@@ -1956,6 +1975,7 @@ class Workspace {
     const selection = this.textSelection;
     if (!selection) return;
     this.textSelection = null;
+    clearInterval(selection.blink);
     const focused = this.host.shadowRoot.activeElement === selection.input;
     if (selection.drag && selection.canvas.hasPointerCapture(selection.drag.pointer))
       selection.canvas.releasePointerCapture(selection.drag.pointer);
@@ -3503,7 +3523,7 @@ class Workspace {
       ctx.transform(...this.textSelection.axes);
       ctx.fillStyle = selectionColor;
       const caret = this.textSelection.caret;
-      if (caret) ctx.fillRect(caret.x, caret.y0, 1.5 / displayScale, caret.y1 - caret.y0);
+      if (caret && !this.textSelection.caretHidden) ctx.fillRect(caret.x, caret.y0, 1.5 / displayScale, caret.y1 - caret.y0);
       ctx.globalAlpha = 0.3;
       for (const r of this.textSelection.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
