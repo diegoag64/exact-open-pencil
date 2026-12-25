@@ -14777,6 +14777,43 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function labelDrag(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const input = tab.locator("textarea.label-input:focus");
+    const { x, y } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform(), rect = c.getBoundingClientRect();
+      return { x: rect.left + e + 105, y: rect.top + f };
+    });
+    await tab.mouse.dblclick(x, y + 130);
+    await input.waitFor();
+    const drag = async (from, to, start, end) => {
+      await tab.mouse.move(x, y + from);
+      await tab.mouse.down();
+      await tab.mouse.move(x, y + to, { steps: 6 });
+      await tab.mouse.up();
+      await tab.waitForFunction(({ el, start, end }) =>
+        el.selectionStart === start && el.selectionEnd === end, { el: await input.elementHandle(), start, end });
+      assert.equal(await input.evaluate(el => el.selectionDirection), from > to ? "backward" : "forward");
+    };
+    await drag(138, 64, 0, 3);
+    await tab.keyboard.type("O");
+    assert.equal(await input.inputValue(), "On 0");
+    await drag(91, 272, 0, 4);
+    await tab.keyboard.type("Done");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    assert.equal(await text(), "Done");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Turn 0");
+    console.log(engine, "drag beyond both ends of rotated label, replace and undo");
+  });
+}
+
 async function labelWords(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const input = tab.locator("textarea.label-input:focus");
@@ -17552,6 +17589,7 @@ async function paintOverlap(browser, engine) {
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
+  await labelDrag(browser, engine);
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
   await labelDeletion(browser, engine);

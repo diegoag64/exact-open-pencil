@@ -1361,7 +1361,29 @@ class Workspace {
     }
     const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
     if (!selection.point?.edits.length) {
+      if (!word && event.pointerType === "mouse") {
+        canvas.setPointerCapture(event.pointerId);
+        selection.drag = { pointer: event.pointerId, x, y };
+      }
       selection.point = { x, y, word, anchor: event.shiftKey ? anchor : null, edits: [] };
+      this.previewLabel(selection);
+    }
+    return true;
+  }
+  extendLabelCaret(canvas, pane, event) {
+    const selection = this.textSelection;
+    if (selection?.canvas !== canvas || selection.drag?.pointer !== event.pointerId) return false;
+    const { input, drag, point } = selection;
+    if (event.type === "pointerup") delete selection.drag;
+    const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
+    if ((drag.x === x && drag.y === y) || selection.preedit || point?.edits.length) return true;
+    Object.assign(drag, { x, y });
+    if (point) {
+      // Resolve the press before moving. Only the last pending move matters.
+      point.move = { x, y };
+    } else {
+      const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
+      selection.point = { x, y, anchor, edits: [] };
       this.previewLabel(selection);
     }
     return true;
@@ -1415,6 +1437,11 @@ class Workspace {
             if (this.textSelection !== selection || selection.point !== point) continue;
             if (input.value === request.text && !selection.preedit && selection.changed) {
               const cursor = result.offset, anchor = result.anchor ?? point.anchor ?? cursor;
+              if (point.move) {
+                selection.point = { ...point, ...point.move, move: null, anchor };
+                this.previewLabel(selection);
+                continue;
+              }
               input.setSelectionRange(Math.min(anchor, cursor), Math.max(anchor, cursor),
                 cursor < anchor ? "backward" : "forward");
             }
@@ -1463,6 +1490,8 @@ class Workspace {
     if (!selection) return;
     this.textSelection = null;
     const focused = this.host.shadowRoot.activeElement === selection.input;
+    if (selection.drag && selection.canvas.hasPointerCapture(selection.drag.pointer))
+      selection.canvas.releasePointerCapture(selection.drag.pointer);
     selection.input.onblur = null;
     selection.input.remove();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
@@ -3977,6 +4006,7 @@ class Workspace {
       beginMove(e, hit, false, origin);
     };
     c.onpointermove = (e) => {
+      if (this.extendLabelCaret(c, pane, e)) return;
       if (!this.drag) {
         // A nested press has no drag preview. Keep the current point
         // for a later modifier change even if the click drifts slightly.
@@ -4075,6 +4105,7 @@ class Workspace {
       this.paint();
     };
     c.onpointerup = (e) => {
+      if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.guideAxis) {
         c.onpointermove(e);
@@ -4181,6 +4212,8 @@ class Workspace {
       }
     };
     c.onpointercancel = c.onlostpointercapture = e => {
+      if (this.textSelection?.canvas === c && this.textSelection.drag?.pointer === e.pointerId)
+        delete this.textSelection.drag;
       if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) cancelPreview();
     };
     c.onkeydown = (e) => {
