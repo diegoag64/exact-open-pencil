@@ -14017,11 +14017,11 @@ async function paintMix(browser, engine) {
   for (const name of ["apart", "mix", saved]) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
-      assert.equal(await tab.locator(".layers button").count(), 6, engine + " " + name + " layers");
+      assert.equal(await tab.locator(".layers button").count(), 7, engine + " " + name + " layers");
       const read = () => canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         // Stay a pixel inside each 40 by 20 layer.
-        return Array.from({ length: 6 }, (_, i) => [...ctx.getImageData(
+        return Array.from({ length: 7 }, (_, i) => [...ctx.getImageData(
           Math.round(e + (60 * i + 1) * a), Math.round(f + a), Math.round(38 * a), Math.round(18 * a)).data]);
       });
       seen[name] = await read();
@@ -14042,14 +14042,17 @@ async function paintMix(browser, engine) {
       await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
     }, { persistent: true });
   }
-  const [photo, aurora, swirl, twin, bent, last] = seen.mix.map(pixels => pixels.join());
+  const [photo, aurora, swirl, twin, wave, bent, last] = seen.mix.map(pixels => pixels.join());
   console.log(engine, "mixed shaders and images", gpu, seen.mix.map(pixels => pixels.slice(0, 4)));
   assert.deepEqual([seen.mix[0].slice(0, 4), seen.mix[0].slice(-4)], [[0, 255, 0, 255], [0, 0, 255, 255]]);
   assert(last === photo, engine + " last photo");
   assert(twin === aurora, engine + " twin Aurora");
   assert.equal(aurora !== photo, gpu, engine + " Aurora");
   assert.equal(swirl !== photo && swirl !== aurora, gpu, engine + " Swirl");
-  assert.equal(bent !== photo, gpu, engine + " bent photo");
+  // The wave bends a red layer. Without WebGPU its saved frame shows instead.
+  if (gpu) assert.deepEqual(seen.mix[4].slice(1, 3), [0, 0], engine + " wave");
+  else assert(wave === photo, engine + " saved wave");
+  assert.equal(bent !== photo && bent !== wave, gpu, engine + " bent photo");
   for (const name of ["apart", saved]) for (const [i, pixels] of seen.mix.entries())
     assert(pixels.join() === seen[name][i].join(), [engine, "layer", i, "differs in", name].join(" "));
 }
