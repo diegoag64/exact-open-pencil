@@ -1032,6 +1032,14 @@ for (const [i, [name, fills, strokes, effects, shaders]] of [
 }
 await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).data);
 
+// After import this hidden photo and its effect's saved frame share one image.
+const veiled = new SceneGraph(), veil = waveOf();
+for (const image of [posterHash, veil.shader.image]) veiled.images.set(image, posterBytes);
+const veiledCard = veiled.createNode("RECTANGLE", veiled.getPages()[0].id, { name: "Hidden photo",
+  width: 40, height: 20, fills: [{ ...imageFill(posterHash), visible: false }, ink(1, 0, 0)], effects: [veil.effect] });
+veiled.updateNode(veiledCard.id, { pluginData: withShaderPaints(veiledCard, veiledCard.fills, [veil.shader], [veil.effect]) });
+await Bun.write(path + "-veiled.fig", (await figFormat.writeDocument(veiled)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],

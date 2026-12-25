@@ -560,10 +560,12 @@ function canDrawEffects(page) {
     const shaders = node.effects.filter(effect => effect.type === "SHADER");
     const images = new Set(shaders.map(effect => effect.shader?.image));
     const paints = [...node.fills, ...node.strokes].filter(paint => paint.visible);
-    // A paint with an effect's image can be a photo that shared its bytes. One
-    // that cannot be drawn would leave a hole in the new frame.
+    // A paint with an effect's image can be a photo that shared its bytes. A
+    // new frame would replace it, even while hidden.
+    if ([...node.fills, ...node.strokes].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
+    // A visible paint that cannot be drawn would leave a hole in the new frame.
     const drawn = paint => paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
-      (paint.type === "IMAGE" && !images.has(paint.imageHash) && graph.images.has(paint.imageHash));
+      (paint.type === "IMAGE" && graph.images.has(paint.imageHash));
     if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
         images.size !== shaders.length || !paints.length || paints.length > 8 || !paints.every(drawn) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||

@@ -14242,6 +14242,25 @@ async function paintAround(browser, engine) {
   }
 }
 
+// A hidden photo can share its image with the effect's saved frame. Drawing a
+// new frame would replace the photo in the file.
+async function paintHiddenPhoto(browser, engine) {
+  const pictures = async name => [...new Set((await readFile(capture + "/overlap-" + name + ".fig", "latin1")).match(/images\/[0-9a-f]{40}/g))];
+  await withPaintFixture(browser, engine, "veiled", async (canvas, tab) => {
+    assert.deepEqual((await shaderSamples(canvas)).slice(0, 2), [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " hidden photo");
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + engine + "-veiled-saved.fig");
+    const photo = await pictures("veiled");
+    assert.equal(photo.length, 1);
+    assert.deepEqual(await pictures(engine + "-veiled-saved"), photo, engine + " lost a hidden photo");
+  }, { persistent: true });
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15456,6 +15475,7 @@ async function paintOverlap(browser, engine) {
   await paintLayered(browser, engine);
   await paintStacked(browser, engine);
   await paintAround(browser, engine);
+  await paintHiddenPhoto(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);
