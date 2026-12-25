@@ -50,15 +50,16 @@ function beginLabelRange(label) {
 function labelChange(before, after, caret, range) {
   // The selected prefix belongs to the replacement too. For example,
   // replacing AB with AX inherits A's style even though A didn't change.
+  let start = 0, end = before.length, tail = after.length;
   if (range && range.start !== range.end && after.startsWith(before.slice(0, range.start)) &&
       after.endsWith(before.slice(range.end)) && after.length >= range.start + before.length - range.end) {
-    const { start, end } = range;
-    return { start, end, text: after.slice(start, after.length - (before.length - end)) };
+    ({ start, end } = range);
+  } else {
+    while (tail > caret && end && before[end - 1] === after[tail - 1]) { end--; tail--; }
+    while (start < end && start < tail && before[start] === after[start]) start++;
   }
-  let end = before.length, tail = after.length;
-  while (tail > caret && end && before[end - 1] === after[tail - 1]) { end--; tail--; }
-  let start = 0;
-  while (start < end && start < tail && before[start] === after[start]) start++;
+  // Core can hit inside a keycap. Include the unchanged fragment in
+  // the replacement so the session never needs a split grapheme range.
   if (start < before.length) start = previousGraphemeBoundary(before, start + 1);
   if (end) end = nextGraphemeBoundary(before, end - 1);
   return { start, end, text: after.slice(start, after.length - (before.length - end)) };

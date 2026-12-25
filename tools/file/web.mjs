@@ -15101,6 +15101,27 @@ async function styledLabelPointer(browser, engine) {
     await tab.keyboard.press("Escape");
     await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), [10, "AX test!", [[0, 2, true, false], [3, 5, false, true]]]);
+    const keycap = { x: x + 10, y: y + 90 };
+    await canvas.dblclick({ position: keycap });
+    await input.waitFor();
+    await tab.mouse.move(box.x + keycap.x, box.y + keycap.y);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + x + 260, box.y + keycap.y, { steps: 4 });
+    await tab.mouse.up();
+    await tab.waitForFunction(el => el.selectionEnd === 8 && el.selectionStart > 0, await input.elementHandle());
+    const start = await input.evaluate(el => el.selectionStart);
+    assert(start < 3, "Expected a hit inside the keycap, got " + start);
+    await tab.keyboard.type("X");
+    const typed = await input.inputValue();
+    assert(["1X", "1️⃣X"].includes(typed));
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="4"][aria-busy="false"]').waitFor();
+    const value = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[2].text;
+    });
+    assert.equal(value, typed);
+    console.log(engine, "keycap drag from offset", start, "committed", value);
     console.log(engine, "styled Shift-click, backward drag and word replacement without moving the layer");
   });
 }

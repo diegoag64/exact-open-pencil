@@ -1298,6 +1298,9 @@ async function caretPoints(graph, page, labels, name, positions) {
       { start: 0, length: 1, style: { fontWeight: 700 } },
       { start: 3, length: 4, style: { italic: true } },
     ] });
+  graph.createNode("TEXT", page, { name: "Keycap", text: "1️⃣ Step", x: 10, y: 100,
+    width: 460, height: 50, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
+    fontWeight: 400, fills: [ink(0, 0, 0)], styleRuns: [{ start: 0, length: 3, style: { fontWeight: 700 } }] });
   await Bun.write(path + "-runs.fig", (await figFormat.writeDocument(graph)).data);
 }
 
