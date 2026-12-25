@@ -19,6 +19,7 @@ import { documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareG
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
+import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, frameTypes } from "./session.mjs";
 
@@ -47,6 +48,10 @@ export function useInstalledFonts(load, forget) {
   forgetInstalledFonts = forget;
   fontManager.setFallbackUserAgent(navigator.userAgent);
   fontManager.setHostFontLoader(load);
+}
+let keptFonts = false;
+export function keepOnlineFonts() {
+  keptFonts = keepFonts();
 }
 // A browser can allow its fonts while a document is open. Draw it again.
 export function useBrowserFonts(list) {
@@ -840,7 +845,7 @@ async function render(rows) {
   const images = [], clearedImages = [];
   // Look fonts up for the whole page. Online ones come in many small files that
   // Core would ask for again with each layer.
-  let fontsReady = !installedFonts && !onlineFontsAllowed();
+  let fontsReady = !installedFonts && !keptFonts && !onlineFontsAllowed();
   for (const row of rows) {
     if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
     // Bounds, budget and raster must see the same glyph ink. A fixed text

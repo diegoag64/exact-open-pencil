@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -1346,6 +1346,8 @@ class Workspace {
     this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("systemFontLabels", systemFontLabels[code]);
+    this.events.emit("fontCacheLabels", window.indexedDB ? fontCacheLabels[code] : "");
+    this.showFontCache();
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
     this.events.emit("fileLabels", fileLabels[code]);
@@ -1510,6 +1512,12 @@ class Workspace {
       return this.setOnlineFonts(args.value === "on");
     }
     if (name === "allowSystemFonts") return void this.listSystemFonts();
+    if (name === "watchFontCache") {
+      this.fontCacheShown = args.shown;
+      this.fontCacheNote = "";
+      return void this.countFonts();
+    }
+    if (name === "clearFontCache") return void this.clearFonts();
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
       this.mirror = args.value === "on";
@@ -1784,6 +1792,45 @@ class Workspace {
     this.fontList = (this.fontList ?? 0) + 1;
     this.fontArrivals = (this.fontArrivals ?? 0) + 1;
     if (redraw) this.redrawFonts();
+  }
+  // Workers keep downloaded fonts in this browser. Count them while Settings shows it.
+  async fontStore() {
+    if (!this.keptFonts) {
+      const { createIndexedDBFontStore } = await import("./font-store.mjs");
+      this.keptFonts ??= createIndexedDBFontStore();
+    }
+    return this.keptFonts;
+  }
+  async countFonts() {
+    if (!this.fontCacheShown || this.closed) return;
+    if (!this.fontChanges) {
+      this.fontChanges = new BroadcastChannel("pencil.fonts");
+      this.fontChanges.onmessage = () => {
+        clearTimeout(this.fontCount);
+        this.fontCount = setTimeout(() => this.countFonts(), 100);
+      };
+    }
+    try {
+      const usage = await (await this.fontStore()).usage();
+      if (usage.files) this.fontCacheNote = this.fontCacheNote === "cleared" ? "" : this.fontCacheNote;
+      this.fontUsage = usage;
+      this.showFontCache();
+    } catch (error) { console.warn("Cannot count downloaded fonts", error); }
+  }
+  showFontCache() {
+    if (!this.fontUsage || this.closed) return;
+    const { files, bytes } = this.fontUsage;
+    const size = bytes ? (bytes / 1024 / 1024).toFixed(1) : "0";
+    this.events.emit("fontCache", [files, plural(this.language, keptFontCounts[this.language], files) + " · " + size + " MB", this.fontCacheNote].join("|"));
+  }
+  async clearFonts() {
+    try {
+      await (await this.fontStore()).clear();
+      this.fontCacheNote = "cleared";
+      this.fontChanges?.postMessage("cleared");
+    } catch { this.fontCacheNote = "failed"; }
+    this.showFontCache();
+    return this.countFonts();
   }
   async answerFonts(port, { list, index }) {
     let answer = index === undefined ? [] : null;
@@ -3886,6 +3933,9 @@ class Workspace {
     window.removeEventListener("blur", this.cancelMove);
     window.removeEventListener("focus", this.relistFonts);
     if (this.fontAccess) this.fontAccess.onchange = null;
+    clearTimeout(this.fontCount);
+    this.fontChanges?.close();
+    this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
     this.panes.forEach(releaseTiles);

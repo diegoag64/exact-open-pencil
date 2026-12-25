@@ -905,6 +905,35 @@ export function plural(code, forms, count) {
   return (forms[form] ?? forms.other ?? forms.many).replaceAll("{count}", count);
 }
 
+export const fontCacheLabels = {
+  "en": "Downloaded cache|Clear cache|Downloaded font cache cleared.|Could not clear downloaded font cache.",
+  "ar": "ذاكرة التنزيلات المؤقتة|مسح ذاكرة التخزين المؤقت|تم مسح ذاكرة الخطوط المنزّلة المؤقتة.|تعذّر مسح ذاكرة الخطوط المنزّلة المؤقتة.",
+  "de": "Download-Cache|Cache leeren|Download-Schriftcache geleert.|Download-Schriftcache konnte nicht geleert werden.",
+  "es": "Caché descargada|Borrar caché|Caché de fuentes descargadas borrada.|No se pudo borrar la caché de fuentes descargadas.",
+  "fr": "Cache téléchargé|Vider le cache|Cache des polices téléchargées vidé.|Impossible de vider le cache des polices téléchargées.",
+  "it": "Cache scaricata|Svuota cache|Cache dei font scaricati svuotata.|Impossibile svuotare la cache dei font scaricati.",
+  "ja": "ダウンロード済みキャッシュ|キャッシュをクリア|ダウンロード済みフォントキャッシュをクリアしました。|ダウンロード済みフォントキャッシュをクリアできませんでした。",
+  "ko": "다운로드된 캐시|캐시 지우기|다운로드된 글꼴 캐시를 지웠습니다.|다운로드된 글꼴 캐시를 지울 수 없습니다.",
+  "pl": "Pobrana pamięć podręczna|Wyczyść pamięć podręczną|Wyczyszczono pamięć podręczną pobranych czcionek.|Nie udało się wyczyścić pamięci podręcznej pobranych czcionek.",
+  "pt-BR": "Cache de downloads|Limpar cache|Cache de fontes baixadas limpo.|Não foi possível limpar o cache de fontes baixadas.",
+  "ru": "Кэш загрузок|Очистить кэш|Кэш загруженных шрифтов очищен.|Не удалось очистить кэш загруженных шрифтов.",
+  "zh-CN": "下载缓存|清除缓存|已清除下载的字体缓存。|无法清除下载的字体缓存。"
+};
+export const keptFontCounts = {
+  "en": {"one": "{count} font", "many": "{count} fonts"},
+  "ar": {"zero": "لا توجد خطوط", "one": "خط واحد", "two": "خطان", "few": "{count} خطوط", "many": "{count} خطًا", "other": "{count} خط"},
+  "de": {"one": "{count} Schrift", "many": "{count} Schriften"},
+  "es": {"one": "{count} fuente", "many": "{count} fuentes"},
+  "fr": {"one": "{count} police", "many": "{count} polices"},
+  "it": {"one": "{count} font", "many": "{count} font"},
+  "ja": {"many": "{count} 個のフォント"},
+  "ko": {"many": "글꼴 {count}개"},
+  "pl": {"one": "{count} czcionka", "few": "{count} czcionki", "many": "{count} czcionek"},
+  "pt-BR": {"one": "{count} fonte", "many": "{count} fontes"},
+  "ru": {"one": "{count} шрифт", "few": "{count} шрифта", "many": "{count} шрифтов"},
+  "zh-CN": {"many": "{count} 个字体"}
+};
+
 export const fontIssueLabels = {
   "en": {"issueFound": "1 font face is unavailable or substituted", "issuesFound": {"one": "{count} font face is unavailable or substituted", "many": "{count} font faces are unavailable or substituted"}, "savedIssueFound": "1 missing font face still draws as saved", "savedIssuesFound": {"one": "{count} missing font face still draws as saved", "many": "{count} missing font faces still draw as saved"}, "selectAffectedLayers": "Select layers", "retry": "Retry fonts", "retrying": "Retrying…", "expandIssues": "Show font issues", "collapseIssues": "Hide font issues", "noSubstitute": "no substitute available", "drawsAsSaved": "looks as saved; edits switch to {family}", "drawsAsSavedNoSubstitute": "looks as saved; edits have no substitute", "affectedLayer": "1 affected layer", "affectedLayerCount": {"one": "{count} affected layer", "many": "{count} affected layers"}, "unsupportedFormatShort": "unsupported format", "unsupportedFormat": "Installed, but in a format OpenPencil can’t draw yet"},
   "ar": {"issueFound": "وجه خط واحد غير متاح أو مُستبدَل", "issuesFound": {"other": "{count} من أوجه الخطوط غير متاحة أو مُستبدَلة"}, "savedIssueFound": "وجه خط واحد مفقود ولا يزال يُعرض كما حُفظ", "savedIssuesFound": {"other": "{count} من أوجه الخطوط مفقودة ولا تزال تُعرض كما حُفظت"}, "selectAffectedLayers": "تحديد الطبقات", "retry": "إعادة محاولة الخطوط", "retrying": "جارٍ إعادة المحاولة…", "expandIssues": "إظهار مشكلات الخطوط", "collapseIssues": "إخفاء مشكلات الخطوط", "noSubstitute": "لا يتوفر بديل", "drawsAsSaved": "يظهر كما حُفظ؛ التعديل ينتقل إلى {family}", "drawsAsSavedNoSubstitute": "يظهر كما حُفظ؛ لا بديل عند التعديل", "affectedLayer": "طبقة واحدة متأثرة", "affectedLayerCount": {"zero": "لا توجد طبقات متأثرة", "one": "طبقة متأثرة واحدة", "two": "طبقتان متأثرتان", "few": "{count} طبقات متأثرة", "many": "{count} طبقة متأثرة", "other": "{count} طبقة متأثرة"}, "unsupportedFormatShort": "تنسيق غير مدعوم", "unsupportedFormat": "مُثبَّت، لكن بتنسيق لا يستطيع OpenPencil رسمه بعد"},

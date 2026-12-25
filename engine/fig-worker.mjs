@@ -3,7 +3,10 @@ import { drawableFill } from "./shader-fills.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
-let queue = import("./fig-document.mjs");
+let queue = import("./fig-document.mjs").then(module => {
+  module.keepOnlineFonts();
+  return module;
+});
 const waiting = new Set();
 let fontList = 0;
 self.onmessage = ({ data }) => {

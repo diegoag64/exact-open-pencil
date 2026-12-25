@@ -171,6 +171,16 @@ component App:
       drawing-view.allowSystemFonts(target="board")
   action receiveSystemFonts(value: string):
     systemFonts = value
+  // The count of downloaded fonts, its text and the outcome of clearing them.
+  state fontCache = "0||"
+  state fontCacheLabels = ""
+  action receiveFontCache(value: string):
+    fontCache = value
+  action setFontCacheLabels(value: string):
+    fontCacheLabels = value
+  action clearFontCache():
+    if part(fontCache, 0) != "0":
+      drawing-view.clearFontCache(target="board")
   state motionLabels = "Animations|Follow system|Off"
   state animations = "system"
   state motionError = false
@@ -231,6 +241,7 @@ component App:
   action dismissSettings():
     settingsOpen = false
     close("settings")
+    drawing-view.watchFontCache(target="board", shown=false)
     revealTabButton(dialogTab == "" || returnToCommands ? destinationTab : dialogTab)
     if settingsOpener != "" && browsing && !pendingSearchFocus:
       focus(settingsOpener)
@@ -273,6 +284,7 @@ component App:
     editLimit(limit)
     settingsOpen = true
     showModal("settings")
+    drawing-view.watchFontCache(target="board", shown=true)
     if editorAvailable:
       focus("settings-done")
     else:
@@ -1132,6 +1144,17 @@ component App:
                   text(part(onlineFontLabels, 1), id="online-fonts-hint", testId="online-fonts-hint", white-space="normal", overflow-wrap="anywhere", color="muted", font-size=13, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                   if onlineFontsError:
                     text(part(settingsLabels, 10), role="alert", testId="online-fonts-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+              if fontCacheLabels != "":
+                column(gap=6):
+                  text(part(fontCacheLabels, 0), color="surface", font-size=16, font-weight=600, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                  row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=12):
+                    text(part(fontCache, 1), id="font-cache-count", testId="font-cache-count", flex=1, min-width=0, color="muted", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                    button(tabindex=0, style=[Tool], justify-content="center", aria-label=part(fontCacheLabels, 1), aria-describedby="font-cache-count", aria-disabled=(part(fontCache, 0) == "0"), press=clearFontCache, keydown=guardActivationRepeat, id="settings-clear-fonts", testId="settings-clear-fonts", background-color="panel.field", color="surface", height=38):
+                      text(part(fontCacheLabels, 1))
+                  if part(fontCache, 2) == "cleared":
+                    text(part(fontCacheLabels, 2), role="status", testId="font-cache-cleared", color="muted", font-size=13, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                  if part(fontCache, 2) == "failed":
+                    text(part(fontCacheLabels, 3), role="alert", testId="font-cache-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
               row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=12):
                 text(part(zoomSpeedLabels, 0), color="surface", font-size=16, font-weight=600, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                 select(tabindex=0, id="settings-zoom-speed", value=zoomFactor, change=chooseZoomSpeed, testId="settings-zoom-speed", aria-label=part(zoomSpeedLabels, 0), aria-describedby="zoom-speed-hint", flex=1, min-width=92, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
@@ -1324,4 +1347,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(tabindex=0, style=[Card], id=`actions-${part(entry, 0)}`, width=44, height=44, padding-left=0, padding-right=0, justify-content="center", aria-haspopup="menu", popovertarget="recent-actions", press=aimActions(part(entry, 0)), keydown=guardActivationRepeat, aria-label=`${recentActions.split("{name}").join(part(entry, 1))} (${recentDetail(entry, recentLocation)})`, testId=`file-actions-${index}`):
                     text("⋯", font-size=20, color="muted")
-      drawing-view(canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, hasLayers=setPageHasLayers, selectLabels=setSelectLabels, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, onlineFontLabels=setOnlineFontLabels, onlineFonts=receiveOnlineFonts, systemFontLabels=setSystemFontLabels, systemFonts=receiveSystemFonts, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, hasLayers=setPageHasLayers, selectLabels=setSelectLabels, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, onlineFontLabels=setOnlineFontLabels, onlineFonts=receiveOnlineFonts, systemFontLabels=setSystemFontLabels, fontCache=receiveFontCache, fontCacheLabels=setFontCacheLabels, systemFonts=receiveSystemFonts, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

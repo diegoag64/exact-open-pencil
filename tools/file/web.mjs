@@ -4755,7 +4755,7 @@ async function settingsTraversal(browser, engine) {
     await byId("settings-open").click();
     const order = ["settings-language", "settings-theme", "settings-motion",
       // Only Chromium can ask for installed fonts.
-      ...engine === "chromium" ? ["settings-system-fonts"] : [], "settings-online-fonts", "settings-zoom-speed", "settings-scale",
+      ...engine === "chromium" ? ["settings-system-fonts"] : [], "settings-online-fonts", "settings-clear-fonts", "settings-zoom-speed", "settings-scale",
       "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit", "apply-limit", "reset-limit", "app-settings-done"];
     for (const id of order) {
       assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + id);
@@ -14724,6 +14724,20 @@ async function fontWindow(profile, asked, answer) {
   return tab;
 }
 
+// Empty the downloaded fonts in a new window, as a person does.
+async function forgetFonts(tab) {
+  const clear = tab.getByTestId("settings-clear-fonts");
+  await tab.keyboard.press("ControlOrMeta+,");
+  await tab.locator('[data-testid="settings-clear-fonts"][aria-disabled="false"]').waitFor();
+  await clear.focus();
+  await clear.press("Enter");
+  await tab.getByTestId("font-cache-cleared").waitFor();
+  assert.equal(await tab.getByTestId("font-cache-count").textContent(), "0 fonts · 0 MB");
+  assert.equal(await clear.getAttribute("aria-disabled"), "true");
+  assert(await clear.evaluate(el => el.matches(":focus")));
+  await tab.close();
+}
+
 // The list of missing fonts matches Core's for the same file.
 async function paintMissingFonts(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", colorScheme: "light", viewport: { width: 1400, height: 900 } });
@@ -14792,6 +14806,7 @@ async function paintMissingFonts(browser, engine) {
     // A retry reaches both panes when their pages lack the same font. The
     // notice then goes and gives focus to the canvas.
     answer = "offline";
+    await forgetFonts(await fontWindow(profile, asked, () => answer));
     const pair = await fontWindow(profile, asked, () => answer);
     await openFile(pair, capture + "/overlap-font-pair.fig");
     const ready = pair.locator('[data-revision="0"][aria-busy="false"]'), notice = pair.getByTestId("font-status-banner");
@@ -15006,6 +15021,8 @@ async function paintOnline(browser, engine) {
     return got.reduce((sum, value, i) => sum + (i % 4 === 0 && Math.abs(value - want[i]) > 8), 0);
   };
   const open = openFile, start = () => fontWindow(profile, asked, () => answer);
+  const count = tab => tab.getByTestId("font-cache-count"), clear = tab => tab.getByTestId("settings-clear-fonts");
+  const forget = async () => forgetFonts(await start());
   try {
     assert.notDeepEqual(off, on);
     let tab = await start();
@@ -15017,9 +15034,16 @@ async function paintOnline(browser, engine) {
     await tab.keyboard.press("ControlOrMeta+,");
     const button = tab.getByTestId("settings-online-fonts");
     assert.equal(await button.getAttribute("aria-pressed"), "false");
+    await count(tab).filter({ hasText: "0 fonts · 0 MB" }).waitFor();
+    assert.equal(await clear(tab).getAttribute("aria-disabled"), "true");
     await button.click();
     await tab.locator('[data-testid="settings-online-fonts"][aria-pressed="true"]').waitFor();
     await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    // The count follows the downloads while Settings is open.
+    await tab.locator('[data-testid="settings-clear-fonts"][aria-disabled="false"]').waitFor();
+    await tab.waitForTimeout(500);
+    const files = asked.filter(({ url }) => /\.(woff2?|ttf)$/.test(url)).length;
+    assert.match(await count(tab).textContent(), RegExp(`^${files} fonts? · \\d+\\.\\d MB$`));
     await tab.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-online-settings.png" });
     await tab.getByTestId("app-settings-done").click();
     for (let tries = 0; await wrong(tab, on) && tries < 40; tries++) await tab.waitForTimeout(100);
@@ -15042,9 +15066,28 @@ async function paintOnline(browser, engine) {
     const saved = capture + "/overlap-" + engine + "-online-saved.fig";
     await (await pending).saveAs(saved);
     await tab.close();
-    // The choice is kept. A file still opens without the network, or with one
-    // that never answers.
+    // The next visit draws the same without asking for anything.
+    answer = "offline";
+    asked.length = 0;
+    tab = await start();
+    await open(tab, capture + "/overlap-online.fig");
+    assert.equal(await wrong(tab, on), 0, engine + " with kept fonts");
+    // Like OpenPencil, they also draw while online fonts are off.
+    await tab.keyboard.press("ControlOrMeta+,");
+    await tab.getByTestId("settings-online-fonts").click();
+    await tab.getByTestId("app-settings-done").click();
+    await tab.getByTestId("tabbar-new").click();
+    await open(tab, capture + "/overlap-online.fig");
+    assert.equal(await wrong(tab, on), 0, engine + " with kept fonts while off");
+    assert.deepEqual(asked, [], engine + " asked for kept fonts");
+    await tab.keyboard.press("ControlOrMeta+,");
+    await tab.getByTestId("settings-online-fonts").click();
+    await tab.close();
+    // The choice is kept. Without the fonts a file still opens without the
+    // network, or with one that never answers.
     for (const mode of ["files", "offline", "silent"]) {
+      answer = "files";
+      if (mode !== "silent") await forget();
       answer = mode;
       asked.length = 0;
       tab = await start();
@@ -15077,6 +15120,7 @@ async function paintOnline(browser, engine) {
     assert(urls.length > split.length);
     // Another window turns them off while this one is still downloading.
     await tab.close();
+    await forget();
     tab = await start();
     const other = await start();
     answer = "slow";
@@ -15107,11 +15151,12 @@ async function paintOnline(browser, engine) {
     await counts(tab, (count, i) => count === dark[i]);
     await other.getByTestId("settings-online-fonts").click();
     await tab.locator('[data-testid="settings-online-fonts"][aria-pressed="false"]').waitFor({ state: "attached" });
+    await forget();
     asked.length = 0;
     await tab.getByTestId("tabbar-new").click();
     await open(tab, capture + "/overlap-online.fig");
-    assert.equal(await wrong(tab, off), 0, engine + " drew a downloaded font after it was turned off");
-    assert.equal(asked.length, 0, engine + " asked again in another window");
+    assert.equal(await wrong(tab, off), 0, engine + " drew a font it never downloaded");
+    assert.equal(asked.length, 0, engine + " asked after it was turned off");
   } finally {
     await profile.close();
   }

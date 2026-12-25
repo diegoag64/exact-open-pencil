@@ -32,6 +32,11 @@ def bundle_web_helpers(folder):
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "shaders.mjs")],
                    cwd=SOURCE, check=True)
     bundle_palette(folder / "palette.mjs")
+    # Settings counts and clears the fonts that the document workers keep.
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild",
+                    "packages/core/src/text/web-font/indexeddb.ts",
+                    "--bundle", "--format=esm", "--outfile=" + str(folder / "font-store.mjs")],
+                   cwd=SOURCE, check=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { hitsShape, strokeReach } from "./packages/scene-graph/src/outline/hit.ts";'
@@ -184,6 +189,8 @@ def bundle(work, engine, fixed, entry, output):
                   "core/assets/OpenPencilEmojiMetrics-Regular.ttf", "core/assets/NotoNaskhArabic-Regular.ttf"]:
         shutil.copy(SOURCE / "packages" / asset, engine)
     shutil.copyfile(SOURCE / "packages/core/node_modules/woff2-encoder/LICENSE", engine / "woff2-encoder-LICENSE.txt")
+    shutil.copyfile(SOURCE / "packages/core/node_modules/idb/LICENSE", engine / "idb-LICENSE.txt")
+    shutil.copyfile(SOURCE / "packages/core/node_modules/@noble/hashes/LICENSE", engine / "noble-hashes-LICENSE.txt")
 
 
 def publication_digest(dist):
