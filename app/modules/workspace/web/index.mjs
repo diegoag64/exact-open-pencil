@@ -1363,6 +1363,11 @@ class Workspace {
       }
       if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
       const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle);
+      if (last < 0 && point.check && !point.edits.length) {
+        // Defer native Undo until we know whether the press was a tick.
+        point.edits.push({ undoPress: true });
+        return true;
+      }
       if (last < 0) return false;
       let first = last;
       const type = point.edits[last].inputType;
@@ -1418,6 +1423,7 @@ class Workspace {
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
       if (inputType === "historyUndo") {
+        if (selection.point?.check && !selection.point.edits.length && undoQueued(false)) return event.preventDefault();
         if (undoSaved(event)) return;
         const rich = selection.rich;
         if (rich) {
@@ -1602,7 +1608,7 @@ class Workspace {
     const selection = this.textSelection;
     if (selection?.canvas !== canvas || selection.preedit || (!selection.changed && selection.text.includes("\r")) ||
         selection.input.hasAttribute("aria-invalid") || event.button || this.hand || this.zoomKey ||
-        (!word && !event.isPrimary) || this.busy || pane.scale < minZoom) return false;
+        (!word && !event.isPrimary) || (this.busy && !selection.formats) || pane.scale < minZoom) return false;
     const row = this.selected();
     const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
     const local = new DOMMatrix(selection.axes).inverse().transformPoint({ x: x - row.x, y: y - row.y });
@@ -1616,8 +1622,11 @@ class Workspace {
       selection.drag = { pointer: event.pointerId, x, y };
     }
     const check = !word && !event.shiftKey && this.state.listParagraphs?.some(p => p.listType === "CHECKLIST");
+    if (!word) selection.press = check ? {} : null;
+    const press = selection.press;
+    if (word && press?.box) return true;
     if (selection.point?.edits.length || selection.point?.check) {
-      const click = { x, y, word, check, shift: event.shiftKey };
+      const click = { x, y, word, check, press, shift: event.shiftKey };
       selection.point.edits.push({ click });
       if (!word && selection.drag?.pointer === event.pointerId) selection.drag.queued = click;
     } else {
@@ -1625,7 +1634,7 @@ class Workspace {
         selection.point.move = { x, y };
         return true;
       }
-      selection.point = { x, y, word, check, anchor: event.shiftKey ? anchor : null, edits: [] };
+      selection.point = { x, y, word, check, press, anchor: event.shiftKey ? anchor : null, edits: [] };
       this.previewLabel(selection);
     }
     return true;
@@ -1659,7 +1668,13 @@ class Workspace {
   replayLabelEdits(selection, point) {
     delete selection.point;
     const { input } = selection;
-    for (const [i, { inputType, data, left, extend, click, motion, toggle, checkAt }] of point.edits.entries()) {
+    for (const [i, { inputType, data, left, extend, click, motion, toggle, checkAt, undoPress }] of point.edits.entries()) {
+      if (undoPress) {
+        if (selection.formats) selection.formats.push({ history: "undo" });
+        else if (selection.rich?.saved && !selection.rich.steps.length) this.command("undo");
+        else if (selection.rich?.steps.length && this.host.shadowRoot.activeElement === input) document.execCommand("undo");
+        continue;
+      }
       if (toggle) {
         this.formatLabel(selection, toggle, checkAt);
         continue;
@@ -1741,9 +1756,12 @@ class Workspace {
               // active selection. It precedes any keys typed during layout.
               // The browser sends dblclick after the second press. Core
               // consumes a box before interpreting the click count.
+              point.press.box = true;
               if (point.edits[0]?.click?.word) point.edits.shift();
               point.edits.unshift({ toggle: "check", checkAt: result.checkAt });
               delete selection.drag;
+            } else if (input.value === request.text && point.press?.all) {
+              input.select();
             } else if (input.value === request.text && selection.changed) {
               const cursor = result.offset, anchor = result.anchor ?? point.anchor ?? cursor;
               if (point.move) {
@@ -1982,7 +2000,7 @@ class Workspace {
         this.clearTextSelection();
         await this.apply({ kind: "undo" });
         if (failure && !this.closed) this.notice(failure instanceof DocumentFailure ? failure : failure.message, true);
-      } else if (retained.finish && !retained.point?.edits.length) {
+      } else if (retained.finish && !retained.point?.check && !retained.point?.edits.length) {
         await this.finishLabelInput();
         if (retained.traverse && this.host.shadowRoot.activeElement === retained.canvas)
           await retained.canvas.onkeydown(retained.traverse);
@@ -4184,6 +4202,10 @@ class Workspace {
     let choosingLayer;
     c.onclick = e => {
       const selection = this.textSelection;
+      if (e.detail >= 3 && selection?.canvas === c && selection.press && (selection.press.box || selection.point?.check)) {
+        selection.press.all = true;
+        return;
+      }
       if (e.detail < 3 || selection?.canvas !== c || !selection.changed || selection.preedit ||
           selection.point?.edits.length || selection.input.hasAttribute("aria-invalid")) return;
       // The third press may still have a caret request in flight.
