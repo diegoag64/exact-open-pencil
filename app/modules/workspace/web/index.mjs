@@ -1347,6 +1347,11 @@ class Workspace {
         rich.undoOnCommit = true;
         return true;
       }
+      if (selection.formats && !rich.steps.length) {
+        event.preventDefault();
+        selection.undoFormat = true;
+        return true;
+      }
       if (!rich.saved || rich.steps.length) return false;
       event.preventDefault();
       // WebKit can send another beforeinput for the same shortcut after
@@ -1448,6 +1453,13 @@ class Workspace {
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
+      const toggle = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey &&
+        ({ KeyB: "bold", KeyI: "italic", KeyU: "underline" })[e.code];
+      if (toggle) {
+        e.preventDefault();
+        if (!e.repeat) this.formatLabel(selection, toggle);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyZ" && undoQueued(e.shiftKey)) {
         e.preventDefault();
         return;
@@ -1571,7 +1583,11 @@ class Workspace {
   replayLabelEdits(selection, point) {
     delete selection.point;
     const { input } = selection;
-    for (const [i, { inputType, data, left, extend, click, motion }] of point.edits.entries()) {
+    for (const [i, { inputType, data, left, extend, click, motion, toggle }] of point.edits.entries()) {
+      if (toggle) {
+        this.formatLabel(selection, toggle);
+        continue;
+      }
       if (click || motion) {
         if (click && selection.drag?.queued === click) delete selection.drag.queued;
         const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
@@ -1681,6 +1697,88 @@ class Workspace {
     } finally {
       selection.drawing = false;
     }
+  }
+  async commitLabel(label, intent) {
+    const { text } = intent;
+    const before = this.state;
+    if (label.rich) label.rich.saving = intent.changes;
+    try {
+      await this.applyOnce(intent);
+    } finally {
+      if (label.rich) {
+        if (label.rich.undoOnCommit && this.state.revision !== before.revision) label.undoAfterSave = true;
+        delete label.rich.undoOnCommit;
+        delete label.rich.saving;
+      }
+      // Decoding can fail after the worker has committed the replacement.
+      if (this.state !== before) {
+        label.text = text;
+        if (label.rich) {
+          const draft = label.rich;
+          const saved = intent.changes;
+          if (this.state.revision !== before.revision) draft.saved = true;
+          if (saved.every((change, i) => draft.steps[i]?.change === change))
+            draft.steps.splice(0, saved.length);
+          else {
+            draft.steps.length = draft.redo.length = 0;
+            draft.value = text;
+            recordLabelChange(label);
+          }
+          // Break a browser typing group at this checkpoint without
+          // touching input that arrived during the worker request.
+          if (!draft.steps.length && !label.preedit && !label.point) {
+            const { input } = label;
+            const { selectionStart, selectionEnd, selectionDirection } = input;
+            input.select();
+            input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+          }
+        }
+      }
+    }
+  }
+  formatLabel(label, toggle) {
+    if (label.point) {
+      label.point.edits.push({ toggle });
+      return;
+    }
+    if ((this.busy && !label.formats) || label.input.hasAttribute("aria-invalid") || (!label.changed && label.text.includes("\r"))) return;
+    beginLabelRange(label);
+    if (!label.rich) {
+      // The first range style turns even a plain label into rich text.
+      label.rich = { value: label.text, steps: [], redo: [] };
+      recordLabelChange(label);
+    }
+    const { value, selectionStart, selectionEnd } = label.input;
+    const action = { toggle, start: selectionStart, end: selectionEnd, value, steps: label.rich.steps.slice() };
+    if (label.formats) return void label.formats.push(action);
+    label.formats = [action];
+    return this.run(async () => {
+      try {
+        while (label.formats.length && !this.closed) {
+          const { toggle, start, end, value, steps } = label.formats.shift();
+          // Commit only the input that preceded this shortcut. The user
+          // can keep typing or send another shortcut during measurement.
+          const pending = new Set(label.rich.steps);
+          const changes = steps.filter(step => pending.has(step)).map(step => step.change);
+          if (changes.length) await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
+          if (this.closed || value !== label.text) break;
+          const revision = this.state.revision;
+          try {
+            await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end });
+          } finally {
+            if (!this.closed && this.state.revision !== revision) {
+              if (label.undoFormat) label.undoAfterSave = true;
+              label.rich.saved = label.startedFromText = true;
+              label.rich.redo.length = 0;
+              this.previewLabel(label);
+            }
+          }
+        }
+      } finally {
+        delete label.undoFormat;
+        delete label.formats;
+      }
+    }, false, false, true);
   }
   finishLabelInput() {
     const selection = this.textSelection;
@@ -2083,6 +2181,10 @@ class Workspace {
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
     }
+    if (name === "saveCopy" && this.textSelection?.formats) {
+      this.afterEdit ??= [name, args];
+      return;
+    }
     const point = this.textSelection?.point;
     if (point?.edits.length && name !== "choose") {
       point.tab = this.active;
@@ -2257,43 +2359,7 @@ class Workspace {
       const label = this.textSelection;
       const text = label?.preedit ? (label.preedit.changed ? label.preedit.value : label.text) : label?.input.value;
       const intent = label?.changed && labelIntent(label, text);
-      if (intent) {
-        const before = this.state;
-        if (label.rich) label.rich.saving = intent.changes;
-        try {
-          await this.applyOnce(intent);
-        } finally {
-          if (label.rich) {
-            if (label.rich.undoOnCommit && this.state.revision !== before.revision) label.undoAfterSave = true;
-            delete label.rich.undoOnCommit;
-            delete label.rich.saving;
-          }
-          // Decoding can fail after the worker has committed the replacement.
-          if (this.state !== before) {
-            label.text = text;
-            if (label.rich) {
-              const draft = label.rich;
-              const saved = intent.changes;
-              if (this.state.revision !== before.revision) draft.saved = true;
-              if (saved.every((change, i) => draft.steps[i]?.change === change))
-                draft.steps.splice(0, saved.length);
-              else {
-                draft.steps.length = draft.redo.length = 0;
-                draft.value = text;
-                recordLabelChange(label);
-              }
-              // Break a browser typing group at this checkpoint without
-              // touching input that arrived during the worker request.
-              if (!draft.steps.length && !label.preedit && !label.point) {
-                const { input } = label;
-                const { selectionStart, selectionEnd, selectionDirection } = input;
-                input.select();
-                input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-              }
-            }
-          }
-        }
-      }
+      if (intent) await this.commitLabel(label, intent);
       if (!this.closed) await this.save();
     }, false, false, true);
     if (name === "rectangle") {

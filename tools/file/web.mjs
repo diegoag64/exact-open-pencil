@@ -14814,6 +14814,84 @@ async function labelDrag(browser, engine) {
   });
 }
 
+async function labelFormatKeys(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const wait = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const node = graph.getChildren(graph.getPages()[0].id)[1];
+      return [node.text, node.textDecoration, Array.from(node.text, (_, i) => {
+        const style = node.styleRuns.find(r => r.start <= i && r.start + r.length > i)?.style;
+        return (style?.fontWeight === 700 ? 4 : 0) + (style?.italic ? 2 : 0) + (style?.textDecoration === "UNDERLINE" ? 1 : 0);
+      })];
+    });
+    const original = await content();
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "Shift+ArrowRight", "Shift+ArrowRight", "ControlOrMeta+b"]) await tab.keyboard.press(key);
+    await wait(1);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 2]);
+    assert.deepEqual(await content(), ["AB test", "NONE", [4, 4, 0, 2, 2, 2, 2]]);
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.keyboard.press("ControlOrMeta+u");
+    await wait(3);
+    assert.deepEqual(await content(), ["AB test", "NONE", [7, 7, 0, 2, 2, 2, 2]]);
+    await tab.keyboard.insertText("XY");
+    await tab.keyboard.press("ControlOrMeta+u");
+    await wait(5);
+    assert.deepEqual(await content(), ["XY test", "UNDERLINE", [7, 7, 0, 2, 2, 2, 2]]);
+    await tab.keyboard.press("Escape");
+    await wait(5);
+    for (let revision = 6; revision <= 10; revision++) {
+      await tab.getByTestId("undo").click();
+      await wait(revision);
+    }
+    assert.deepEqual(await content(), original);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.press("ControlOrMeta+u");
+    await wait(11);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 7]);
+    await tab.keyboard.press("ControlOrMeta+z");
+    await wait(12);
+    assert.deepEqual(await content(), original);
+    const holdFormat = async () => {
+      await tab.evaluate(() => {
+        window.releaseFormat = null;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.intent?.kind !== "formatText") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.releaseFormat = () => post.call(this, message, ...args);
+        };
+      });
+      await canvas.press("Enter");
+      await input.waitFor();
+      await tab.keyboard.press("ControlOrMeta+u");
+      await tab.waitForFunction(() => !!window.releaseFormat);
+    };
+    await holdFormat();
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseFormat());
+    await wait(14);
+    assert.deepEqual(await content(), original);
+    await holdFormat();
+    await tab.keyboard.type("XY");
+    await tab.keyboard.press("ControlOrMeta+s");
+    await tab.evaluate(() => window.releaseFormat());
+    await tab.locator('[data-revision="16"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await content(), ["XY", "NONE", [5, 5]]);
+    await input.waitFor();
+    await tab.keyboard.press("Escape");
+    console.log(engine, "format selection and caret, retain range, type, undo each step");
+  }, { persistent: true });
+}
+
 async function styledLabelKeys(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -18211,6 +18289,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
+  await labelFormatKeys(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
   await labelTripleClick(browser, engine);
