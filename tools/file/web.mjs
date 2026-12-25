@@ -14261,6 +14261,51 @@ async function paintHiddenPhoto(browser, engine) {
   }, { persistent: true });
 }
 
+// A distorted shape keeps its own outline.
+async function paintOutlines(browser, engine) {
+  let name = "outlines", first;
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const nodes = (await tab.locator(".inspector").innerText()).match(/(\d+) nodes/)[1];
+      const shapes = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [0, 1, 2, 3].map(i => [5, 55].map(y => [...ctx.getImageData(
+          Math.round(e + (60 * i + 10) * a), Math.round(f + y * a), Math.round(40 * a), Math.round(40 * a)).data]));
+      });
+      // The wave can pull empty space into a shape, but draws nothing outside it.
+      const ground = (pixels, i) => pixels[i] > 250 && pixels[i + 1] > 250 && pixels[i + 2] > 250;
+      const compare = shapes.map(([bent, plain]) => {
+        let outline = 0, moved = 0, empty = 0;
+        for (let i = 0; i < plain.length; i += 4) {
+          if (ground(plain, i)) empty++;
+          if (ground(plain, i) && Math.min(bent[i], bent[i + 1], bent[i + 2]) < 230) outline++;
+          else if (Math.abs(bent[i + 1] - plain[i + 1]) > 200) moved++;
+        }
+        return { outline, moved, empty };
+      });
+      console.log(engine, "distorted shapes", round, gpu, nodes, JSON.stringify(compare));
+      for (const [i, { outline, moved, empty }] of compare.entries()) {
+        assert(empty > 100, engine + " shape " + i);
+        assert.equal(outline, 0, engine + " outline " + i);
+        assert.equal(moved > 0, gpu, engine + " wave " + i);
+      }
+      first ??= [nodes, shapes];
+      assert(String([nodes, shapes]) === String(first), engine + " saved shapes");
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-outlines-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15476,6 +15521,7 @@ async function paintOverlap(browser, engine) {
   await paintStacked(browser, engine);
   await paintAround(browser, engine);
   await paintHiddenPhoto(browser, engine);
+  await paintOutlines(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

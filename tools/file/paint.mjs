@@ -1040,6 +1040,27 @@ const veiledCard = veiled.createNode("RECTANGLE", veiled.getPages()[0].id, { nam
 veiled.updateNode(veiledCard.id, { pluginData: withShaderPaints(veiledCard, veiledCard.fills, [veil.shader], [veil.effect]) });
 await Bun.write(path + "-veiled.fig", (await figFormat.writeDocument(veiled)).data);
 
+// Each distorted shape sits above a plain copy. The photo's edge shows the wave.
+const outlines = new SceneGraph();
+outlines.images.set(posterHash, posterBytes);
+const outlineFrame = outlines.createNode("FRAME", outlines.getPages()[0].id, {
+  name: "Shapes", width: 240, height: 100, fills: [ink(1, 1, 1)] });
+const bow = [[0, 0], [40, 40], [40, 0], [0, 40]];
+for (const [i, [type, more]] of [
+  ["ELLIPSE", {}], ["POLYGON", { pointCount: 3 }], ["STAR", { pointCount: 5, starInnerRadius: 0.4 }],
+  ["VECTOR", { vectorNetwork: {
+    vertices: bow.map(([x, y]) => ({ x, y })),
+    segments: bow.map((_, start) => ({ start, end: (start + 1) % 4, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } })),
+    regions: [{ windingRule: "NONZERO", loops: [[0, 1, 2, 3]] }],
+  } }],
+].entries()) for (const bent of [true, false]) {
+  const { effect, shader } = waveOf();
+  const card = outlines.createNode(type, outlineFrame.id, { name: type + (bent ? " bent" : ""), ...more,
+    x: 60 * i + 10, y: bent ? 5 : 55, width: 40, height: 40, fills: [imageFill(posterHash)], effects: bent ? [effect] : [] });
+  if (bent) outlines.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, [shader], card.effects) });
+}
+await Bun.write(path + "-outlines.fig", (await figFormat.writeDocument(outlines)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],

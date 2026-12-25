@@ -545,6 +545,8 @@ async function projection(index = chapter, prepared) {
     pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
 }
 
+const effectShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "VECTOR"]);
+
 // Core draws effect inputs before calling the rasterizer. Bound that work
 // up front and avoid attaching a first canvas where it could reflow text
 // or auto-layout. Other pages still get input-free procedural fills.
@@ -566,7 +568,7 @@ function canDrawEffects(page) {
     // A visible paint that cannot be drawn would leave a hole in the new frame.
     const drawn = paint => paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
       (paint.type === "IMAGE" && graph.images.has(paint.imageHash));
-    if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
+    if (!effectShapes.has(node.type) || node.childIds.length || ++count > 16 ||
         images.size !== shaders.length || !paints.length || paints.length > 8 || !paints.every(drawn) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
         chain.preset.components.length > 8 ||

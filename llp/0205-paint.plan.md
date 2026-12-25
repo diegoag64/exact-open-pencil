@@ -273,4 +273,6 @@
 
 [Distort layers with strokes, shadows and several fills](../evidence/0205.md#distort-layers-with-strokes-shadows-and-several-fills) compares each layer with a plain copy.
 
-Next in step 1, draw shader effects on other shapes, starting with ellipses.
+[Distort ellipses, polygons, stars and vectors](../evidence/0205.md#distort-ellipses-polygons-stars-and-vectors) checks that the wave stays inside each outline.
+
+Next in step 1, draw shader effects on groups and frames, which take in their children.
