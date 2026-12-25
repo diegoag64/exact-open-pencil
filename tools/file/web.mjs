@@ -14342,7 +14342,8 @@ async function paintBoxes(browser, engine) {
       }
       first ??= [nodes, boxes];
       assert(String([nodes, boxes]) === String(first), engine + " saved boxes");
-      for (const [key, page] of [["PageDown", "Missing"], ["PageDown", "Nested"], ["PageUp", "Missing"], ["PageUp", "Page 1"]]) {
+      for (const [key, page] of [["PageDown", "Missing"], ["PageDown", "Nested"], ["PageDown", "Masked"],
+        ["PageUp", "Nested"], ["PageUp", "Missing"], ["PageUp", "Page 1"]]) {
         await canvas.press(key);
         await tab.locator("#page").filter({ hasText: page }).waitFor();
         await tab.locator('[aria-busy="false"][data-page]').waitFor();

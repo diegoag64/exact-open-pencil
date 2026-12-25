@@ -568,6 +568,9 @@ function drawableContents(node) {
     const child = graph.getNode(queue[i]);
     if (i >= 256 || !child) return false;
     if (!child.visible) continue;
+    // Core cuts the frame to a group's children drawn in black. A luminance
+    // mask in black hides them all.
+    if (child.isMask && child.maskType === "LUMINANCE") return false;
     if (!(effectShapes.has(child.type) ? !child.childIds.length : effectGroups.has(child.type)) ||
         child.effects.some(effect => effect.visible && effect.type === "SHADER") || !drawablePaints(child)) return false;
     queue.push(...child.childIds);

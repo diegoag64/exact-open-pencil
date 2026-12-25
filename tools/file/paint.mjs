@@ -1098,11 +1098,13 @@ for (const bent of [true, false]) {
     photoBar(boxes.createNode("FRAME", id, { name: "Inner", width: 60, height: 40, fills: [ink(0, 1, 1)] }).id));
 }
 // Each of these pages has something inside that cannot be drawn.
-for (const [name, fill] of [["Missing", imageFill("f".repeat(40))], ["Nested", ink(1, 0, 0)]]) {
+for (const [name, fill] of [["Missing", imageFill("f".repeat(40))], ["Nested", ink(1, 0, 0)], ["Masked", ink(1, 1, 1)]]) {
   const board = boxes.createNode("FRAME", boxes.addPage(name).id, { name, width: 40, height: 20, fills: [] });
-  const { shader } = box(board.id, "FRAME", name, { width: 40, height: 20 }, ink(1, 0, 0), id => {
+  const { shader } = box(board.id, name === "Masked" ? "GROUP" : "FRAME", name, { width: 40, height: 20 }, ink(1, 0, 0), id => {
     if (name === "Nested") box(id, "FRAME", "Inside", { width: 20, height: 20 }, fill);
-    else boxes.createNode("RECTANGLE", id, { name: "Inside", width: 20, height: 20, fills: [fill] });
+    else boxes.createNode("RECTANGLE", id, { name: "Inside", width: 40, height: 20, fills: [fill],
+      ...(name === "Masked" ? { isMask: true, maskType: "LUMINANCE" } : {}) });
+    if (name === "Masked") boxes.createNode("RECTANGLE", id, { name: "Shown", width: 40, height: 20, fills: [ink(1, 0, 0)] });
   });
   boxes.images.set(shader.image, posterBytes);
 }
