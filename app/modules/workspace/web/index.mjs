@@ -1020,12 +1020,17 @@ class Workspace {
     this.unlink = this.linkGroup.querySelector("button");
     this.linkInput.oninput = () => {
       if (this.textSelection?.linking) this.textSelection.linking.typed = true;
+      else this.linkDraft = { tab: this.active, id: this.state.textTarget, value: this.state.textLink?.value };
     };
     this.linkInput.onkeydown = e => {
       if (e.isComposing || !["Escape", "Enter"].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === "Escape") this.textSelection?.linking ? this.endRangeLink({ cancel: true }) : this.inspectLink();
+      if (e.key === "Escape") {
+        this.linkDraft = null;
+        if (this.textSelection?.linking) this.endRangeLink({ cancel: true });
+        else this.inspectLink();
+      }
       else if (!e.repeat) this.commitLink();
     };
     this.linkInput.onblur = e => {
@@ -2985,7 +2990,11 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, link } = this.pendingEdits.shift();
+        if (link) {
+          if (this.state.textTarget === link.id) await this.applyOnce(link);
+          continue;
+        }
         if (tick) {
           await this.applyOnce(tick);
           continue;
@@ -3251,7 +3260,10 @@ class Workspace {
         if (row.id === focused) restore = button;
         button.textContent = row.name;
         button.setAttribute("aria-pressed", selection.includes(row.id));
-        button.onclick = () => this.apply({ kind: "select", ids: [row.id] });
+        button.onclick = () => {
+          if (this.editing) this.pendingEdits.push({ selection: [row.id] });
+          else this.apply({ kind: "select", ids: [row.id] });
+        };
         return button;
       }),
     );
@@ -3287,7 +3299,11 @@ class Workspace {
     const link = this.textSelection ? editing?.current : this.state?.textLink;
     if (editing?.typed && link?.type !== "NODE") return;
     this.linkGroup.hidden = !this.state?.textTarget || (!!this.textSelection && !editing);
-    this.linkInput.disabled = (this.busy && !editing) || link?.type === "NODE";
+    this.linkInput.disabled = (this.busy && !this.editing && !editing) || link?.type === "NODE";
+    const draft = this.linkDraft;
+    if (!this.linkGroup.hidden && !editing && draft && draft.tab === this.active &&
+        draft.id === this.state.textTarget && draft.value === link?.value) return;
+    this.linkDraft = null;
     this.linkInput.value = link?.value ?? "";
     this.linkInput.removeAttribute("aria-invalid");
     this.unlink.hidden = !link;
@@ -3314,11 +3330,14 @@ class Workspace {
   commitLink(remove = false) {
     if (this.textSelection?.linking) return this.endRangeLink({ remove });
     const id = this.state?.textTarget, current = this.state?.textLink;
-    if (!id || this.busy || this.linkGroup.hidden || (!remove && current?.type === "NODE")) return;
+    if (!id || (this.busy && !this.editing) || this.linkGroup.hidden || (!remove && current?.type === "NODE")) return;
     const input = remove ? "" : this.linkInput.value;
-    if (!remove && input === (current?.value ?? "")) return this.inspectLink();
     if (!this.validLink(input)) return;
-    this.apply({ kind: "formatText", id, toggle: "link", start: 0, end: 0, input });
+    this.linkDraft = null;
+    if (!remove && input === (current?.value ?? "")) return this.inspectLink();
+    const link = { kind: "formatText", id, toggle: "link", start: 0, end: 0, input };
+    if (this.editing) this.pendingEdits.push({ link });
+    else this.apply(link);
   }
   inspect() {
     this.inspectLink();

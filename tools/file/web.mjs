@@ -13613,7 +13613,7 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200 } = {}) {
+async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200, install } = {}) {
   const options = { locale: "en", colorScheme: "light",
     viewport: { width: 2000, height }, deviceScaleFactor };
   const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
@@ -13638,6 +13638,7 @@ async function withPaintFixture(browser, engine, fixture, check, { disableGPU = 
         }
       };
     });
+    if (install) await tab.addInitScript(install);
     if (disableGPU) await tab.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
     await tab.goto(origin);
     await tab.getByTestId("welcome-skip").click();
@@ -15223,6 +15224,66 @@ async function labelListKeys(browser, engine) {
     await check(5, ["ORDERED"]);
     console.log(engine, "list shortcuts on mixed paragraphs, newline boundary, caret and undo");
   });
+}
+
+async function labelLinkRedraw(browser, engine) {
+  // A stubbed change to the font list drives the actual background redraw.
+  function install() {
+    const status = new EventTarget(), query = navigator.permissions.query.bind(navigator.permissions);
+    status.state = "granted";
+    navigator.permissions.query = request => request.name === "local-fonts" ? Promise.resolve(status) : query(request);
+    window.queryLocalFonts = async () => window.faces ?? [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(message, ...args) {
+      if (message.op !== "fonts" || !window.holdFonts) return post.call(this, message, ...args);
+      window.holdFonts = false;
+      window.releaseFonts = () => post.call(this, message, ...args);
+    };
+  }
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const position = c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    };
+    await canvas.click({ position: await canvas.evaluate(position) });
+    const field = tab.locator('[data-property="text-link"]');
+    const redraw = async family => {
+      await tab.evaluate(family => {
+        delete window.releaseFonts;
+        window.holdFonts = true;
+        window.faces = [{ family, fullName: family, style: "Regular", postscriptName: family }];
+        dispatchEvent(new Event("focus"));
+      }, family);
+      await tab.waitForFunction(() => !!window.releaseFonts);
+    };
+    await field.fill("exam");
+    await redraw("ProbeOne");
+    await tab.evaluate(() => window.releaseFonts());
+    await idle(0);
+    await tab.keyboard.insertText("ple.invalid");
+    assert.equal(await field.inputValue(), "example.invalid");
+    await redraw("ProbeTwo");
+    await field.press("Enter");
+    await tab.evaluate(() => window.releaseFonts());
+    await idle(1);
+    assert.equal(await field.inputValue(), "https://example.invalid");
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    await canvas.nth(1).waitFor();
+    await idle(1);
+    const active = tab.locator("section.current canvas[tabindex]:visible");
+    const other = tab.locator("section:not(.current) canvas[tabindex]:visible");
+    await active.click({ position: await active.evaluate(position) });
+    await idle(1);
+    await field.fill("split.invalid");
+    const dest = await other.elementHandle();
+    await other.click({ position: await other.evaluate(position) });
+    await tab.waitForFunction(c => c.closest("section").classList.contains("current"), dest);
+    await idle(2);
+    assert.equal(await field.inputValue(), "https://split.invalid");
+    console.log(engine, "link draft and Enter across font redraws, blur into other pane");
+  }, { install });
 }
 
 async function labelRangeLink(browser, engine) {
@@ -19252,6 +19313,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
   await labelLinkField(browser, engine);
+  await labelLinkRedraw(browser, engine);
   await labelRangeLink(browser, engine);
   await labelFormatKeys(browser, engine);
   await labelListKeys(browser, engine);
