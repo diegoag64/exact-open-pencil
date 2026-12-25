@@ -9,7 +9,8 @@ const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
-const edits = new Set(["moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
+const edits = new Set(["replaceText", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
   return { id, parentId, name, x, y, width, height, opacity,
@@ -151,6 +152,16 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         return Array.isArray(intent.ids) && intent.ids.every(id => selectable(page, id)) ? null : "unknown-layer";
       case "camera":
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
+      case "replaceText": {
+        const node = graph.getNode(id);
+        if (node?.type !== "TEXT" || node.parentId !== page || node.locked || !node.visible ||
+            node.internalOnly || node.isMask || node.textPathData || node.textAutoResize !== "NONE") return "unknown-layer";
+        const { start, end, text } = intent;
+        if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) ||
+            !Number.isInteger(end) || start < 0 || start > end || end > node.text.length) return "invalid";
+        const segments = graphemes.segment(node.text);
+        return [start, end].every(i => i === node.text.length || segments.containing(i)?.index === i) ? null : "invalid";
+      }
       case "move":
         if (!live(page, id)) return "unknown-layer";
         return finite(x, y) ? null : "invalid";
@@ -225,6 +236,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const error = validate(page, intent);
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
+    if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     sequence++;
     if (kind === "camera") {
@@ -280,6 +292,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.select([id]);
         editor.deleteSelected();
         break;
+      case "replaceText": {
+        const { start, end, text } = intent;
+        editor.replaceTextMatches([{ field: "text", nodeId: id, text: graph.getNode(id).text, start, end }],
+          text, { keepCase: false });
+        break;
+      }
       case "move":
       case "batch":
         move(intent);

@@ -164,6 +164,72 @@ test("frames in nested sections can be selected for navigation only", () => {
   session.close();
 });
 
+test("one text replacement preserves style, list state and history across panes", () => {
+  const graph = new SceneGraph(ids());
+  const page = graph.getPages()[0].id;
+  const props = {
+    text: "A\u0301 😀 hello\nworld", textAutoResize: "NONE", width: 300, height: 100,
+    styleRuns: [{ start: 6, length: 5, style: { fontWeight: 700 } }],
+    textParagraphs: [{ listType: "UNORDERED", indentation: 1 }, { listType: "ORDERED", indentation: 1 }],
+  };
+  const label = graph.createNode("TEXT", page, structuredClone(props));
+  const source = createEditor();
+  const original = source.graph.createNode("TEXT", source.state.currentPageId, structuredClone(props));
+  source.select([original.id]);
+  const other = graph.createNode("RECTANGLE", page, {});
+  const frame = graph.createNode("FRAME", page, {});
+  const session = bindDocument("text", graph);
+  const writer = session.attach("writer"), reader = session.attach("reader", "read"), mover = session.attach("mover", "move");
+  const compareLabel = () => {
+    const fields = n => [n.text, n.styleRuns, n.textParagraphs, n.x, n.y, n.width, n.height];
+    equal(fields(label), fields(original));
+    equal(writer.snapshot().undo, source.undo.undoLabel);
+    equal(writer.snapshot().redo, source.undo.redoLabel);
+    equal(writer.snapshot().selection, [label.id]);
+  };
+  const replace = { kind: "replaceText", id: label.id, start: 6, end: 11, text: "bye" };
+  for (const view of [reader, mover]) reject(view, replace, "forbidden");
+  for (const bad of [{ start: 1 }, { end: 4, start: 3 }, { start: 12 }, { start: -1 }, { end: 99 },
+                     { start: 6.5 }, { text: 1 }, { text: "\ud800" }])
+    reject(writer, { ...replace, ...bad }, "invalid");
+  for (const id of [other.id, graph.createNode("TEXT", frame.id, {}).id,
+    ...[{ locked: true }, { visible: false }, { internalOnly: true }, { isMask: true }, { textAutoResize: "HEIGHT" }]
+      .map(props => graph.createNode("TEXT", page, { text: label.text, textAutoResize: "NONE", ...props }).id)])
+    reject(writer, { ...replace, id }, "unknown-layer");
+  send(writer, select(label.id));
+  equal(send(writer, { ...replace, text: "hello" }).revision, 0);
+  const request = writer.request(replace);
+  source.replaceTextMatches([{ nodeId: original.id, field: "text", text: original.text, start: 6, end: 11 }],
+    "bye", { keepCase: false });
+  const result = writer.apply(request);
+  equal(result.revision, 1);
+  compareLabel();
+  equal(writer.apply(request), result);
+  equal(label.text, "A\u0301 😀 bye\nworld");
+  equal(label.styleRuns, [{ start: 6, length: 3, style: { fontWeight: 700 } }]);
+  equal(label.textParagraphs.map(p => p.listType), ["UNORDERED", "ORDERED"]);
+  equal(writer.snapshot().selection, [label.id]);
+  equal(reader.snapshot().selection, []);
+  equal(reader.snapshot().dirty, true);
+  equal(send(writer, undo).dirty, false);
+  equal(label.text, "A\u0301 😀 hello\nworld");
+  source.undo.undo();
+  compareLabel();
+  equal(label.styleRuns[0].length, 5);
+  send(writer, redo);
+  source.undo.redo();
+  compareLabel();
+  equal(label.text, "A\u0301 😀 bye\nworld");
+  session.beginSave().complete(true);
+  send(writer, { ...replace, start: 3, end: 5, text: "" });
+  equal(label.text, "A\u0301  bye\nworld");
+  equal(send(writer, undo).dirty, false);
+  send(writer, { ...replace, start: 0, end: 0, text: "Hi " });
+  equal(label.text, "Hi A\u0301 😀 bye\nworld");
+  source.dispose();
+  session.close();
+});
+
 test("card labels can be selected but cannot become top-level edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -839,6 +905,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 });
 
-if (passed.length !== 23) throw Error("incomplete session suite");
+if (passed.length !== 24) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
