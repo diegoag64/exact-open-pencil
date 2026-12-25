@@ -1288,6 +1288,19 @@ async function caretPoints(graph, page, labels, name, positions) {
   }
 }
 
+// A replacement can keep the first letter while changing its neighbours.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("RECTANGLE", page, { width: 500, height: 160, fills: [ink(1, 1, 1)] });
+  graph.createNode("TEXT", page, { name: "Runs", text: "AB test", x: 10, y: 10,
+    width: 460, height: 80, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
+    fontWeight: 400, fills: [ink(0, 0, 0)], styleRuns: [
+      { start: 0, length: 1, style: { fontWeight: 700 } },
+      { start: 3, length: 4, style: { italic: true } },
+    ] });
+  await Bun.write(path + "-runs.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // The ellipsis can resolve to a text boundary without a visible caret.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;

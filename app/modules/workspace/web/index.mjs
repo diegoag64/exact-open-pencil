@@ -36,6 +36,70 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
+// The caret after native input identifies which occurrence changed even
+// when adjacent letters are identical. Expand a partial cluster to the
+// original grapheme boundaries required by the session.
+function labelChange(before, after, caret, range) {
+  // The selected prefix belongs to the replacement too. For example,
+  // replacing AB with AX inherits A's style even though A didn't change.
+  if (range && range.start !== range.end && after.startsWith(before.slice(0, range.start)) &&
+      after.endsWith(before.slice(range.end)) && after.length >= range.start + before.length - range.end) {
+    const { start, end } = range;
+    return { start, end, text: after.slice(start, after.length - (before.length - end)) };
+  }
+  let end = before.length, tail = after.length;
+  while (tail > caret && end && before[end - 1] === after[tail - 1]) { end--; tail--; }
+  let start = 0;
+  while (start < end && start < tail && before[start] === after[start]) start++;
+  if (start < before.length) start = previousGraphemeBoundary(before, start + 1);
+  if (end) end = nextGraphemeBoundary(before, end - 1);
+  return { start, end, text: after.slice(start, after.length - (before.length - end)) };
+}
+
+function recordLabelChange(label, inputType) {
+  const draft = label.rich;
+  if (!draft || label.preedit) return;
+  const { value, selectionStart } = label.input;
+  const range = draft.range;
+  delete draft.range;
+  if (value === draft.value) return;
+  // A native Undo or Redo may group several input events. Reuse the
+  // original ranges, since typing the same text back can change its style.
+  const redo = inputType === "historyRedo";
+  if (redo || inputType === "historyUndo") {
+    const from = redo ? draft.redo : draft.steps, to = redo ? draft.steps : draft.redo;
+    let result = draft.value;
+    for (let i = from.length - 1; i >= 0; i--) {
+      const { change: { start, end, text }, removed } = from[i];
+      result = result.slice(0, start) + (redo ? text : removed) + result.slice(redo ? end : start + text.length);
+      if (result === value) {
+        to.push(...from.splice(i).reverse());
+        draft.value = value;
+        return;
+      }
+    }
+  }
+  const change = labelChange(draft.value, value, selectionStart, range);
+  draft.steps.push({ change, removed: draft.value.slice(change.start, change.end) });
+  draft.value = value;
+  draft.redo.length = 0;
+}
+
+function labelChanges(label, value) {
+  if (!label.rich) return;
+  const { steps, value: prior } = label.rich;
+  const changes = steps.map(step => step.change);
+  // A composing range is transient until compositionend.
+  if (prior !== value) changes.push(labelChange(prior, value, label.input.selectionStart, label.preedit));
+  return changes.length ? changes : undefined;
+}
+
+function labelIntent(label, text) {
+  const changes = labelChanges(label, text);
+  if (changes) return { kind: "editText", id: label.id, text, changes };
+  if (text !== label.text) return { kind: "replaceText", id: label.id, start: 0, end: label.text.length, text };
+}
+
 function resetMinimap(pane) {
   const menu = pane.section.querySelector(".map-menu:popover-open");
   if (menu) menu.hidePopover();
@@ -978,7 +1042,7 @@ class Workspace {
     this.beforeUnload = (event) => {
       const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
       const label = this.textSelection;
-      if (working || label?.point?.edits.length || (label?.changed && label.input.value !== label.text) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      if (working || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -1272,7 +1336,11 @@ class Workspace {
     input.onbeforeinput = event => {
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
-      if (!selection.point) return selectCluster(inputType);
+      if (!selection.point) {
+        selectCluster(inputType);
+        if (selection.rich) selection.rich.range = { start: input.selectionStart, end: input.selectionEnd };
+        return;
+      }
       if (inputType === "historyUndo" || inputType === "historyRedo") {
         if (undoQueued(inputType === "historyRedo")) event.preventDefault();
         return;
@@ -1295,6 +1363,7 @@ class Workspace {
         return showOriginal();
       }
       input.removeAttribute("aria-invalid");
+      recordLabelChange(selection, event?.inputType);
       selection.changed = true;
       this.previewLabel(selection);
     };
@@ -1321,6 +1390,7 @@ class Workspace {
       } else if (committed) {
         // The native textarea already includes the composed characters.
         // A trailing input event reports this same value again.
+        if (selection.rich) selection.rich.range = prior;
         input.oninput();
         return;
       }
@@ -1354,10 +1424,11 @@ class Workspace {
       const motion = horizontal ? (e.metaKey || e.ctrlKey ? (left ? "start" : "end")
         : e.altKey ? (left ? "wordLeft" : "wordRight") : null)
         : ({ ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end" })[e.key];
-      if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.plain || selection.changed)) {
+      if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.changed || !selection.text.includes("\r"))) {
         e.preventDefault();
         if (!selection.changed) {
           selection.startedFromText = true;
+          if (!selection.plain) selection.rich = { value: selection.text, steps: [], redo: [] };
           input.value = selection.text;
           input.select();
           selection.changed = true;
@@ -1482,9 +1553,11 @@ class Workspace {
       }
       // Preserve the textarea's undo stack while focused. Escape or blur
       // may already have moved focus while the worker was answering.
+      if (selection.rich) selection.rich.range = { start, end };
       if (this.host.shadowRoot.activeElement === input &&
           document.execCommand(remove ? "delete" : "insertText", false, text)) continue;
       input.setRangeText(text, start, end, "end");
+      recordLabelChange(selection, inputType);
     }
     // Let the reply handler finish any blur first. Commands then see the
     // replayed buffer or join the ordinary committed-edit queue.
@@ -1495,7 +1568,7 @@ class Workspace {
   async previewLabel(selection) {
     const { input, id } = selection;
     selection.next = { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
-      text: input.value, start: input.selectionStart, end: input.selectionEnd };
+      text: input.value, changes: labelChanges(selection, input.value), start: input.selectionStart, end: input.selectionEnd };
     if (selection.drawing || (selection.preedit && selection.point)) return;
     selection.drawing = true;
     const worker = this.worker;
@@ -1574,11 +1647,9 @@ class Workspace {
       return;
     }
     // Capture the live edit before removing the composing textarea.
-    const value = selection?.input.value;
+    const intent = selection?.changed && labelIntent(selection, selection.input.value);
     this.clearTextSelection();
-    if (selection?.changed && value !== selection.text)
-      return this.apply({ kind: "replaceText", id: selection.id, start: 0, end: selection.text.length,
-        text: value }, null, null, selection);
+    if (intent) return this.apply(intent, null, null, selection);
   }
   clearTextSelection(repaint = true) {
     this.selectingText = null;
@@ -2134,13 +2205,27 @@ class Workspace {
     if (name === "saveCopy") return void this.run(async () => {
       const label = this.textSelection;
       const text = label?.preedit ? (label.preedit.changed ? label.preedit.value : label.text) : label?.input.value;
-      if (label?.changed && text !== label.text) {
+      const intent = label?.changed && labelIntent(label, text);
+      if (intent) {
         const before = this.state;
         try {
-          await this.applyOnce({ kind: "replaceText", id: label.id, start: 0, end: label.text.length, text });
+          await this.applyOnce(intent);
         } finally {
           // Decoding can fail after the worker has committed the replacement.
-          if (this.state !== before) label.text = text;
+          if (this.state !== before) {
+            label.text = text;
+            if (label.rich) {
+              const draft = label.rich;
+              const saved = intent.changes;
+              if (saved.every((change, i) => draft.steps[i]?.change === change))
+                draft.steps.splice(0, saved.length);
+              else {
+                draft.steps.length = draft.redo.length = 0;
+                draft.value = text;
+                recordLabelChange(label);
+              }
+            }
+          }
         }
       }
       if (!this.closed) await this.save();
@@ -2490,7 +2575,7 @@ class Workspace {
         // draft if the worker refused it before the projection changed.
         if (draft && !this.closed && this.state === before && this.state.textTarget === draft.id)
           this.startLabelInput(draft.canvas, draft.id, { text: draft.text, axes: draft.axes, rects: [],
-            direction: draft.direction, plain: draft.plain }, intent.text);
+            direction: draft.direction, plain: draft.plain, rich: draft.rich, startedFromText: draft.startedFromText }, intent.text);
         throw error;
       } finally {
         if (clearingGuide) this.clearingGuide = null;
