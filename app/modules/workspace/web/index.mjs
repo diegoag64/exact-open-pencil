@@ -957,7 +957,8 @@ class Workspace {
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
     this.beforeUnload = (event) => {
-      if (this.editing || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+      if (working || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -1733,8 +1734,12 @@ class Workspace {
     if (on === this.onlineFonts) return;
     this.onlineFonts = on;
     if (!on) {
-      for (const worker of [this.loading, ...[...this.tabs.values()].map(tab => tab.worker)])
-        worker?.postMessage({ stopOnlineFonts: true });
+      for (const worker of [this.loading, ...[...this.tabs.values()].map(tab => tab.worker)]) {
+        if (!worker) continue;
+        worker.postMessage({ stopOnlineFonts: true });
+        // A save under way must not turn them on again.
+        worker.onlineFonts = false;
+      }
     } else {
       this.fontArrivals = (this.fontArrivals ?? 0) + 1;
       this.redrawFonts();
@@ -1745,7 +1750,8 @@ class Workspace {
   redrawFonts() {
     if (!this.state || this.state.tour || this.busy || this.drag || this.resizing || this.closed ||
         this.worker.fontArrivals === this.fontArrivals) return;
-    this.apply(null, { op: "fonts", revision: this.state.revision });
+    this.redrawing = true;
+    this.apply(null, { op: "fonts", revision: this.state.revision }).finally(() => { this.redrawing = false; });
   }
   // A browser that already allowed this lists the fonts without asking again.
   async watchSystemFonts() {

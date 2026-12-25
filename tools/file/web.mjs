@@ -14959,6 +14959,8 @@ async function paintSystemFonts(browser, engine) {
     await tab.evaluate(() => { testFonts.wait = 500; });
     await tab.locator('button[data-testid^="tab-"]').first().click();
     await tab.locator('[data-revision="0"][aria-busy="true"]').waitFor();
+    // Nothing is lost if the window closes now.
+    assert(await tab.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))), engine + " asks before closing");
     await tab.keyboard.press("ControlOrMeta+S");
     await tab.locator('[data-saved="0"][aria-busy="false"]').waitFor();
     // The canvas grows back over a frame.
