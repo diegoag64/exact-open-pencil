@@ -1556,7 +1556,9 @@ class Workspace {
         e.stopPropagation();
         if (input.hasAttribute("aria-invalid")) this.clearTextSelection();
         else this.finishLabelInput();
-        canvas.focus({ preventScroll: true });
+        // A missed box needs the textarea's native history. Let dismissal
+        // move focus to the canvas after replaying the requested Undo.
+        if (!selection.point?.edits.some(edit => edit.undoPress)) canvas.focus({ preventScroll: true });
       } else if (!selection.changed && ["Backspace", "Delete"].includes(e.key)) {
         e.preventDefault();
         input.oninput();

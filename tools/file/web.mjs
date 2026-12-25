@@ -15000,15 +15000,19 @@ async function labelCheckBoxes(browser, engine) {
     await check(22, original + "!", [false, false]);
     await canvas.press("Enter");
     await input.waitFor();
-    await tab.keyboard.press("ArrowRight");
-    await tab.keyboard.type("X");
-    await holdPoint();
-    await canvas.click({ position: { x: x + 90, y: y + 20 } });
-    await tab.waitForFunction(() => !!window.releaseBox);
-    await tab.keyboard.press("ControlOrMeta+z");
-    await tab.evaluate(() => window.releaseBox());
-    await tab.waitForFunction(el => el.value === "Pay\nShip\nNotes!", await input.elementHandle());
-    await check(22, original + "!", [false, false]);
+    for (const escape of [false, true]) {
+      await tab.keyboard.press("ArrowRight");
+      await tab.keyboard.type("X");
+      await holdPoint();
+      await canvas.click({ position: { x: x + 90, y: y + 20 } });
+      await tab.waitForFunction(() => !!window.releaseBox);
+      await tab.keyboard.press("ControlOrMeta+z");
+      if (escape) await tab.keyboard.press("Escape");
+      await tab.evaluate(() => window.releaseBox());
+      if (escape) await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+      else await tab.waitForFunction(el => el.value === "Pay\nShip\nNotes!", await input.elementHandle());
+      await check(22, original + "!", [false, false]);
+    }
     console.log(engine, "tick and clear while editing, preserve range and undo separately from typing");
   });
 }
