@@ -14814,6 +14814,36 @@ async function labelDrag(browser, engine) {
   });
 }
 
+async function canvasCheckBoxes(browser, engine) {
+  for (const fixture of ["tasks", "hanging-tasks"]) await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
+    const position = await canvas.evaluate((c, hanging) => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + (hanging ? 56 : 44), y: f + 30 };
+    }, fixture === "hanging-tasks");
+    const check = async (revision, checked, selected) => {
+      await tab.locator(`[data-revision="${revision}"][data-selection="${selected}"][aria-busy="false"]`).waitFor();
+      assert.equal(await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return !!graph.getChildren(graph.getPages()[0].id)[1].textParagraphs[0].checked;
+      }), checked);
+    };
+    await canvas.click({ position });
+    await check(1, true, "");
+    await canvas.screenshot({ path: capture + "/" + engine + "-checked-" + fixture + ".png" });
+    await canvas.click({ position: { x: position.x - 16, y: position.y + 125 } });
+    const rectangle = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[0].id;
+    });
+    await check(1, true, rectangle);
+    await canvas.click({ position });
+    await check(2, false, rectangle);
+    await tab.getByTestId("undo").click();
+    await check(3, true, rectangle);
+    console.log(engine, fixture, "toggle on the canvas without changing selection");
+  });
+}
+
 async function labelCheckBoxes(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const { x, y } = await canvas.evaluate(c => {
@@ -18675,6 +18705,7 @@ async function paintOverlap(browser, engine) {
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);
   await labelCheckBoxes(browser, engine);
+  await canvasCheckBoxes(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
   await labelTripleClick(browser, engine);

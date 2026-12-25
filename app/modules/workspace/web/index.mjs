@@ -1573,6 +1573,31 @@ class Workspace {
     const anchor = extend ? (reverse ? end : start) : next;
     input.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
   }
+  canvasCheckbox(pane, event, target) {
+    const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
+    const hit = (row, hanging) => {
+      const checks = this.images.get(row.id)?.checks;
+      if (!checks || (hanging && !checks.hanging) || row.hidden || row.locked) return;
+      const local = new DOMMatrix(checks.axes).inverse().transformPoint({ x: x - row.x, y: y - row.y });
+      if (hanging && (local.x >= 0 || local.x < -checks.hanging || local.y < 0 || local.y > row.height)) return;
+      // As in Core checklistBoxIn, actual ink wins over neighbouring padding.
+      for (const padded of [false, true]) {
+        for (const box of checks.boxes) {
+          const room = padded ? box.pad : 0;
+          if (local.x >= box.x - room && local.x <= box.x + box.size + room &&
+              local.y >= box.y - room && local.y <= box.y + box.size + room)
+            return { kind: "formatText", id: row.id, toggle: "check", start: box.start, end: box.start };
+        }
+      }
+    };
+    const direct = target && hit(target, false);
+    if (direct) return direct;
+    for (const row of this.hangingChecklists) {
+      if (row === target) continue;
+      const outside = hit(row, true);
+      if (outside) return outside;
+    }
+  }
   placeLabelCaret(canvas, pane, event, word = false) {
     const selection = this.textSelection;
     if (selection?.canvas !== canvas || selection.preedit || (!selection.changed && selection.text.includes("\r")) ||
@@ -2773,7 +2798,7 @@ class Workspace {
   async decode(state, retry = false) {
     const images = new Map();
     try {
-      for (const { id, data, dx, dy } of state.images) {
+      for (const { id, data, dx, dy, checks } of state.images) {
         const png = new Blob([data], { type: "image/png" });
         let bitmap;
         try {
@@ -2785,7 +2810,7 @@ class Workspace {
           bitmap = await createImageBitmap(png);
         }
         images.get(id)?.bitmap.close();
-        images.set(id, { bitmap, dx, dy });
+        images.set(id, { bitmap, dx, dy, checks });
       }
       return images;
     } catch (error) {
@@ -3040,6 +3065,7 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    this.hangingChecklists = state.rows.filter(row => row.textBox && this.images.get(row.id)?.checks?.hanging);
     // The default 2D canvas presents scene images in sRGB even on a P3 display.
     this.gamut.hidden = this.gamutDismissed || state.colorSpace !== "display-p3";
     this.showFontIssues();
@@ -4347,6 +4373,15 @@ class Workspace {
         this.paint();
       }
       const target = this.canvasHit(index, e, false, true);
+      if (!this.busy && !e.shiftKey && e.button === 0 && !this.textSelection &&
+          index === (this.state.activePane ?? 0) && !this.state.tour) {
+        const tick = this.canvasCheckbox(pane, e, target);
+        if (tick) {
+          e.preventDefault();
+          c.focus({ preventScroll: true });
+          return this.apply(tick);
+        }
+      }
       const scope = target?.parts;
       const prior = this.state.paneSelections?.[index] ?? this.state.selection;
       // A pen tap still uses the normal selection path. A second touch

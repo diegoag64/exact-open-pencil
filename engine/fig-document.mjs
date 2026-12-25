@@ -2,7 +2,8 @@ import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { createSceneGeometry, panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
-import { textParagraphRanges } from "@open-pencil/scene-graph/text";
+import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
+import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
@@ -958,6 +959,33 @@ function renderLabel(ck, renderer, ids, bounds, source = graph) {
   }, { format: "PNG", quality: 100, trimTransparent: false }));
 }
 
+// Send the pointer targets with the raster that owns them. Reuse the
+// live layout markers, including nested lists and right-to-left lines.
+function checklistTargets(renderer, node) {
+  if (node.type !== "TEXT" || !node.textParagraphs.some(p => p.listType === "CHECKLIST") ||
+      graph.getNode(node.parentId)?.type !== "CANVAS" || !editableLabel(node, node.parentId)) return;
+  const layout = renderer.buildParagraph(node);
+  try {
+    const [a, c, tx, b, d, ty] = getNodeLocalMatrix(node, { x: 0, y: 0 });
+    const lines = layout.getLineMetrics();
+    const offset = textVerticalOffset(node, layout.getHeight());
+    const boxes = [];
+    for (const marker of layout.getMarkers()) {
+      if (marker.kind !== "checkbox") continue;
+      const start = lines.at(marker.lineNumber)?.startIndex;
+      if (start === undefined) continue;
+      const size = CHECKBOX_SIZE * marker.em;
+      boxes.push({ start, x: marker.x, y: marker.y + offset - size, size, pad: size * CHECKBOX_HIT_ROOM });
+    }
+    // Vue restricts hanging hits to a strip 1.5 em left of the label.
+    const hanging = node.hangingList ? 1.5 * node.styleRuns.reduce((em, run) =>
+      Math.max(em, run.style.fontSize ?? 0), node.fontSize) : 0;
+    return { axes: [a, b, c, d, tx, ty], boxes, hanging };
+  } finally {
+    layout.delete();
+  }
+}
+
 async function render(rows) {
   const images = [], clearedImages = [];
   // Look fonts up for the whole page. Online ones come in many small files that
@@ -994,7 +1022,8 @@ async function render(rows) {
           scale: 1, format: "PNG", trimTransparent: false,
         });
         if (!data) throw Error("Cannot render layer");
-        images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y });
+        const checks = checklistTargets(renderer, node);
+        images.push({ id: row.id, data, dx: bounds.minX - row.x, dy: bounds.minY - row.y, ...(checks && { checks }) });
       });
     });
   }
