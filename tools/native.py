@@ -33,6 +33,14 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testLabelStyles") {
+    const node = self.viewportTestGraph().getNode(message.id);
+    return JSON.stringify(Array.from(node.text, (_, i) => {
+      const s = node.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style;
+      return ((s?.fontWeight ?? node.fontWeight) === 700 ? 4 : 0) |
+        ((s?.italic ?? node.italic) ? 2 : 0) | ((s?.textDecoration ?? node.textDecoration) === "UNDERLINE" ? 1 : 0);
+    }));
+  }
   if (message.op === "testChecklist")
     return JSON.stringify(self.viewportTestGraph().getNode(message.id).textParagraphs.map(p => !!p.checked));
   if (message.op !== "testGridFill") return gridExchange(message);
@@ -1184,6 +1192,15 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_label_formats(product, work):
+    target = work / "format-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "format-label", "wait:5500", "light")
+    assert "native label formatting passed" in result, result
+
+
 def verify_label_selection(product, work):
     target = work / "select-label"
     target.mkdir()
@@ -1221,6 +1238,7 @@ def verify_paint(product, work):
     verify_checklists(product, work)
     verify_link_inspector(product, work)
     verify_label_selection(product, work)
+    verify_label_formats(product, work)
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)

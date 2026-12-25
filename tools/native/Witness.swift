@@ -525,6 +525,43 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "format-label" {
+          guard let window, let engine, let id = state?.rows.first(where: { $0.name == "Runs" })?.id
+            else { throw Failure("No Runs label") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Format focus") }
+          @MainActor func check(_ revision: Int, _ expected: [Int]) async throws {
+            try await settle()
+            let styles: [Int] = try await engine.request(["op": "testLabelStyles", "id": id])
+            guard state?.revision == revision, styles == expected else {
+              throw Failure("Expected format revision \(revision), got \(state?.revision ?? -1) \(styles)")
+            }
+          }
+          try await check(0, [4,0,0,2,2,2,2])
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+          guard shortcut("b", code: 11), shortcut("i", code: 34), shortcut("u", code: 32)
+            else { throw Failure("Formatting keys not handled") }
+          try await check(3, Array(repeating: 7, count: 7))
+          guard selectedText?.text == "AB test", selectedText?.rects.isEmpty == false
+            else { throw Failure("Lost selection after formatting") }
+          for (i, flags) in [6, 4].enumerated() {
+            history("undo")
+            try await check(4 + i, flags == 6 ? Array(repeating: 6, count: 7) : [4,4,4,6,6,6,6])
+          }
+          history("undo")
+          try await check(6, [4,0,0,2,2,2,2])
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+          guard shortcut("u", code: 32, flags: .control) else { throw Failure("Control underline") }
+          history("undo")
+          try await check(8, [4,0,0,2,2,2,2])
+          print("native label formatting passed")
+          return
+        }
         if trial == "select-label" {
           guard let window, let row = state?.rows.first(where: { $0.name == "Turn 0" }) else { throw Failure("Turned layer") }
           apply(["kind": "select", "ids": [row.id]])

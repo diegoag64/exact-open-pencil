@@ -2146,7 +2146,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     if inspectorFocused {
       window?.makeFirstResponder(self)
     }
-    if editingInspector || sendingWheel {
+    if editingInspector || sendingWheel || measuringLabel {
       if afterEdit == nil { afterEdit = command }
     } else if !busy && !closed {
       command()
@@ -2266,6 +2266,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
   func history(_ kind: String, fromPalette: Bool = false) {
+    if measuringLabel {
+      afterInspector { [weak self] in self?.history(kind, fromPalette: fromPalette) }
+      return
+    }
     guard (kind == "undo" ? state?.undo : state?.redo) != nil else { return }
     if sendingWheel {
       afterInspector { [weak self] in self?.history(kind, fromPalette: fromPalette) }
@@ -2469,17 +2473,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
        !busy, !hand, zoomKey == nil, let engine {
       guard !event.isARepeat, selectedText == nil else { return true }
       clearHover()
-      run { [self] in
-        defer { requestingText = false }
-        let selection: LabelSelection = try await engine.request(["op": "selectText", "id": id,
-          "revision": state.revision, "visit": state.visit])
-        guard !closed else { return }
-        showRevision(state)
-        guard requestingText, window?.firstResponder === self else { return }
-        selectedText = selection
-        needsDisplay = true
-      }
-      requestingText = true
+      requestLabelSelection(id, engine: engine)
       return true
     }
     guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
@@ -2590,6 +2584,41 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     guard flags == .command, typesOther(event, comma: true) else { return nil }
     return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
   }
+  private var measuringLabel = false
+  private var labelFormats = [String]()
+  private func requestLabelSelection(_ id: String, engine: Engine, format: String? = nil) {
+    if let format { labelFormats.append(format) }
+    if requestingText { return }
+    measuringLabel = true
+    var length = selectedText?.text.utf16.count
+    run { [self] in
+      defer {
+        measuringLabel = false
+        labelFormats.removeAll()
+        requestingText = false
+      }
+      // Rebuild the selection after layout changes. Commands received while
+      // waiting for Enter or an earlier format keep their own Undo steps.
+      while !closed, let state, state.textTarget == id {
+        if let length, !labelFormats.isEmpty {
+          let toggle = labelFormats.removeFirst()
+          try await submit(["kind": "formatText", "id": id, "toggle": toggle, "start": 0, "end": length])
+          continue
+        }
+        let selection: LabelSelection = try await engine.request(["op": "selectText", "id": id,
+          "revision": state.revision, "visit": state.visit])
+        guard !closed else { return }
+        length = selection.text.utf16.count
+        if !labelFormats.isEmpty { continue }
+        showRevision(state)
+        guard requestingText, window?.firstResponder === self else { return }
+        selectedText = selection
+        needsDisplay = true
+        return
+      }
+    }
+    requestingText = true
+  }
   private func textCopy() -> NSPasteboardItem? {
     guard !closed, window?.firstResponder === self, let text = selectedText?.text, !text.isEmpty else { return nil }
     let item = NSPasteboardItem()
@@ -2610,7 +2639,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     NSPasteboard.general.writeObjects([item])
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if window?.attachedSheet == nil, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+    let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if !closed, window?.attachedSheet == nil, window?.firstResponder === self,
+       requestingText || selectedText != nil, let id = state?.textTarget, let engine,
+       modifiers == .command || modifiers == .control,
+       let toggle = [11: "bold", 34: "italic", 32: "underline"][Int(event.keyCode)] {
+      if !event.isARepeat { requestLabelSelection(id, engine: engine, format: toggle) }
+      return true
+    }
+    if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
        selectedText?.text.isEmpty == false {
       if !event.isARepeat { copy(nil) }
