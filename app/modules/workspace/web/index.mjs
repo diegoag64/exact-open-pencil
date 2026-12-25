@@ -4238,6 +4238,7 @@ class Workspace {
           this.startLabelInput(c, id, result);
           if (point && !result.text.includes("\r")) {
             beginLabelRange(this.textSelection);
+            point.attached = true;
             this.textSelection.point = point;
             if (point.finish) this.textSelection.finish = true;
             this.previewLabel(this.textSelection);
@@ -4249,6 +4250,11 @@ class Workspace {
     };
     let choosingLayer, pressedBox;
     c.onclick = e => {
+      const destination = this.switchingLabel;
+      if (e.detail >= 3 && destination?.canvas === c && this.selectingText === c) {
+        (destination.lastClick ?? destination).press = { all: true };
+        return;
+      }
       const selection = this.textSelection;
       if (e.detail >= 3 && selection?.canvas === c && selection.press && (selection.press.box || selection.point?.check)) {
         selection.press.all = true;
@@ -4266,7 +4272,7 @@ class Workspace {
       const destination = this.switchingLabel;
       if (destination?.canvas === c && this.selectingText === c &&
           this.canvasHit(index, e, false, true, true)?.id === destination.id) {
-        destination.word = true;
+        (destination.lastClick ?? destination).word = true;
         return;
       }
       if (this.textSelection?.canvas === c) {
@@ -4398,6 +4404,13 @@ class Workspace {
       const destination = this.switchingLabel?.canvas === c ? this.switchingLabel : null;
       if (!e.button && this.selectingText === c &&
           this.canvasHit(index, e, false, true, !!destination)?.id === (destination?.id ?? choosingLayer?.id ?? this.state.textTarget)) {
+        if (destination) {
+          const click = { x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale };
+          if (destination.edits.length) {
+            destination.lastClick = click;
+            destination.edits.push({ click });
+          } else Object.assign(destination, click, { word: false, press: null });
+        }
         e.preventDefault();
         return;
       }
@@ -4444,6 +4457,10 @@ class Workspace {
             if (this.switchingLabel === point) {
               this.switchingLabel = null;
               if (this.selectingText === c) this.selectingText = null;
+              // If focus moved before the new editor opened, no caret
+              // replay will deliver the Save requested for this tab.
+              if (!point.attached && point.command && !this.closed && this.active === point.tab)
+                this.command(...point.command);
             }
           });
         }

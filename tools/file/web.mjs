@@ -15665,6 +15665,25 @@ async function switchLabelAtPoint(browser, engine) {
     await tab.evaluate(() => window.resumeSwitch());
     await check(12, ["Fourth", "GGo 1️⃣ Step"]);
     await tab.locator('[data-revision="12"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await tab.keyboard.press("Escape");
+    await holdSwitch("Fifth");
+    await tab.keyboard.type("G");
+    await tab.keyboard.press("ControlOrMeta+s");
+    await canvas.click({ position: { x: x + 100, y: y + 59 } });
+    await tab.evaluate(() => window.resumeSwitch());
+    await tab.locator('[data-revision="13"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    await holdSwitch("Sixth");
+    await canvas.click({ position: { x: x + 300, y: y + 90 } });
+    await tab.evaluate(() => window.resumeSwitch());
+    await at("GGo 1️⃣ Step", "GGo 1️⃣ Step".length);
+    await tab.keyboard.press("Escape");
+    await holdSwitch("Seventh");
+    await canvas.click({ position: { x: x + 90, y: y + 90 }, clickCount: 3 });
+    await tab.evaluate(() => window.resumeSwitch());
+    await input.waitFor();
+    await tab.waitForFunction(el => el.selectionStart === 0 && el.selectionEnd === el.value.length &&
+      el.value === "GGo 1️⃣ Step", await input.elementHandle());
     console.log(engine, "switch at clicked caret, double-click word, Undo and Save during switch");
   }, { persistent: true });
 }
