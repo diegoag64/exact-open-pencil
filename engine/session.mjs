@@ -5,6 +5,7 @@ import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
+import { appendStyleRun, characterOverrides } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const uuid = () => crypto.randomUUID();
@@ -38,13 +39,22 @@ export function formattedContent(node, { start, end, toggle }) {
     : toggle === "italic" ? toggleItalicInRange(styleRuns, start, end, node.italic, text.length)
     : toggleDecorationInRange(styleRuns, start, end, "UNDERLINE", node.textDecoration, text.length);
   if (isEqual(runs, styleRuns)) return null;
-  if (toggle !== "underline") {
-    for (let i = start; i < end; i++) {
-      const style = getStyleAt(runs, i);
-      if (!offers(style.fontWeight ?? node.fontWeight, style.italic ?? node.italic)) return null;
+  if (toggle === "underline") return { styleRuns: runs };
+  // Imported ranges carry a face name. Like Core's whole-node updates,
+  // discard it only where the effective weight or slant has changed.
+  const before = characterOverrides(styleRuns, text.length);
+  const after = characterOverrides(runs, text.length);
+  const adjusted = [];
+  for (const [i, style] of after.entries()) {
+    if (i >= start && i < end) {
+      const weight = style.fontWeight ?? node.fontWeight, italic = style.italic ?? node.italic;
+      if (!offers(weight, italic)) return null;
+      if ((before[i].fontWeight ?? node.fontWeight) !== weight || (before[i].italic ?? node.italic) !== italic)
+        delete style.fontStyle;
     }
+    appendStyleRun(adjusted, i, 1, style);
   }
-  return { styleRuns: runs };
+  return { styleRuns: adjusted };
 }
 
 // Each range addresses the result of all preceding changes. Check the

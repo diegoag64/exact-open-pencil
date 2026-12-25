@@ -16325,6 +16325,22 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(pixels(underline), pixels(loaded))) throw Error("Reopened formatting changed");
         await ask({ intent: { kind: "select", ids: [target] } });
         if ((await ask({ op: "selectText", id: target })).text !== "AB test") throw Error("Formatting changed text");
+        // Imported names such as Bold and Italic must follow a range's
+        // new weight and slant through both the renderer and FIG writer.
+        for (const [toggle, startAt, endAt] of [["bold", 0, 1], ["italic", 3, 7], ["bold", 3, 7]]) {
+          worker.terminate();
+          start();
+          const source = await ask({ op: "open", name: "Runs.fig", data: new Uint8Array(runs).buffer });
+          const styled = await format(toggle, startAt, endAt);
+          const label = toggle + " at " + startAt;
+          if (same(pixels(source), pixels(styled))) throw Error("Unchanged imported face " + label);
+          const archive = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const restored = await ask({ op: "open", name: "Face.fig", data: archive.data });
+          if (!same(pixels(styled), pixels(restored))) throw Error("Reopened imported face " + label);
+        }
         worker.terminate();
         start();
         await ask({ op: "open", name: "Labels.fig", data: new Uint8Array(data).buffer });
