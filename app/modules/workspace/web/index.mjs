@@ -1502,13 +1502,15 @@ class Workspace {
     const { input } = selection;
     beginLabelRange(selection);
     const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
+    if (!word && event.pointerType === "mouse") {
+      canvas.setPointerCapture(event.pointerId);
+      selection.drag = { pointer: event.pointerId, x, y };
+    }
     if (selection.point?.edits.length) {
-      selection.point.edits.push({ click: { x, y, word, shift: event.shiftKey } });
+      const click = { x, y, word, shift: event.shiftKey };
+      selection.point.edits.push({ click });
+      if (!word && selection.drag?.pointer === event.pointerId) selection.drag.queued = click;
     } else {
-      if (!word && event.pointerType === "mouse") {
-        canvas.setPointerCapture(event.pointerId);
-        selection.drag = { pointer: event.pointerId, x, y };
-      }
       if (!word && event.shiftKey && selection.point) {
         selection.point.move = { x, y };
         return true;
@@ -1524,7 +1526,15 @@ class Workspace {
     const { input, drag, point } = selection;
     if (event.type === "pointerup") delete selection.drag;
     const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
-    if ((drag.x === x && drag.y === y) || selection.preedit || point?.edits.length) return true;
+    if ((drag.x === x && drag.y === y) || selection.preedit) return true;
+    // A drag begun behind queued input belongs to its own press, even
+    // when release arrives before the previous caret has been measured.
+    if (drag.queued) {
+      drag.queued.move = { x, y };
+      Object.assign(drag, { x, y });
+      return true;
+    }
+    if (point?.edits.length) return true;
     Object.assign(drag, { x, y });
     if (point) {
       // Resolve the press before moving. Only the last pending move matters.
@@ -1541,6 +1551,7 @@ class Workspace {
     const { input } = selection;
     for (const [i, { inputType, data, left, extend, click, motion }] of point.edits.entries()) {
       if (click || motion) {
+        if (click && selection.drag?.queued === click) delete selection.drag.queued;
         const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
         selection.point = { ...click, motion, extend, anchor: click?.shift ? anchor : null, edits: point.edits.slice(i + 1),
           command: point.command, tab: point.tab };

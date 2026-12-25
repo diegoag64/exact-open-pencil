@@ -14972,6 +14972,31 @@ async function styledLabelPointer(browser, engine) {
     await tab.getByTestId("undo").click();
     await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), [10, "AB test", [[0, 1, true, false], [3, 4, false, true]]]);
+    // Delay the first press so the second drag follows queued typing.
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftPoint") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releasePoint = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position: { x: x + 260, y } });
+    await tab.waitForFunction(() => !!window.releasePoint);
+    await tab.keyboard.type("!");
+    await tab.mouse.move(box.x + x + 44, box.y + y);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + x + 1, box.y + y, { steps: 4 });
+    await tab.mouse.up();
+    await tab.evaluate(() => window.releasePoint());
+    await range(0, 2);
+    assert.equal(await input.inputValue(), "AB test!");
+    await tab.keyboard.insertText("AX");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await content(), [10, "AX test!", [[0, 2, true, false], [3, 5, false, true]]]);
     console.log(engine, "styled Shift-click, backward drag and word replacement without moving the layer");
   });
 }
