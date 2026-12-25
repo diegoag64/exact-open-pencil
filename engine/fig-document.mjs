@@ -18,6 +18,7 @@ import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { documentFontStatus, fontManager, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { drawableEffects } from "./layer-effects.mjs";
+import { allowOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -34,12 +35,7 @@ fontManager.fetchBundledFont = url => {
   })().finally(() => fontRequests.delete(url)));
   return fontRequests.get(url);
 };
-fontManager.setOnlineFontProviders({
-  google: false,
-  fontsource: false,
-  bunny: false,
-  fontshare: false,
-});
+startOnlineFonts();
 
 // A host with installed fonts finds a fallback for Chinese, Japanese, Korean and
 // Arabic text whose own font did not load. Core alone leaves that text blank.
@@ -903,6 +899,8 @@ function selectAdjacentFrame(page, selection, step) {
 }
 
 export async function dispatch(message, rasterizer) {
+  // Turning online fonts on draws every layer again, in case it lacked one.
+  if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
   // Only the bundled, digest-checked tour may bypass the editable layer subset.
   if (message.op === "tour" && !session) {
     graph = (await openArchive(demo.buffer)).graph;
@@ -941,6 +939,7 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "fonts") return projection();
   if (message.op === "previousPage" || message.op === "nextPage") {
     const pages = graph.getPages();
     const index = pages.findIndex(page => page.id === current.page);

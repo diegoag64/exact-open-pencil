@@ -869,6 +869,21 @@ const themeOptions = {
 export const themeLabels = Object.fromEntries(Object.entries(themeOptions).map(([code, options]) =>
   [code, options + "|" + scaleLabels[code][1]]));
 
+export const onlineFontLabels = {
+  "en": "Online fonts|Download missing web fonts through enabled providers.",
+  "ar": "الخطوط عبر الإنترنت|تنزيل خطوط الويب المفقودة عبر المزوّدين المفعّلين.",
+  "de": "Online-Schriften|Fehlende Web-Schriften über aktivierte Anbieter herunterladen.",
+  "es": "Fuentes en línea|Descarga fuentes web faltantes mediante los proveedores activados.",
+  "fr": "Polices en ligne|Télécharger les polices web manquantes via les fournisseurs activés.",
+  "it": "Font online|Scarica i font web mancanti tramite i provider abilitati.",
+  "ja": "オンラインフォント|有効なプロバイダーから不足しているウェブフォントをダウンロードします。",
+  "ko": "온라인 글꼴|활성화된 제공업체를 통해 누락된 웹 글꼴을 다운로드합니다.",
+  "pl": "Czcionki online|Pobieraj brakujące czcionki webowe przez włączonych dostawców.",
+  "pt-BR": "Fontes online|Baixe as fontes web ausentes pelos provedores ativados.",
+  "ru": "Онлайн-шрифты|Загружайте отсутствующие веб-шрифты через включённых провайдеров.",
+  "zh-CN": "在线字体|通过已启用的提供商下载缺失的网页字体。"
+};
+
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
   "ar": "الحركات|اتباع النظام|إيقاف",

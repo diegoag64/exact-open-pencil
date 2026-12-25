@@ -5,6 +5,8 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 
+import { fontsource } from "./fontsource.mjs";
+
 const [source, dist, fixture, capture] = process.argv.slice(2);
 const { chromium, webkit } = await import(source + "/node_modules/@playwright/test/index.mjs");
 const fontRequests = [];
@@ -14584,6 +14586,99 @@ async function paintFaces(browser, engine) {
   }
 }
 
+// Online fonts stay off until asked for, then draw like Core with the same
+// files. The stand-in answers for Fontsource, so nothing leaves this machine.
+async function paintOnline(browser, engine) {
+  const off = await readFile(capture + "/overlap-online-off.rgba"), on = await readFile(capture + "/overlap-online.rgba");
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", colorScheme: "light", viewport: { width: 2000, height: 1200 } });
+  const asked = [];
+  let answer = "files";
+  const wrong = async (tab, want) => {
+    const got = await tab.locator("canvas[tabindex]:visible").evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      return [...ctx.getImageData(Math.round(e), Math.round(f), 850, 340).data];
+    });
+    return got.reduce((sum, value, i) => sum + (i % 4 === 0 && Math.abs(value - want[i]) > 8), 0);
+  };
+  const open = async (tab, file) => {
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(file);
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+  };
+  const start = async () => {
+    const tab = await profile.newPage();
+    tab.setDefaultTimeout(8000);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.route("**/*", localOnly);
+    await tab.route(url => ["api.fontsource.org", "cdn.jsdelivr.net"].includes(url.hostname), async route => {
+      const request = route.request();
+      asked.push({ url: request.url(), headers: await request.allHeaders() });
+      if (answer === "offline") return route.abort();
+      if (answer === "silent") return;
+      const file = await fontsource(request.url(), source + "/tests/fixtures/fonts");
+      return route.fulfill(file ? { contentType: file.type, body: file.body, headers: { "Access-Control-Allow-Origin": "*" } } : { status: 404 });
+    });
+    await tab.goto(origin);
+    return tab;
+  };
+  try {
+    assert.notDeepEqual(off, on);
+    let tab = await start();
+    await tab.getByTestId("welcome-skip").click();
+    await open(tab, capture + "/overlap-online.fig");
+    assert.equal(await wrong(tab, off), 0, engine + " without online fonts");
+    assert.deepEqual(asked, [], engine + " asked for fonts while off");
+    // Turning them on draws the open page again, without an edit.
+    await tab.keyboard.press("ControlOrMeta+,");
+    const button = tab.getByTestId("settings-online-fonts");
+    assert.equal(await button.getAttribute("aria-pressed"), "false");
+    await button.click();
+    await tab.locator('[data-testid="settings-online-fonts"][aria-pressed="true"]').waitFor();
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-online-settings.png" });
+    await tab.getByTestId("app-settings-done").click();
+    for (let tries = 0; await wrong(tab, on) && tries < 40; tries++) await tab.waitForTimeout(100);
+    assert.equal(await wrong(tab, on), 0, engine + " with online fonts");
+    await tab.locator("canvas[tabindex]:visible").screenshot({ path: capture + "/" + engine + "-online.png" });
+    assert(asked.length > 0);
+    for (const { url, headers } of asked) {
+      assert.match(url, /^https:\/\//);
+      assert.equal(headers.referer, undefined, url);
+      assert.equal(headers.cookie, undefined, url);
+    }
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const saved = capture + "/overlap-" + engine + "-online-saved.fig";
+    await (await pending).saveAs(saved);
+    await tab.close();
+    // The choice is kept. A file still opens without the network, or with one
+    // that never answers.
+    for (const mode of ["files", "offline", "silent"]) {
+      answer = mode;
+      asked.length = 0;
+      tab = await start();
+      if (mode === "silent") tab.setDefaultTimeout(25000);
+      const began = Date.now();
+      await open(tab, mode === "files" ? saved : capture + "/overlap-online.fig");
+      assert.equal(await wrong(tab, mode === "files" ? on : off), 0, engine + " reopened " + mode);
+      assert(asked.length > 0, engine + " did not ask for fonts " + mode);
+      console.log(engine, "online fonts", mode, asked.length, Date.now() - began + " ms");
+      if (mode === "offline") assert(Date.now() - began < 4000, engine + " waited for a missing network");
+      await tab.close();
+    }
+  } finally {
+    await profile.close();
+  }
+}
+
 async function paintEvery(browser, engine) {
   let name = "every", first;
   for (let round = 0; round < 2; round++) {
@@ -15872,6 +15967,7 @@ async function paintOverlap(browser, engine) {
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
   await paintFaces(browser, engine);
+  await paintOnline(browser, engine);
   await paintEvery(browser, engine);
   await paintFillKinds(browser, engine);
   await paintWavePages(browser, engine);

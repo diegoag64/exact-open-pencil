@@ -4,6 +4,7 @@ import { AVAILABLE_LOCALES, LOCALE_DIR_NAMES, LOCALE_LABELS, resolveBrowserLocal
 import { filesMessageDefaults } from "./packages/vue/src/i18n/messages/files.ts";
 
 import { editorMessageDefaults } from "./packages/vue/src/i18n/messages/editor.ts";
+import { fontsMessageDefaults } from "./packages/vue/src/i18n/messages/fonts.ts";
 import { settingsMessageDefaults } from "./packages/vue/src/i18n/messages/settings.ts";
 import { aiMessageDefaults } from "./packages/vue/src/i18n/messages/ai.ts";
 import { menuMessageDefaults } from "./packages/vue/src/i18n/messages/menu.ts";
@@ -16,7 +17,7 @@ import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/pa
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { onlineFontLabels, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -54,6 +55,9 @@ for (const code of AVAILABLE_LOCALES) {
   assert.deepEqual(scaleLabels[code], [settings.interfaceScale, settings.resetToDefault]);
   assert.deepEqual(themeLabels[code].split("|"), [menu.theme, menu.themeAuto, menu.themeLight, menu.themeDark, settings.resetToDefault]);
   assert.deepEqual(motionLabels[code].split("|"), [settings.animations, settings.animationsSystem, settings.animationsOff]);
+  const fonts = code === "en" ? fontsMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/fonts.json`).json();
+  assert.deepEqual(onlineFontLabels[code].split("|"), [fonts.onlineFonts, fonts.downloadMissingWebFonts]);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;
   if (code === "ar") assert.deepEqual(prefs.slice(11), [settings.mirrorInterface, settings.resetToDefault, settings.mirrorInterfaceDescription]);

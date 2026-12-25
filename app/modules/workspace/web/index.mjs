@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { onlineFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -562,6 +562,7 @@ const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const mirrorKey = "pencil.mirrorInterface";
+const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
 const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -991,6 +992,8 @@ class Workspace {
       try { this.hideMinimap = localStorage.getItem(minimapKey) === "off"; } catch {}
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language || "en"];
       try { this.motionOff = localStorage.getItem("pencil.animations") === "off"; } catch {}
+      try { this.onlineFonts = localStorage.getItem(onlineFontsKey) === "on"; } catch {}
+      this.events.emit("onlineFonts", this.onlineFonts ? "on" : "off");
       let speed;
       try { speed = localStorage.getItem(speedKey); } catch {}
       this.zoomSpeed = zoomSpeeds.includes(speed) ? speed : "1";
@@ -1313,6 +1316,7 @@ class Workspace {
     this.events.emit("themeLabels", themeLabels[code]);
     this.events.emit("zoomSpeedLabels", zoomSpeedLabels(code));
     this.events.emit("motionLabels", motionLabels[code]);
+    this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
     this.events.emit("fileLabels", fileLabels[code]);
@@ -1469,6 +1473,17 @@ class Workspace {
       try { localStorage.setItem("pencil.animations", args.value); }
       catch { return this.events.emit("motion", "unavailable"); }
       return this.events.emit("motion", args.value);
+    }
+    if (name === "setOnlineFonts") {
+      if (args.value !== "off" && args.value !== "on") return;
+      this.onlineFonts = args.value === "on";
+      try { localStorage.setItem(onlineFontsKey, args.value); }
+      catch { this.events.emit("onlineFonts", "unavailable"); }
+      // Draw the open page again with the fonts it lacked. A busy document,
+      // or another tab, does so with its next change.
+      if (this.onlineFonts && this.state && !this.state.tour && !this.busy && !this.drag && !this.resizing && !this.closed)
+        this.apply(null, { op: "fonts", revision: this.state.revision });
+      return;
     }
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
@@ -1673,6 +1688,7 @@ class Workspace {
     }
   }
   ask(worker, message) {
+    message.onlineFonts = this.onlineFonts === true;
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data, ports }) => {
         if (data.procedural) {

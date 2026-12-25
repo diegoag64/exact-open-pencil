@@ -158,13 +158,22 @@ def bundle(work, engine, fixed, entry, output):
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
     (work / "node_modules").symlink_to(SOURCE / "node_modules")
+    # Only the web host can download fonts so far.
+    online = ["--alias:unifont=" + str(ROOT / "tools/session/offline.mjs")]
+    if entry == "fig-worker.mjs":
+        online = ["--alias:node:%s=%s" % (name, ROOT / "tools/file/node-stub.mjs") for name in ("path", "url", "process")]
+        unifont = (SOURCE / "packages/core/node_modules/unifont").resolve()
+        for package in ("unifont", "css-tree", "fnv1a-64", "std-env"):
+            folder = unifont.parent / package
+            licence = next(folder / name for name in ("LICENSE", "LICENCE") if (folder / name).exists())
+            shutil.copyfile(licence, engine / (package + "-LICENSE.txt"))
     subprocess.run([
         work / "node_modules/.bin/esbuild", "engine/" + entry, "--bundle",
         "--loader:.fig=binary", "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
         "--alias:woff2-encoder/decompress=" + str(font_decoder(work)),
         "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
-        "--external:undici", "--alias:unifont=" + str(ROOT / "tools/session/offline.mjs"),
+        "--external:undici", *online,
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)

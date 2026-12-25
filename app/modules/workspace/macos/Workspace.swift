@@ -208,7 +208,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         board.toggleMinimap(nil)
         board.window?.makeFirstResponder(board)
       case .toggleUI: board.toggleUI()
-      case .toggleCanvasAid, .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .toggleCanvasAid, .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setOnlineFonts, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate: break
       case .closeTab(let fromMenu):
         if fromMenu {

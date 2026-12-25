@@ -68,6 +68,9 @@ module:
     event zoomSpeed(value: string)
     event zoomSpeedLabels(value: string)
     command setZoomSpeed(value: string) once
+    event onlineFonts(value: string)
+    event onlineFontLabels(value: string)
+    command setOnlineFonts(value: string) once
     event motion(value: string)
     event motionLabels(value: string)
     command setMotion(value: string) once
