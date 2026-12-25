@@ -14819,7 +14819,24 @@ async function typeLabel(browser, engine) {
     await input.evaluate(el => el.blur());
     await wait(4, true);
     assert.equal(await contents(), "Fast");
-    console.log(engine, "typed and committed on Escape and blur");
+    const oversized = "中\n".repeat(600);
+    for (const exit of ["Escape", "blur"]) {
+      await canvas.press("Enter");
+      await input.waitFor();
+      await input.fill(oversized);
+      if (exit === "Escape") await tab.keyboard.press("Escape");
+      else await input.evaluate(el => el.blur());
+      await wait(4, true);
+      await input.waitFor();
+      assert.equal(await input.inputValue(), oversized);
+      assert.equal(await contents(), "Fast");
+      await input.fill(exit === "Escape" ? "Fast" : "Short");
+      await tab.keyboard.press("Escape");
+      await input.waitFor({ state: "hidden" });
+    }
+    await wait(5, true);
+    assert.equal(await contents(), "Short");
+    console.log(engine, "typed, committed on Escape and blur, corrected rejected drafts");
   });
 }
 

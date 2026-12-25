@@ -1,6 +1,11 @@
 export const style = `
 * { box-sizing:border-box }
 .label-input { position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; pointer-events:none; font-size:16px }
+.label-input[aria-invalid] {
+  left:50%; top:50%; transform:translate(-50%,-50%); width:min(28rem,90vw); height:min(10rem,50vh);
+  padding:12px; border:2px solid var(--error); border-radius:8px; z-index:10;
+  opacity:1; pointer-events:auto; background:var(--panel); color:var(--surface)
+}
 :host {
   --panel:light-dark(#ffffff,#2a2a2a);
   --surface:light-dark(#1f2328,#f0f0f0);

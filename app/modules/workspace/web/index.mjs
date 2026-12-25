@@ -1214,7 +1214,7 @@ class Workspace {
     return [failure.earlier && this.failureText(failure.earlier), this.documentErrors[failure.kind], failure.message]
       .filter(Boolean).join(" ");
   }
-  startLabelInput(canvas, id, result) {
+  startLabelInput(canvas, id, result, rejected) {
     const input = document.createElement("textarea");
     input.className = "label-input";
     input.tabIndex = -1;
@@ -1222,9 +1222,15 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
+    if (rejected !== undefined) {
+      input.value = rejected;
+      input.setAttribute("aria-invalid", "true");
+      selection.changed = true;
+    }
     // Keep the original selection outside the textarea. The first input
     // replaces it, and subsequent native edits belong to the same draft.
     input.oninput = () => {
+      input.removeAttribute("aria-invalid");
       selection.changed = true;
       this.previewLabel(selection);
     };
@@ -1236,7 +1242,8 @@ class Workspace {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        this.finishLabelInput();
+        if (input.hasAttribute("aria-invalid")) this.clearTextSelection();
+        else this.finishLabelInput();
         canvas.focus({ preventScroll: true });
       } else if (!selection.changed && ["Backspace", "Delete"].includes(e.key)) {
         e.preventDefault();
@@ -1246,6 +1253,7 @@ class Workspace {
     input.onblur = () => this.finishLabelInput();
     this.host.shadowRoot.append(input);
     input.focus({ preventScroll: true });
+    if (rejected !== undefined) input.select();
     this.paint();
   }
   async previewLabel(selection) {
@@ -1287,7 +1295,8 @@ class Workspace {
     const selection = this.textSelection;
     this.clearTextSelection();
     if (selection?.changed && selection.input.value !== selection.text)
-      return this.apply({ kind: "replaceText", id: selection.id, start: 0, end: selection.text.length, text: selection.input.value });
+      return this.apply({ kind: "replaceText", id: selection.id, start: 0, end: selection.text.length,
+        text: selection.input.value }, null, null, selection);
   }
   clearTextSelection(repaint = true) {
     this.selectingText = null;
@@ -2158,10 +2167,17 @@ class Workspace {
       throw error;
     }
   }
-  apply(intent, request, clearingGuide) {
+  apply(intent, request, clearingGuide, draft) {
     return this.run(async () => {
+      const before = this.state;
       try {
         await this.applyOnce(intent, request, { keepGuide: !!clearingGuide });
+      } catch (error) {
+        // A decode failure follows a committed edit. Only restore the
+        // draft if the worker refused it before the projection changed.
+        if (draft && !this.closed && this.state === before && this.state.textTarget === draft.id)
+          this.startLabelInput(draft.canvas, draft.id, { text: draft.text, axes: draft.axes, rects: [] }, intent.text);
+        throw error;
       } finally {
         if (clearingGuide) this.clearingGuide = null;
       }
