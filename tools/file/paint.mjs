@@ -1151,6 +1151,24 @@ for (const [name, text] of [["Snow", "\u2603"], ["Chinese", "\u4f60\u597d\u4e16\
 }
 await Bun.write(path + "-wording.fig", (await figFormat.writeDocument(wording)).data);
 
+// The first page's text lacks a character. Core lays such text out again when the
+// second page loads a new weight.
+const retry = new SceneGraph();
+retry.images.set(posterHash, posterBytes);
+const retryBoard = retry.createNode("FRAME", retry.getPages()[0].id, { name: "Board", width: 240, height: 100, fills: [ink(1, 1, 1)] });
+const retryColumn = retry.createNode("FRAME", retryBoard.id, { name: "Column", width: 155, height: 100, fills: [],
+  layoutMode: "VERTICAL", itemSpacing: 0, primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
+retry.createNode("TEXT", retryColumn.id, { name: "Price", text: "5 \u20b0", fontFamily: "Inter", fontWeight: 400, fontSize: 20,
+  width: 155, height: 60, textAutoResize: "HEIGHT", fills: [ink(1, 1, 1)] });
+retry.createNode("RECTANGLE", retryColumn.id, { name: "Photo", y: 60, width: 40, height: 20, fills: [imageFill(posterHash)] });
+const retryWave = waveOf();
+const retryCard = retry.createNode("RECTANGLE", retryBoard.id, { name: "Wave", x: 180, y: 10, width: 40, height: 40,
+  fills: [imageFill(posterHash)], effects: [retryWave.effect] });
+retry.updateNode(retryCard.id, { pluginData: withShaderPaints(retryCard, retryCard.fills, [retryWave.shader], retryCard.effects) });
+retry.createNode("TEXT", retry.createNode("FRAME", retry.addPage("Bold").id, { name: "Bold", width: 100, height: 40, fills: [ink(1, 1, 1)] }).id, {
+  name: "Bold", text: "Bold", fontFamily: "Inter", fontWeight: 700, fontSize: 20, width: 60, height: 24, fills: [ink(0, 0, 0)] });
+await Bun.write(path + "-retry.fig", (await figFormat.writeDocument(retry)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],

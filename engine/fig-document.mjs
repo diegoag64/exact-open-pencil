@@ -585,13 +585,20 @@ function drawableContents(node, texts) {
 // Core records that as an edit. Leave Arabic, Chinese, Japanese and Korean
 // alone before looking for fonts, then require every other text to be ready.
 // The bundled emoji font only has widths, so emoji count as ready but are blank.
-const emoji = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3\ufe0f]/u;
+const emoji = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u20e3\ufe0f]/u;
 async function textsReady(texts, renderer) {
   const loaded = [...graph.getAllNodes()].filter(node => node.type === "TEXT");
   if (loaded.some(({ text }) => textHasFallbackScript(text))) return false;
   await prepareGraphFonts(graph, loaded.map(({ id }) => id));
+  // Core lays out substituted text again when another face loads, unless its
+  // size is fixed or the file has its outlines.
+  const settled = node => {
+    const readiness = renderer.nodeFontReadiness(node);
+    return readiness === "ready" ||
+      (readiness === "substituted" && (node.textAutoResize === "NONE" || node.derivedTextGlyphs?.length > 0));
+  };
   // A saved frame can show a font or character this app does not have.
-  return loaded.every(node => ["ready", "substituted"].includes(renderer.nodeFontReadiness(node))) &&
+  return loaded.every(settled) &&
     texts.every(node => !emoji.test(node.text) && renderer.nodeFontReadiness(node) === "ready") &&
     documentFontStatus(graph, texts.map(({ id }) => id)).faces.every(({ status }) => status === "available");
 }

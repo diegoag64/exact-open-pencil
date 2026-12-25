@@ -14433,6 +14433,37 @@ async function paintWording(browser, engine) {
   }
 }
 
+// Visiting a page with another weight must not mark text on the first page as
+// edited, which would save it at a new size.
+async function paintRetry(browser, engine) {
+  let name = "retry";
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const price = () => tab.workers()[0].evaluate(() => {
+        const { source } = [...self.viewportTestGraph().getAllNodes()].find(node => node.name === "Price");
+        return { edited: source.editedFields, height: source.fig.rawSize.y };
+      });
+      if (!round) {
+        await canvas.press("PageDown");
+        await tab.locator("#page").filter({ hasText: "Bold" }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+      }
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      const text = await price();
+      console.log(engine, "text beside a new weight", round, JSON.stringify(text));
+      assert.deepEqual(text, { edited: [], height: 60 }, engine + " edited text " + round);
+      if (round) return;
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-retry-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15651,6 +15682,7 @@ async function paintOverlap(browser, engine) {
   await paintOutlines(browser, engine);
   await paintBoxes(browser, engine);
   await paintWording(browser, engine);
+  await paintRetry(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);
