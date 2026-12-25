@@ -14804,6 +14804,16 @@ async function selectLabelText(browser, engine) {
       return count;
     }, fixture === "turned");
     const initial = await blue();
+    await canvas.dblclick({ position });
+    await selected.waitFor();
+    assert.equal(await copy(), expected);
+    await canvas.press("Escape");
+    await canvas.press("Escape");
+    await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+    await canvas.dblclick({ position });
+    await selected.waitFor();
+    assert.equal(await copy(), expected);
+    await canvas.press("Escape");
     // Cancel before the worker can return the geometry.
     await canvas.evaluate(c => {
       for (const key of ["Enter", "Escape"])

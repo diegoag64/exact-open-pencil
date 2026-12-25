@@ -3394,6 +3394,37 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
     };
+    const selectLabel = () => {
+      const { textTarget: id, revision, visit } = this.state;
+      return this.run(async () => {
+        this.selectingText = c;
+        try {
+          const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
+          if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
+              this.state.textTarget !== id) return;
+          this.textSelection = { canvas: c, ...result };
+          this.paint();
+        } finally {
+          this.selectingText = null;
+        }
+      }, false, true);
+    };
+    let choosingLayer;
+    c.ondblclick = async e => {
+      if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
+          this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
+      const hit = this.canvasHit(index, e, false, true);
+      if (!hit || hit.nested || hit.frame) return;
+      // A fast second click can land while the first is still selecting.
+      if (choosingLayer && choosingLayer.id === hit.id) {
+        this.selectingText = c;
+        await choosingLayer.selection;
+        if (this.selectingText !== c) return;
+        this.selectingText = null;
+      }
+      if (!this.closed && !this.busy && this.host.shadowRoot.activeElement === c &&
+          index === (this.state?.activePane ?? 0) && this.state?.textTarget === hit.id) selectLabel();
+    };
     let nestedPress;
     c.onmousedown = e => {
       // MouseDown carries the system click count after PointerDown has
@@ -3468,7 +3499,9 @@ class Workspace {
           ? this.apply(null, { op: "focusPane", index, ids, revision: this.state.revision })
           : this.apply({ kind: "select", ids });
         if (activate) c.focus();
+        choosingLayer = { id: hit.id, selection };
         selection.then(() => {
+          if (choosingLayer?.selection === selection) choosingLayer = null;
           if (this.activatingGroup === drag) this.activatingGroup = null;
           if (this.closed) return;
           if (activate && this.activeCanvas() !== c && this.host.shadowRoot.activeElement === c)
@@ -3870,19 +3903,7 @@ class Workspace {
           index === (this.state.activePane ?? 0) && this.state.selection.length) {
         if (e.key === "Enter" && !e.shiftKey && !e.repeat && this.state.textTarget) {
           e.preventDefault();
-          const { textTarget: id, revision, visit } = this.state;
-          return this.run(async () => {
-            this.selectingText = c;
-            try {
-              const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
-              if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
-                  this.state.textTarget !== id) return;
-              this.textSelection = { canvas: c, ...result };
-              this.paint();
-            } finally {
-              this.selectingText = null;
-            }
-          }, false, true);
+          return selectLabel();
         }
         if (e.key === "Escape" && !e.shiftKey && !e.repeat) {
           e.preventDefault();
