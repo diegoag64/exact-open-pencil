@@ -14136,14 +14136,15 @@ async function paintLayered(browser, engine) {
       }
       first ??= seen;
       for (const [i, pixels] of seen.entries()) assert(String(pixels) === String(first[i]), engine + " saved layer " + i);
-      // A photo that shares its effect's image keeps its pixels, undistorted.
-      await canvas.press("PageDown");
-      await tab.locator("#page").filter({ hasText: "Photo" }).waitFor();
-      await tab.locator('[aria-busy="false"][data-page]').waitFor();
-      assert.deepEqual((await shaderSamples(canvas)).slice(0, 2), [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " photo");
-      await canvas.press("PageUp");
-      await tab.locator("#page").filter({ hasText: "Page 1" }).waitFor();
-      await tab.locator('[aria-busy="false"][data-page]').waitFor();
+      // A saved wave stays when its fill cannot be drawn. A photo that shares
+      // its effect's image keeps its pixels, undistorted.
+      for (const [key, page] of [["PageDown", "Kept"], ["PageDown", "Photo"], ["PageUp", "Kept"], ["PageUp", "Page 1"]]) {
+        await canvas.press(key);
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+        if (page !== "Page 1") assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
+          [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " " + page + " " + round);
+      }
       await tab.getByTestId("insert").click();
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       await tab.getByTestId("undo").click();

@@ -7,7 +7,7 @@ import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/s
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData } from "@open-pencil/scene-graph/plugin-data";
-import { readShaderPaints, shaderEffectChain, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { readShaderPaints, shaderEffectChain, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -560,7 +560,7 @@ function canDrawEffects(page) {
     if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
         node.effects.length !== 1 || node.strokes.length || node.fills.length !== 1 ||
         !(fill.type === "SOLID" || (fill.type === "IMAGE" && fill.imageHash !== chain.shader.image &&
-          (shaderOfPaint(node, fill) || graph.images.has(fill.imageHash)))) ||
+          graph.images.has(fill.imageHash))) ||
         JSON.stringify(chain.preset) !== '{"components":[{"type":"WaveDistortion"}]}') return false;
   }
   return count > 0;
@@ -696,10 +696,10 @@ async function drawPageFrames(page, rasterizer) {
   if (!rasterizer) return;
   const release = protectPosters(page);
   try {
-    if (!rasterizer.effectInput || !canDrawEffects(page)) {
-      await session.drawPageFrames(page, rasterizer);
-      return;
-    }
+    // Fills need no layer pixels. Draw them first, since an effect over a fill
+    // that could not be drawn would replace its saved frame with a blank one.
+    await session.drawPageFrames(page, rasterizer);
+    if (!rasterizer.effectInput || !canDrawEffects(page)) return;
     await withHeadlessExport(async (renderer, ck) => {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();

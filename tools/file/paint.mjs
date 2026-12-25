@@ -945,6 +945,16 @@ for (const [i, [type, bend]] of [["Aurora", true], ["Aurora", false], [null, tru
     x: 60 * i, width: 40, height: 20, fills: [fill.paint], effects });
   layered.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, entries, effects) });
 }
+// This Aurora has custom settings the port cannot draw and no picture. The wave
+// frame saved for another size must stay instead of a distorted blank.
+const custom = createShaderPaint({ components: [{ type: "Aurora", props: { speed: 2 } }] });
+const kept = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+kept.shader.frame = { width: 30, height: 20, preset: stillContentKey(kept.shader.preset) };
+layered.images.set(kept.shader.image, posterBytes);
+const keptCard = layered.createNode("RECTANGLE", layered.addPage("Kept").id, { name: "Kept",
+  width: 40, height: 20, fills: [custom.paint], effects: [kept.effect] });
+layered.updateNode(keptCard.id, { pluginData: withShaderPaints(keptCard, [custom.paint], [custom.shader, kept.shader], [kept.effect]) });
+
 // After import this photo and its effect's saved frame share one image.
 const vague = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
 const vaguePage = layered.addPage("Photo");
