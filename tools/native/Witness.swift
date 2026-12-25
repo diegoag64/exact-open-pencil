@@ -525,6 +525,46 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "select-label" {
+          guard let window, let row = state?.rows.first(where: { $0.name == "Turn 0" }) else { throw Failure("Turned layer") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          guard window.makeFirstResponder(self), state?.textTarget == row.id else { throw Failure("Turned selection") }
+          @MainActor func key(_ code: UInt16, _ text: String) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func pixels() throws -> Data {
+            let area = project(CGRect(x: 64, y: 91, width: 54, height: 140))
+            guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing selection crop") }
+            cacheDisplay(in: area, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing selection pixels") }
+            return png
+          }
+          let original = try pixels()
+          key(36, "\r")
+          key(53, "\u{1b}")
+          try await settle()
+          guard try pixels() == original, textCopy() == nil else { throw Failure("Late highlight") }
+          key(36, "\r")
+          try await settle()
+          let selected = try pixels()
+          guard selected != original, textCopy()?.string(forType: .string) == "Turn 0" else {
+            throw Failure("Missing native selection or copy")
+          }
+          try selected.write(to: folder.appendingPathComponent("selected.png"))
+          key(53, "\u{1b}")
+          guard try pixels() == original, textCopy() == nil, state?.selection == [row.id] else { throw Failure("Escape lost layer") }
+          key(76, "\r")
+          try await settle()
+          guard try pixels() == selected, window.makeFirstResponder(xField) else { throw Failure("Keypad selection") }
+          guard try pixels() == original, selectedText == nil, state?.revision == 0, state?.dirty == false else {
+            throw Failure("Blur did not restore the original")
+          }
+          print("native label selection passed")
+          return
+        }
         if trial == "link-inspector" {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Link layers") }
           let id = rows[1].id

@@ -378,6 +378,12 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   private(set) var busy = false
   private(set) var closed = false
+  private var requestingText = false
+  private var selectedText: LabelSelection?
+  private func clearSelectedText() {
+    requestingText = false
+    if selectedText != nil { selectedText = nil; needsDisplay = true }
+  }
   private var checks = [String: Checklist]()
   private final class ChecklistPresses {
     var targets = [(String, Int)]()
@@ -1611,6 +1617,20 @@ final class Board: NSView, NSTextFieldDelegate {
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
+      if index == (state.activePane ?? 0), let row = state.selected, let selectedText,
+         selectedText.axes.count == 6, let context = NSGraphicsContext.current?.cgContext {
+        let axes = selectedText.axes
+        context.saveGState()
+        context.translateBy(x: pane.origin.x, y: pane.origin.y)
+        context.scaleBy(x: pane.scale, y: pane.scale)
+        context.concatenate(CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3],
+                                              tx: row.x + axes[4], ty: row.y + axes[5]))
+        context.setFillColor(Self.selectionColor.withAlphaComponent(0.3).cgColor)
+        for box in selectedText.rects {
+          context.fill(CGRect(x: box.x, y: box.y, width: box.width, height: box.height))
+        }
+        context.restoreGState()
+      }
       var sizeLayer: Layer?
       var selectedBounds = CGRect.null
       for row in state.visibleLayers(in: index) {
@@ -1856,6 +1876,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func run(onSuccess: (() -> Void)? = nil, _ action: @escaping @MainActor () async throws -> Void) {
     guard !closed, !busy, start == nil else { return }
+    clearSelectedText()
     busy = true
     if !editingPosition { inspect() }
     if !sendingWheel { showNotice(operationLabels["working"] ?? "Working…", key: "working") }
@@ -1891,6 +1912,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func park() {
+    clearSelectedText()
     if let state, let engine {
       tabs[active] = Document(engine: engine, filename: filename, state: state, anchors: anchors, ratios: ratios, pictures: pictures, checks: checks)
     }
@@ -2417,6 +2439,23 @@ final class Board: NSView, NSTextFieldDelegate {
       select(ids)
       return true
     }
+    if (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty, let id = state.textTarget,
+       !busy, !hand, zoomKey == nil, let engine {
+      guard !event.isARepeat, selectedText == nil else { return true }
+      clearHover()
+      run { [self] in
+        defer { requestingText = false }
+        let selection: LabelSelection = try await engine.request(["op": "selectText", "id": id,
+          "revision": state.revision, "visit": state.visit])
+        guard !closed else { return }
+        showRevision(state)
+        guard requestingText, window?.firstResponder === self else { return }
+        selectedText = selection
+        needsDisplay = true
+      }
+      requestingText = true
+      return true
+    }
     guard (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty || flags == [.shift],
           state.rows.contains(where: \.opened) else { return false }
     var ids = [String]()
@@ -2436,6 +2475,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   override func resignFirstResponder() -> Bool {
+    clearSelectedText()
     hand = false
     zoomKey = nil
     if start != nil { cancelOperation(nil) }
@@ -2460,6 +2500,11 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   override func keyDown(with event: NSEvent) {
+    if event.keyCode == 53, requestingText || selectedText != nil {
+      clearSelectedText()
+      if let state { showRevision(state) }
+      return
+    }
     if event.charactersIgnoringModifiers?.lowercased() == "z",
        event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
        state?.tour == false, window?.firstResponder === self {
@@ -2519,7 +2564,20 @@ final class Board: NSView, NSTextFieldDelegate {
     guard flags == .command, typesOther(event, comma: true) else { return nil }
     return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
   }
+  private func textCopy() -> NSPasteboardItem? {
+    guard !closed, window?.firstResponder === self, let text = selectedText?.text, !text.isEmpty else { return nil }
+    let item = NSPasteboardItem()
+    return item.setString(text, forType: .string) ? item : nil
+  }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if window?.attachedSheet == nil, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+       event.charactersIgnoringModifiers?.lowercased() == "c", let item = textCopy() {
+      if !event.isARepeat {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item])
+      }
+      return true
+    }
     if !closed, window?.attachedSheet == nil, let command = fileCommand(event) {
       runShortcut?(command)
       return true
@@ -2797,6 +2855,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    clearSelectedText()
     guard panDrag == nil else { return }
     clearHover()
     guard !secondary || (start == nil && resizing == nil) else { return }
@@ -3355,6 +3414,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if endingZoom { flushWheel() }
   }
   func dispose() {
+    clearSelectedText()
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
     closed = true

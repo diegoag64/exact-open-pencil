@@ -1184,6 +1184,15 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_label_selection(product, work):
+    target = work / "select-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-turned.fig", target / "gold-preview.fig")
+    result = launch(product, target, "select-label", "wait:5500", "light")
+    assert "native label selection passed" in result, result
+
+
 def verify_link_inspector(product, work):
     target = work / "link-inspector"
     target.mkdir()
@@ -1211,6 +1220,7 @@ def verify_paint(product, work):
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_checklists(product, work)
     verify_link_inspector(product, work)
+    verify_label_selection(product, work)
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)

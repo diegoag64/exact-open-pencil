@@ -427,6 +427,15 @@ struct Layer: Decodable {
   var worldBox: CGRect { localBox.applying(transform(at: box.origin)) }
 }
 
+struct LabelSelection: Decodable {
+  struct Highlight: Decodable {
+    let x, y, width, height: CGFloat
+  }
+  let text: String
+  let axes: [CGFloat]
+  let rects: [Highlight]
+}
+
 struct Checklist: Decodable {
   struct Box: Decodable {
     let start: Int
