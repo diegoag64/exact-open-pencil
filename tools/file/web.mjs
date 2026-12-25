@@ -14815,8 +14815,9 @@ async function labelDrag(browser, engine) {
 }
 
 async function leaveLabelForCheckbox(browser, engine) {
-  for (const hanging of [false, true]) {
-    await withPaintFixture(browser, engine, hanging ? "other-hanging-tasks" : "other-tasks", async (canvas, tab) => {
+  for (const fixture of ["covered-tasks", "other-tasks", "other-hanging-tasks"]) {
+    const hanging = fixture === "other-hanging-tasks";
+    await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
       const { x, y } = await canvas.evaluate(c => {
         const { e, f } = c.getContext("2d").getTransform();
         return { x: e, y: f + 30 };
@@ -14839,6 +14840,24 @@ async function leaveLabelForCheckbox(browser, engine) {
       await check(3, "New", false);
       await tab.getByTestId("undo").click();
       await check(4, "Other", false);
+      await canvas.dblclick({ position: { x: x + 320, y } });
+      await tab.locator("textarea.label-input:focus").waitFor();
+      await tab.keyboard.type("Bold");
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.intent?.kind !== "formatText") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.resumeBold = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.keyboard.press("ControlOrMeta+b");
+      await tab.waitForFunction(() => !!window.resumeBold);
+      await canvas.click({ position: { x: x + (hanging ? 56 : 44), y } });
+      await tab.evaluate(() => window.resumeBold());
+      await check(7, "Bold", true);
+      await tab.getByTestId("undo").click();
+      await check(8, "Bold", false);
     });
   }
   console.log(engine, "commit another label before a regular or hanging checkbox press");

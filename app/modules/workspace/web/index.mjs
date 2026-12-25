@@ -1941,6 +1941,14 @@ class Workspace {
     // Capture the live edit before removing the composing textarea.
     const intent = selection?.changed && labelIntent(selection, selection.input.value);
     this.clearTextSelection();
+    if (selection?.ticks?.length) {
+      // A format command may still have owned the worker on mouse-down.
+      // Drain any later typing first and keep each tick as a separate edit.
+      this.tickingCanvas = selection.canvas;
+      const first = intent || selection.ticks.shift();
+      for (const tick of selection.ticks) this.pendingEdits.push({ tick });
+      return this.apply(first, null, null, intent ? selection : null);
+    }
     if (intent) return this.apply(intent, null, null, selection);
   }
   clearTextSelection(repaint = true) {
@@ -4385,21 +4393,21 @@ class Workspace {
       }
       // When editing, a single press in a different fixed label starts
       // there at the measured caret. Commit the outgoing draft first.
-      if (label?.canvas === c && e.pointerType === "mouse" && !e.button && !this.busy && !label.preedit &&
-          !label.point && !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
-        const hit = this.canvasHit(index, e, false, true, true);
-        const tick = !e.shiftKey && this.canvasCheckbox(pane, e, hit);
+      if (label?.canvas === c && e.pointerType === "mouse" && !e.button && (!this.busy || label.formats) &&
+          !label.preedit && !label.point && !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
+        // Look through transparent frames just as for an idle canvas press.
+        const tick = !e.shiftKey && this.canvasCheckbox(pane, e, this.canvasHit(index, e, false, true));
         if (tick && tick.id !== label.id && !e.altKey && !e.ctrlKey && !e.metaKey) {
-          // The other label's marker is stable through the outgoing edit.
-          // Queue it on that edit so each change gets its own Undo.
           pressedBox = true;
           e.preventDefault();
           this.clearHover();
+          (label.ticks ??= []).push(tick);
           this.finishLabelInput();
           c.focus({ preventScroll: true });
-          return pressCheckbox(tick);
+          return;
         }
-        if (hit?.editableText && hit.id !== label.id && !tick) {
+        const hit = this.canvasHit(index, e, false, true, true);
+        if (!this.busy && hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();
           const point = this.switchingLabel = { id: hit.id, canvas: c,

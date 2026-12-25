@@ -1289,18 +1289,23 @@ async function caretPoints(graph, page, labels, name, positions) {
 }
 
 // A checklist with both box states and a plain line.
-for (const hangingList of [false, true]) {
+for (const [hangingList, covered] of [[false, false], [true, false], [false, true]]) {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;
-  graph.createNode("RECTANGLE", page, { width: 500, height: 160, fills: [ink(1, 1, 1)] });
+  graph.createNode(covered ? "FRAME" : "RECTANGLE", page, { width: 500, height: 160, fills: [ink(1, 1, 1)] });
   const box = { listType: "CHECKLIST", indentation: 1 };
   const tasks = graph.createNode("TEXT", page, { name: "Tasks", text: "Pay\nShip\nNotes", hangingList, x: hangingList ? 80 : 20, y: 10,
     width: hangingList ? 400 : 460, height: 140, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
     fontWeight: 400, fills: [ink(0, 0, 0)], textParagraphs: [box, { ...box, checked: true }] });
-  await Bun.write(path + (hangingList ? "-hanging-tasks.fig" : "-tasks.fig"), (await figFormat.writeDocument(graph)).data);
+  if (!covered) await Bun.write(path + (hangingList ? "-hanging-tasks.fig" : "-tasks.fig"), (await figFormat.writeDocument(graph)).data);
   graph.updateNode(tasks.id, { width: 200 });
   graph.createNode("TEXT", page, { name: "Other", text: "Other", x: 300, y: 10, width: 180, height: 60,
     textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32, fontWeight: 400, fills: [ink(0, 0, 0)] });
-  await Bun.write(path + (hangingList ? "-other-hanging-tasks.fig" : "-other-tasks.fig"), (await figFormat.writeDocument(graph)).data);
+  if (covered) {
+    const clear = graph.createNode("FRAME", page, { width: 200, height: 120, fills: [] });
+    graph.createNode("RECTANGLE", clear.id, { x: 170, y: 5, width: 10, height: 10, fills: [ink(0, 0, 0)] });
+  }
+  const suffix = covered ? "-covered-tasks" : hangingList ? "-other-hanging-tasks" : "-other-tasks";
+  await Bun.write(path + suffix + ".fig", (await figFormat.writeDocument(graph)).data);
 }
 
 // A replacement can keep the first letter while changing its neighbours.
