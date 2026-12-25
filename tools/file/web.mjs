@@ -14814,6 +14814,36 @@ async function labelDrag(browser, engine) {
   });
 }
 
+async function leaveLabelForCheckbox(browser, engine) {
+  for (const hanging of [false, true]) {
+    await withPaintFixture(browser, engine, hanging ? "other-hanging-tasks" : "other-tasks", async (canvas, tab) => {
+      const { x, y } = await canvas.evaluate(c => {
+        const { e, f } = c.getContext("2d").getTransform();
+        return { x: e, y: f + 30 };
+      });
+      const check = async (revision, text, tick) => {
+        await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+        assert.deepEqual(await tab.workers()[0].evaluate(() => {
+          const graph = self.viewportTestGraph();
+          const [, tasks, other] = graph.getChildren(graph.getPages()[0].id);
+          return [other.text, !!tasks.textParagraphs[0].checked];
+        }), [text, tick]);
+        await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+      };
+      await canvas.dblclick({ position: { x: x + 320, y } });
+      await tab.locator("textarea.label-input:focus").waitFor();
+      await tab.keyboard.type("New");
+      await canvas.click({ position: { x: x + (hanging ? 56 : 44), y } });
+      await check(2, "New", true);
+      await tab.getByTestId("undo").click();
+      await check(3, "New", false);
+      await tab.getByTestId("undo").click();
+      await check(4, "Other", false);
+    });
+  }
+  console.log(engine, "commit another label before a regular or hanging checkbox press");
+}
+
 async function canvasCheckBoxes(browser, engine) {
   for (const fixture of ["tasks", "hanging-tasks"]) await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
     const position = await canvas.evaluate((c, hanging) => {
@@ -18938,6 +18968,7 @@ async function paintOverlap(browser, engine) {
   await labelIndentKeys(browser, engine);
   await labelCheckBoxes(browser, engine);
   await canvasCheckBoxes(browser, engine);
+  await leaveLabelForCheckbox(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
   await switchLabelAtPoint(browser, engine);

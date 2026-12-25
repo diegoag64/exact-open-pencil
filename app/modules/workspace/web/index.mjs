@@ -4379,7 +4379,18 @@ class Workspace {
       if (label?.canvas === c && e.pointerType === "mouse" && !e.button && !this.busy && !label.preedit &&
           !label.point && !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
         const hit = this.canvasHit(index, e, false, true, true);
-        if (hit?.editableText && hit.id !== label.id && !this.canvasCheckbox(pane, e, hit)) {
+        const tick = !e.shiftKey && this.canvasCheckbox(pane, e, hit);
+        if (tick && tick.id !== label.id && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          // The other label's marker is stable through the outgoing edit.
+          // Queue it on that edit so each change gets its own Undo.
+          pressedBox = true;
+          e.preventDefault();
+          this.clearHover();
+          this.finishLabelInput();
+          c.focus({ preventScroll: true });
+          return pressCheckbox(tick);
+        }
+        if (hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();
           const point = switchingLabel = { x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale,
