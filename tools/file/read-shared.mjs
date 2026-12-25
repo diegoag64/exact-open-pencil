@@ -33,8 +33,12 @@ async function textStyles(name) {
   const data = await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer();
   const graph = await parseFigFile(data);
   const [frame] = graph.getChildren(graph.getPages()[0].id);
-  return graph.getChildren(frame.id).map(({ fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns }) =>
-    ({ fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns }));
+  return graph.getChildren(frame.id).map(node => {
+    const { text, fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns,
+      leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize } = node;
+    return { text, fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns,
+      leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize };
+  });
 }
 const reference = await textStyles("axes");
 assert.equal(reference.length, 7);
@@ -53,3 +57,15 @@ assert.deepEqual(features[6].styleRuns[0].style.fontFeatures, [{ tag: "TNUM", en
 for (const engine of ["chromium", "webkit"]) {
   assert.deepEqual(await textStyles(engine + "-features-saved"), features, engine + " saved OpenType features");
 }
+
+const leading = await textStyles("leading");
+assert.deepEqual(leading.map(row => row.leadingTrim), ["NONE", "CAP_HEIGHT", "CAP_HEIGHT",
+  "CAP_HEIGHT", "CAP_HEIGHT", "CAP_HEIGHT", "NONE"]);
+assert.equal(leading[2].textAlignVertical, "CENTER");
+assert.equal(leading[3].textAlignVertical, "BOTTOM");
+assert.equal(leading[4].lineHeight.unit, "PIXELS");
+assert(Math.abs(leading[4].lineHeight.value - 25.3) < 0.01);
+assert.equal(leading[5].paragraphSpacing, 8);
+assert.equal(leading[6].lineHeight.unit, "PERCENT");
+for (const engine of ["chromium", "webkit"])
+  assert.deepEqual(await textStyles(engine + "-leading-saved"), leading, engine + " saved line placement");

@@ -10,6 +10,7 @@ import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { loadShaderCatalog } from "@open-pencil/core/shaders";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { percentLength, pixelLength } from "@open-pencil/scene-graph/text";
 
 const ck = await getCanvasKit();
 const graph = new SceneGraph();
@@ -1249,11 +1250,14 @@ async function styledLines(name, text, styles, expectedDifferences) {
     if (minimum ? differences < minimum : differences !== 0)
       throw Error(name + " line " + line + " differs from the control at " + differences + " pixels");
     if (!minimum) continue;
+    // Compare spacing changes with trimmed text, whose first line is
+    // identical. The samples must distinguish the second baseline.
+    const control = name === "leading" && (line === 4 || line === 5) ? 48 : 0;
     // Slashed zero only adds ink.
     for (const dark of name === "features" && line === 3 ? [true] : [true, false]) {
       let point;
       for (let y = 1; y < 47 && !point; y++) for (let x = 1; x < 600; x++)
-        if (solid(data, x, y + line * 48, dark) && solid(data, x, y, !dark)) {
+        if (solid(data, x, y + line * 48, dark) && solid(data, x, y + control, !dark)) {
           point = { x, y: y + line * 48, rgba: dark ? [0, 0, 0, 255] : [255, 255, 255, 255] };
           break;
         }
@@ -1267,6 +1271,12 @@ async function styledLines(name, text, styles, expectedDifferences) {
 }
 await styledLines("axes", "Quick pencil 0123456789", axisStyles, [0, 0, 1000, 0, 1000, 1000, 1000]);
 await styledLines("features", "a->b a->b 101010101 1/2", featureStyles, [0, 1000, 1000, 300, 500, 1000, 1000]);
+
+const trim = { leadingTrim: "CAP_HEIGHT" };
+const lineStyles = [{}, trim, { ...trim, textAlignVertical: "CENTER" }, { ...trim, textAlignVertical: "BOTTOM" },
+  { ...trim, lineHeight: pixelLength(25.3) }, { ...trim, paragraphSpacing: 8 }, { lineHeight: percentLength(140) }]
+  .map(style => ({ fontSize: 16, fontWeight: 900, textAutoResize: "NONE", lineHeight: percentLength(110), ...style }));
+await styledLines("leading", "HELLO 75\nHELLO 50", lineStyles, [0, 1000, 1000, 1000, 1000, 1000, 1000]);
 
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each
 // from a canvas, which here gives a flat color to show where it lands.
