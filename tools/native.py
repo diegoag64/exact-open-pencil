@@ -972,20 +972,24 @@ const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) 
   const url = new URL(request.url);
   console.log(JSON.stringify({ path: url.pathname, headers: Object.fromEntries(request.headers) }));
   await Bun.sleep(Number(process.env.DELAY));
+  if (process.env.LARGE && url.pathname.includes("/roboto-mono:")) return new Response(new Uint8Array(9 * 1024 * 1024));
   const file = await fontsource("https:/" + url.pathname + url.search, "tests/fixtures/fonts");
   return file ? new Response(file.body, { headers: { "Content-Type": file.type, "Set-Cookie": "seen=1" } }) : new Response(null, { status: 404 });
 } });
 console.log(server.port);
 """
-    for trial, delay in [("online-fonts", 0), ("online-fonts-kept", 0), ("online-fonts-stop", 1000)]:
+    # A font that is too large must not hold up another. Their order varies, so try three times.
+    for trial, delay in [("online-fonts", 0), ("online-fonts-kept", 0), ("online-fonts-stop", 1000),
+                         *((f"online-fonts-large-{i}", 0) for i in range(3))]:
+        large = "large" in trial
         target = work / trial
         target.mkdir()
         (target / "welcome.done").touch()
         if trial.endswith("kept"):
             (target / "online.txt").write_text("on")
-        shutil.copy(work / "overlap-online.fig", target / "gold-preview.fig")
+        shutil.copy(work / ("overlap-font-two.fig" if large else "overlap-online.fig"), target / "gold-preview.fig")
         server = subprocess.Popen([runtime(), "-e", script], cwd=SOURCE, stdout=subprocess.PIPE, text=True,
-                                  env={**os.environ, "STAND_IN": str(ROOT / "tools/file/fontsource.mjs"), "DELAY": str(delay)})
+                                  env={**os.environ, "STAND_IN": str(ROOT / "tools/file/fontsource.mjs"), "DELAY": str(delay), "LARGE": "1" if large else ""})
         try:
             os.environ["WITNESS_FONTS"] = "http://127.0.0.1:" + server.stdout.readline().strip()
             result = launch(product, target, trial, "wait:6000", "light")
@@ -998,7 +1002,9 @@ console.log(server.port);
         for request in asked:
             assert not {"cookie", "referer", "authorization"} & set(request["headers"]), request
             assert request["headers"]["user-agent"] == "Mozilla/5.0", request
-        if trial.endswith("stop"):
+        if large:
+            assert 'online fonts large ["Roboto Mono"]' in result, result
+        elif trial.endswith("stop"):
             assert "online fonts stopped true [\"Roboto Mono\"] false" in result, result
             assert len(asked) == 1, asked
             assert (target / "online.txt").read_text() == "off"

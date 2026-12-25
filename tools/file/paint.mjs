@@ -1229,6 +1229,11 @@ for (const [i, page] of [pairGraph.getPages()[0], pairGraph.addPage("Two")].entr
 const newGraph = new SceneGraph(), newBoard = newGraph.createNode("FRAME", newGraph.getPages()[0].id, { name: "New", width: 200, height: 60, fills: [ink(1, 1, 1)] });
 newGraph.createNode("TEXT", newBoard.id, { name: "Quick", text: "Quick", fontFamily: "Noto Sans SC", fontWeight: 400, fontSize: 36, width: 200, height: 60, fills: [ink(0, 0, 0)] });
 await Bun.write(path + "-font-new.fig", (await figFormat.writeDocument(newGraph)).data);
+// Two fonts that are online.
+const twoGraph = new SceneGraph(), twoBoard = twoGraph.createNode("FRAME", twoGraph.getPages()[0].id, { name: "Two", width: 200, height: 120, fills: [ink(1, 1, 1)] });
+for (const [i, fontFamily] of ["Roboto Mono", "Noto Sans SC"].entries())
+  twoGraph.createNode("TEXT", twoBoard.id, { name: fontFamily, text: i ? "世" : "Quick", y: 60 * i, fontFamily, fontWeight: 400, fontSize: 36, width: 200, height: 60, fills: [ink(0, 0, 0)] });
+await Bun.write(path + "-font-two.fig", (await figFormat.writeDocument(twoGraph)).data);
 await Bun.write(path + "-font-pair.fig", (await figFormat.writeDocument(pairGraph)).data);
 const issueFile = (await figFormat.writeDocument(issueGraph)).data;
 await Bun.write(path + "-font-issues.fig", issueFile);

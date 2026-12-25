@@ -583,7 +583,7 @@ private struct FontFile: Encodable {
   private final class Download: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let finish: CheckedContinuation<Answer, Error>
     private var data = Data()
-    private var refusal: Failure?
+    private var refused = false
     init(_ finish: CheckedContinuation<Answer, Error>) { self.finish = finish }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -593,19 +593,21 @@ private struct FontFile: Encodable {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
       let fits = response.expectedContentLength <= Int64(largest)
-      if !fits { refusal = Failure("Font too large") }
+      refused = !fits
       completionHandler(fits ? .allow : .cancel)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-      guard refusal == nil else { return }
+      guard !refused else { return }
       data.append(chunk)
       if data.count > largest {
-        refusal = Failure("Font too large")
+        refused = true
         dataTask.cancel()
       }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-      if let error = refusal ?? error { return finish.resume(throwing: error) }
+      // An error means no network, and the engine then stops asking for others.
+      if refused { return finish.resume(returning: (413, "text/plain", Data())) }
+      if let error { return finish.resume(throwing: error) }
       guard let response = task.response as? HTTPURLResponse else { return finish.resume(throwing: Failure("Bad font")) }
       finish.resume(returning: (response.statusCode, response.mimeType ?? "application/octet-stream", data))
     }

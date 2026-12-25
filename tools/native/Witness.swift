@@ -3754,6 +3754,12 @@ extension Board {
       guard OnlineFonts.allowed, issues().isEmpty else { throw Failure("Online fonts were not kept") }
       return
     }
+    if trial.contains("large") {
+      setOnlineFonts("on")
+      try await settle()
+      print("online fonts large", issues())
+      return
+    }
     guard !OnlineFonts.allowed, issues() == ["Roboto Mono"] else { throw Failure("Online fonts before \(issues())") }
     setOnlineFonts("on")
     if trial.hasSuffix("stop") {
