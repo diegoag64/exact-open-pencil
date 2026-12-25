@@ -6,6 +6,7 @@ const largest = 8 * 1024 * 1024;
 // Core replaces the global one with this module's while it asks a provider.
 const request = self.fetch.bind(self);
 let allowed = false, deadline = 0;
+const active = new Set();
 
 // The provider repeats a request that fails, but not one that is refused.
 const refused = () => new Response(null, { status: 403 });
@@ -15,10 +16,14 @@ async function download(url, init) {
   // Text waits for its font, so a slow network must not hold up a page.
   const left = deadline - performance.now();
   if (!allowed || protocol !== "https:" || !hosts.includes(hostname) || left <= 0) return refused();
-  const limit = AbortSignal.timeout(left);
+  // WebKit never fires a timeout signal that is combined with another.
+  const stop = new AbortController(), abort = () => stop.abort();
+  const timer = setTimeout(abort, left);
+  init?.signal?.addEventListener("abort", abort);
+  if (init?.signal?.aborted) abort();
+  active.add(stop);
   try {
-    const response = await request(url, { ...init, credentials: "omit", referrerPolicy: "no-referrer",
-      signal: init?.signal ? AbortSignal.any([init.signal, limit]) : limit });
+    const response = await request(url, { ...init, credentials: "omit", referrerPolicy: "no-referrer", signal: stop.signal });
     if (Number(response.headers.get("content-length")) > largest) return refused();
     const bytes = await response.arrayBuffer();
     if (bytes.byteLength > largest) return refused();
@@ -27,6 +32,10 @@ async function download(url, init) {
     // Without a network, give up on the rest of this page's fonts at once.
     if (!init?.signal?.aborted) deadline = 0;
     return refused();
+  } finally {
+    clearTimeout(timer);
+    init?.signal?.removeEventListener("abort", abort);
+    active.delete(stop);
   }
 }
 
@@ -35,11 +44,17 @@ export function startOnlineFonts() {
   fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: false, fontshare: false });
 }
 
+export const onlineFontsAllowed = () => allowed;
+
 // Each request states the setting. Returns whether it changed.
 export function allowOnlineFonts(value) {
   deadline = performance.now() + 15000;
   if (value === allowed) return false;
   allowed = value;
+  if (!value) for (const stop of active) stop.abort();
   fontManager.setOnlineFontProviders({ google: false, fontsource: value, bunny: false, fontshare: false });
   return true;
 }
+
+// Turning the setting off also ends the downloads of a request under way.
+self.addEventListener("stoponlinefonts", () => allowOnlineFonts(false));

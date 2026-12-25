@@ -163,8 +163,10 @@ def bundle(work, engine, fixed, entry, output):
     if entry == "fig-worker.mjs":
         online = ["--alias:node:%s=%s" % (name, ROOT / "tools/file/node-stub.mjs") for name in ("path", "url", "process")]
         unifont = (SOURCE / "packages/core/node_modules/unifont").resolve()
-        for package in ("unifont", "css-tree", "fnv1a-64", "std-env"):
+        for package in ("unifont", "css-tree", "fnv1a-64", "std-env", "source-map-js"):
             folder = unifont.parent / package
+            if package == "source-map-js":
+                folder = (unifont.parent / "css-tree").resolve().parent / package
             licence = next(folder / name for name in ("LICENSE", "LICENCE") if (folder / name).exists())
             shutil.copyfile(licence, engine / (package + "-LICENSE.txt"))
     subprocess.run([

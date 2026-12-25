@@ -908,6 +908,13 @@ class Workspace {
           this.events.emit("recentView", localStorage.getItem(recentViewKey) === "list" ? "list" : "grid");
         } catch { /* Keep the current view when storage is unavailable. */ }
       }
+      // Another window changed the setting, or cleared it.
+      if (event && (!event.key || event.key === onlineFontsKey)) {
+        let on = false;
+        try { on = localStorage.getItem(onlineFontsKey) === "on"; } catch {}
+        this.events.emit("onlineFonts", on ? "on" : "off");
+        this.setOnlineFonts(on);
+      }
       if (!event?.key || event.key === recentKey || event.key === limitKey)
         this.shelf().catch(error => this.notice(new DocumentFailure("storage", error), true));
     };
@@ -1476,14 +1483,9 @@ class Workspace {
     }
     if (name === "setOnlineFonts") {
       if (args.value !== "off" && args.value !== "on") return;
-      this.onlineFonts = args.value === "on";
       try { localStorage.setItem(onlineFontsKey, args.value); }
       catch { this.events.emit("onlineFonts", "unavailable"); }
-      // Draw the open page again with the fonts it lacked. A busy document,
-      // or another tab, does so with its next change.
-      if (this.onlineFonts && this.state && !this.state.tour && !this.busy && !this.drag && !this.resizing && !this.closed)
-        this.apply(null, { op: "fonts", revision: this.state.revision });
-      return;
+      return this.setOnlineFonts(args.value === "on");
     }
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
@@ -1685,6 +1687,18 @@ class Workspace {
       raster?.destroy();
       port.postMessage(bytes ?? null);
       port.close();
+    }
+  }
+  setOnlineFonts(on) {
+    if (on === this.onlineFonts) return;
+    this.onlineFonts = on;
+    if (!on) {
+      for (const worker of [this.loading, ...[...this.tabs.values()].map(tab => tab.worker)])
+        worker?.postMessage({ stopOnlineFonts: true });
+    } else if (this.state && !this.state.tour && !this.busy && !this.drag && !this.resizing && !this.closed) {
+      // Draw the open page again with the fonts it lacked. A busy document,
+      // or another tab, does so with its next change.
+      this.apply(null, { op: "fonts", revision: this.state.revision });
     }
   }
   ask(worker, message) {

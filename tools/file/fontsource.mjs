@@ -2,21 +2,20 @@
 // and for the browser. It reads the pinned font fixtures from `folder`.
 import { readFile } from "node:fs/promises";
 
-const families = {
-  "roboto-mono": ["Roboto Mono", "latin", "RobotoMono-Latin-wght.woff2", "woff2"],
-  "noto-sans-sc": ["Noto Sans SC", "chinese-simplified", "NotoSansCJK-Test.otf", "otf"],
-};
-const listing = id => ({ id, family: families[id][0], subsets: [families[id][1]], weights: [400], styles: ["normal"],
-  defSubset: families[id][1], variable: false, category: "sans-serif", type: "google" });
+// Fontsource splits a Chinese font into many files. Here each has one character.
+export const split = Array.from("世中你好文日本界繁語體");
+const ids = { "roboto-mono": "Roboto Mono", "noto-sans-sc": "Noto Sans SC" };
+const listing = id => ({ id, family: ids[id], subsets: [id === "roboto-mono" ? "latin" : "chinese-simplified"], weights: [400],
+  styles: ["normal"], defSubset: "latin", variable: true, category: "sans-serif", type: "google" });
+const code = character => "U+" + character.codePointAt(0).toString(16).toUpperCase();
 
 export async function fontsource(url, folder) {
-  const { hostname, pathname } = new URL(url), name = pathname.split("/").pop();
-  if (hostname === "api.fontsource.org" && pathname === "/v1/fonts")
-    return { type: "application/json", body: Buffer.from(JSON.stringify(Object.keys(families).map(listing))) };
-  const id = hostname === "api.fontsource.org" ? name : Object.keys(families).find(id => families[id][2] === name);
-  if (!families[id]) return null;
-  const [, subset, file, format] = families[id];
-  if (hostname === "cdn.jsdelivr.net") return { type: "font/" + format, body: await readFile(folder + "/" + file) };
-  return { type: "application/json", body: Buffer.from(JSON.stringify({ ...listing(id), unicodeRange: {},
-    variants: { 400: { normal: { [subset]: { url: { [format]: "https://cdn.jsdelivr.net/fontsource/fonts/" + id + "/" + file } } } } } })) };
+  const { hostname, pathname } = new URL(url);
+  if (hostname === "cdn.jsdelivr.net") return { type: "font/woff2", body: await readFile(folder + "/" +
+    (pathname.includes("/roboto-mono:") ? "RobotoMono-Latin-wght.woff2" : "NotoSansCJK-Test.otf")) };
+  const [, , kind, id] = pathname.split("/");
+  const answer = kind === "variable" ? { axes: { wght: { min: "100", max: "700", default: "400", step: "1" } } } :
+    !id ? Object.keys(ids).map(listing) : { ...listing(id), variants: {}, unicodeRange: id === "roboto-mono" ? { latin: "U+0-FF" } :
+      Object.fromEntries(split.map((character, i) => ["[" + i + "]", code(character)])) };
+  return id && !ids[id] ? null : { type: "application/json", body: Buffer.from(JSON.stringify(answer)) };
 }

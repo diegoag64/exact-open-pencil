@@ -1209,7 +1209,7 @@ const facesPoints = [2, 3, 4, 5, 6].flatMap(line => [true, false].map(dark => {
 await Bun.write(path + "-faces.json", JSON.stringify(facesPoints));
 
 // Two lines that need a downloaded font, drawn by Core without and with one.
-const { fontsource } = await import(process.env.EFFECTS.replace("engine/layer-effects.mjs", "tools/file/fontsource.mjs"));
+const { fontsource, split } = await import(process.env.EFFECTS.replace("engine/layer-effects.mjs", "tools/file/fontsource.mjs"));
 const onlineGraph = new SceneGraph(), onlineBoard = onlineGraph.createNode("FRAME", onlineGraph.getPages()[0].id,
   { name: "Online", width: 850, height: 340, fills: [ink(1, 1, 1)] });
 for (const [i, [text, fontFamily]] of [["Quick Mono", "Roboto Mono"], ["Hi 你好世界", "Inter"], ["Quick Inter", "Inter"]].entries())
@@ -1217,6 +1217,14 @@ for (const [i, [text, fontFamily]] of [["Quick Mono", "Roboto Mono"], ["Hi 你�
     fontFamily, fontWeight: 400, fontSize: 36, fills: [ink(0, 0, 0)] });
 const onlineFile = (await figFormat.writeDocument(onlineGraph)).data;
 await Bun.write(path + "-online.fig", onlineFile);
+// Each layer brings characters from another file. The last one names a font
+// that is not online either.
+const manyGraph = new SceneGraph();
+for (const [i, character] of [...split, "好世"].entries())
+  manyGraph.createNode("TEXT", manyGraph.createNode("FRAME", manyGraph.getPages()[0].id, { name: "Many " + i, x: 100 * i,
+    width: 90, height: 60, fills: [ink(1, 1, 1)] }).id, { name: character, text: character, width: 90, height: 60, fontSize: 36,
+    fontFamily: i === split.length ? "Nope Sans" : "Inter", fontWeight: 400, fills: [ink(0, 0, 0)] });
+await Bun.write(path + "-many-fonts.fig", (await figFormat.writeDocument(manyGraph)).data);
 async function onlinePixels() {
   const { graph } = await figFormat.readDocument({ name: "online.fig", data: onlineFile });
   const page = graph.getPages()[0].id, ids = [graph.getChildren(page)[0].id];

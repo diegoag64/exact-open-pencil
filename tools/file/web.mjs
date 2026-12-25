@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 
-import { fontsource } from "./fontsource.mjs";
+import { fontsource, split } from "./fontsource.mjs";
 
 const [source, dist, fixture, capture] = process.argv.slice(2);
 const { chromium, webkit } = await import(source + "/node_modules/@playwright/test/index.mjs");
@@ -14617,6 +14617,7 @@ async function paintOnline(browser, engine) {
       asked.push({ url: request.url(), headers: await request.allHeaders() });
       if (answer === "offline") return route.abort();
       if (answer === "silent") return;
+      if (answer === "slow") await new Promise(resolve => setTimeout(resolve, 400));
       const file = await fontsource(request.url(), source + "/tests/fixtures/fonts");
       return route.fulfill(file ? { contentType: file.type, body: file.body, headers: { "Access-Control-Allow-Origin": "*" } } : { status: 404 });
     });
@@ -14674,6 +14675,43 @@ async function paintOnline(browser, engine) {
       if (mode === "offline") assert(Date.now() - began < 4000, engine + " waited for a missing network");
       await tab.close();
     }
+    // Every layer gets its text, and no file is asked for twice.
+    answer = "files";
+    asked.length = 0;
+    tab = await start();
+    await open(tab, capture + "/overlap-many-fonts.fig");
+    const dark = await tab.locator("canvas[tabindex]:visible").evaluate((c, count) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return Array.from({ length: count }, (_, i) => {
+        const { data } = ctx.getImageData(Math.round(e + 100 * i * a), Math.round(f), Math.floor(90 * a), Math.floor(60 * a));
+        return data.reduce((sum, value, at) => sum + (at % 4 === 0 && value < 128), 0);
+      });
+    }, split.length + 1);
+    const urls = asked.map(({ url }) => url);
+    console.log(engine, "one font per layer", dark, urls.length);
+    assert(dark.every(count => count > 20), engine + " drew a layer without its font");
+    assert.equal(new Set(urls).size, urls.length, engine + " asked for a font file twice");
+    assert(urls.length > split.length);
+    // Another window turns them off while this one is still downloading.
+    await tab.close();
+    tab = await start();
+    const other = await start();
+    answer = "slow";
+    asked.length = 0;
+    const opening = open(tab, capture + "/overlap-many-fonts.fig");
+    while (!asked.length) await tab.waitForTimeout(20);
+    await other.keyboard.press("ControlOrMeta+,");
+    await other.getByTestId("settings-online-fonts").click();
+    await tab.waitForTimeout(150);
+    const sent = asked.length;
+    await opening;
+    await tab.waitForTimeout(500);
+    assert.equal(asked.length, sent, engine + " kept downloading after it was turned off");
+    assert.equal(await tab.getByTestId("settings-online-fonts").getAttribute("aria-pressed"), "false");
+    await tab.getByTestId("tabbar-new").click();
+    await open(tab, capture + "/overlap-online.fig");
+    assert.equal(await wrong(tab, off), 0, engine + " drew a downloaded font after it was turned off");
+    assert.equal(asked.length, sent, engine + " asked again in another window");
   } finally {
     await profile.close();
   }

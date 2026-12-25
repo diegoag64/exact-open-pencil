@@ -4,9 +4,18 @@ import { drawableFill } from "./shader-fills.mjs";
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
 let queue = import("./fig-document.mjs");
+const waiting = new Set();
 self.onmessage = ({ data }) => {
+  if (data.stopOnlineFonts) {
+    // Ahead of the queue. Requests sent earlier must not turn them on again.
+    for (const request of waiting) request.onlineFonts = false;
+    self.dispatchEvent(new Event("stoponlinefonts"));
+    return;
+  }
+  waiting.add(data);
   queue = queue.then(
     async (module) => {
+      waiting.delete(data);
       try {
         self.postMessage({ result: await module.dispatch(data, pageRasterizer(data.effectInput)) });
       } catch (error) {

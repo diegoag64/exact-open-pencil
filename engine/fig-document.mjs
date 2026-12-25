@@ -18,7 +18,7 @@ import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { documentFontStatus, fontManager, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { drawableEffects } from "./layer-effects.mjs";
-import { allowOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
+import { allowOnlineFonts, onlineFontsAllowed, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -37,7 +37,7 @@ fontManager.fetchBundledFont = url => {
 };
 startOnlineFonts();
 
-// A host with installed fonts finds a fallback for Chinese, Japanese, Korean and
+// A host with installed or online fonts finds a fallback for Chinese, Japanese, Korean and
 // Arabic text whose own font did not load. Core alone leaves that text blank.
 let installedFonts = false;
 export function useInstalledFonts(load) {
@@ -803,7 +803,9 @@ async function drawPageFrames(page, rasterizer) {
 
 async function render(rows) {
   const images = [], clearedImages = [];
-  let fontsReady = !installedFonts;
+  // Look fonts up for the whole page. Online ones come in many small files that
+  // Core would ask for again with each layer.
+  let fontsReady = !installedFonts && !onlineFontsAllowed();
   for (const row of rows) {
     if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
     // Bounds, budget and raster must see the same glyph ink. A fixed text
