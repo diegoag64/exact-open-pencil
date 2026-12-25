@@ -172,6 +172,7 @@ def bundle(work, engine, fixed, entry, output):
         "--alias:woff2-encoder/decompress=" + str(font_decoder(work)),
         "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
+        "--alias:local-fonts=" + str(SOURCE / "packages/core/src/text/font/local.ts"),
         "--external:undici", *online,
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"

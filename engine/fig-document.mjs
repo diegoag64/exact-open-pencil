@@ -17,6 +17,7 @@ import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-penc
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
+import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, frameTypes } from "./session.mjs";
@@ -46,6 +47,13 @@ export function useInstalledFonts(load, forget) {
   forgetInstalledFonts = forget;
   fontManager.setFallbackUserAgent(navigator.userAgent);
   fontManager.setHostFontLoader(load);
+}
+// A browser can allow its fonts while a document is open. Draw it again.
+export function useBrowserFonts(list) {
+  installedFonts = true;
+  fontManager.setFallbackUserAgent(navigator.userAgent);
+  readBrowserFonts(list);
+  if (session && !chapters) forgetMissingFonts();
 }
 
 async function fonts() {

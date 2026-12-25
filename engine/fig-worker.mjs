@@ -5,6 +5,7 @@ import { drawableFill } from "./shader-fills.mjs";
 // Queue requests from startup, including while Taffy initializes.
 let queue = import("./fig-document.mjs");
 const waiting = new Set();
+let fontList = 0;
 self.onmessage = ({ data }) => {
   if (data.stopOnlineFonts) {
     // Ahead of the queue. Requests sent earlier must not turn them on again.
@@ -17,6 +18,10 @@ self.onmessage = ({ data }) => {
     async (module) => {
       waiting.delete(data);
       try {
+        if ((data.fontList ?? 0) !== fontList) {
+          fontList = data.fontList ?? 0;
+          module.useBrowserFonts(fontList);
+        }
         self.postMessage({ result: await module.dispatch(data, pageRasterizer(data.effectInput)) });
       } catch (error) {
         self.postMessage({ error: error.message, unsupportedPage: error instanceof module.UnsupportedPage });

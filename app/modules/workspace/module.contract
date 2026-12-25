@@ -71,6 +71,9 @@ module:
     event onlineFonts(value: string)
     event onlineFontLabels(value: string)
     command setOnlineFonts(value: string) once
+    event systemFonts(value: string)
+    event systemFontLabels(value: string)
+    command allowSystemFonts() once
     event motion(value: string)
     event motionLabels(value: string)
     command setMotion(value: string) once

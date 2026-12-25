@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -1018,6 +1018,7 @@ class Workspace {
       try { this.motionOff = localStorage.getItem("pencil.animations") === "off"; } catch {}
       try { this.onlineFonts = localStorage.getItem(onlineFontsKey) === "on"; } catch {}
       this.events.emit("onlineFonts", this.onlineFonts ? "on" : "off");
+      this.watchSystemFonts().catch(() => {});
       let speed;
       try { speed = localStorage.getItem(speedKey); } catch {}
       this.zoomSpeed = zoomSpeeds.includes(speed) ? speed : "1";
@@ -1342,6 +1343,7 @@ class Workspace {
     this.events.emit("zoomSpeedLabels", zoomSpeedLabels(code));
     this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
+    this.events.emit("systemFontLabels", systemFontLabels[code]);
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
     this.events.emit("fileLabels", fileLabels[code]);
@@ -1505,6 +1507,7 @@ class Workspace {
       catch { this.events.emit("onlineFonts", "unavailable"); }
       return this.setOnlineFonts(args.value === "on");
     }
+    if (name === "allowSystemFonts") return void this.listSystemFonts();
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
       this.mirror = args.value === "on";
@@ -1653,9 +1656,16 @@ class Workspace {
       });
     }
     if (name === "retryFonts") {
+      if (this.retryingFonts) return;
       this.retryingFonts = true;
       this.showFontIssues();
-      return void this.apply(null, { op: "fonts", retry: true, revision: this.state.revision }).finally(() => {
+      // As in OpenPencil, trying again asks for the visitor's own fonts first.
+      const worker = this.worker;
+      const asked = this.fontAccess && this.fontAccess.state !== "denied" ? this.listSystemFonts(false) : Promise.resolve();
+      return void asked.then(() => {
+        if (!this.closed && this.worker === worker && this.state)
+          return this.apply(null, { op: "fonts", retry: true, revision: this.state.revision });
+      }).finally(() => {
         this.retryingFonts = false;
         if (!this.closed) this.showFontIssues();
       });
@@ -1721,18 +1731,66 @@ class Workspace {
     if (!on) {
       for (const worker of [this.loading, ...[...this.tabs.values()].map(tab => tab.worker)])
         worker?.postMessage({ stopOnlineFonts: true });
-    } else if (this.state && !this.state.tour && !this.busy && !this.drag && !this.resizing && !this.closed) {
-      // Draw the open page again with the fonts it lacked. A busy document,
-      // or another tab, does so with its next change.
-      this.apply(null, { op: "fonts", revision: this.state.revision });
-    }
+    } else this.redrawFonts();
+  }
+  redrawFonts() {
+    if (!this.state || this.state.tour || this.busy || this.drag || this.resizing || this.closed) return;
+    // Draw the open page again with the fonts it lacked. A busy document,
+    // or another tab, does so with its next change.
+    this.apply(null, { op: "fonts", revision: this.state.revision });
+  }
+  // A browser that already allowed this lists the fonts without asking again.
+  async watchSystemFonts() {
+    if (!window.queryLocalFonts) return this.events.emit("systemFonts", "unsupported");
+    this.events.emit("systemFonts", "prompt");
+    this.fontAccess = await navigator.permissions.query({ name: "local-fonts" });
+    if (this.closed) return;
+    const update = () => {
+      if (this.closed) return;
+      if (this.fontAccess.state === "granted" || this.systemFonts?.length) return this.listSystemFonts();
+      this.events.emit("systemFonts", this.fontAccess.state);
+    };
+    this.fontAccess.onchange = update;
+    // A font can be installed while the window is in the background.
+    window.addEventListener("focus", this.relistFonts = () => {
+      if (this.fontAccess.state === "granted") this.listSystemFonts();
+    });
+    return update();
+  }
+  async listSystemFonts(redraw = true) {
+    if (!window.queryLocalFonts) return;
+    let fonts = [];
+    // A refusal is either an error or an empty list.
+    try { fonts = await window.queryLocalFonts(); } catch {}
+    if (this.closed) return;
+    this.events.emit("systemFonts", fonts.length ? "granted" : this.fontAccess?.state ?? "denied");
+    const names = list => JSON.stringify((list ?? []).map(font => [font.family, font.style, font.fullName, font.postscriptName]));
+    if (names(fonts) === names(this.systemFonts)) return;
+    this.systemFonts = fonts;
+    this.fontList = (this.fontList ?? 0) + 1;
+    if (redraw) this.redrawFonts();
+  }
+  async answerFonts(port, { list, index }) {
+    let answer = index === undefined ? [] : null;
+    try {
+      if (list === this.fontList && index === undefined)
+        answer = this.systemFonts.map(({ family, fullName, style, postscriptName }) => ({ family, fullName, style, postscriptName }));
+      else if (list === this.fontList) answer = await this.systemFonts[index].blob();
+    } catch {}
+    port.postMessage(answer);
+    port.close();
   }
   ask(worker, message) {
     message.onlineFonts = this.onlineFonts === true;
+    message.fontList = this.fontList;
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data, ports }) => {
         if (data.procedural) {
           this.drawProcedural(ports[0], data.procedural);
+          return;
+        }
+        if (data.installedFonts) {
+          this.answerFonts(ports[0], data.installedFonts);
           return;
         }
         if (data.unsupportedPage) reject(new DocumentFailure("page"));
@@ -3806,6 +3864,8 @@ class Workspace {
     window.removeEventListener("keydown", this.fileKeys);
     window.removeEventListener("keyup", this.refreshHover);
     window.removeEventListener("blur", this.cancelMove);
+    window.removeEventListener("focus", this.relistFonts);
+    if (this.fontAccess) this.fontAccess.onchange = null;
     this.cancelMove();
     this.closed = true;
     this.panes.forEach(releaseTiles);

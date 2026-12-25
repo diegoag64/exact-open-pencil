@@ -884,6 +884,21 @@ export const onlineFontLabels = {
   "zh-CN": "在线字体|通过已启用的提供商下载缺失的网页字体。"
 };
 
+export const systemFontLabels = {
+  "en": "System font access|System fonts are available.|Allow browser font access when system fonts are missing.|Allow|Enabled|Unavailable|Denied",
+  "ar": "الوصول إلى خطوط النظام|خطوط النظام متاحة.|السماح للمتصفح بالوصول إلى الخطوط عند عدم توفر خطوط النظام.|سماح|مفعّل|غير متاح|مرفوض",
+  "de": "Zugriff auf Systemschriften|Systemschriften sind verfügbar.|Browser-Schriftzugriff erlauben, wenn Systemschriften fehlen.|Erlauben|Aktiviert|Nicht verfügbar|Verweigert",
+  "es": "Acceso a fuentes del sistema|Las fuentes del sistema están disponibles.|Permite el acceso a fuentes del navegador cuando falten fuentes del sistema.|Permitir|Activado|No disponible|Denegado",
+  "fr": "Accès aux polices système|Les polices système sont disponibles.|Autorisez l’accès du navigateur aux polices lorsque des polices système manquent.|Autoriser|Activé|Indisponible|Refusé",
+  "it": "Accesso ai font di sistema|I font di sistema sono disponibili.|Consenti l’accesso ai font del browser quando mancano font di sistema.|Consenti|Abilitato|Non disponibile|Negato",
+  "ja": "システムフォントアクセス|システムフォントを利用できます。|システムフォントが見つからない場合にブラウザーのフォントアクセスを許可します。|許可|有効|利用不可|拒否",
+  "ko": "시스템 글꼴 접근|시스템 글꼴을 사용할 수 있습니다.|시스템 글꼴이 없을 때 브라우저의 글꼴 접근을 허용합니다.|허용|활성화됨|사용할 수 없음|거부됨",
+  "pl": "Dostęp do czcionek systemowych|Czcionki systemowe są dostępne.|Zezwól przeglądarce na dostęp do czcionek, gdy brakuje czcionek systemowych.|Zezwól|Włączone|Niedostępne|Odmówiono",
+  "pt-BR": "Acesso às fontes do sistema|As fontes do sistema estão disponíveis.|Permita o acesso do navegador às fontes quando as fontes do sistema não estiverem disponíveis.|Permitir|Ativado|Indisponível|Negado",
+  "ru": "Доступ к системным шрифтам|Системные шрифты доступны.|Разрешите доступ браузера к шрифтам, если системные шрифты отсутствуют.|Разрешить|Включено|Недоступно|Запрещено",
+  "zh-CN": "系统字体访问|系统字体可用。|缺少系统字体时，允许浏览器访问字体。|允许|已启用|不可用|已拒绝"
+};
+
 // Plurals pick a form as OpenPencil's catalogs do.
 export function plural(code, forms, count) {
   const form = new Intl.PluralRules(code).select(count);

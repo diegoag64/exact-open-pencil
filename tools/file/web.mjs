@@ -4753,7 +4753,9 @@ async function settingsTraversal(browser, engine) {
     await tab.goto(origin);
     await byId("welcome-skip").click();
     await byId("settings-open").click();
-    const order = ["settings-language", "settings-theme", "settings-motion", "settings-online-fonts", "settings-zoom-speed", "settings-scale",
+    const order = ["settings-language", "settings-theme", "settings-motion",
+      // Only Chromium can ask for installed fonts.
+      ...engine === "chromium" ? ["settings-system-fonts"] : [], "settings-online-fonts", "settings-zoom-speed", "settings-scale",
       "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit", "apply-limit", "reset-limit", "app-settings-done"];
     for (const id of order) {
       assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + id);
@@ -14825,6 +14827,122 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+// Installed fonts need the browser's permission, then draw like Core with the
+// same files. A stand-in answers for the browser and lists two of the fixtures.
+async function paintSystemFonts(browser, engine) {
+  const off = await readFile(capture + "/overlap-online-off.rgba"), on = await readFile(capture + "/overlap-online.rgba");
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", colorScheme: "light", viewport: { width: 2000, height: 1200 } });
+  const folder = source + "/tests/fixtures/fonts/", idle = '[data-revision="0"][data-dirty="false"][aria-busy="false"]';
+  const files = Object.fromEntries(await Promise.all([["mono", "RobotoMono-Latin-wght.woff2"], ["chinese", "NotoSansCJK-Test.otf"]]
+    .map(async ([key, name]) => {
+      const font = Buffer.from(await readFile(folder + name));
+      if (key === "chinese") {
+        // Name it Medium throughout, and give it that weight.
+        font.writeUInt16BE(500, font.readUInt32BE(font.indexOf("OS/2") + 8) + 4);
+        const [from, to] = ["Regular", "Medium "].map(name => Buffer.from(name, "utf16le").swap16());
+        for (let at; (at = font.indexOf(from)) >= 0;) to.copy(font, at);
+      }
+      return [key, font.toString("base64")];
+    })));
+  // Each system looks for its own Chinese font. Core takes its closest weight.
+  const families = { mono: ["Roboto Mono"], chinese: [{ darwin: "PingFang SC", win32: "Microsoft YaHei" }[process.platform] ?? "Noto Sans CJK SC"] };
+  const asked = [];
+  const start = async (state, answers, listed = ["mono", "chinese"]) => {
+    const tab = await fontWindow(profile, asked, () => "offline");
+    await tab.addInitScript(({ state, answers, listed, files, families }) => {
+      const status = new EventTarget(), query = navigator.permissions.query.bind(navigator.permissions);
+      const system = window.testFonts = { status, listed, calls: 0, reads: 0, answers };
+      status.state = state;
+      navigator.permissions.query = request => request.name === "local-fonts" ? Promise.resolve(status) : query(request);
+      window.queryLocalFonts = async () => {
+        system.calls++;
+        if (status.state !== "granted") status.state = system.answers.shift();
+        return status.state !== "granted" ? [] : system.listed.flatMap(key => families[key].map(family => ({
+          family, fullName: family, style: key === "chinese" ? "Medium" : "Regular", postscriptName: family.replaceAll(" ", ""),
+          async blob() { system.reads++; return new Blob([Uint8Array.from(atob(files[key]), c => c.charCodeAt(0))]); },
+        })));
+      };
+    }, { state, answers, listed, files, families });
+    await tab.reload();
+    return tab;
+  };
+  const wrong = async (tab, want) => {
+    const got = await tab.locator("canvas[tabindex]:visible").evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      return [...ctx.getImageData(Math.round(e), Math.round(f), 850, 340).data];
+    });
+    return got.reduce((sum, value, i) => sum + (i % 4 === 0 && Math.abs(value - want[i]) > 8), 0);
+  };
+  const matches = async (tab, want, what) => {
+    for (let tries = 0; await wrong(tab, want) && tries < 40; tries++) await tab.waitForTimeout(100);
+    assert.equal(await wrong(tab, want), 0, engine + " " + what);
+  };
+  try {
+    let tab = await start("prompt", ["denied", "granted"]);
+    await tab.getByTestId("welcome-skip").click();
+    await openFile(tab, capture + "/overlap-online.fig");
+    await matches(tab, off, "without installed fonts");
+    assert.equal(await tab.evaluate(() => testFonts.calls), 0, engine + " asked for installed fonts unprompted");
+    await tab.keyboard.press("ControlOrMeta+,");
+    const allow = tab.getByTestId("settings-system-fonts"), hint = tab.getByTestId("system-fonts-hint");
+    assert.equal(await allow.textContent(), "Allow");
+    assert.equal(await allow.getAttribute("aria-label"), "Allow · System font access");
+    assert.equal(await allow.getAttribute("aria-describedby"), await hint.getAttribute("id"));
+    await allow.press("Enter");
+    await tab.getByTestId("system-fonts-state").filter({ hasText: "Denied" }).waitFor();
+    await matches(tab, off, "after a refusal");
+    await allow.press("Enter");
+    await allow.filter({ hasText: "Enabled" }).waitFor();
+    assert(await allow.evaluate(button => button.matches(":focus")), engine + " kept focus");
+    assert.equal(await allow.getAttribute("aria-disabled"), "true");
+    assert.equal(await hint.textContent(), "System fonts are available.");
+    assert.equal(await tab.getByTestId("system-fonts-state").count(), 0);
+    await tab.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-system-settings.png" });
+    // Pressing it again does nothing.
+    const calls = await tab.evaluate(() => testFonts.calls);
+    await allow.press("Enter");
+    await tab.getByTestId("app-settings-done").click();
+    assert.equal(await tab.evaluate(() => testFonts.calls), calls);
+    await matches(tab, on, "with installed fonts");
+    await tab.locator(idle).waitFor();
+    const reads = await tab.evaluate(() => testFonts.reads);
+    console.log(engine, "installed fonts", calls, "lists", reads, "reads");
+    assert(reads <= 6, engine + " read fonts " + reads + " times");
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await matches(tab, on, "after an edit");
+    // A browser that remembers the answer is not asked again. A font installed
+    // meanwhile appears when the window comes back.
+    tab = await start("granted", [], ["mono"]);
+    await openFile(tab, capture + "/overlap-online.fig");
+    for (let tries = 0; !await wrong(tab, off) && tries < 40; tries++) await tab.waitForTimeout(100);
+    assert(await wrong(tab, off) && await wrong(tab, on), engine + " drew one of two fonts");
+    await tab.evaluate(() => { testFonts.listed = ["mono", "chinese"]; dispatchEvent(new Event("focus")); });
+    await matches(tab, on, "with a font installed later");
+    await tab.locator(idle).waitFor();
+    // Retrying from the notice asks too.
+    tab = await start("prompt", ["granted"]);
+    await openFile(tab, capture + "/overlap-font-pair.fig");
+    await tab.getByTestId("font-status-retry").click();
+    await tab.getByTestId("font-status-banner").waitFor({ state: "hidden" });
+    await tab.locator(idle).waitFor();
+    assert.equal(await tab.evaluate(() => testFonts.calls), 1);
+    // A browser without installed fonts says so.
+    tab = await fontWindow(profile, asked, () => "offline");
+    await tab.addInitScript(() => { delete Window.prototype.queryLocalFonts; delete window.queryLocalFonts; });
+    await tab.reload();
+    await tab.keyboard.press("ControlOrMeta+,");
+    await tab.getByTestId("system-fonts-state").filter({ hasText: "Unavailable" }).waitFor();
+    assert.equal(await tab.getByTestId("settings-system-fonts").count(), 0);
+    assert.deepEqual(asked, [], engine + " asked for online fonts");
+  } finally {
+    await profile.close();
+  }
+}
+
 // Online fonts stay off until asked for, then draw like Core with the same
 // files. The stand-in answers for Fontsource, so nothing leaves this machine.
 async function paintOnline(browser, engine) {
@@ -16241,6 +16359,7 @@ async function paintOverlap(browser, engine) {
   await paintRetry(browser, engine);
   await paintFaces(browser, engine);
   await paintEmoji(browser, engine);
+  await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
   await paintOnline(browser, engine);
   await paintEvery(browser, engine);
