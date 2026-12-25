@@ -14854,6 +14854,15 @@ async function paintSystemFonts(browser, engine) {
       const system = window.testFonts = { status, listed, calls: 0, reads: 0, answers };
       status.state = state;
       navigator.permissions.query = request => request.name === "local-fonts" ? Promise.resolve(status) : query(request);
+      // Bring the fonts in just as the app sends a request to its worker.
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...rest) {
+        post.call(this, message, ...rest);
+        if (message.op !== system.op) return;
+        system.op = null;
+        system.listed = ["mono", "chinese"];
+        dispatchEvent(new Event("focus"));
+      };
       window.queryLocalFonts = async () => {
         system.calls++;
         if (status.state !== "granted") status.state = system.answers.shift();
@@ -14885,7 +14894,7 @@ async function paintSystemFonts(browser, engine) {
     await matches(tab, off, "without installed fonts");
     assert.equal(await tab.evaluate(() => testFonts.calls), 0, engine + " asked for installed fonts unprompted");
     await tab.keyboard.press("ControlOrMeta+,");
-    const allow = tab.getByTestId("settings-system-fonts"), hint = tab.getByTestId("system-fonts-hint");
+    const allowIn = tab => tab.getByTestId("settings-system-fonts"), allow = allowIn(tab), hint = tab.getByTestId("system-fonts-hint");
     assert.equal(await allow.textContent(), "Allow");
     assert.equal(await allow.getAttribute("aria-label"), "Allow · System font access");
     assert.equal(await allow.getAttribute("aria-describedby"), await hint.getAttribute("id"));
@@ -14922,6 +14931,37 @@ async function paintSystemFonts(browser, engine) {
     assert(await wrong(tab, off) && await wrong(tab, on), engine + " drew one of two fonts");
     await tab.evaluate(() => { testFonts.listed = ["mono", "chinese"]; dispatchEvent(new Event("focus")); });
     await matches(tab, on, "with a font installed later");
+    await tab.locator(idle).waitFor();
+    // Fonts can also arrive while a file opens or is being saved.
+    for (const op of ["open", "save"]) {
+      tab = await start("granted", [], []);
+      await tab.evaluate(op => { testFonts.op = op; }, op);
+      await openFile(tab, capture + "/overlap-online.fig");
+      if (op === "save") {
+        await matches(tab, off, "before a save");
+        await tab.getByTestId("save").click();
+        await tab.locator('[data-saved="0"]').waitFor();
+      }
+      await matches(tab, on, "with fonts that arrived during " + op);
+      await tab.getByTestId("font-status-banner").waitFor({ state: "hidden" });
+      await tab.locator(idle).waitFor();
+    }
+    // Settings can be opened from Home. The open file has the fonts on return.
+    tab = await start("prompt", ["granted"]);
+    await openFile(tab, capture + "/overlap-online.fig");
+    await matches(tab, off, "before going Home");
+    await tab.getByTestId("home").click();
+    await tab.getByTestId("settings-open").click();
+    await allowIn(tab).click();
+    await allowIn(tab).filter({ hasText: "Enabled" }).waitFor();
+    await tab.getByTestId("app-settings-done").click();
+    await tab.locator('button[data-testid^="tab-"]').first().click();
+    // The canvas grows back over a frame.
+    await tab.waitForFunction(() => {
+      const find = root => root.querySelector("canvas[tabindex]") ?? [...root.querySelectorAll("*")].map(el => el.shadowRoot && find(el.shadowRoot)).find(Boolean);
+      return find(document)?.getContext("2d").getTransform().a === 1;
+    });
+    await matches(tab, on, "back from Home");
     await tab.locator(idle).waitFor();
     // Retrying from the notice asks too.
     tab = await start("prompt", ["granted"]);

@@ -1233,6 +1233,7 @@ class Workspace {
     }
     if (followUp && !this.closed) this.command(...followUp);
     this.openDrops(failure);
+    if (!failure) this.redrawFonts();
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
@@ -1667,7 +1668,10 @@ class Workspace {
           return this.apply(null, { op: "fonts", retry: true, revision: this.state.revision });
       }).finally(() => {
         this.retryingFonts = false;
-        if (!this.closed) this.showFontIssues();
+        if (this.closed) return;
+        this.showFontIssues();
+        // Another tab can be in front by now.
+        this.redrawFonts();
       });
     }
     if (["selectAll", "selectInverse", "selectFontIssues", "zoomSelection", "previousFrame", "nextFrame"].includes(name)) {
@@ -1731,12 +1735,16 @@ class Workspace {
     if (!on) {
       for (const worker of [this.loading, ...[...this.tabs.values()].map(tab => tab.worker)])
         worker?.postMessage({ stopOnlineFonts: true });
-    } else this.redrawFonts();
+    } else {
+      this.fontArrivals = (this.fontArrivals ?? 0) + 1;
+      this.redrawFonts();
+    }
   }
+  // Draw the open page again if fonts arrived since. A busy document does so
+  // when it is done, and another tab when it is shown.
   redrawFonts() {
-    if (!this.state || this.state.tour || this.busy || this.drag || this.resizing || this.closed) return;
-    // Draw the open page again with the fonts it lacked. A busy document,
-    // or another tab, does so with its next change.
+    if (!this.state || this.state.tour || this.busy || this.drag || this.resizing || this.closed ||
+        this.worker.fontArrivals === this.fontArrivals) return;
     this.apply(null, { op: "fonts", revision: this.state.revision });
   }
   // A browser that already allowed this lists the fonts without asking again.
@@ -1768,6 +1776,7 @@ class Workspace {
     if (names(fonts) === names(this.systemFonts)) return;
     this.systemFonts = fonts;
     this.fontList = (this.fontList ?? 0) + 1;
+    this.fontArrivals = (this.fontArrivals ?? 0) + 1;
     if (redraw) this.redrawFonts();
   }
   async answerFonts(port, { list, index }) {
@@ -1783,6 +1792,7 @@ class Workspace {
   ask(worker, message) {
     message.onlineFonts = this.onlineFonts === true;
     message.fontList = this.fontList;
+    if (!["save", "ack"].includes(message.op)) worker.fontArrivals = this.fontArrivals;
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data, ports }) => {
         if (data.procedural) {
@@ -1888,6 +1898,7 @@ class Workspace {
       this.notice("");
     }
     this.inspect();
+    this.redrawFonts();
     if (focusTab) this.events.emit("tabFocus", id);
   }
   closeTab(id, fromMenu = false, middle = false) {

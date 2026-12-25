@@ -937,7 +937,8 @@ function selectAdjacentFrame(page, selection, step) {
 
 export async function dispatch(message, rasterizer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
-  if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
+  // Hosts take no pictures from the reply to a save, so wait for the next request.
+  if (!["save", "ack"].includes(message.op) && allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
   // Only the bundled, digest-checked tour may bypass the editable layer subset.
   if (message.op === "tour" && !session) {
     graph = (await openArchive(demo.buffer)).graph;
