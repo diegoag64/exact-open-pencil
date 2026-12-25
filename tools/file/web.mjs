@@ -15053,6 +15053,68 @@ async function labelDeletion(browser, engine) {
   });
 }
 
+async function labelLines(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 105, y: f + 130 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    const step = async (key, start, end = start, direction) => {
+      await tab.keyboard.press(key);
+      await tab.waitForFunction(({ el, start, end, direction }) =>
+        el.selectionStart === start && el.selectionEnd === end && (!direction || el.selectionDirection === direction),
+        { el: await input.elementHandle(), start, end, direction });
+    };
+    await step("Home", 0);
+    assert.equal(await input.inputValue(), "Turn 0");
+    await step("Alt+ArrowRight", 5);
+    await step("Shift+Alt+ArrowLeft", 0, 5, "backward");
+    await step("ControlOrMeta+ArrowRight", 6);
+    await input.fill("ABC\nABC  \nABC");
+    await step("Home", 10);
+    await step("ArrowRight", 11);
+    await step("ArrowUp", 5);
+    await step("Shift+ArrowUp", 1, 5, "backward");
+    await step("ArrowDown", 5);
+    await step("End", 7);
+    await step("Shift+Home", 4, 7, "backward");
+    await tab.keyboard.type("New");
+    assert.equal(await input.inputValue(), "ABC\nNew  \nABC");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    assert.equal(await text(), "ABC\nNew  \nABC");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Turn 0");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftMove") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseMove = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("Home");
+    await tab.waitForFunction(() => !!window.releaseMove);
+    await tab.keyboard.press("Shift+Alt+ArrowRight");
+    await tab.keyboard.type("Step ");
+    await tab.keyboard.press("Escape");
+    await tab.evaluate(() => window.releaseMove());
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Step 0");
+    console.log(engine, "vertical arrows, line edges, words, backward extension and delayed input");
+  });
+}
+
 async function labelArrows(browser, engine) {
   await withPaintFixture(browser, engine, "mixed-text", async (canvas, tab) => {
     const input = tab.locator("textarea.label-input:focus");
@@ -17680,6 +17742,7 @@ async function paintOverlap(browser, engine) {
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
   await labelDeletion(browser, engine);
+  await labelLines(browser, engine);
   await labelArrows(browser, engine);
   await composeLabel(browser, engine);
   await labelInputKeys(browser, engine);

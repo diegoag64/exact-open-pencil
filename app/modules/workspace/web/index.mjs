@@ -1310,8 +1310,12 @@ class Workspace {
         this.clearTextSelection();
         return canvas.onkeydown(e);
       }
-      if (!e.altKey && !e.ctrlKey && !e.metaKey && !input.hasAttribute("aria-invalid") &&
-          (e.key === "ArrowLeft" || e.key === "ArrowRight") && (selection.plain || selection.changed)) {
+      const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
+      const left = e.key === "ArrowLeft", extend = e.shiftKey;
+      const motion = horizontal ? (e.metaKey || e.ctrlKey ? (left ? "start" : "end")
+        : e.altKey ? (left ? "wordLeft" : "wordRight") : null)
+        : ({ ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end" })[e.key];
+      if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.plain || selection.changed)) {
         e.preventDefault();
         if (!selection.changed) {
           selection.startedFromText = true;
@@ -1319,12 +1323,12 @@ class Workspace {
           input.select();
           selection.changed = true;
         }
-        const left = e.key === "ArrowLeft", extend = e.shiftKey;
         if (selection.point) {
-          selection.point.edits.push({ left, extend });
+          selection.point.edits.push(motion ? { motion, extend } : { left, extend });
           return;
         }
-        this.moveLabelCaret(selection, left, extend);
+        if (motion) selection.point = { motion, extend, edits: [] };
+        else this.moveLabelCaret(selection, left, extend);
         this.previewLabel(selection);
         return;
       }
@@ -1410,10 +1414,10 @@ class Workspace {
   replayLabelEdits(selection, point) {
     delete selection.point;
     const { input } = selection;
-    for (const [i, { inputType, data, left, extend, click }] of point.edits.entries()) {
-      if (click) {
+    for (const [i, { inputType, data, left, extend, click, motion }] of point.edits.entries()) {
+      if (click || motion) {
         const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
-        selection.point = { ...click, anchor: click.shift ? anchor : null, edits: point.edits.slice(i + 1),
+        selection.point = { ...click, motion, extend, anchor: click?.shift ? anchor : null, edits: point.edits.slice(i + 1),
           command: point.command, tab: point.tab };
         this.previewLabel(selection);
         return;
@@ -1454,7 +1458,14 @@ class Workspace {
     try {
       while (this.textSelection === selection && selection.next && !this.retainingLabel) {
         const point = selection.point;
-        const request = point ? { ...selection.next, op: "draftPoint", x: point.x, y: point.y, word: point.word } : selection.next;
+        const request = selection.next;
+        if (point?.motion) {
+          const reverse = input.selectionDirection === "backward";
+          Object.assign(request, { op: "draftMove", motion: point.motion, extend: point.extend,
+            offset: reverse ? request.start : request.end, anchor: reverse ? request.end : request.start });
+        } else if (point) {
+          Object.assign(request, { op: "draftPoint", x: point.x, y: point.y, word: point.word });
+        }
         selection.next = null;
         try {
           // Only one response handler owns the worker. A commit can follow
@@ -1468,7 +1479,7 @@ class Workspace {
             if (input.value === request.text && !selection.preedit && selection.changed) {
               const cursor = result.offset, anchor = result.anchor ?? point.anchor ?? cursor;
               if (point.move) {
-                selection.point = { ...point, word: false, ...point.move, move: null, anchor };
+                selection.point = { ...point, motion: null, word: false, ...point.move, move: null, anchor };
                 this.previewLabel(selection);
                 continue;
               }
