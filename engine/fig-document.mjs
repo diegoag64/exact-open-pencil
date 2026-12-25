@@ -1038,7 +1038,7 @@ function selectAdjacentFrame(page, selection, step) {
 
 // Measure against the live paragraph used during editing. Saved glyphs can
 // have different metrics when their original font is unavailable.
-async function textPoint({ id, x, y, op, text }, page) {
+async function textPoint({ id, x, y, op, text, word }, page) {
   const node = graph.getNode(id);
   if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
@@ -1057,6 +1057,10 @@ async function textPoint({ id, x, y, op, text }, page) {
     editor.setRenderer(renderer);
     try {
       editor.start(label);
+      if (op === "draftPoint" && word === true) {
+        editor.selectWordAt(local.x, local.y);
+        return { id, offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
+      }
       editor.setCursorAt(local.x, local.y);
       const caret = editor.getCaretRect();
       // Core can resolve an ellipsis to a valid offset beyond the visible line.

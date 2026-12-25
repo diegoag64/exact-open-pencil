@@ -14777,6 +14777,40 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function labelWords(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const input = tab.locator("textarea.label-input:focus");
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 105, y: f + 130 };
+    });
+    const word = async (y, start, end) => {
+      await canvas.dblclick({ position: { x: position.x, y: position.y + y } });
+      await tab.waitForFunction(({ el, start, end }) =>
+        el.selectionStart === start && el.selectionEnd === end, { el: await input.elementHandle(), start, end });
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await word(0, 0, 4);
+    await tab.keyboard.type("Go");
+    assert.equal(await input.inputValue(), "Go 0");
+    await word(34, 3, 4);
+    await tab.keyboard.type("now");
+    assert.equal(await input.inputValue(), "Go now");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    assert.equal(await text(), "Go now");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Turn 0");
+    console.log(engine, "select a word on the original and draft, replace both and undo");
+  });
+}
+
 async function labelClicks(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const input = tab.locator("textarea.label-input:focus");
@@ -17478,6 +17512,7 @@ async function paintOverlap(browser, engine) {
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
+  await labelWords(browser, engine);
   await labelClicks(browser, engine);
   await labelArrows(browser, engine);
   await composeLabel(browser, engine);

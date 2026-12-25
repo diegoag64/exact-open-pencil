@@ -1333,11 +1333,11 @@ class Workspace {
     if (rejected !== undefined) input.select();
     this.paint();
   }
-  placeLabelCaret(canvas, pane, event) {
+  placeLabelCaret(canvas, pane, event, word = false) {
     const selection = this.textSelection;
     if (selection?.canvas !== canvas || selection.preedit || (!selection.plain && !selection.changed) ||
         selection.input.hasAttribute("aria-invalid") || event.button || this.hand || this.zoomKey ||
-        !event.isPrimary || this.busy || pane.scale < minZoom) return false;
+        (!word && !event.isPrimary) || this.busy || pane.scale < minZoom) return false;
     const row = this.selected();
     const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
     const local = new DOMMatrix(selection.axes).inverse().transformPoint({ x: x - row.x, y: y - row.y });
@@ -1351,7 +1351,7 @@ class Workspace {
     }
     const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
     if (!selection.point?.edits.length) {
-      selection.point = { x, y, anchor: event.shiftKey ? anchor : null, edits: [] };
+      selection.point = { x, y, word, anchor: event.shiftKey ? anchor : null, edits: [] };
       this.previewLabel(selection);
     }
     return true;
@@ -1392,7 +1392,7 @@ class Workspace {
     try {
       while (this.textSelection === selection && selection.next && !this.retainingLabel) {
         const point = selection.point;
-        const request = point ? { ...selection.next, op: "draftPoint", x: point.x, y: point.y } : selection.next;
+        const request = point ? { ...selection.next, op: "draftPoint", x: point.x, y: point.y, word: point.word } : selection.next;
         selection.next = null;
         try {
           // Only one response handler owns the worker. A commit can follow
@@ -1404,7 +1404,7 @@ class Workspace {
           if (point) {
             if (this.textSelection !== selection || selection.point !== point) continue;
             if (input.value === request.text && !selection.preedit && selection.changed) {
-              const cursor = result.offset, anchor = point.anchor ?? cursor;
+              const cursor = result.offset, anchor = result.anchor ?? point.anchor ?? cursor;
               input.setSelectionRange(Math.min(anchor, cursor), Math.max(anchor, cursor),
                 cursor < anchor ? "backward" : "forward");
             }
@@ -3694,6 +3694,10 @@ class Workspace {
     };
     let choosingLayer;
     c.ondblclick = async e => {
+      if (this.textSelection?.canvas === c) {
+        this.placeLabelCaret(c, pane, e, true);
+        return;
+      }
       if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
       const hit = this.canvasHit(index, e, false, true);
