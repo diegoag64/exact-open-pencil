@@ -14881,10 +14881,90 @@ async function labelFormatKeys(browser, engine) {
     await wait(14);
     assert.deepEqual(await content(), original);
     await holdFormat();
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.evaluate(() => window.releaseFormat());
+    await wait(17);
+    assert.deepEqual(await content(), ["AB test", "NONE", [6, 2, 2, 2, 2, 2, 2]]);
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("undo").click();
+    await wait(18);
+    assert.deepEqual(await content(), original);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftMove") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseEnd = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("End");
+    await tab.waitForFunction(() => !!window.releaseEnd);
+    await tab.keyboard.type("X");
+    await tab.keyboard.press("ControlOrMeta+u");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseEnd());
+    await tab.waitForFunction(el => el.value === "AB testX", await input.elementHandle());
+    await tab.keyboard.press("Escape");
+    await wait(19);
+    assert.deepEqual(await content(), ["AB testX", "NONE", [4, 0, 0, 2, 2, 2, 2, 2]]);
+    await tab.getByTestId("undo").click();
+    await wait(20);
+    assert.deepEqual(await content(), original);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("AB tent");
+    await tab.keyboard.press("ControlOrMeta+u");
+    await wait(22);
+    assert.deepEqual(await content(), ["AB tent", "UNDERLINE", Array(7).fill(4)]);
+    await tab.keyboard.press("Escape");
+    for (const revision of [23, 24]) {
+      await tab.getByTestId("undo").click();
+      await wait(revision);
+    }
+    assert.deepEqual(await content(), original);
+    await holdFormat();
+    await tab.keyboard.type("X");
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseFormat());
+    await wait(28);
+    assert.deepEqual(await content(), ["X", "NONE", [5]]);
+    for (const revision of [29, 30]) {
+      await tab.getByTestId("undo").click();
+      await wait(revision);
+    }
+    assert.deepEqual(await content(), original);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("AB tent");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseReplacement = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("ControlOrMeta+s");
+    await tab.waitForFunction(() => !!window.releaseReplacement);
+    await tab.keyboard.press("ControlOrMeta+u");
+    await tab.evaluate(() => window.releaseReplacement());
+    await wait(32);
+    assert.deepEqual(await content(), ["AB tent", "UNDERLINE", Array(7).fill(4)]);
+    await tab.keyboard.press("Escape");
+    for (const revision of [33, 34]) {
+      await tab.getByTestId("undo").click();
+      await wait(revision);
+    }
+    assert.deepEqual(await content(), original);
+    await holdFormat();
     await tab.keyboard.type("XY");
     await tab.keyboard.press("ControlOrMeta+s");
     await tab.evaluate(() => window.releaseFormat());
-    await tab.locator('[data-revision="16"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="36"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), ["XY", "NONE", [5, 5]]);
     await input.waitFor();
     await tab.keyboard.press("Escape");

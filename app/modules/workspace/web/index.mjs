@@ -1328,12 +1328,12 @@ class Workspace {
         point.edits.push(...point.redo.pop());
         return true;
       }
-      if (redo) return point.edits.some(edit => edit.inputType);
-      const last = point.edits.findLastIndex(edit => edit.inputType);
+      if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
+      const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle);
       if (last < 0) return false;
       let first = last;
       const type = point.edits[last].inputType;
-      while (first && point.edits[first - 1].inputType === type) first--;
+      while (type && first && point.edits[first - 1].inputType === type) first--;
       (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
       return true;
     };
@@ -1342,15 +1342,17 @@ class Workspace {
     const undoSaved = event => {
       const rich = selection.rich;
       if (!rich || selection.point?.edits.length) return false;
+      // History must stay between the shortcuts it separates. Native
+      // history still owns any input typed after the most recent toggle.
+      if (selection.formats && (!rich.steps.length || rich.steps.at(-1) === selection.formatTail)) {
+        event.preventDefault();
+        if (event.type === "keydown" || !rich.undoing) selection.formats.push({ history: "undo" });
+        return true;
+      }
       if (rich.saving && rich.steps.length === rich.saving.length &&
           rich.saving.every((edit, i) => edit === rich.steps[i].change)) {
         event.preventDefault();
         if (event.type === "keydown" || !rich.undoing) rich.undoOnCommit = true;
-        return true;
-      }
-      if (selection.formats && !rich.steps.length) {
-        event.preventDefault();
-        if (event.type === "keydown" || !rich.undoing) selection.undoFormat = true;
         return true;
       }
       if (!rich.saved || rich.steps.length) return false;
@@ -1735,9 +1737,11 @@ class Workspace {
           const draft = label.rich;
           const saved = intent.changes;
           if (this.state.revision !== before.revision) draft.saved = true;
-          if (saved.every((change, i) => draft.steps[i]?.change === change))
+          if (saved?.every((change, i) => draft.steps[i]?.change === change))
             draft.steps.splice(0, saved.length);
           else {
+            // A first shortcut can promote a whole-label replacement to
+            // a rich draft while Save is still committing the plain text.
             draft.steps.length = draft.redo.length = 0;
             draft.value = text;
             recordLabelChange(label);
@@ -1748,47 +1752,64 @@ class Workspace {
   }
   formatLabel(label, toggle) {
     if (label.point) {
+      delete label.point.redo;
       label.point.edits.push({ toggle });
       return;
     }
-    if ((this.busy && !label.formats) || label.input.hasAttribute("aria-invalid") || (!label.changed && label.text.includes("\r"))) return;
+    if ((this.busy && !this.retainingLabel) || label.input.hasAttribute("aria-invalid") || (!label.changed && label.text.includes("\r"))) return;
     beginLabelRange(label);
     if (!label.rich) {
       // The first range style turns even a plain label into rich text.
-      label.rich = { value: label.text, steps: [], redo: [] };
+      label.rich = { value: label.text, steps: [], redo: [], range: { start: 0, end: label.text.length } };
       recordLabelChange(label);
     }
     const { value, selectionStart, selectionEnd } = label.input;
     const action = { toggle, start: selectionStart, end: selectionEnd, value, steps: label.rich.steps.slice() };
+    label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
     label.formats = [action];
-    return this.run(async () => {
-      try {
-        while (label.formats.length && !this.closed) {
-          const { toggle, start, end, value, steps } = label.formats.shift();
-          // Commit only the input that preceded this shortcut. The user
-          // can keep typing or send another shortcut during measurement.
-          const pending = new Set(label.rich.steps);
-          const changes = steps.filter(step => pending.has(step)).map(step => step.change);
-          if (changes.length) await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
-          if (this.closed || value !== label.text) break;
-          const revision = this.state.revision;
-          try {
-            await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end });
-          } finally {
-            if (!this.closed && this.state.revision !== revision) {
-              if (label.undoFormat) label.undoAfterSave = true;
-              label.rich.saved = label.startedFromText = true;
-              label.rich.redo.length = 0;
-              this.previewLabel(label);
-            }
+    // A retained Save drains shortcuts after writing its own snapshot.
+    if (!this.busy) return this.run(() => this.drainFormats(label), false, false, true);
+  }
+  async drainFormats(label) {
+    let available = 0;
+    try {
+      while (label.formats.length && !this.closed) {
+        const { toggle, start, end, value, steps, history } = label.formats.shift();
+        if (history) {
+          // Never undo a different document action for a no-op toggle.
+          if (!available) continue;
+          await this.applyOnce({ kind: history });
+          available--;
+          this.previewLabel(label);
+          if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
+          continue;
+        }
+        // Commit only the input that preceded this shortcut. The user
+        // can keep typing or send another shortcut during measurement.
+        const pending = new Set(label.rich.steps);
+        const changes = steps.filter(step => pending.has(step)).map(step => step.change);
+        if (changes.length) {
+          await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
+          available = 0;
+        }
+        if (this.closed || value !== label.text) break;
+        const revision = this.state.revision;
+        try {
+          await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end });
+        } finally {
+          if (!this.closed && this.state.revision !== revision) {
+            available++;
+            label.rich.saved = label.startedFromText = true;
+            label.rich.redo.length = 0;
+            this.previewLabel(label);
           }
         }
-      } finally {
-        delete label.undoFormat;
-        delete label.formats;
       }
-    }, false, false, true);
+    } finally {
+      delete label.formatTail;
+      delete label.formats;
+    }
   }
   finishLabelInput() {
     const selection = this.textSelection;
@@ -2369,8 +2390,12 @@ class Workspace {
       const label = this.textSelection;
       const text = label?.preedit ? (label.preedit.changed ? label.preedit.value : label.text) : label?.input.value;
       const intent = label?.changed && labelIntent(label, text);
-      if (intent) await this.commitLabel(label, intent);
-      if (!this.closed) await this.save();
+      try {
+        if (intent) await this.commitLabel(label, intent);
+        if (!this.closed) await this.save();
+      } finally {
+        if (label?.formats) await this.drainFormats(label);
+      }
     }, false, false, true);
     if (name === "rectangle") {
       this.apply({ kind: "create", name: "Port witness", x: 16, y: 20, width: 80, height: 60 });
