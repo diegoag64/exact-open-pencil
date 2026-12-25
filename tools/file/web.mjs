@@ -15225,6 +15225,51 @@ async function labelListKeys(browser, engine) {
   });
 }
 
+async function labelLinkField(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    await canvas.click({ position });
+    const field = tab.getByRole("textbox", { name: "Link", exact: true });
+    const check = async (revision, link) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.equal(await field.inputValue(), link);
+      const links = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const label = graph.getChildren(graph.getPages()[0].id)[1];
+        return Array.from(label.text, (_, i) => label.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style.hyperlink?.value ?? "");
+      });
+      assert.deepEqual(links, Array(7).fill(link));
+    };
+    await field.waitFor();
+    await field.fill("invalid link");
+    await field.press("Enter");
+    assert.equal(await field.getAttribute("aria-invalid"), "true");
+    await field.press("Escape");
+    await check(0, "");
+    await field.fill("example.invalid/docs");
+    await field.press("Enter");
+    await check(1, "https://example.invalid/docs");
+    await tab.locator("#design-panel").screenshot({ path: capture + "/" + engine + "-link-panel.png" });
+    await field.fill("test@example.invalid");
+    await field.press("Tab");
+    await check(2, "mailto:test@example.invalid");
+    await tab.getByRole("button", { name: "Remove link" }).click();
+    await check(3, "");
+    await tab.getByTestId("undo").click();
+    await check(4, "mailto:test@example.invalid");
+    await field.fill("save.invalid");
+    await field.press("ControlOrMeta+s");
+    await tab.locator('[data-revision="5"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await check(5, "https://save.invalid");
+    await canvas.click({ position: { ...position, y: position.y + 90 } });
+    await tab.waitForFunction(el => el.value === "", await field.elementHandle());
+    console.log(engine, "whole-label link field, invalid, revert, normalize, remove, undo, save and switch");
+  }, { persistent: true });
+}
+
 async function labelFormatKeys(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -19113,6 +19158,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
+  await labelLinkField(browser, engine);
   await labelFormatKeys(browser, engine);
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);

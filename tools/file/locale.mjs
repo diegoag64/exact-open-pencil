@@ -14,10 +14,11 @@ import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/command
 import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
 import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/panels/libraries.ts";
+import { typographyPanelMessageDefaults } from "./packages/vue/src/i18n/messages/panels/typography.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -135,6 +136,9 @@ for (const code of AVAILABLE_LOCALES) {
     assert(names.every(Boolean) && new Set(names).size === paths.length, code + " " + field);
   }
   if (code !== "en") assert(paneNames(code, "left").close.startsWith(menu.closeView));
+  const typography = code === "en" ? typographyPanelMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels/typography.json`).json();
+  assert.deepEqual(textLinkLabels[code], [typography.link, typography.linkPlaceholder, typography.removeLink]);
   const panels = code === "en" ? panelMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels.json`).json();
   for (const key of ["layers", "pages", "design", "position", "noSelection"])

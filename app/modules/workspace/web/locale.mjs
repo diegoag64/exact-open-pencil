@@ -434,6 +434,21 @@ const revisionLabels = {
   "zh-CN": ["版本", { other: "个节点" }],
 };
 
+export const textLinkLabels = {
+  "en": ["Link", "Paste a link", "Remove link"],
+  "ar": ["رابط", "الصق رابطًا", "إزالة الرابط"],
+  "de": ["Link", "Link einfügen", "Link entfernen"],
+  "es": ["Enlace", "Pega un enlace", "Quitar enlace"],
+  "fr": ["Lien", "Coller un lien", "Retirer le lien"],
+  "it": ["Collegamento", "Incolla un collegamento", "Rimuovi collegamento"],
+  "ja": ["リンク", "リンクを貼り付け", "リンクを削除"],
+  "ko": ["링크", "링크 붙여넣기", "링크 제거"],
+  "pl": ["Odnośnik", "Wklej odnośnik", "Usuń odnośnik"],
+  "pt-BR": ["Link", "Cole um link", "Remover link"],
+  "ru": ["Ссылка", "Вставьте ссылку", "Убрать ссылку"],
+  "zh-CN": ["链接", "粘贴链接", "移除链接"],
+};
+
 export function editorFormatter(code) {
   const [label, forms] = revisionLabels[code];
   const numbers = new Intl.NumberFormat(code);

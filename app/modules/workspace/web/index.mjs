@@ -9,10 +9,10 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
@@ -846,6 +846,14 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <div class="text-link" hidden>
+            <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
+            <button type="button" data-property="remove-text-link" hidden>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M9 3v3M3 9h3m9 12v-3m6-3h-3M8 11l-4 4a4 4 0 0 0 5 5l4-4m-2-8 4-4a4 4 0 0 1 5 5l-4 4"/>
+              </svg>
+            </button>
+          </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
@@ -1007,6 +1015,19 @@ class Workspace {
       }
     };
     this.file = this.find('[type="file"]');
+    this.linkGroup = this.find(".text-link");
+    this.linkInput = this.linkGroup.querySelector("input");
+    this.unlink = this.linkGroup.querySelector("button");
+    this.linkInput.onkeydown = e => {
+      if (e.isComposing || !["Escape", "Enter"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") this.inspectLink();
+      else if (!e.repeat) this.commitLink();
+    };
+    this.linkInput.onblur = () => this.commitLink();
+    this.unlink.onpointerdown = e => e.preventDefault();
+    this.unlink.onclick = () => this.commitLink(true);
     this.fields = [...root.querySelectorAll('[type="number"]')];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
@@ -1389,6 +1410,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
+    this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
       input.setAttribute("aria-invalid", "true");
@@ -1981,6 +2003,7 @@ class Workspace {
       selection.canvas.releasePointerCapture(selection.drag.pointer);
     selection.input.onblur = null;
     selection.input.remove();
+    this.inspectLink();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
     selection.raster?.bitmap.close();
     if (repaint) this.paint();
@@ -2115,6 +2138,11 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
+    const [link, placeholder, removeLink] = textLinkLabels[code];
+    this.linkGroup.querySelector("span").textContent = link;
+    this.linkInput.placeholder = placeholder;
+    this.unlink.setAttribute("aria-label", removeLink);
+    this.unlink.title = removeLink;
     const modifier = appleKeys ? "Cmd" : "Ctrl";
     this.find(".restore-panels button").textContent = showUiLabels[code].replace("{shortcut}", modifier + " + Backslash");
     this.find(".drawer-grip").setAttribute("aria-label", this.panelText.navigation);
@@ -2382,7 +2410,7 @@ class Workspace {
       this.finishLabelInput();
     // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
     if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign"].includes(name) &&
-        this.fields.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
+        [...this.fields, this.linkInput].includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
     // Like their keys, these need no reply from the document worker.
     if (name === "toggleCanvasAid") {
       if (this.closed || !this.state || this.state.tour) return;
@@ -3201,7 +3229,28 @@ class Workspace {
         .filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
       : row?.name ?? this.panelText.noSelection;
   }
+  inspectLink() {
+    const link = this.state?.textLink;
+    this.linkGroup.hidden = !this.state?.textTarget || !!this.textSelection;
+    this.linkInput.disabled = this.busy || link?.type === "NODE";
+    this.linkInput.value = link?.value ?? "";
+    this.linkInput.removeAttribute("aria-invalid");
+    this.unlink.hidden = !link;
+    this.unlink.disabled = this.busy;
+  }
+  commitLink(remove = false) {
+    const id = this.state?.textTarget, current = this.state?.textLink;
+    if (!id || this.busy || this.linkGroup.hidden || (!remove && current?.type === "NODE")) return;
+    const input = remove ? "" : this.linkInput.value;
+    if (!remove && input === (current?.value ?? "")) return this.inspectLink();
+    if (!input.isWellFormed() || input.includes("\0") || linkFromInput(input) === undefined) {
+      this.linkInput.setAttribute("aria-invalid", "true");
+      return;
+    }
+    this.apply({ kind: "formatText", id, toggle: "link", start: 0, end: 0, input });
+  }
   inspect() {
+    this.inspectLink();
     this.publishHistory();
     const row = this.selected();
     this.updateSelectionName(row);

@@ -19,7 +19,7 @@ import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { TextEditor, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
+import { TextEditor, getStyleAt, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -597,7 +597,11 @@ async function projection(index = chapter, prepared) {
   if (!chapters) {
     if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
       state.textTarget = state.selection[0];
-      const paragraphs = graph.getNode(state.textTarget).textParagraphs;
+      const node = graph.getNode(state.textTarget);
+      const link = getStyleAt(node.styleRuns, 0).hyperlink;
+      if (link) state.textLink = link.type === "NODE"
+        ? { type: link.type, value: graph.getNode(link.value)?.name ?? link.value } : link;
+      const paragraphs = node.textParagraphs;
       if (paragraphs.some(style => style.listType !== "NONE")) state.listParagraphs = paragraphs;
     }
     hitRows(state.rows);
