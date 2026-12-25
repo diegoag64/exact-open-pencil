@@ -36,10 +36,10 @@ async function textStyles(name) {
   return graph.getChildren(frame.id).map(node => {
     const { text, fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns,
       leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize,
-      textDecoration, textDecorationStyle, textDecorationThickness, textDecorationSkipInk, textUnderlineOffset } = node;
+      textDecoration, textDecorationStyle, textDecorationThickness, textDecorationSkipInk, textUnderlineOffset, textParagraphs, listSpacing } = node;
     return { text, fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns,
       leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize,
-      textDecoration, textDecorationStyle, textDecorationThickness, textDecorationSkipInk, textUnderlineOffset };
+      textDecoration, textDecorationStyle, textDecorationThickness, textDecorationSkipInk, textUnderlineOffset, textParagraphs, listSpacing };
   });
 }
 const reference = await textStyles("axes");
@@ -82,3 +82,13 @@ assert.equal(decorations[5].textUnderlineOffset, 5);
 assert.deepEqual(decorations[6].styleRuns.map(run => run.style.textDecoration), ["UNDERLINE", "STRIKETHROUGH"]);
 for (const engine of ["chromium", "webkit"])
   assert.deepEqual(await textStyles(engine + "-decorations-saved"), decorations, engine + " saved text decorations");
+
+const lists = await textStyles("lists");
+const unordered = { listType: "UNORDERED", indentation: 1 };
+const ordered = { listType: "ORDERED", indentation: 1 };
+assert.deepEqual(lists.map(line => line.textParagraphs), [[], [unordered, unordered], [ordered, ordered],
+  [unordered, { ...unordered, indentation: 2 }], [ordered, { ...ordered, indentation: 2 }],
+  [unordered, unordered], [ordered, unordered]]);
+assert.equal(lists[5].listSpacing, 6);
+for (const engine of ["chromium", "webkit"])
+  assert.deepEqual(await textStyles(engine + "-lists-saved"), lists, engine + " saved lists");

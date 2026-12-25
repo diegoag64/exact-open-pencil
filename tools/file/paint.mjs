@@ -1228,7 +1228,7 @@ const featureStyles = [{}, feature("CALT", false), feature("TNUM"), feature("ZER
 
 // Identical text in all seven rows. The first row is the control. On Mac
 // sample only solid pixels where ignoring a style draws the opposite color.
-async function styledLines(name, text, styles, expectedDifferences) {
+async function styledLines(name, text, styles, expectedDifferences, sampleControls = {}) {
   const graph = new SceneGraph();
   const frame = graph.createNode("FRAME", graph.getPages()[0].id, {
     name, width: 850, height: 340, fills: [ink(1, 1, 1)] });
@@ -1250,9 +1250,8 @@ async function styledLines(name, text, styles, expectedDifferences) {
     if (minimum ? differences < minimum : differences !== 0)
       throw Error(name + " line " + line + " differs from the control at " + differences + " pixels");
     if (!minimum) continue;
-    // Compare spacing changes with trimmed text, whose first line is
-    // identical. The samples must distinguish the second baseline.
-    const control = name === "leading" && (line === 4 || line === 5) ? 48 : 0;
+    // Use the closest control so samples distinguish markers and second-line changes.
+    const control = (sampleControls[line] ?? 0) * 48;
     // Slashed zero and decorations only add ink.
     const addsInk = name === "decorations" || (name === "features" && line === 3);
     for (const dark of addsInk ? [true] : [true, false]) {
@@ -1277,7 +1276,7 @@ const trim = { leadingTrim: "CAP_HEIGHT" };
 const lineStyles = [{}, trim, { ...trim, textAlignVertical: "CENTER" }, { ...trim, textAlignVertical: "BOTTOM" },
   { ...trim, lineHeight: pixelLength(25.3) }, { ...trim, paragraphSpacing: 8 }, { lineHeight: percentLength(140) }]
   .map(style => ({ fontSize: 16, fontWeight: 900, textAutoResize: "NONE", lineHeight: percentLength(110), ...style }));
-await styledLines("leading", "HELLO 75\nHELLO 50", lineStyles, [0, 1000, 1000, 1000, 1000, 1000, 1000]);
+await styledLines("leading", "HELLO 75\nHELLO 50", lineStyles, [0, 1000, 1000, 1000, 1000, 1000, 1000], { 4: 1, 5: 1 });
 
 const underline = { textDecoration: "UNDERLINE", textDecorationThickness: 5 };
 const strike = { textDecoration: "STRIKETHROUGH", textDecorationThickness: 5 };
@@ -1285,6 +1284,16 @@ const decorations = [{}, underline, strike, { ...underline, textDecorationStyle:
   { ...underline, textDecorationStyle: "WAVY" }, { ...underline, textDecorationSkipInk: false, textUnderlineOffset: 5 },
   { styleRuns: [{ start: 0, length: 5, style: underline }, { start: 6, length: 6, style: strike }] }].map(style => ({ fontSize: 34, ...style }));
 await styledLines("decorations", "Happy glyphs again", decorations, [0, 900, 700, 400, 900, 900, 500]);
+
+const bullet = { listType: "UNORDERED", indentation: 1 };
+const ordered = { listType: "ORDERED", indentation: 1 };
+const listStyles = [{}, { textParagraphs: [bullet, bullet] }, { textParagraphs: [ordered, ordered] },
+  { textParagraphs: [bullet, { ...bullet, indentation: 2 }] },
+  { textParagraphs: [ordered, { ...ordered, indentation: 2 }] },
+  { textParagraphs: [bullet, bullet], listSpacing: 6 },
+  { textParagraphs: [ordered, bullet] }].map(style => ({ fontWeight: 900, fontSize: 16, textAutoResize: "NONE", ...style }));
+await styledLines("lists", "Happy glyphs\nHappy again", listStyles, [0, 2000, 2000, 2000, 2000, 2000, 2000],
+  { 2: 1, 3: 1, 4: 2, 5: 1, 6: 2 });
 
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each
 // from a canvas, which here gives a flat color to show where it lands.
