@@ -170,7 +170,7 @@ def bundle(work, engine, fixed, entry, output):
     ], cwd=work, check=True)
     for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
                   "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
-                  "core/assets/InterVariable-Italic.ttf", "core/assets/CaveatVariable.woff2",
+                  "core/assets/InterVariable-Italic.ttf", "core/assets/Inter-SemiBold.ttf", "core/assets/CaveatVariable.woff2",
                   "core/assets/Inter-OFL.txt", "core/assets/Caveat-OFL.txt", "core/assets/OpenPencilEmojiMetrics-OFL.txt",
                   "core/assets/OpenPencilEmojiMetrics-Regular.ttf", "core/assets/NotoNaskhArabic-Regular.ttf"]:
         shutil.copy(SOURCE / "packages" / asset, engine)

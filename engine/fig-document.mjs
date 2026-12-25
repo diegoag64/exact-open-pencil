@@ -23,11 +23,16 @@ import { bindDocument, frameTypes } from "./session.mjs";
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
 // Core loads its other bundled fonts when text first needs them, but finds no
-// window in a worker and looks for them on disk.
-fontManager.fetchBundledFont = async url => {
-  const response = await fetch(asset(url.replace(/^\//, "")));
-  if (!response.ok) throw Error("Cannot load " + url);
-  return response.arrayBuffer();
+// window in a worker and looks for them on disk. Styles that load together
+// share one file, as in Core.
+const fontRequests = new Map();
+fontManager.fetchBundledFont = url => {
+  if (!fontRequests.has(url)) fontRequests.set(url, (async () => {
+    const response = await fetch(asset(url.replace(/^\//, "")));
+    if (!response.ok) throw Error("Cannot load " + url);
+    return response.arrayBuffer();
+  })().finally(() => fontRequests.delete(url)));
+  return fontRequests.get(url);
 };
 fontManager.setOnlineFontProviders({
   google: false,

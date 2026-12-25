@@ -529,7 +529,7 @@ struct Failure: LocalizedError {
 // Only these packaged resources are addressable. No user paths or network bridge.
 private final class Assets: NSObject, WKURLSchemeHandler {
   static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm",
-                      "InterVariable.ttf", "InterVariable-Italic.ttf", "CaveatVariable.woff2",
+                      "InterVariable.ttf", "InterVariable-Italic.ttf", "Inter-SemiBold.ttf", "CaveatVariable.woff2",
                       "OpenPencilEmojiMetrics-Regular.ttf", "NotoNaskhArabic-Regular.ttf"]
   static let folder = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle")
   func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {

@@ -7,6 +7,7 @@ import { resolve, extname } from "node:path";
 
 const [source, dist, fixture, capture] = process.argv.slice(2);
 const { chromium, webkit } = await import(source + "/node_modules/@playwright/test/index.mjs");
+const fontRequests = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   const file = resolve(dist, "." + (path === "/" ? "/index.html" : path === "/demo/" ? "/demo/index.html" : path));
@@ -25,6 +26,7 @@ const server = createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
+  if (/\.(ttf|woff2)$/.test(file)) fontRequests.push(path.split("/").pop() + " " + res.statusCode);
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
@@ -14543,7 +14545,12 @@ async function paintFaces(browser, engine) {
   const want = await readFile(capture + "/overlap-faces.rgba");
   let name = "faces";
   for (let round = 0; round < 2; round++) {
+    fontRequests.length = 0;
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      // Styles that share a file ask for it once, and every file is there.
+      assert.deepEqual([...fontRequests].sort(), ["CaveatVariable.woff2 200", "Inter-SemiBold.ttf 200",
+        "InterVariable-Italic.ttf 200", "InterVariable.ttf 200", "NotoNaskhArabic-Regular.ttf 200",
+        "OpenPencilEmojiMetrics-Regular.ttf 200"], engine + " font files round " + round);
       const got = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         if (a !== 1) throw Error("Expected unit scale");
