@@ -816,7 +816,7 @@ waves.createNode("RECTANGLE", waves.getPages()[0].id, {
 });
 for (const mixed of [false, true]) {
   const page = waves.addPage(mixed ? "Mixed" : "Wave");
-  for (const [index, type] of (mixed ? ["WaveDistortion", "Twirl"] : ["WaveDistortion"]).entries()) {
+  for (const [index, type] of (mixed ? ["WaveDistortion", "Ascii"] : ["WaveDistortion"]).entries()) {
     const { effect, shader } = createShaderEffect({ components: [{ type }] });
     waves.images.set(shader.image, posterBytes);
     const node = waves.createNode("RECTANGLE", page.id, {
@@ -982,11 +982,11 @@ stackCard(stackedPage, "Once", 0, [waveOf()]);
 stackCard(stackedPage, "Twice", 60, [waveOf(), waveOf()]);
 stackCard(stackedPage, "One hidden", 120, [waveOf(), hidden]);
 // The port cannot draw the first effect here, so the saved frame must stay.
-const twirl = waveOf({ components: [{ type: "Twirl" }] }), over = waveOf();
+const twirl = waveOf({ components: [{ type: "Ascii" }] }), over = waveOf();
 stacked.images.set(over.shader.image, posterBytes);
 stackCard(stacked.addPage("Kept").id, "Kept", 0, [twirl, over], { fills: [ink(1, 0, 0)] });
 // These two effects share a picture, so after import both read as waves.
-const pair = [waveOf({ components: [{ type: "Twirl" }] }), waveOf()];
+const pair = [waveOf({ components: [{ type: "Ascii" }] }), waveOf()];
 for (const { shader } of pair) stacked.images.set(shader.image, posterBytes);
 stackCard(stacked.addPage("Shared").id, "Shared", 0, pair, { fills: [ink(1, 0, 0)] });
 // The first effect of one layer has the same picture as another layer's frame.
@@ -1168,6 +1168,28 @@ retry.updateNode(retryCard.id, { pluginData: withShaderPaints(retryCard, retryCa
 retry.createNode("TEXT", retry.createNode("FRAME", retry.addPage("Bold").id, { name: "Bold", width: 100, height: 40, fills: [ink(1, 1, 1)] }).id, {
   name: "Bold", text: "Bold", fontFamily: "Inter", fontWeight: 700, fontSize: 20, width: 60, height: 24, fills: [ink(0, 0, 0)] });
 await Bun.write(path + "-retry.fig", (await figFormat.writeDocument(retry)).data);
+
+// Effects with known results, two effects in both orders, custom settings the
+// port must not draw, then one small card for every effect it does draw.
+const everyGraph = new SceneGraph();
+everyGraph.images.set(posterHash, posterBytes);
+function filterCard(page, x, y, components, saved) {
+  const effects = components.map(component => waveOf({ components: [component] }));
+  const name = components.map(({ type }) => type).join(" ") || "Plain";
+  const card = everyGraph.createNode("RECTANGLE", page, { name, x, y, width: 40, height: 20,
+    fills: [saved ? ink(1, 0, 0) : imageFill(posterHash)], effects: effects.map(item => item.effect) });
+  if (saved) everyGraph.images.set(effects.at(-1).shader.image, posterBytes);
+  everyGraph.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, effects.map(item => item.shader), card.effects) });
+}
+for (const [i, types] of [[], ["Invert"], ["Grayscale"], ["Twirl"], ["Invert", "Duotone"], ["Duotone", "Invert"]].entries())
+  filterCard(everyGraph.getPages()[0].id, 60 * i, 0, types.map(type => ({ type })));
+filterCard(everyGraph.addPage("Settings").id, 0, 0, [{ type: "Grayscale", props: { opacity: 0.5 } }], true);
+const every = (await Bun.file(process.env.EFFECTS).text()).match(/`([^`]+)`/)[1].trim().split(/\s+/);
+for (let i = 0; i < every.length; i += 16) {
+  const page = everyGraph.addPage("Every " + (i / 16 + 1)).id;
+  every.slice(i, i + 16).forEach((type, n) => filterCard(page, 60 * (n % 4), 30 * Math.floor(n / 4), [{ type }]));
+}
+await Bun.write(path + "-every.fig", (await figFormat.writeDocument(everyGraph)).data);
 
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {

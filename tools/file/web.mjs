@@ -14464,6 +14464,70 @@ async function paintRetry(browser, engine) {
   }
 }
 
+// Effects run in order with their default settings.
+async function paintEvery(browser, engine) {
+  let name = "every", first;
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const requests = [];
+      tab.on("request", request => { if (!/^(blob|data):/.test(request.url()) && new URL(request.url()).hostname !== "127.0.0.1") requests.push(request.url()); });
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const cards = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [0, 1, 2, 3, 4, 5].map(i => [...ctx.getImageData(
+          Math.round(e + (60 * i + 1) * a), Math.round(f + a), Math.round(38 * a), Math.round(18 * a)).data]);
+      });
+      const [plain, invert, gray, twirl, invertFirst, duotoneFirst] = cards;
+      const ends = pixels => [pixels.slice(0, 3), pixels.slice(-4, -1)];
+      console.log(engine, "every", round, gpu, JSON.stringify(cards.map(ends)));
+      const near = (got, want) => got.flat().every((value, i) => Math.abs(value - want.flat()[i]) <= 6);
+      assert(near(ends(plain), [[0, 255, 0], [0, 0, 255]]));
+      if (gpu) {
+        assert(near(ends(invert), [[255, 0, 255], [255, 255, 0]]), engine + " invert");
+        assert(ends(gray).every(([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 3), engine + " grayscale");
+        assert(String(twirl) !== String(plain), engine + " twirl");
+        assert(String(invertFirst) !== String(duotoneFirst), engine + " effect order");
+      } else for (const pixels of cards) assert(String(pixels) === String(plain), engine + " fallback");
+      first ??= cards;
+      assert(String(cards) === String(first), engine + " saved filters");
+      const pages = ["Settings", ...(round ? [] : ["Every 1", "Every 2", "Every 3", "Every 4", "Every 5"])];
+      for (const page of pages) {
+        await canvas.press("PageDown");
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+        if (page === "Settings") {
+          assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
+            [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " custom settings " + round);
+          continue;
+        }
+        const missing = await tab.workers()[0].evaluate(page => {
+          const graph = self.viewportTestGraph();
+          return graph.getChildren(graph.getPages().find(({ name }) => name === page).id)
+            .filter(node => !graph.images.has(self.testShaderOfEffect(node, node.effects[0]).image)).map(node => node.name);
+        }, page);
+        console.log(engine, page, "effects not drawn", missing.length);
+        if (gpu) assert.deepEqual(missing, [], engine + " " + page);
+      }
+      assert.deepEqual(requests, [], engine + " loaded something for an effect");
+      for (const page of ["Page 1", ...pages].slice(0, -1).reverse()) {
+        await canvas.press("PageUp");
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+      }
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-every-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -14497,7 +14561,7 @@ async function paintWavePages(browser, engine) {
         assert.equal(cards[0].image, cards[1].image);
         assert.equal(cards[0].image === active, !gpu);
       }
-      assert.deepEqual(cards.map(card => card.type), index === 1 ? ["WaveDistortion"] : ["WaveDistortion", "Twirl"]);
+      assert.deepEqual(cards.map(card => card.type), index === 1 ? ["WaveDistortion"] : ["WaveDistortion", "Ascii"]);
       const poster = [[0, 255, 0, 255], [0, 0, 255, 255]];
       if (index === 2) assert.deepEqual(pixels, [...poster, ...poster]);
       else if (!gpu) assert.deepEqual(pixels.slice(0, 2), poster);
@@ -15683,6 +15747,7 @@ async function paintOverlap(browser, engine) {
   await paintBoxes(browser, engine);
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
+  await paintEvery(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

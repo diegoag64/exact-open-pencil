@@ -1,3 +1,5 @@
+import { drawableEffects } from "./layer-effects.mjs";
+
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
 let queue = import("./fig-document.mjs");
@@ -30,9 +32,9 @@ function pageRasterizer(effectInput) {
   return {
     effectInput,
     render(preset, { width, height }, input) {
-      const type = preset.components[0]?.type, count = preset.components.length;
-      if ((input ? !effectInput || type !== "WaveDistortion" || count > 8 : !procedural.has(type) || count > 1) ||
-          JSON.stringify(preset) !== JSON.stringify({ components: Array(count).fill({ type }) }) ||
+      const types = preset.components.map(({ type }) => type);
+      if ((input ? !effectInput || !drawableEffects(preset) : types.length !== 1 || !procedural.has(types[0])) ||
+          JSON.stringify(preset) !== JSON.stringify({ components: types.map(type => ({ type })) }) ||
           ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 2048)) return null;
       deadline ??= performance.now() + 5000;
       const remaining = deadline - performance.now();
@@ -47,7 +49,7 @@ function pageRasterizer(effectInput) {
         };
         const timer = setTimeout(() => finish(null), remaining);
         port1.onmessage = event => finish(event.data);
-        self.postMessage({ procedural: { type, count, width, height, input } }, [port2]);
+        self.postMessage({ procedural: { types, width, height, input } }, [port2]);
       });
     },
   };

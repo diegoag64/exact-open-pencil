@@ -1654,14 +1654,14 @@ class Workspace {
       this.apply({ kind: name });
     } else this.notice("Nothing to " + name);
   }
-  async drawProcedural(port, { type, count, width, height, input }) {
+  async drawProcedural(port, { types, width, height, input }) {
     let raster, bytes;
     try {
       if (!this.closed && navigator.gpu) {
         const module = await import("./shaders.mjs");
         if (!this.closed) {
           raster = module.createShaderRasterizer();
-          bytes = await raster?.render({ components: Array(count).fill({ type }) }, { width, height }, input);
+          bytes = await raster?.render({ components: types.map(type => ({ type })) }, { width, height }, input);
         }
       }
     } catch {

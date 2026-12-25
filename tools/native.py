@@ -913,7 +913,8 @@ def verify_paint(product, work):
     work.mkdir(exist_ok=True)
     (work / "welcome.done").touch()
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
-                   check=True, env={**os.environ, "PAINT": str(work / "overlap")})
+                   check=True, env={**os.environ, "PAINT": str(work / "overlap"),
+                                           "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_p3_frame(product, work, "wide", 10)
     verify_p3_frame(product, work, "muted", 15)
     (work / "overlap-p3-strips.json").rename(work / "overlap-p3-layers.json")

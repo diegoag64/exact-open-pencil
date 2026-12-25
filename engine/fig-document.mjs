@@ -17,6 +17,7 @@ import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-penc
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { documentFontStatus, fontManager, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
+import { drawableEffects } from "./layer-effects.mjs";
 import { bindDocument, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -623,8 +624,7 @@ function canDrawEffects(page, texts) {
         ++count > 16 || images.size !== shaders.length || paints.length > 8 ||
         !drawablePaints(node) || !drawableContents(node, texts) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
-        chain.preset.components.length > 8 ||
-        chain.preset.components.some(item => JSON.stringify(item) !== '{"type":"WaveDistortion"}')) return false;
+        !drawableEffects(chain.preset)) return false;
   }
   return count > 0;
 }

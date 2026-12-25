@@ -213,7 +213,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False):
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
-                       check=True, env={**os.environ, "PAINT": str(capture / "overlap")})
+                       check=True, env={**os.environ, "PAINT": str(capture / "overlap"),
+                                               "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     if not paint:
         subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
                        env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
