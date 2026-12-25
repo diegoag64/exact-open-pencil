@@ -15028,7 +15028,7 @@ async function labelDeletion(browser, engine) {
       await tab.keyboard.press("ControlOrMeta+z");
       assert.equal(await input.inputValue(), "Hello", "grouped plain deletion");
     }
-    for (const cluster of ["A\u0301", "👩🏽‍💻", "🇰🇷", "한"]) {
+    for (const cluster of ["A\u0301", "👩🏽‍💻", "🇰🇷", "한", "ก็", "क्षि"]) {
       const value = "x" + cluster + "y";
       await input.fill(value);
       await tab.keyboard.press("ArrowLeft");

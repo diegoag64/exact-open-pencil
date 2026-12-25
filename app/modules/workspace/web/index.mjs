@@ -1253,26 +1253,26 @@ class Workspace {
       (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
       return true;
     };
+    const selectCluster = inputType => {
+      // Let the browser delete the selected cluster and record native undo.
+      const { selectionStart: cursor, selectionEnd, value } = input;
+      if (cursor !== selectionEnd) return;
+      // Changing the selection breaks Chromium's grouped delete undo.
+      // Only intervene for clusters spanning multiple UTF-16 units.
+      if (inputType === "deleteContentBackward") {
+        const start = previousGraphemeBoundary(value, cursor);
+        if (cursor - start > 1) input.setSelectionRange(start, cursor);
+      } else if (inputType === "deleteContentForward") {
+        const end = nextGraphemeBoundary(value, cursor);
+        if (end - cursor > 1) input.setSelectionRange(cursor, end);
+      }
+    };
     // The worker may still be shaping the paragraph when typing starts.
     // Keep that input with its click instead of overwriting the old range.
     input.onbeforeinput = event => {
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
-      if (!selection.point) {
-        // Let the browser delete the selected cluster and record native undo.
-        const { selectionStart: cursor, selectionEnd, value } = input;
-        if (cursor !== selectionEnd) return;
-        // Changing the selection breaks Chromium's grouped delete undo.
-        // Only intervene for clusters spanning multiple UTF-16 units.
-        if (inputType === "deleteContentBackward") {
-          const start = previousGraphemeBoundary(value, cursor);
-          if (cursor - start > 1) input.setSelectionRange(start, cursor);
-        } else if (inputType === "deleteContentForward") {
-          const end = nextGraphemeBoundary(value, cursor);
-          if (end - cursor > 1) input.setSelectionRange(cursor, end);
-        }
-        return;
-      }
+      if (!selection.point) return selectCluster(inputType);
       if (inputType === "historyUndo" || inputType === "historyRedo") {
         if (undoQueued(inputType === "historyRedo")) event.preventDefault();
         return;
@@ -1343,6 +1343,9 @@ class Workspace {
         return canvas.onkeydown(e);
       }
       const deleting = (e.key === "Backspace" || e.key === "Delete") && (e.altKey || e.metaKey || e.ctrlKey);
+      // WebKit may decide how much to delete before firing beforeinput.
+      if (!deleting && selection.changed && !selection.point && (e.key === "Backspace" || e.key === "Delete"))
+        selectCluster(e.key === "Backspace" ? "deleteContentBackward" : "deleteContentForward");
       const horizontal = deleting || e.key === "ArrowLeft" || e.key === "ArrowRight";
       const left = e.key === "ArrowLeft" || e.key === "Backspace", extend = deleting || e.shiftKey;
       const motion = horizontal ? (e.metaKey || e.ctrlKey ? (left ? "start" : "end")
