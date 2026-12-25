@@ -525,6 +525,42 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "indent-label" {
+          guard let window, let engine, let id = state?.rows.first(where: { $0.name == "Tasks" })?.id
+            else { throw Failure("No Tasks label") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Indent focus") }
+          @MainActor func key(_ code: UInt16, _ text: String, shift: Bool = false) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func check(_ revision: Int, _ expected: [Int]) async throws {
+            try await settle()
+            let levels: [Int] = try await engine.request(["op": "testIndentation", "id": id])
+            guard state?.revision == revision, levels == expected, selectedText != nil else {
+              throw Failure("Expected indent revision \(revision), got \(state?.revision ?? -1) \(levels)")
+            }
+          }
+          key(36, "\r")
+          key(48, "\t")
+          try await check(1, [2,2])
+          key(48, "\u{19}", shift: true)
+          try await check(2, [1,1])
+          guard shortcut("*", code: 28, flags: [.command, .shift]) else { throw Failure("Make list") }
+          key(48, "\t")
+          try await check(4, [2,2,2])
+          guard shortcut("*", code: 28, flags: [.command, .shift]) else { throw Failure("Clear list") }
+          key(48, "\t")
+          try await settle()
+          guard let sibling = state?.rows.first?.id, state?.selection == [sibling], sibling != id,
+                state?.revision == 5, selectedText == nil else {
+            throw Failure("Expected plain Tab to select the sibling")
+          }
+          print("native label indentation passed")
+          return
+        }
         if trial == "list-label" {
           guard let window, let engine, let id = state?.rows.first(where: { $0.name == "Tasks" })?.id
             else { throw Failure("No Tasks label") }

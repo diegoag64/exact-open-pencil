@@ -33,6 +33,8 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testIndentation")
+    return JSON.stringify(self.viewportTestGraph().getNode(message.id).textParagraphs.map(p => p.indentation));
   if (message.op === "testLabelLists") {
     const node = self.viewportTestGraph().getNode(message.id);
     return JSON.stringify(node.text.split("\\n").map((_, i) => {
@@ -1199,6 +1201,15 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_label_indent(product, work):
+    target = work / "indent-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-tasks.fig", target / "gold-preview.fig")
+    result = launch(product, target, "indent-label", "wait:5500", "light")
+    assert "native label indentation passed" in result, result
+
+
 def verify_label_lists(product, work):
     target = work / "list-label"
     target.mkdir()
@@ -1256,6 +1267,7 @@ def verify_paint(product, work):
     verify_label_selection(product, work)
     verify_label_formats(product, work)
     verify_label_lists(product, work)
+    verify_label_indent(product, work)
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)

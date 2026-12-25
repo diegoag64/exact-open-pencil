@@ -506,6 +506,8 @@ struct FontIssue: Decodable, Equatable {
 
 struct Snapshot: Decodable {
   struct TextLink: Decodable { let type, value: String }
+  struct Paragraph: Decodable { let listType: String }
+  let listParagraphs: [Paragraph]?
   let textTarget: String?
   let textLink: TextLink?
   let fontIssues: [FontIssue]

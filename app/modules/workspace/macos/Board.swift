@@ -2543,6 +2543,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       }
       return
     }
+    if event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+       window?.firstResponder === self, let id = state?.textTarget, let engine,
+       requestingText || (selectedText != nil && state?.listParagraphs != nil) {
+      requestLabelSelection(id, engine: engine, format: event.modifierFlags.contains(.shift) ? "outdent" : "indent", tab: event)
+      return
+    }
     if event.keyCode == 48 && selectionKey(event) { return }
     if traverseStops(event, from: self) { return }
     if event.keyCode == 53 && start != nil {
@@ -2594,12 +2600,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     return nil
   }
   private var measuringLabel = false
-  private var labelFormats = [String]()
-  private func requestLabelSelection(_ id: String, engine: Engine, format: String? = nil) {
-    if let format { labelFormats.append(format) }
+  private var labelFormats = [(toggle: String, tab: NSEvent?)]()
+  private func requestLabelSelection(_ id: String, engine: Engine, format: String? = nil, tab: NSEvent? = nil) {
+    if let format { labelFormats.append((format, tab)) }
     if requestingText { return }
     measuringLabel = true
-    var length = selectedText?.text.utf16.count
+    var text = selectedText?.text
     run { [self] in
       defer {
         measuringLabel = false
@@ -2609,15 +2615,32 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       // Rebuild the selection after layout changes. Commands received while
       // waiting for Enter or an earlier format keep their own Undo steps.
       while !closed, let state, state.textTarget == id {
-        if let length, !labelFormats.isEmpty {
-          let toggle = labelFormats.removeFirst()
+        if let text, !labelFormats.isEmpty {
+          let length = text.utf16.count
+          let (toggle, tab) = labelFormats.removeFirst()
+          if let tab {
+            // A pending list toggle can turn every line plain. Decide
+            // against the resulting snapshot before consuming Tab.
+            let paragraphs = 1 + text.utf8.dropLast().count(where: { $0 == 10 })
+            if state.listParagraphs?.prefix(paragraphs).contains(where: { $0.listType != "NONE" }) != true {
+              if !labelFormats.isEmpty { continue }
+              if requestingText, afterEdit == nil {
+                afterEdit = { [weak self] in
+                  guard let self, self.window?.firstResponder === self else { return }
+                  self.keyDown(with: tab)
+                }
+              }
+              showRevision(state)
+              return
+            }
+          }
           try await submit(["kind": "formatText", "id": id, "toggle": toggle, "start": 0, "end": length])
           continue
         }
         let selection: LabelSelection = try await engine.request(["op": "selectText", "id": id,
           "revision": state.revision, "visit": state.visit])
         guard !closed else { return }
-        length = selection.text.utf16.count
+        text = selection.text
         if !labelFormats.isEmpty { continue }
         showRevision(state)
         guard requestingText, window?.firstResponder === self else { return }
