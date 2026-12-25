@@ -912,6 +912,29 @@ function textLinkAt(node, offset) {
     ? { type: link.type, value: graph.getNode(link.value)?.name ?? link.value } : link;
 }
 
+// The draft and the committed label must use the same Core movement
+// rules. Both endpoints are UTF-16 offsets, including backward ranges.
+function moveText(editor, text, position, allowRange = false) {
+  if (!position) throw Error("Invalid text motion");
+  const { motion, offset, anchor, extend } = position;
+  const valid = i => Number.isInteger(i) && i >= 0 && i <= text.length;
+  if (!valid(offset) || !valid(anchor) || typeof extend !== "boolean") throw Error("Invalid text motion");
+  editor.state.cursor = offset;
+  editor.state.selectionAnchor = anchor;
+  if (allowRange && motion === "retain") return;
+  switch (motion) {
+    case "left": editor.moveLeft(extend); break;
+    case "right": editor.moveRight(extend); break;
+    case "up": editor.moveUp(extend); break;
+    case "down": editor.moveDown(extend); break;
+    case "start": editor.moveToLineStart(extend); break;
+    case "end": editor.moveToLineEnd(extend); break;
+    case "wordLeft": editor.moveWordLeft(extend); break;
+    case "wordRight": editor.moveWordRight(extend); break;
+    default: throw Error("Invalid text motion");
+  }
+}
+
 // A draft owns no revision, undo entry,
 // saved glyph cache or page bitmap. The host discards it on cancellation.
 async function draftLabel(node, request) {
@@ -928,20 +951,7 @@ async function draftLabel(node, request) {
     try {
       editor.start(label);
       if (request.op === "draftMove") {
-        const { motion, offset, anchor, extend } = request;
-        const valid = i => Number.isInteger(i) && i >= 0 && i <= text.length;
-        if (!valid(offset) || !valid(anchor) || typeof extend !== "boolean") throw Error("Invalid text motion");
-        editor.state.cursor = offset;
-        editor.state.selectionAnchor = anchor;
-        switch (motion) {
-          case "up": editor.moveUp(extend); break;
-          case "down": editor.moveDown(extend); break;
-          case "start": editor.moveToLineStart(extend); break;
-          case "end": editor.moveToLineEnd(extend); break;
-          case "wordLeft": editor.moveWordLeft(extend); break;
-          case "wordRight": editor.moveWordRight(extend); break;
-          default: throw Error("Invalid text motion");
-        }
+        moveText(editor, text, request);
         return { offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
       }
       editor.state.selectionAnchor = start;
@@ -1202,12 +1212,15 @@ export async function dispatch(message, rasterizer) {
       editor.setRenderer(renderer);
       try {
         editor.start(node);
-        editor.selectAll();
+        if (message.position === undefined) editor.selectAll();
+        else moveText(editor, node.text, message.position, true);
         const [a, c, tx, b, d, ty] = getNodeLocalMatrix(node, { x: 0, y: 0 });
         // Replacing the whole buffer after a partial edit must not flatten
         // existing style runs, paragraph overrides or CRLF offsets.
         const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
         return { text: node.text, plain, direction: node.textDirection,
+          offset: editor.caretIndex, anchor: editor.state.selectionAnchor ?? editor.caretIndex,
+          caret: editor.hasSelection() ? null : editor.getCaretRect(),
           rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };
       } finally {
         editor.stop();

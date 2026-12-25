@@ -17182,6 +17182,23 @@ async function replaceLabel(browser, engine, preview = false) {
           const before = await ask({ op: "ack", written: true });
           const selected = await ask({ op: "selectText", id });
           const edited = await ask({ intent: { kind: "replaceText", id, start: 0, end: selected.text.length, text } });
+          const step = (motion, offset, anchor = offset, extend = false) =>
+            ask({ op: "selectText", id, position: { motion, offset, anchor, extend } });
+          const left = await step("left", text.length, 0);
+          const cluster = await step("right", 0, 0, true);
+          const emoji = await step("left", text.length, text.length, true);
+          const kept = await step("retain", emoji.offset, emoji.anchor);
+          if (JSON.stringify(kept.rects) !== JSON.stringify(emoji.rects) || kept.anchor !== emoji.anchor ||
+              kept.offset !== emoji.offset) throw Error("Backward range not retained");
+          const edge = await step("end", 0);
+          if (left.offset !== 0 || left.anchor !== 0 || !left.caret || left.rects.length ||
+              cluster.offset !== 2 || cluster.anchor !== 0 || cluster.caret || !cluster.rects.length ||
+              emoji.offset !== 3 || emoji.anchor !== text.length || !emoji.rects.length ||
+              edge.offset !== text.length || !edge.caret || JSON.stringify(edge.axes) !== JSON.stringify(selected.axes))
+            throw Error("Committed label motion changed caret, range or transform");
+          if (await step("left", -1) !== "Invalid text motion" ||
+              await step("right", 1, 99) !== "Invalid text motion" || await step("other", 0) !== "Invalid text motion")
+            throw Error("Invalid committed motion accepted");
           for (const [i, distance] of distances.entries()) {
             const committed = await point(distance, { op: "textPoint" });
             if (!points[i].top || !points[i].bottom || JSON.stringify(points[i]) !== JSON.stringify(committed))
