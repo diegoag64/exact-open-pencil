@@ -864,7 +864,7 @@ function alignedInk(ink) {
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
 // selection before the session changes history or the original archive.
-async function fitsReplacement(renderer, { id, start, end, text }) {
+async function prepareReplacement(renderer, { id, start, end, text }) {
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
   const content = replacedText(preview.getNode(id), [{ start, end }], text, { keepCase: false });
   preview.updateNode(id, content);
@@ -878,14 +878,39 @@ async function fitsReplacement(renderer, { id, start, end, text }) {
     if (renderer.measureTextInk(label) === undefined) throw Error("Text ink unavailable");
   }
   const bounds = withTextInkMeasurer(node => renderer.measureTextInk(node), () => alignedInk(exportBounds(preview, [id])));
-  return !bounds || fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
+  if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) return null;
+  return { preview, bounds, label };
+}
+
+// A draft replaces the full selection. It owns no revision, undo entry,
+// saved glyph cache or page bitmap. The host discards it on cancellation.
+async function draftLabel(node, text) {
+  if (typeof text !== "string" || !text.isWellFormed()) throw Error("Invalid text draft");
+  return withHeadlessExport(async (renderer, kit) => {
+    const id = node.id;
+    const prepared = await prepareReplacement(renderer, { id, start: 0, end: node.text.length, text });
+    if (!prepared) throw Error("text-too-large");
+    const { preview, bounds, label } = prepared;
+    const editor = new TextEditor(kit);
+    editor.setRenderer(renderer);
+    try {
+      editor.start(label);
+      const caret = editor.getCaretRect();
+      if (!bounds) return { caret, images: [] };
+      const data = renderLabel(kit, renderer, [id], bounds, preview);
+      if (!data) throw Error("Cannot render text draft");
+      return { caret, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+    } finally {
+      editor.stop();
+    }
+  });
 }
 
 // Use Core's isolated selection and transparent surface, with the crop
 // aligned to page pixels after applying rotation, skew and effects.
-function renderLabel(ck, renderer, ids, bounds) {
-  const { graph: isolated, pageId } = extractExportGraph(graph, { scope: "selection", nodeIds: ids }, { shareNodes: true });
-  prepareSelectionRenderGraph(graph, isolated, pageId, ids);
+function renderLabel(ck, renderer, ids, bounds, source = graph) {
+  const { graph: isolated, pageId } = extractExportGraph(source, { scope: "selection", nodeIds: ids }, { shareNodes: true });
+  prepareSelectionRenderGraph(source, isolated, pageId, ids);
   return renderer.withoutTextEdit(() => renderToBytes(ck, renderer, {
     graph: isolated, pageId, width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY,
     setup(canvas) {
@@ -1069,10 +1094,11 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "selectText") {
+  if (message.op === "selectText" || message.op === "draftText") {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
         !editableLabel(node, current.page)) throw Error("Invalid text selection");
+    if (message.op === "draftText") return draftLabel(node, message.text);
     return withHeadlessExport(async (renderer, kit) => {
       const editor = new TextEditor(kit);
       editor.setRenderer(renderer);
@@ -1205,7 +1231,7 @@ export async function dispatch(message, rasterizer) {
   }
   const request = view.request(intent, message.requestId, message.revision);
   const result = intent.kind === "replaceText"
-    ? await view.applyText(request, edit => withHeadlessExport(renderer => fitsReplacement(renderer, edit)))
+    ? await view.applyText(request, edit => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit))))
     : view.apply(request);
   if (result.reason) throw Error(result.reason);
   return projection();
