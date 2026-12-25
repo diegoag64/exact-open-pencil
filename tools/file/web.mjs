@@ -14962,6 +14962,60 @@ async function composeLabel(browser, engine) {
   });
 }
 
+async function labelInputKeys(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 100, y: f + 170 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const wait = rev => tab.locator(`[data-revision="${rev}"][aria-busy="false"]`).waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id)[1].text;
+    });
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("Tab");
+    await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+    await tab.keyboard.press("Shift+Tab");
+    await wait(0);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("New");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press("Escape");
+    await wait(0);
+    assert.equal(await text(), "Turn 0");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("Hel");
+    const y = await canvas.evaluate(c => c.getContext("2d").getTransform().f);
+    await canvas.hover({ position });
+    await tab.mouse.wheel(0, 40);
+    await tab.waitForFunction(({ c, y }) => c.getContext("2d").getTransform().f !== y, { c: await canvas.elementHandle(), y });
+    await input.waitFor();
+    await tab.keyboard.type("lo");
+    assert.equal(await input.inputValue(), "Hello");
+    await wait(0);
+    await tab.keyboard.press("ControlOrMeta+s");
+    await wait(1);
+    await input.waitFor();
+    assert.equal(await text(), "Hello");
+    await tab.keyboard.type(" there");
+    await tab.keyboard.press("Escape");
+    await wait(2);
+    assert.equal(await text(), "Hello there");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.press("Backspace");
+    await tab.keyboard.press("Escape");
+    await wait(3);
+    assert.equal(await text(), "");
+    console.log(engine, "typing across undo, wheel and save, deliberate clear");
+  });
+}
+
 async function typeLabel(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -17300,6 +17354,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine);
   await labelArrows(browser, engine);
   await composeLabel(browser, engine);
+  await labelInputKeys(browser, engine);
   await typeLabel(browser, engine);
   await selectLabelText(browser, engine);
   await labelClipboard(browser, engine);

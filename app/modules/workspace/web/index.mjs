@@ -1231,7 +1231,22 @@ class Workspace {
     }
     // Keep the original selection outside the textarea. The first input
     // replaces it, and subsequent native edits belong to the same draft.
-    input.oninput = () => {
+    const showOriginal = () => {
+      selection.next = null;
+      selection.raster?.bitmap.close();
+      Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
+      this.paint();
+    };
+    input.oninput = event => {
+      if (event?.inputType === "historyUndo" && !input.value && !selection.startedFromText) {
+        if (selection.text !== result.text) {
+          input.value = result.text;
+          input.select();
+          return this.previewLabel(selection);
+        }
+        selection.changed = false;
+        return showOriginal();
+      }
       input.removeAttribute("aria-invalid");
       selection.changed = true;
       this.previewLabel(selection);
@@ -1258,20 +1273,22 @@ class Workspace {
       selection.changed = prior.changed;
       if (prior.invalid) input.setAttribute("aria-invalid", "true");
       else if (prior.changed) return this.previewLabel(selection);
-      selection.next = null;
-      selection.raster?.bitmap.close();
-      Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
-      this.paint();
+      showOriginal();
     });
     input.onselectionchange = () => {
       if (selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Tab" && !selection.changed && !this.busy && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.clearTextSelection();
+        return canvas.onkeydown(e);
+      }
       if (!e.altKey && !e.ctrlKey && !e.metaKey && !input.hasAttribute("aria-invalid") &&
           (e.key === "ArrowLeft" || e.key === "ArrowRight") && (selection.plain || selection.changed)) {
         e.preventDefault();
         if (!selection.changed) {
+          selection.startedFromText = true;
           input.value = selection.text;
           input.select();
           selection.changed = true;
@@ -1313,7 +1330,7 @@ class Workspace {
     selection.drawing = true;
     const worker = this.worker;
     try {
-      while (this.textSelection === selection && selection.next) {
+      while (this.textSelection === selection && selection.next && !this.retainingLabel) {
         const request = selection.next;
         selection.next = null;
         try {
@@ -1342,6 +1359,10 @@ class Workspace {
   }
   finishLabelInput() {
     const selection = this.textSelection;
+    if (selection && this.retainingLabel) {
+      selection.finish = true;
+      return;
+    }
     // Capture the live edit before removing the composing textarea.
     const value = selection?.input.value;
     this.clearTextSelection();
@@ -1354,15 +1375,21 @@ class Workspace {
     const selection = this.textSelection;
     if (!selection) return;
     this.textSelection = null;
+    const focused = this.host.shadowRoot.activeElement === selection.input;
     selection.input.onblur = null;
     selection.input.remove();
+    if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
     selection.raster?.bitmap.close();
     if (repaint) this.paint();
   }
-  async run(action, editing = false, navigating = false) {
+  async run(action, editing = false, navigating = false, keepLabel = false) {
     if (this.busy || this.closed) return;
-    if (this.textSelection?.changed) return this.finishLabelInput();
-    this.clearTextSelection();
+    const retained = keepLabel && this.textSelection;
+    if (!retained) {
+      if (this.textSelection?.changed) return this.finishLabelInput();
+      this.clearTextSelection();
+    }
+    this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
@@ -1393,9 +1420,13 @@ class Workspace {
       }
       this.mapActivation = undefined;
       this.afterEdit = undefined;
-      this.navigating = this.editing = this.busy = false;
+      this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
+    }
+    if (retained && this.textSelection === retained && !this.closed) {
+      if (retained.finish) await this.finishLabelInput();
+      else if (retained.next) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
     this.openDrops(failure);
@@ -1718,7 +1749,7 @@ class Workspace {
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
     }
-    if (this.textSelection && ["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
+    if (this.textSelection && ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
         "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name))
       this.finishLabelInput();
     // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
@@ -1882,7 +1913,15 @@ class Workspace {
         else this.activeCanvas().focus();
       });
     }
-    if (name === "saveCopy") return void this.run(() => this.save());
+    if (name === "saveCopy") return void this.run(async () => {
+      const label = this.textSelection;
+      const text = label?.preedit ? (label.preedit.changed ? label.preedit.value : label.text) : label?.input.value;
+      if (label?.changed && text !== label.text) {
+        await this.applyOnce({ kind: "replaceText", id: label.id, start: 0, end: label.text.length, text });
+        label.text = text;
+      }
+      if (!this.closed) await this.save();
+    }, false, false, true);
     if (name === "rectangle") {
       this.apply({ kind: "create", name: "Port witness", x: 16, y: 20, width: 80, height: 60 });
     } else if (this.state[name]) {
@@ -3251,7 +3290,7 @@ class Workspace {
       // Keep keyboard zoom and page shortcuts on the newly active canvas.
       if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
         this.focusAfterPan(pane.canvas);
-    }, false, true);
+    }, false, true, index === (this.state.activePane ?? 0));
   }
   bindPinch(c, index) {
     const pane = this.panes[index];
