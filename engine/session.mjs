@@ -13,6 +13,11 @@ const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const edits = new Set(["replaceText", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
+export function editableLabel(node, page) {
+  return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
+    !node.internalOnly && !node.isMask && !node.textPathData && node.textAutoResize === "NONE";
+}
+
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
   return { id, parentId, name, x, y, width, height, opacity,
     ...(locked && { locked }),
@@ -155,8 +160,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
       case "replaceText": {
         const node = graph.getNode(id);
-        if (node?.type !== "TEXT" || node.parentId !== page || node.locked || !node.visible ||
-            node.internalOnly || node.isMask || node.textPathData || node.textAutoResize !== "NONE") return "unknown-layer";
+        if (!editableLabel(node, page)) return "unknown-layer";
         const { start, end, text } = intent;
         if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) ||
             !Number.isInteger(end) || start < 0 || start > end || end > node.text.length) return "invalid";

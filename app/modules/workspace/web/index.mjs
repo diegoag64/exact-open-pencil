@@ -1196,8 +1196,15 @@ class Workspace {
     return [failure.earlier && this.failureText(failure.earlier), this.documentErrors[failure.kind], failure.message]
       .filter(Boolean).join(" ");
   }
+  clearTextSelection() {
+    this.selectingText = null;
+    if (!this.textSelection) return;
+    this.textSelection = null;
+    this.paint();
+  }
   async run(action, editing = false, navigating = false) {
     if (this.busy || this.closed) return;
+    this.clearTextSelection();
     let followUp, failure;
     this.busy = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
@@ -2662,6 +2669,16 @@ class Workspace {
       !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx, guideLabels);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
+    if (this.textSelection?.canvas === canvas) {
+      const row = this.selected();
+      ctx.save();
+      ctx.translate(row.x, row.y);
+      if (row.axes) ctx.transform(...row.axes);
+      ctx.fillStyle = selectionColor;
+      ctx.globalAlpha = 0.3;
+      for (const r of this.textSelection.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
+      ctx.restore();
+    }
     drawSelectionOutlines(ctx, outlines, displayScale);
     if (!this.state.tour && selection.length && !(this.drag?.canvas === canvas && this.drag.boxIds)) {
       // A hidden member affects dimensions, never the painted outlines.
@@ -3444,6 +3461,7 @@ class Workspace {
       }
     };
     c.onpointerdown = (e) => {
+      this.clearTextSelection();
       this.clearHover();
       if (this.fling) this.cancelWheel();
       // Let contextmenu switch pane and selection in a single worker request.
@@ -3790,7 +3808,13 @@ class Workspace {
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
+    c.oncopy = e => {
+      if (!e.clipboardData || this.textSelection?.canvas !== c || !this.textSelection.text) return;
+      e.clipboardData.setData("text/plain", this.textSelection.text);
+      e.preventDefault();
+    };
     c.onblur = e => {
+      if (this.textSelection?.canvas === c || this.selectingText === c) this.clearTextSelection();
       if (this.zoomKey?.canvas === c) this.releaseZoom();
       if (this.hand === c) this.releaseHand();
       // A preceding zoom reply can transfer focus during the next press.
@@ -3816,6 +3840,10 @@ class Workspace {
       if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) cancelPreview();
     };
     c.onkeydown = (e) => {
+      if (e.key === "Escape" && !e.isComposing && this.selectingText === c) {
+        e.preventDefault();
+        return this.clearTextSelection();
+      }
       if (e.key === "Alt") zoomAlt(true);
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
@@ -3827,8 +3855,25 @@ class Workspace {
       if (!mod && e.key === "Tab" && this.steppingCanvas === c) return e.preventDefault();
       if (!mod && !this.hand && !this.zoomKey && !this.drag && !this.busy &&
           index === (this.state.activePane ?? 0) && this.state.selection.length) {
+        if (e.key === "Enter" && !e.shiftKey && !e.repeat && this.state.textTarget) {
+          e.preventDefault();
+          const { textTarget: id, revision, visit } = this.state;
+          return this.run(async () => {
+            this.selectingText = c;
+            try {
+              const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
+              if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
+                  this.state.textTarget !== id) return;
+              this.textSelection = { canvas: c, ...result };
+              this.paint();
+            } finally {
+              this.selectingText = null;
+            }
+          }, false, true);
+        }
         if (e.key === "Escape" && !e.shiftKey && !e.repeat) {
           e.preventDefault();
+          if (this.textSelection) return this.clearTextSelection();
           return this.apply({ kind: "select", ids: [] });
         }
         const rows = this.state.rows;

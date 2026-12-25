@@ -14777,6 +14777,62 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function selectLabelText(browser, engine) {
+  for (const [fixture, x, y, expected] of [
+    ["loose", 550, 70, "Happy glyphs\nHappy again"], ["turned", 100, 170, "Turn 0"],
+  ]) await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
+    const position = await canvas.evaluate((c, [x, y]) => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + x, y: f + y };
+    }, [x, y]);
+    await canvas.click({ position });
+    const selected = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"][data-selection]:not([data-selection=""])');
+    await selected.waitFor();
+    const copy = () => canvas.evaluate(c => {
+      const clipboardData = new DataTransfer();
+      const event = new Event("copy", { bubbles: true, cancelable: true, composed: true });
+      Object.defineProperty(event, "clipboardData", { value: clipboardData });
+      c.dispatchEvent(event);
+      return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
+    });
+    const blue = () => canvas.evaluate((c, turned) => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const { data } = ctx.getImageData(e + (turned ? 64 : 10), f + (turned ? 91 : 48),
+        turned ? 54 : 400, turned ? 140 : 100);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i+2] - data[i] > 50) count++;
+      return count;
+    }, fixture === "turned");
+    const initial = await blue();
+    // Cancel before the worker can return the geometry.
+    await canvas.evaluate(c => {
+      for (const key of ["Enter", "Escape"])
+        c.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+    await selected.waitFor();
+    assert.equal(await blue(), initial);
+    assert.equal(await copy(), null);
+    await canvas.press("Enter");
+    await selected.waitFor();
+    assert.equal(await copy(), expected);
+    const added = await blue() - initial;
+    console.log(engine, fixture, "text selection", added);
+    assert(added > 1000);
+    await canvas.screenshot({ path: capture + "/" + engine + "-" + fixture + "-selected.png" });
+    await canvas.press("Escape");
+    await selected.waitFor();
+    assert.equal(await copy(), null);
+    assert.equal(await blue(), initial);
+    await canvas.press("Enter");
+    await selected.waitFor();
+    await canvas.evaluate(c => c.blur());
+    assert.equal(await copy(), null);
+    assert.equal(await blue(), initial);
+    await canvas.press("Escape");
+    await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+  });
+}
+
 async function replaceLabel(browser, engine) {
   const tab = await browser.newPage();
   try {
@@ -16802,6 +16858,7 @@ async function paintOverlap(browser, engine) {
   await snappedText(browser, engine);
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine);
+  await selectLabelText(browser, engine);
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);

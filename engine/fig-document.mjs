@@ -24,7 +24,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, frameTypes } from "./session.mjs";
+import { bindDocument, editableLabel, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -593,6 +593,8 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page))
+      state.textTarget = state.selection[0];
     hitRows(state.rows);
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
     (state.paneSelections ?? [state.selection]).forEach((ids, i) =>
@@ -1067,6 +1069,22 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "selectText") {
+    const node = graph.getNode(message.id);
+    if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
+        !editableLabel(node, current.page)) throw Error("Invalid text selection");
+    return withHeadlessExport(async (renderer, kit) => {
+      const editor = new TextEditor(kit);
+      editor.setRenderer(renderer);
+      try {
+        editor.start(node);
+        editor.selectAll();
+        return { text: node.text, rects: editor.getSelectionRects() };
+      } finally {
+        editor.stop();
+      }
+    });
+  }
   if (message.op === "textPoint") return textPoint(message, current.page);
   if (message.op === "fonts") {
     if (message.retry) forgetMissingFonts();
