@@ -1234,11 +1234,34 @@ class Workspace {
       selection.changed = true;
       this.previewLabel(selection);
     };
+    input.addEventListener("compositionstart", () => {
+      selection.preedit = { value: input.value, changed: selection.changed,
+        start: input.selectionStart, end: input.selectionEnd };
+    });
+    input.addEventListener("compositionend", e => {
+      const prior = selection.preedit;
+      if (!prior || this.textSelection !== selection) return;
+      delete selection.preedit;
+      if (e.data) {
+        // The native textarea already includes the composed characters.
+        // A trailing input event reports this same value again.
+        input.oninput();
+        return;
+      }
+      input.value = prior.value;
+      input.setSelectionRange(prior.start, prior.end);
+      selection.changed = prior.changed;
+      if (prior.changed) return this.previewLabel(selection);
+      selection.next = null;
+      selection.raster?.bitmap.close();
+      Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
+      this.paint();
+    });
     input.onselectionchange = () => {
       if (selection.changed) this.previewLabel(selection);
     };
     input.onkeydown = e => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (selection.preedit || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -1274,9 +1297,9 @@ class Workspace {
           worker.draftReply = reply.catch(() => {});
           let result;
           try { result = await reply; } finally { delete worker.draftReply; }
-          if (this.textSelection !== selection || selection.next) continue;
+          if (this.textSelection !== selection || !selection.changed || selection.next) continue;
           const raster = (await this.decode(result, true)).get(id);
-          if (this.textSelection !== selection || selection.next) {
+          if (this.textSelection !== selection || !selection.changed || selection.next) {
             raster?.bitmap.close();
             continue;
           }
@@ -1294,9 +1317,11 @@ class Workspace {
   finishLabelInput() {
     const selection = this.textSelection;
     this.clearTextSelection();
-    if (selection?.changed && selection.input.value !== selection.text)
+    if (!selection) return;
+    const { changed, value } = selection.preedit ?? { changed: selection.changed, value: selection.input.value };
+    if (changed && value !== selection.text)
       return this.apply({ kind: "replaceText", id: selection.id, start: 0, end: selection.text.length,
-        text: selection.input.value }, null, null, selection);
+        text: value }, null, null, selection);
   }
   clearTextSelection(repaint = true) {
     this.selectingText = null;

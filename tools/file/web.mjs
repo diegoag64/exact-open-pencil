@@ -14777,6 +14777,92 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function composeLabel(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 100, y: f + 170 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const wait = rev => tab.locator(`[data-revision="${rev}"][aria-busy="false"]`).waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id)[1].text;
+    });
+    const compose = (type, data = "") => input.evaluate((el, [type, data]) => {
+      if (type === "compositionupdate" || type === "input") el.value = data;
+      if (type !== "input") el.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
+      if (type === "compositionupdate" || type === "input")
+        el.dispatchEvent(new InputEvent("input", { data, isComposing: type !== "input", bubbles: true,
+          inputType: type === "input" ? "insertText" : "insertCompositionText" }));
+    }, [type, data]);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await compose("compositionstart");
+    await compose("compositionupdate", "ㅎ");
+    await compose("compositionend");
+    assert.equal(await input.inputValue(), "");
+    await tab.keyboard.press("Escape");
+    await wait(0);
+    assert.equal(await text(), "Turn 0");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await compose("compositionstart");
+    for (const part of ["ㅎ", "하", "한"]) {
+      await compose("compositionupdate", part);
+      assert.equal(await text(), "Turn 0");
+    }
+    // The preedit should replace the original five letters on the canvas.
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const count = y => ctx.getImageData(e + 66, f + y, 48, 32).data.filter((v, i) => i % 4 === 0 && v < 90).length;
+      return count(92) > 10 && count(155) === 0;
+    }, await canvas.elementHandle());
+    await canvas.screenshot({ path: capture + "/" + engine + "-composing.png" });
+    await compose("compositionend", "한");
+    await compose("input", "한");
+    await tab.keyboard.press("Escape");
+    await wait(1);
+    assert.equal(await text(), "한");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("Done");
+    await compose("compositionstart");
+    await compose("compositionupdate", "Doneㅎ");
+    await input.evaluate(el => el.blur());
+    await wait(2);
+    assert.equal(await text(), "Done");
+    await tab.getByTestId("undo").click();
+    await wait(3);
+    assert.equal(await text(), "한");
+    if (engine === "chromium") {
+      const client = await tab.context().newCDPSession(tab);
+      try {
+        const set = text => client.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+        await canvas.press("Enter");
+        await input.waitFor();
+        await set("ㅎ");
+        await set("");
+        await tab.keyboard.press("Escape");
+        await wait(3);
+        assert.equal(await text(), "한");
+        await canvas.press("Enter");
+        await input.waitFor();
+        await tab.keyboard.type("Hi ");
+        for (const value of ["ㅎ", "화", "환"]) await set(value);
+        assert.equal(await input.inputValue(), "Hi 환");
+        assert.equal(await text(), "한");
+        await client.send("Input.insertText", { text: "환경설정" });
+        await tab.keyboard.press("Escape");
+        await wait(4);
+        assert.equal(await text(), "Hi 환경설정");
+        console.log(engine, "browser composition protocol cancel and commit");
+      } finally { await client.detach(); }
+    }
+    console.log(engine, "composition cancel, preview, commit and interrupted preedit");
+  });
+}
+
 async function typeLabel(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -17113,6 +17199,7 @@ async function paintOverlap(browser, engine) {
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
+  await composeLabel(browser, engine);
   await typeLabel(browser, engine);
   await selectLabelText(browser, engine);
   await labelClipboard(browser, engine);
