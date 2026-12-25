@@ -866,8 +866,11 @@ function alignedInk(ink) {
 // selection before the session changes history or the original archive.
 async function prepareReplacement(renderer, { id, start, end, text }) {
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
-  const content = replacedText(preview.getNode(id), [{ start, end }], text, { keepCase: false });
-  preview.updateNode(id, content);
+  const original = preview.getNode(id);
+  // The session treats identical content as a no-op. Replacing it would
+  // apply the first character's style across the whole selection.
+  if (original.text.slice(start, end) !== text)
+    preview.updateNode(id, replacedText(original, [{ start, end }], text, { keepCase: false }));
   const label = preview.getNode(id);
   await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
   await renderer.prepareForExport(preview, label.parentId, [id]);

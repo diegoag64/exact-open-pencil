@@ -15023,6 +15023,12 @@ async function replaceLabel(browser, engine, preview = false) {
               same(image(opened), image(undone)), same(image(opened), image(reopened))],
           };
         }
+        const mixed = opened.rows.find(row => row.name === "loose 6").id;
+        await ask({ intent: { kind: "select", ids: [mixed] } });
+        const original = await ask({ op: "selectText", id: mixed });
+        const unchanged = await ask({ op: "draftText", id: mixed, text: original.text });
+        if (!same(opened.images.find(i => i.id === mixed), unchanged.images[0]))
+          throw Error("Unchanged draft lost mixed paragraph styles");
         const intent = { kind: "replaceText", id, start: 0, end: 5, text: "Updated" };
         for (const line of ["Line", "مرحبا", "中"]) {
           const large = await ask({ intent: { ...intent, text: (line + "\n").repeat(600) } });
