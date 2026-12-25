@@ -905,6 +905,28 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 });
 
-if (passed.length !== 24) throw Error("incomplete session suite");
+{
+  const graph = new SceneGraph(ids());
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, { text: "A", textAutoResize: "NONE" });
+  const doc = bindDocument("measure", graph);
+  const a = doc.attach("first"), b = doc.attach("second");
+  const edit = { kind: "replaceText", id: label.id, start: 0, end: 1, text: "B" };
+  const pending = a.applyText(a.request(edit), async () => true);
+  send(b, { ...edit, text: "C" });
+  equal((await pending).reason, "stale");
+  equal(label.text, "C");
+  const request = a.request(edit);
+  const refusal = await a.applyText(request, async () => false);
+  equal(refusal.reason, "text-too-large");
+  const unexpected = () => { throw Error("Unexpected text measurement"); };
+  equal(await a.applyText(request, unexpected), refusal);
+  equal((await a.applyText(a.request({ ...edit, start: -1 }), unexpected)).reason, "invalid");
+  equal((await a.applyText(a.request({ ...edit, text: "C" }), unexpected)).revision, 1);
+  equal(label.text, "C");
+  doc.close();
+  passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
+}
+
+if (passed.length !== 25) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

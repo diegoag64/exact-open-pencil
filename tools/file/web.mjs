@@ -14808,8 +14808,14 @@ async function replaceLabel(browser, engine) {
         const same = (a, b) => a.dx === b.dx && a.dy === b.dy && a.data.length === b.data.length &&
           a.data.every((v, i) => v === b.data[i]);
         const intent = { kind: "replaceText", id, start: 0, end: 5, text: "Updated" };
-        const large = await ask({ intent: { ...intent, text: "Line\n".repeat(600) } });
-        if (large !== "text-too-large") throw Error("Oversize result: " + JSON.stringify(large).slice(0, 120));
+        for (const line of ["Line", "مرحبا", "中"]) {
+          const large = await ask({ intent: { ...intent, text: (line + "\n").repeat(600) } });
+          if (large !== "text-too-large") throw Error(line + " oversize result: " + JSON.stringify(large).slice(0, 120));
+        }
+        const clean = await ask({ op: "save" });
+        if (clean.revision !== 0 || !clean.data.byteLength) throw Error("Rejected text changed the save");
+        const before = await ask({ op: "ack", written: true });
+        if (before.dirty || before.undo || before.redo) throw Error("Rejected text changed history");
         const edited = await ask({ intent });
         const undone = await ask({ intent: { kind: "undo" } });
         const redone = await ask({ intent: { kind: "redo" } });

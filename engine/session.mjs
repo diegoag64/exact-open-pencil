@@ -10,6 +10,7 @@ const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
+const measureText = Symbol("measure text");
 const edits = new Set(["replaceText", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -207,7 +208,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return kind === "move" || kind === "batch";
   }
 
-  function execute(view, intent, fitsText) {
+  function execute(view, intent, textBudget) {
     const { kind, id, x, y } = intent ?? {};
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
     if (!allowed(view, kind)) return refuse("forbidden");
@@ -237,7 +238,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
-    if (kind === "replaceText" && fitsText && !fitsText(intent)) return refuse("text-too-large");
+    if (kind === "replaceText" && textBudget === measureText) return measureText;
+    if (kind === "replaceText" && textBudget === false) return refuse("text-too-large");
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     sequence++;
     if (kind === "camera") {
@@ -359,7 +361,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return { ...metadata(view), created };
   }
 
-  function apply(view, request, fitsText) {
+  function apply(view, request, textBudget) {
     if (closed || views.get(view.id) !== view) return refuse("detached");
     if (
       !request ||
@@ -382,7 +384,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const result =
       baseRevision !== revision || visit !== view.visit
         ? refuse("stale")
-        : execute(view, structuredClone(intent), fitsText);
+        : execute(view, structuredClone(intent), textBudget);
+    if (result === measureText) return result;
     replies.set(requestId, { signature, result });
     return structuredClone(result);
   }
@@ -416,7 +419,17 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     });
     return {
       request,
-      apply: (message, fitsText) => apply(view, message, fitsText),
+      apply: message => apply(view, message),
+      // Only valid, new replacements need fonts. Recheck the attachment,
+      // visit and revision after the asynchronous measurement.
+      async applyText(message, fits) {
+        if (message?.intent?.kind !== "replaceText") return refuse("invalid");
+        const request = structuredClone(message);
+        const result = apply(view, request, measureText);
+        if (result !== measureText) return result;
+        const accepted = await fits(structuredClone(request.intent));
+        return apply(view, request, accepted === true);
+      },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {

@@ -862,10 +862,19 @@ function alignedInk(ink) {
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
 // selection before the session changes history or the original archive.
-function fitsReplacement(renderer, { id, start, end, text }) {
+async function fitsReplacement(renderer, { id, start, end, text }) {
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
   const content = replacedText(preview.getNode(id), [{ start, end }], text, { keepCase: false });
   preview.updateNode(id, content);
+  const label = preview.getNode(id);
+  await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
+  await renderer.prepareForExport(preview, label.parentId, [id]);
+  // The first measurement can demand a fallback. A missing measurement
+  // would make exportBounds silently use the fixed box instead of the ink.
+  if (renderer.measureTextInk(label) === undefined) {
+    await renderer.prepareForExport(preview, label.parentId, [id]);
+    if (renderer.measureTextInk(label) === undefined) throw Error("Text ink unavailable");
+  }
   const bounds = withTextInkMeasurer(node => renderer.measureTextInk(node), () => alignedInk(exportBounds(preview, [id])));
   return !bounds || fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
 }
@@ -1177,7 +1186,7 @@ export async function dispatch(message, rasterizer) {
   }
   const request = view.request(intent, message.requestId, message.revision);
   const result = intent.kind === "replaceText"
-    ? await withHeadlessExport(async renderer => view.apply(request, edit => fitsReplacement(renderer, edit)))
+    ? await view.applyText(request, edit => withHeadlessExport(renderer => fitsReplacement(renderer, edit)))
     : view.apply(request);
   if (result.reason) throw Error(result.reason);
   return projection();
