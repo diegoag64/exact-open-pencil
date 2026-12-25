@@ -909,6 +909,21 @@ for (const name of ["mix", "apart"]) {
   await Bun.write(path + "-" + name + ".fig", (await figFormat.writeDocument(scene)).data);
 }
 
+// Equal distorted layers draw equal frames. The first page has no saved frames.
+// Those on the second share bytes, so reading it already leaves an extra layer.
+const twins = new SceneGraph();
+for (const saved of [false, true]) {
+  const page = saved ? twins.addPage("Saved") : twins.getPages()[0];
+  for (const [i, opacity] of [1, 0.5, 0.25].entries()) {
+    const { effect, shader } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+    if (saved) twins.images.set(shader.image, posterBytes);
+    const card = twins.createNode("RECTANGLE", page.id, { name: "Twin " + i, x: 60 * i, width: 40, height: 20,
+      opacity, fills: [ink(1, 0, 0)], effects: [effect] });
+    twins.updateNode(card.id, { pluginData: withShaderPaints(card, [], [shader], [effect]) });
+  }
+}
+await Bun.write(path + "-twins.fig", (await figFormat.writeDocument(twins)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],

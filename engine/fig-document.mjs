@@ -6,6 +6,7 @@ import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
+import { OPEN_PENCIL_PLUGIN_DATA, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints, shaderEffectChain, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
@@ -614,6 +615,64 @@ function protectPosters(page) {
   });
 }
 
+// The same picture with its own bytes. Shader frames are PNG or JPEG, and
+// readers skip the added text.
+function distinctImage(bytes) {
+  const label = new TextEncoder().encode("Frame\0" + crypto.randomUUID());
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const insert = (at, size, write) => {
+    const next = new Uint8Array(bytes.length + size);
+    next.set(bytes.subarray(0, at));
+    next.set(bytes.subarray(at), at + size);
+    write(next, new DataView(next.buffer));
+    return next;
+  };
+  // A JPEG comment follows the start marker.
+  if (bytes.length > 4 && view.getUint16(0) === 0xffd8) return insert(2, label.length + 4, (next, target) => {
+    target.setUint16(2, 0xfffe);
+    target.setUint16(4, label.length + 2);
+    next.set(label, 6);
+  });
+  const end = bytes.length - 12;
+  if (end < 8 || view.getUint32(0) !== 0x89504e47 || view.getUint32(end + 4) !== 0x49454e44) return null;
+  return insert(end, label.length + 12, (next, target) => {
+    target.setUint32(end, label.length);
+    next.set(new TextEncoder().encode("tEXt"), end + 4);
+    next.set(label, end + 8);
+    let crc = -1;
+    for (const byte of next.subarray(end + 4, end + 8 + label.length)) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+    target.setUint32(end + 8 + label.length, ~crc);
+  });
+}
+
+// FIG writes a stand-in layer for each effect frame. Its reader matches them
+// by picture within a page. A repeated picture would leave a stand-in behind
+// and mix up the layers' opacity, so give the repeats their own bytes.
+function separateEffectFrames() {
+  for (const page of graph.getPages(true)) {
+    const nodes = graph.flattenTree(page.id).map(item => item.node);
+    // Stand-ins left by an earlier save are ordinary layers now, but the
+    // reader would still match them.
+    const seen = nodes.filter(node => readPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shaderFrame) !== undefined)
+      .flatMap(node => node.fills.map(fill => graph.images.get(fill.imageHash)).filter(Boolean));
+    for (const node of nodes) {
+      const shader = shaderEffectChain(node)?.shader;
+      const bytes = shader && graph.images.get(shader.image);
+      if (!bytes) continue;
+      if (!seen.some(other => other === bytes ||
+          (other.length === bytes.length && other.every((byte, i) => byte === bytes[i])))) {
+        seen.push(bytes);
+        continue;
+      }
+      const next = distinctImage(bytes);
+      if (next) moveShaderFrame(node, shader, next);
+    }
+  }
+}
+
 async function drawPageFrames(page, rasterizer) {
   if (!rasterizer) return;
   const release = protectPosters(page);
@@ -838,6 +897,7 @@ export async function dispatch(message, rasterizer) {
   if (message.op === "save") {
     ticket = session.beginSave();
     try {
+      separateEffectFrames();
       const { data } = await (archive ? archive.save() : figFormat.writeDocument(graph));
       return { data, revision: ticket.revision };
     } catch (error) {

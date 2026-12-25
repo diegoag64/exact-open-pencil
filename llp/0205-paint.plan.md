@@ -265,4 +265,6 @@
 
 [Use one image for shaders and photos on the same page](../evidence/0205.md#use-one-image-for-shaders-and-photos-on-the-same-page) checks seven layers against separate images, through an edit, undo and a saved copy.
 
+[Save layers with equal shader frames](../evidence/0205.md#save-layers-with-equal-shader-frames) checks layer count and opacity through two saves.
+
 Next in step 1, check a layer with both a shader fill and a shader effect.
