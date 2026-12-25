@@ -14292,6 +14292,13 @@ async function paintOutlines(browser, engine) {
       }
       first ??= [nodes, shapes];
       assert(String([nodes, shapes]) === String(first), engine + " saved shapes");
+      for (const [key, page] of [["PageDown", "Torn"], ["PageUp", "Page 1"]]) {
+        await canvas.press(key);
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+        if (page === "Torn") assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
+          [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " missing region image " + round);
+      }
       await tab.getByTestId("insert").click();
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       await tab.getByTestId("undo").click();

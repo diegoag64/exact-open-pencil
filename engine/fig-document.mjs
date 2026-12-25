@@ -561,15 +561,18 @@ function canDrawEffects(page) {
     // tell them apart. One without settings would be left out of the picture.
     const shaders = node.effects.filter(effect => effect.type === "SHADER");
     const images = new Set(shaders.map(effect => effect.shader?.image));
-    const paints = [...node.fills, ...node.strokes].filter(paint => paint.visible);
+    const own = [...node.fills, ...node.strokes], paints = own.filter(paint => paint.visible);
+    // A vector's regions can replace its fill with their own.
+    const regions = node.vectorNetwork?.regions.flatMap(region => region.fills ?? []) ?? [];
     // A paint with an effect's image can be a photo that shared its bytes. A
     // new frame would replace it, even while hidden.
-    if ([...node.fills, ...node.strokes].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
+    if ([...own, ...regions].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
     // A visible paint that cannot be drawn would leave a hole in the new frame.
     const drawn = paint => paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
       (paint.type === "IMAGE" && graph.images.has(paint.imageHash));
     if (!effectShapes.has(node.type) || node.childIds.length || ++count > 16 ||
-        images.size !== shaders.length || !paints.length || paints.length > 8 || !paints.every(drawn) ||
+        images.size !== shaders.length || !paints.length || paints.length > 8 ||
+        ![...paints, ...regions.filter(paint => paint.visible)].every(drawn) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
         chain.preset.components.length > 8 ||
         chain.preset.components.some(item => JSON.stringify(item) !== '{"type":"WaveDistortion"}')) return false;

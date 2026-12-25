@@ -1059,6 +1059,18 @@ for (const [i, [type, more]] of [
     x: 60 * i + 10, y: bent ? 5 : 55, width: 40, height: 40, fills: [imageFill(posterHash)], effects: bent ? [effect] : [] });
   if (bent) outlines.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, [shader], card.effects) });
 }
+// One region's image is missing, so the saved frame must stay.
+const torn = waveOf(), square = [[0, 0], [20, 0], [20, 20], [0, 20], [20, 0], [40, 0], [40, 20], [20, 20]];
+outlines.images.set(torn.shader.image, posterBytes);
+const tornCard = outlines.createNode("VECTOR", outlines.createNode("FRAME", outlines.addPage("Torn").id, {
+  name: "Torn", width: 40, height: 20, fills: [] }).id, {
+  name: "Torn", width: 40, height: 20, fills: [ink(1, 0, 0)], effects: [torn.effect], vectorNetwork: {
+    vertices: square.map(([x, y]) => ({ x, y })),
+    segments: square.map((_, i) => ({ start: i, end: i % 4 === 3 ? i - 3 : i + 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } })),
+    regions: [{ windingRule: "NONZERO", loops: [[0, 1, 2, 3]], fills: [imageFill("f".repeat(40))] },
+      { windingRule: "NONZERO", loops: [[4, 5, 6, 7]] }],
+  } });
+outlines.updateNode(tornCard.id, { pluginData: withShaderPaints(tornCard, tornCard.fills, [torn.shader], tornCard.effects) });
 await Bun.write(path + "-outlines.fig", (await figFormat.writeDocument(outlines)).data);
 
 const atlas = new SceneGraph();
