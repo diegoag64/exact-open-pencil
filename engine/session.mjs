@@ -2,7 +2,7 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
-import { getStyleAt, insertRunsWithStyle } from "@open-pencil/core/text";
+import { fontManager, getStyleAt, insertRunsWithStyle, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -14,7 +14,38 @@ const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
-const edits = new Set(["editText", "replaceText", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const textEdits = new Set(["editText", "replaceText", "formatText"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+
+function textRange(value, start, end) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || end > value.length) return false;
+  const segments = graphemes.segment(value);
+  return [start, end].every(i => i === value.length || segments.containing(i)?.index === i);
+}
+
+// Match Vue text-edit/formatting.ts. A caret changes the base style.
+// A selection needs every face that Core would assign within the range.
+export function formattedContent(node, { start, end, toggle }) {
+  const offers = (weight, italic) => fontManager.offersFace(node.fontFamily, weight, italic);
+  if (start === end) {
+    if (toggle === "underline") return { textDecoration: node.textDecoration === "UNDERLINE" ? "NONE" : "UNDERLINE" };
+    if (toggle === "italic") return offers(node.fontWeight, !node.italic) ? { italic: !node.italic } : null;
+    const fontWeight = node.fontWeight >= 700 ? 400 : 700;
+    return offers(fontWeight, node.italic) ? { fontWeight } : null;
+  }
+  const { styleRuns, text } = node;
+  const { runs } = toggle === "bold" ? toggleBoldInRange(styleRuns, start, end, node.fontWeight, text.length)
+    : toggle === "italic" ? toggleItalicInRange(styleRuns, start, end, node.italic, text.length)
+    : toggleDecorationInRange(styleRuns, start, end, "UNDERLINE", node.textDecoration, text.length);
+  if (isEqual(runs, styleRuns)) return null;
+  if (toggle !== "underline") {
+    for (let i = start; i < end; i++) {
+      const style = getStyleAt(runs, i);
+      if (!offers(style.fontWeight ?? node.fontWeight, style.italic ?? node.italic)) return null;
+    }
+  }
+  return { styleRuns: runs };
+}
 
 // Each range addresses the result of all preceding changes. Check the
 // entire sequence before applying any part of it to the document.
@@ -22,10 +53,7 @@ export function changedText(value, changes) {
   if (!Array.isArray(changes) || !changes.length) return null;
   for (const change of changes) {
     const { start, end, text } = change ?? {};
-    if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) ||
-        !Number.isInteger(end) || start < 0 || start > end || end > value.length) return null;
-    const segments = graphemes.segment(value);
-    if (![start, end].every(i => i === value.length || segments.containing(i)?.index === i)) return null;
+    if (typeof text !== "string" || !text.isWellFormed() || !textRange(value, start, end)) return null;
     value = value.slice(0, start) + text + value.slice(end);
   }
   return value;
@@ -197,10 +225,13 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         return Array.isArray(intent.ids) && intent.ids.every(id => selectable(page, id)) ? null : "unknown-layer";
       case "camera":
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
+      case "formatText":
       case "editText":
       case "replaceText": {
         const node = graph.getNode(id);
         if (!editableLabel(node, page)) return "unknown-layer";
+        if (kind === "formatText") return ["bold", "italic", "underline"].includes(intent.toggle) &&
+          textRange(node.text, intent.start, intent.end) ? null : "invalid";
         const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
         if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";
         return null;
@@ -280,9 +311,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
-    const content = kind === "editText" && editedContent(graph.getNode(id), intent.changes);
+    const content = kind === "formatText" ? formattedContent(graph.getNode(id), intent)
+      : kind === "editText" && editedContent(graph.getNode(id), intent.changes);
     if (content === null) return metadata(view);
-    if (kind === "replaceText" || kind === "editText") {
+    if (textEdits.has(kind)) {
       if (textBudget === measureText) return measureText;
       if (textBudget === false) return refuse("text-too-large");
     }
@@ -340,6 +372,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "delete":
         editor.select([id]);
         editor.deleteSelected();
+        break;
+      case "formatText":
+        editor.updateNodeWithUndo(id, content, "Toggle " + intent.toggle);
         break;
       case "editText":
       case "replaceText": {
@@ -475,10 +510,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return {
       request,
       apply: message => apply(view, message),
-      // Only valid, new replacements need fonts. Recheck the attachment,
+      // Only valid, new text edits need fonts. Recheck the attachment,
       // visit and revision after the asynchronous measurement.
       async applyText(message, fits) {
-        if (!["replaceText", "editText"].includes(message?.intent?.kind)) return refuse("invalid");
+        if (!textEdits.has(message?.intent?.kind)) return refuse("invalid");
         const request = structuredClone(message);
         const result = apply(view, request, measureText);
         if (result !== measureText) return result;

@@ -1,4 +1,5 @@
 import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-change";
+import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { bindDocument, openDocument, replay } from "../../engine/session.mjs";
@@ -322,6 +323,61 @@ test("matching font metrics do not erase different bindings or links", () => {
     session.close();
   }
 });
+
+test("text formatting toggles selected graphemes or the label default", () => {
+  const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
+  const link = { type: "URL", value: "https://example.invalid/" };
+  const label = graph.createNode("TEXT", page, { text: "A😀B", textAutoResize: "NONE", fontWeight: 400,
+    styleRuns: [{ start: 0, length: 1, style: { hyperlink: link } }] });
+  const doc = bindDocument("format", graph);
+  const writer = doc.attach("writer"), mover = doc.attach("mover", "move");
+  const bold = { kind: "formatText", id: label.id, start: 0, end: 3, toggle: "bold" };
+  reject(mover, bold, "forbidden");
+  for (const invalid of [{ start: -1 }, { end: 2 }, { end: 5 }, { start: 4 }, { toggle: "fontFamily" }])
+    reject(writer, { ...bold, ...invalid }, "invalid");
+  const style = offset => getStyleAt(label.styleRuns, offset);
+  equal(send(writer, bold).revision, 1);
+  equal([style(0).hyperlink, style(0).fontWeight, style(2).fontWeight, style(3).fontWeight], [link, 700, 700, undefined]);
+  equal(send(writer, undo).dirty, false);
+  equal(style(0), { hyperlink: link });
+  send(writer, redo);
+  send(writer, { ...bold, start: 1, end: 4, toggle: "italic" });
+  send(writer, { ...bold, start: 1, toggle: "underline" });
+  equal([style(1).fontWeight, style(1).italic, style(1).textDecoration, style(3).italic], [700, true, "UNDERLINE", true]);
+  send(writer, bold);
+  equal([style(0).fontWeight, style(0).hyperlink, style(2).italic], [undefined, link, true]);
+  const runs = structuredClone(label.styleRuns);
+  for (const [toggle, field, value] of [["bold", "fontWeight", 700], ["italic", "italic", true],
+    ["underline", "textDecoration", "UNDERLINE"]]) {
+    const original = label[field];
+    send(writer, { ...bold, start: 3, toggle });
+    equal(label[field], value);
+    equal(label.styleRuns, runs);
+    send(writer, undo);
+    equal(label[field], original);
+  }
+  equal(label.text, "A😀B");
+  doc.close();
+});
+
+{
+  const family = "Fixture Regular Only";
+  fontManager.setHostFontCatalog([{ family, faces: [{ style: "Regular", weight: 400, italic: false }] }]);
+  await fontManager.familyFaces(family);
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "AB", textAutoResize: "NONE", fontFamily: family });
+  const doc = bindDocument("faces", graph), writer = doc.attach("writer");
+  const command = { kind: "formatText", id: node.id, start: 0, end: 2, toggle: "underline" };
+  for (const toggle of ["bold", "italic"]) for (const end of [0, 2])
+    equal(send(writer, { ...command, toggle, end }).revision, 0);
+  equal((await writer.applyText(writer.request(command), async () => false)).reason, "text-too-large");
+  equal(node.styleRuns, []);
+  equal((await writer.applyText(writer.request(command), async () => true)).revision, 1);
+  equal(getStyleAt(node.styleRuns, 0).textDecoration, "UNDERLINE");
+  doc.close();
+  fontManager.setHostFontCatalog([]);
+  passed.push("known missing faces skip formatting before measurement");
+}
 
 test("card labels can be selected but cannot become top-level edits", () => {
   const graph = new SceneGraph(ids());
@@ -1031,6 +1087,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 28) throw Error("incomplete session suite");
+if (passed.length !== 30) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
