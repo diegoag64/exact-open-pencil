@@ -1244,7 +1244,7 @@ class Workspace {
         point.edits.push(...point.redo.pop());
         return true;
       }
-      if (redo) return false;
+      if (redo) return point.edits.some(edit => edit.inputType);
       const last = point.edits.findLastIndex(edit => edit.inputType);
       if (last < 0) return false;
       let first = last;
@@ -1314,7 +1314,10 @@ class Workspace {
         // The IME edits the old range until Core supplies the new one.
         // Restore the pre-composition buffer and insert at the measured caret.
         const composed = data || input.value.slice(prior.start, input.value.length - (prior.value.length - prior.end));
-        if (composed) selection.point.edits.push({ inputType: "insertText", data: composed });
+        if (composed) {
+          delete selection.point.redo;
+          selection.point.edits.push({ inputType: "insertText", data: composed });
+        }
       } else if (committed) {
         // The native textarea already includes the composed characters.
         // A trailing input event reports this same value again.
@@ -1363,9 +1366,12 @@ class Workspace {
         if (pending) pending.edits.push(motion ? { motion, extend } : { left, extend });
         else if (motion) selection.point = { motion, extend, edits: [] };
         else this.moveLabelCaret(selection, left, extend);
-        if (deleting) selection.point.edits.push({
-          inputType: left ? "deleteContentBackward" : "deleteContentForward", needsMotion: true,
-        });
+        if (deleting) {
+          delete selection.point.redo;
+          selection.point.edits.push({
+            inputType: left ? "deleteContentBackward" : "deleteContentForward", needsMotion: true,
+          });
+        }
         if (pending) return;
         this.previewLabel(selection);
         return;

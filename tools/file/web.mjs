@@ -15185,12 +15185,15 @@ async function labelPendingInput(browser, engine) {
     assert.equal(await input.inputValue(), "ABC");
     await input.selectText();
     await hold();
+    await tab.keyboard.type("x");
+    await tab.keyboard.press("ControlOrMeta+z");
     await input.evaluate(el => {
       el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
       el.value = "한";
       el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: "한" }));
       el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" }));
     });
+    await tab.keyboard.press("ControlOrMeta+Shift+z");
     await tab.evaluate(() => window.releaseMove());
     await tab.waitForFunction(el => el.value === "한ABC", await input.elementHandle());
     await tab.keyboard.press("Escape");
