@@ -14890,6 +14890,20 @@ async function canvasCheckBoxes(browser, engine) {
     await x.fill(String(Number(await x.inputValue()) + 2));
     await canvas.click({ position });
     await check(rev + 4, engine !== "chromium", label);
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeCoordinate = () => post.call(this, message, ...args);
+      };
+    });
+    await x.fill(String(Number(await x.inputValue()) + 2));
+    await canvas.dblclick({ position: { ...position, x: position.x + 2 } });
+    await tab.waitForFunction(() => !!window.resumeCoordinate);
+    await tab.evaluate(() => window.resumeCoordinate());
+    await check(rev + 7, engine !== "chromium", label);
+    assert.equal(await tab.locator("textarea.label-input").count(), 0);
     console.log(engine, fixture, "toggle on the canvas without changing selection");
   });
 }

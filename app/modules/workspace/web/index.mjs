@@ -1982,6 +1982,7 @@ class Workspace {
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
       this.pendingEdits.length = 0;
+      this.tickingCanvas = null;
       this.queuedMove = false;
       if (this.pendingMove) {
         this.pendingMove = null;
@@ -4333,10 +4334,10 @@ class Workspace {
     };
     const pressCheckbox = tick => {
       // Focusing the canvas may have just submitted an inspector move.
-      if (this.editing) return this.pendingEdits.push({ tick });
-      if (this.busy) return;
+      if (this.busy && !this.editing) return;
       this.tickingCanvas = c;
-      return this.apply(tick).finally(() => { this.tickingCanvas = null; });
+      if (this.editing) this.pendingEdits.push({ tick });
+      else return this.apply(tick);
     };
     c.onpointerdown = (e) => {
       wholeLabelPress = null;
