@@ -14959,22 +14959,46 @@ async function styledLabelKeys(browser, engine) {
     await tab.getByTestId("redo").click();
     await tab.locator('[data-revision="7"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), saved);
+    const holdSave = async () => {
+      await tab.evaluate(() => {
+        window.releaseEdit = null;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.intent?.kind !== "editText") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.releaseEdit = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.keyboard.press("ControlOrMeta+s");
+      await tab.waitForFunction(() => !!window.releaseEdit);
+    };
     await startRange();
     await tab.keyboard.press("Delete");
-    await tab.evaluate(() => {
-      const post = Worker.prototype.postMessage;
-      Worker.prototype.postMessage = function(message, ...args) {
-        if (message.intent?.kind !== "editText") return post.call(this, message, ...args);
-        Worker.prototype.postMessage = post;
-        window.releaseEdit = () => post.call(this, message, ...args);
-      };
-    });
-    await tab.keyboard.press("ControlOrMeta+s");
-    await tab.waitForFunction(() => !!window.releaseEdit);
+    await holdSave();
     await tab.keyboard.press("ControlOrMeta+z");
     await tab.evaluate(() => window.releaseEdit());
     await tab.locator('[data-revision="9"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), saved);
+    for (const [word, early, revision] of [["AY", false, 10], ["AZ", true, 11]]) {
+      await startRange();
+      await tab.keyboard.type(word);
+      await holdSave();
+      await tab.keyboard.type("!");
+      if (early) await tab.keyboard.press("ControlOrMeta+z");
+      await tab.evaluate(() => window.releaseEdit());
+      await tab.locator(`[data-revision="${revision}"][data-dirty="false"][aria-busy="false"]`).waitFor();
+      if (!early) await tab.keyboard.press("ControlOrMeta+z");
+      assert.equal(await tab.locator("textarea.label-input:focus").inputValue(), word + " test");
+      if (!early) {
+        await tab.keyboard.press("Escape");
+        await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+      }
+      assert.deepEqual(await content(), [word + " test", saved[1]]);
+    }
+    await tab.locator("textarea.label-input:focus").evaluate(el =>
+      el.dispatchEvent(new InputEvent("beforeinput", { inputType: "historyUndo", cancelable: true, bubbles: true })));
+    await tab.locator('[data-revision="12"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await content(), ["AY test", saved[1]]);
     console.log(engine, "replace AB with AX across bold boundary, keep italic suffix and undo");
   }, { persistent: true });
   await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {

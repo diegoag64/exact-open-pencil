@@ -1345,19 +1345,19 @@ class Workspace {
       if (rich.saving && rich.steps.length === rich.saving.length &&
           rich.saving.every((edit, i) => edit === rich.steps[i].change)) {
         event.preventDefault();
-        rich.undoOnCommit = true;
+        if (event.type === "keydown" || !rich.undoing) rich.undoOnCommit = true;
         return true;
       }
       if (selection.formats && !rich.steps.length) {
         event.preventDefault();
-        selection.undoFormat = true;
+        if (event.type === "keydown" || !rich.undoing) selection.undoFormat = true;
         return true;
       }
       if (!rich.saved || rich.steps.length) return false;
       event.preventDefault();
       // WebKit can send another beforeinput for the same shortcut after
       // already undoing the last unsaved keystroke. Stop at the checkpoint.
-      if (event.type === "keydown") {
+      if (event.type === "keydown" || !rich.undoing) {
         if (this.retainingLabel) selection.undoAfterSave = true;
         else if (!this.busy) this.command("undo");
       }
@@ -1382,7 +1382,14 @@ class Workspace {
     input.onbeforeinput = event => {
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
-      if (inputType === "historyUndo" && undoSaved(event)) return;
+      if (inputType === "historyUndo") {
+        if (undoSaved(event)) return;
+        const rich = selection.rich;
+        if (rich) {
+          rich.undoing = true;
+          setTimeout(() => { delete rich.undoing; }, 0);
+        }
+      }
       if (!selection.point) {
         selectCluster(inputType);
         if (selection.rich) selection.rich.range = { start: input.selectionStart, end: input.selectionEnd };
@@ -1702,7 +1709,17 @@ class Workspace {
   async commitLabel(label, intent) {
     const { text } = intent;
     const before = this.state;
-    if (label.rich) label.rich.saving = intent.changes;
+    if (label.rich) {
+      label.rich.saving = intent.changes;
+      // Close the native typing group before the worker request. Even
+      // input arriving while Save is pending belongs to the next group.
+      if (!label.preedit && !label.point) {
+        const { input } = label;
+        const { selectionStart, selectionEnd, selectionDirection } = input;
+        input.select();
+        input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      }
+    }
     try {
       await this.applyOnce(intent);
     } finally {
@@ -1724,14 +1741,6 @@ class Workspace {
             draft.steps.length = draft.redo.length = 0;
             draft.value = text;
             recordLabelChange(label);
-          }
-          // Break a browser typing group at this checkpoint without
-          // touching input that arrived during the worker request.
-          if (!draft.steps.length && !label.preedit && !label.point) {
-            const { input } = label;
-            const { selectionStart, selectionEnd, selectionDirection } = input;
-            input.select();
-            input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
           }
         }
       }
