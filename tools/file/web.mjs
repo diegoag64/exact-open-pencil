@@ -14832,6 +14832,34 @@ async function labelIndentKeys(browser, engine) {
     };
     await canvas.dblclick({ position });
     await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await input.evaluate(el => el.setAttribute("aria-invalid", "true"));
+    await tab.keyboard.press("Tab");
+    await input.waitFor({ state: "hidden" });
+    // Inject a CRLF selection reply without relying on FIG normalization.
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op === "selectText") {
+          Worker.prototype.postMessage = post;
+          const deliver = this.onmessage;
+          this.onmessage = e => {
+            e.data.result.text = e.data.result.text.replace("\n", "\r\n");
+            window.receivedCR = e.data.result.text.includes("\r");
+            deliver.call(this, e);
+          };
+        }
+        return post.call(this, message, ...args);
+      };
+    });
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    assert.equal(await tab.evaluate(() => window.receivedCR), true);
+    await tab.keyboard.press("Shift+Tab");
+    await input.waitFor({ state: "hidden" });
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    await canvas.dblclick({ position });
+    await input.waitFor();
     await tab.keyboard.press("Tab");
     await check(1, [2, 2]);
     await tab.keyboard.press("ArrowRight");
@@ -14841,8 +14869,28 @@ async function labelIndentKeys(browser, engine) {
     await tab.keyboard.type("Next");
     await tab.keyboard.press("Tab");
     await check(4, [2, 1, 2]);
-    await tab.keyboard.press("ControlOrMeta+Shift+8");
-    await check(5, [2, 1]);
+    const delay = op => tab.evaluate(op => {
+      window.resumeTab = null;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if ((message.intent?.kind ?? message.op) !== op) return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeTab = () => post.call(this, message, ...args);
+      };
+    }, op);
+    for (const [action, key, tabKey] of [["formatText", "ControlOrMeta+Shift+8", "Tab"], ["draftMove", "End", "Shift+Tab"]]) {
+      await delay(action);
+      await tab.keyboard.press(key);
+      await tab.waitForFunction(() => !!window.resumeTab);
+      await tab.keyboard.press(tabKey);
+      await tab.evaluate(() => window.resumeTab());
+      await input.waitFor({ state: "hidden" });
+      await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+      await canvas.dblclick({ position });
+      await input.waitFor();
+      await tab.keyboard.press("ArrowRight");
+      await check(5, [2, 1]);
+    }
     await tab.keyboard.press("Tab");
     await input.waitFor({ state: "hidden" });
     console.log(engine, "indent selection, outdent caret, indent typed line, leave plain paragraph");

@@ -137,6 +137,11 @@ function inLabelList(label, paragraphs) {
     paragraphs = paragraphStylesAfterEdit(paragraphs, text, change.start, change.end, change.text);
     text = text.slice(0, change.start) + change.text + text.slice(change.end);
   }
+  return touchesList(paragraphs, value, start, end);
+}
+
+function touchesList(paragraphs, value, start, end) {
+  if (!paragraphs) return false;
   const first = paragraphIndexAt(value, start);
   const last = end > start ? paragraphIndexAt(value, end - 1) : first;
   return paragraphs.slice(first, last + 1).some(style => style.listType !== "NONE");
@@ -1504,7 +1509,8 @@ class Workspace {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyZ" && undoSaved(e)) return;
-      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && inLabelList(selection, this.state.listParagraphs)) {
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          this.canFormatLabel(selection) && inLabelList(selection, this.state.listParagraphs)) {
         e.preventDefault();
         this.formatLabel(selection, e.shiftKey ? "outdent" : "indent");
         return;
@@ -1776,13 +1782,17 @@ class Workspace {
       }
     }
   }
+  canFormatLabel(label) {
+    return (!this.busy || this.retainingLabel) && !label.input.hasAttribute("aria-invalid") &&
+      (label.changed || !label.text.includes("\r"));
+  }
   formatLabel(label, toggle) {
     if (label.point) {
       delete label.point.redo;
       label.point.edits.push({ toggle });
       return;
     }
-    if ((this.busy && !this.retainingLabel) || label.input.hasAttribute("aria-invalid") || (!label.changed && label.text.includes("\r"))) return;
+    if (!this.canFormatLabel(label)) return;
     beginLabelRange(label);
     if (!label.rich) {
       // The first range style turns even a plain label into rich text.
@@ -1827,6 +1837,15 @@ class Workspace {
           available = 0;
         }
         if (this.closed || value !== label.text) break;
+        // A reserved Tab can resolve to a plain paragraph after a caret
+        // move or list removal. Hand it back to canvas navigation.
+        if ((toggle === "indent" || toggle === "outdent") && !touchesList(this.state.listParagraphs, value, start, end)) {
+          if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) {
+            label.finish = true;
+            label.traverse = new KeyboardEvent("keydown", { key: "Tab", shiftKey: toggle === "outdent" });
+          }
+          continue;
+        }
         const revision = this.state.revision;
         try {
           await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end });
@@ -1922,8 +1941,11 @@ class Workspace {
         this.clearTextSelection();
         await this.apply({ kind: "undo" });
         if (failure && !this.closed) this.notice(failure instanceof DocumentFailure ? failure : failure.message, true);
-      } else if (retained.finish && !retained.point?.edits.length) await this.finishLabelInput();
-      else if (retained.next) this.previewLabel(retained);
+      } else if (retained.finish && !retained.point?.edits.length) {
+        await this.finishLabelInput();
+        if (retained.traverse && this.host.shadowRoot.activeElement === retained.canvas)
+          await retained.canvas.onkeydown(retained.traverse);
+      } else if (retained.next) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
     this.openDrops(failure);
