@@ -70,7 +70,6 @@ function recordLabelChange(label, inputType) {
   const { value, selectionStart } = label.input;
   const range = draft.range;
   delete draft.range;
-  if (value === draft.value) return;
   // A native Undo or Redo may group several input events. Reuse the
   // original ranges, since typing the same text back can change its style.
   const redo = inputType === "historyRedo";
@@ -87,6 +86,7 @@ function recordLabelChange(label, inputType) {
       }
     }
   }
+  if (value === draft.value) return;
   const change = labelChange(draft.value, value, selectionStart, range);
   draft.steps.push({ change, removed: draft.value.slice(change.start, change.end) });
   draft.value = value;
@@ -1325,6 +1325,16 @@ class Workspace {
       (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
       return true;
     };
+    // Once Save commits a rich edit, only document history can restore
+    // the old runs. Native textarea history knows just the string.
+    const undoSaved = event => {
+      if (!selection.rich?.saved || selection.rich.steps.length || selection.point?.edits.length) return false;
+      event.preventDefault();
+      // WebKit can send another beforeinput for the same shortcut after
+      // already undoing the last unsaved keystroke. Stop at the checkpoint.
+      if (event.type === "keydown" && !this.busy) this.command("undo");
+      return true;
+    };
     const selectCluster = inputType => {
       // Let the browser delete the selected cluster and record native undo.
       const { selectionStart: cursor, selectionEnd, value } = input;
@@ -1344,6 +1354,7 @@ class Workspace {
     input.onbeforeinput = event => {
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
+      if (inputType === "historyUndo" && undoSaved(event)) return;
       if (!selection.point) {
         selectCluster(inputType);
         if (selection.rich) selection.rich.range = { start: input.selectionStart, end: input.selectionEnd };
@@ -1419,6 +1430,7 @@ class Workspace {
         e.preventDefault();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyZ" && undoSaved(e)) return;
       if (e.key === "Tab" && !selection.changed && !this.busy && !e.ctrlKey && !e.metaKey && !e.altKey) {
         this.clearTextSelection();
         return canvas.onkeydown(e);
@@ -2215,12 +2227,21 @@ class Workspace {
             if (label.rich) {
               const draft = label.rich;
               const saved = intent.changes;
+              if (this.state.revision !== before.revision) draft.saved = true;
               if (saved.every((change, i) => draft.steps[i]?.change === change))
                 draft.steps.splice(0, saved.length);
               else {
                 draft.steps.length = draft.redo.length = 0;
                 draft.value = text;
                 recordLabelChange(label);
+              }
+              // Break a browser typing group at this checkpoint without
+              // touching input that arrived during the worker request.
+              if (!draft.steps.length && !label.preedit && !label.point) {
+                const { input } = label;
+                const { selectionStart, selectionEnd, selectionDirection } = input;
+                input.select();
+                input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
               }
             }
           }
