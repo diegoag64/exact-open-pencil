@@ -14364,6 +14364,60 @@ async function paintBoxes(browser, engine) {
   }
 }
 
+// Text and auto layout frames distort in place.
+async function paintWording(browser, engine) {
+  let name = "wording", first;
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const nodes = (await tab.locator(".inspector").innerText()).match(/(\d+) nodes/)[1];
+      const columns = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [0, 130].map(x => [[0, 50], [50, 110]].map(([y, height]) => [...ctx.getImageData(
+          Math.round(e + x * a), Math.round(f + y * a), Math.round(130 * a), Math.round(height * a)).data]));
+      });
+      const [bent, plain] = columns;
+      const compare = plain.map((pixels, i) => {
+        let ink = 0, moved = 0, outside = 0;
+        for (let p = 0; p < pixels.length; p += 4) {
+          if (pixels[p + 2] < 100) ink++;
+          if ([0, 1, 2].some(n => Math.abs(pixels[p + n] - bent[i][p + n]) > 200)) moved++;
+          if (Math.min(...pixels.slice(p, p + 3)) > 250 && Math.min(...bent[i].slice(p, p + 3)) < 200) outside++;
+        }
+        return { ink, moved, outside };
+      });
+      // The plain column's hash shows whether attaching a renderer moved its layout.
+      const plainHash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(plain))))]
+        .slice(0, 6).map(byte => byte.toString(16).padStart(2, "0")).join("");
+      console.log(engine, "distorted wording", round, gpu, nodes, plainHash, JSON.stringify(compare));
+      for (const [i, { ink, moved, outside }] of compare.entries()) {
+        assert(ink > 100, engine + " missing layer " + i);
+        assert.equal(moved > 0, gpu, engine + " wording " + i);
+        assert.equal(outside, 0, engine + " drew outside wording " + i);
+      }
+      first ??= [nodes, columns];
+      assert(String([nodes, columns]) === String(first), engine + " saved wording");
+      for (const [key, page] of [["PageDown", "Font"], ["PageDown", "Symbol"], ["PageUp", "Font"], ["PageUp", "Page 1"]]) {
+        await canvas.press(key);
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+        if (page !== "Page 1") assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
+          [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " " + page + " " + round);
+      }
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-wording-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15581,6 +15635,7 @@ async function paintOverlap(browser, engine) {
   await paintHiddenPhoto(browser, engine);
   await paintOutlines(browser, engine);
   await paintBoxes(browser, engine);
+  await paintWording(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

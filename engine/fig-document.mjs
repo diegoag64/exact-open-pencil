@@ -15,7 +15,7 @@ import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { fontManager, withTextInkMeasurer } from "@open-pencil/core/text";
+import { documentFontStatus, fontManager, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { bindDocument, frameTypes } from "./session.mjs";
 
@@ -545,25 +545,27 @@ async function projection(index = chapter, prepared) {
     pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
 }
 
-const effectShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "VECTOR"]);
+const effectShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "VECTOR", "TEXT"]);
 const effectGroups = new Set(["FRAME", "GROUP"]);
 
 // A visible paint that cannot be drawn would leave a hole in the new frame.
-// A vector's regions can replace its fill with their own.
-function regionPaints(node) {
-  return node.vectorNetwork?.regions.flatMap(region => region.fills ?? []) ?? [];
+// Vector regions and text ranges can replace the layer's fill with their own.
+function partPaints(node) {
+  return [...(node.vectorNetwork?.regions.flatMap(region => region.fills ?? []) ?? []),
+    ...node.styleRuns.flatMap(run => run.style.fills ?? [])];
 }
 
 function drawablePaints(node) {
-  return [...node.fills, ...node.strokes, ...regionPaints(node)].every(paint => !paint.visible ||
+  return [...node.fills, ...node.strokes, ...partPaints(node)].every(paint => !paint.visible ||
     paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
     (paint.type === "IMAGE" && graph.images.has(paint.imageHash)));
 }
 
 // The effect draws everything inside a frame or group in one picture. Only
 // layers on the page can be edited, so that picture stays current.
-function drawableContents(node) {
+function drawableContents(node, texts) {
   const queue = [...node.childIds];
+  if (node.type === "TEXT") texts.push(node);
   for (let i = 0; i < queue.length; i++) {
     const child = graph.getNode(queue[i]);
     if (i >= 256 || !child) return false;
@@ -573,18 +575,25 @@ function drawableContents(node) {
     if (child.isMask && child.maskType === "LUMINANCE") return false;
     if (!(effectShapes.has(child.type) ? !child.childIds.length : effectGroups.has(child.type)) ||
         child.effects.some(effect => effect.visible && effect.type === "SHADER") || !drawablePaints(child)) return false;
+    if (child.type === "TEXT") texts.push(child);
     queue.push(...child.childIds);
   }
   return true;
 }
 
+// A saved frame can show a font this app does not have. Redraw text only in
+// loaded faces and in characters the bundled fonts cover.
+const bundledText = /^[\t\n\r\u0020-\u024f\u0370-\u04ff\u0600-\u06ff\u1e00-\u1eff\u2000-\u206f\u20a0-\u20bf]*$/;
+function drawableTexts(texts) {
+  return texts.every(({ text }) => bundledText.test(text)) &&
+    documentFontStatus(graph, texts.map(({ id }) => id)).faces.every(({ status }) => status === "available");
+}
+
 // Core draws effect inputs before calling the rasterizer. Bound that work
-// up front and avoid attaching a first canvas where it could reflow text
-// or auto-layout. Other pages still get input-free procedural fills.
-function canDrawEffects(page) {
+// up front. Other pages still get input-free procedural fills.
+function canDrawEffects(page, texts) {
   let count = 0;
   for (const node of graph.getAllNodes()) {
-    if (node.type === "TEXT" || node.layoutMode !== "NONE") return false;
     if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
     const chain = shaderEffectChain(node);
     if (!chain) continue;
@@ -595,10 +604,10 @@ function canDrawEffects(page) {
     const own = [...node.fills, ...node.strokes], paints = own.filter(paint => paint.visible);
     // A paint with an effect's image can be a photo that shared its bytes. A
     // new frame would replace it, even while hidden.
-    if ([...own, ...regionPaints(node)].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
+    if ([...own, ...partPaints(node)].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
     if (!(effectShapes.has(node.type) ? !node.childIds.length && paints.length : effectGroups.has(node.type)) ||
         ++count > 16 || images.size !== shaders.length || paints.length > 8 ||
-        !drawablePaints(node) || !drawableContents(node) ||
+        !drawablePaints(node) || !drawableContents(node, texts) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
         chain.preset.components.length > 8 ||
         chain.preset.components.some(item => JSON.stringify(item) !== '{"type":"WaveDistortion"}')) return false;
@@ -745,10 +754,15 @@ async function drawPageFrames(page, rasterizer) {
     // Fills need no layer pixels. Draw them first, since an effect over a fill
     // that could not be drawn would replace its saved frame with a blank one.
     await session.drawPageFrames(page, rasterizer);
-    if (!rasterizer.effectInput || !canDrawEffects(page)) return;
+    const texts = [];
+    if (!rasterizer.effectInput || !canDrawEffects(page, texts)) return;
     await withHeadlessExport(async (renderer, ck) => {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();
+      // Load fonts and lay out the page as rendering does, so attaching the
+      // renderer finds nothing left to move.
+      await renderer.prepareForExport(graph, page, graph.getNode(page).childIds);
+      if (!drawableTexts(texts)) return;
       await session.drawPageFrames(page, rasterizer, renderer, ck);
     });
   } finally {

@@ -277,4 +277,6 @@
 
 [Distort frames and groups with their contents](../evidence/0205.md#distort-frames-and-groups-with-their-contents) checks outlines, nesting and contents that cannot be drawn.
 
-Next in step 1, draw shader effects on pages with text or auto layout.
+[Distort text and auto layout](../evidence/0205.md#distort-text-and-auto-layout) checks missing fonts and that other layers stay in place.
+
+Next in step 1, draw shader effects other than WaveDistortion.

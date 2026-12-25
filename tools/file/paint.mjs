@@ -1110,6 +1110,34 @@ for (const [name, fill] of [["Missing", imageFill("f".repeat(40))], ["Nested", i
 }
 await Bun.write(path + "-boxes.fig", (await figFormat.writeDocument(boxes)).data);
 
+// The first auto layout column has distorted layers and the second has plain copies.
+const wording = new SceneGraph();
+wording.images.set(posterHash, posterBytes);
+const wordLabel = (parent, text, more = {}) => wording.createNode("TEXT", parent, { name: text, text, fontFamily: "Inter", fontWeight: 400,
+  fontSize: 28, textAutoResize: "WIDTH_AND_HEIGHT", width: 80, height: 34, fills: [ink(0, 0, 0)], ...more });
+const waveOver = (node, saved) => {
+  const { effect, shader } = waveOf();
+  if (saved) wording.images.set(shader.image, posterBytes);
+  wording.updateNode(node.id, { effects: [effect], pluginData: withShaderPaints(node, node.fills, [shader], [effect]) });
+};
+const wordSheet = wording.createNode("FRAME", wording.getPages()[0].id, { name: "Sheet", width: 260, height: 160, fills: [ink(1, 1, 1)] });
+for (const bent of [true, false]) {
+  const column = wording.createNode("FRAME", wordSheet.id, { name: bent ? "Bent" : "Plain", x: bent ? 0 : 130, width: 130, height: 160, fills: [],
+    layoutMode: "VERTICAL", itemSpacing: 10, paddingLeft: 10, paddingTop: 10, primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
+  const title = wordLabel(column.id, "Wavy", { x: 10, y: 10 });
+  const card = wording.createNode("FRAME", column.id, { name: "Card", x: 10, y: 54, width: 100, height: 60, fills: [ink(1, 1, 0)],
+    layoutMode: "HORIZONTAL", itemSpacing: 8, paddingLeft: 8, paddingTop: 8, primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
+  wordLabel(card.id, "Hi", { x: 8, y: 8, width: 30 });
+  wording.createNode("RECTANGLE", card.id, { name: "Photo", x: 46, y: 8, width: 40, height: 30, fills: [imageFill(posterHash)] });
+  if (bent) for (const node of [title, card]) waveOver(node);
+}
+// The port has neither this font nor this character, so the saved frames must stay.
+for (const [name, text, more] of [["Font", "Hi", { fontFamily: "No Such Font" }], ["Symbol", "\u2603", {}]]) {
+  const board = wording.createNode("FRAME", wording.addPage(name).id, { name, width: 40, height: 20, fills: [] });
+  waveOver(wordLabel(board.id, text, { ...more, width: 40, height: 20, fontSize: 12, textAutoResize: "NONE" }), true);
+}
+await Bun.write(path + "-wording.fig", (await figFormat.writeDocument(wording)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],
