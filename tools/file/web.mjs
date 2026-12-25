@@ -15012,7 +15012,23 @@ async function labelInputKeys(browser, engine) {
     await tab.keyboard.press("Escape");
     await wait(3);
     assert.equal(await text(), "");
-    console.log(engine, "typing across undo, wheel and save, deliberate clear");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("Hello there");
+    await tab.evaluate(() => {
+      const create = window.createImageBitmap;
+      window.restoreDecoder = () => { window.createImageBitmap = create; };
+      window.createImageBitmap = async () => { throw new DOMException("Decode unavailable", "InvalidStateError"); };
+    });
+    await tab.keyboard.press("ControlOrMeta+s");
+    await wait(4);
+    await tab.evaluate(() => window.restoreDecoder());
+    await input.waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+    assert.equal(await text(), "Hello there");
+    await wait(4);
+    console.log(engine, "typing across undo, wheel and save, deliberate clear, failed decode");
   });
 }
 

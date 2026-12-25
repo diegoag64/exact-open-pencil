@@ -1917,8 +1917,13 @@ class Workspace {
       const label = this.textSelection;
       const text = label?.preedit ? (label.preedit.changed ? label.preedit.value : label.text) : label?.input.value;
       if (label?.changed && text !== label.text) {
-        await this.applyOnce({ kind: "replaceText", id: label.id, start: 0, end: label.text.length, text });
-        label.text = text;
+        const before = this.state;
+        try {
+          await this.applyOnce({ kind: "replaceText", id: label.id, start: 0, end: label.text.length, text });
+        } finally {
+          // Decoding can fail after the worker has committed the replacement.
+          if (this.state !== before) label.text = text;
+        }
       }
       if (!this.closed) await this.save();
     }, false, false, true);
