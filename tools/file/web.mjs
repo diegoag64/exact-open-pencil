@@ -14903,6 +14903,46 @@ async function labelClicks(browser, engine) {
   });
 }
 
+async function labelDeletion(browser, engine) {
+  await withPaintFixture(browser, engine, "mixed-text", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 110, y: f + 35 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowLeft");
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.press("Backspace");
+    assert.equal(await input.inputValue(), " test");
+    await tab.keyboard.press("ControlOrMeta+z");
+    assert.equal(await input.inputValue(), "A\u0301 test");
+    for (const cluster of ["A\u0301", "👩🏽‍💻", "🇰🇷", "한"]) {
+      const value = "x" + cluster + "y";
+      await input.fill(value);
+      await tab.keyboard.press("ArrowLeft");
+      await tab.keyboard.press("Backspace");
+      assert.equal(await input.inputValue(), "xy", "Backspace " + cluster);
+      await input.fill(value);
+      await input.evaluate(el => el.setSelectionRange(1, 1));
+      await tab.keyboard.press("Delete");
+      assert.equal(await input.inputValue(), "xy", "Delete " + cluster);
+    }
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    assert.equal(await text(), "xy");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "A\u0301 test");
+    console.log(engine, "Backspace, undo and Delete across accents, joined emoji, flags and Hangul");
+  });
+}
+
 async function labelArrows(browser, engine) {
   await withPaintFixture(browser, engine, "mixed-text", async (canvas, tab) => {
     const input = tab.locator("textarea.label-input:focus");
@@ -17514,6 +17554,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine);
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
+  await labelDeletion(browser, engine);
   await labelArrows(browser, engine);
   await composeLabel(browser, engine);
   await labelInputKeys(browser, engine);

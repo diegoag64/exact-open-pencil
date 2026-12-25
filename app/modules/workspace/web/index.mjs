@@ -1240,8 +1240,18 @@ class Workspace {
     // The worker may still be shaping the paragraph when typing starts.
     // Keep that input with its click instead of overwriting the old range.
     input.onbeforeinput = event => {
-      if (!selection.point || !event.cancelable || event.isComposing) return;
+      if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
+      if (!selection.point) {
+        // Let the browser delete the selected cluster and record native undo.
+        const { selectionStart: cursor, selectionEnd, value } = input;
+        if (cursor !== selectionEnd) return;
+        if (inputType === "deleteContentBackward" && cursor > 0)
+          input.setSelectionRange(previousGraphemeBoundary(value, cursor), cursor);
+        if (inputType === "deleteContentForward" && cursor < value.length)
+          input.setSelectionRange(cursor, nextGraphemeBoundary(value, cursor));
+        return;
+      }
       if ((["insertText", "insertFromPaste"].includes(inputType) && data) ||
           ["insertLineBreak", "deleteContentBackward", "deleteContentForward"].includes(inputType)) {
         event.preventDefault();
