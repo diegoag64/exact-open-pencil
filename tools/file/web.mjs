@@ -17062,6 +17062,62 @@ async function labelCarets(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function zoomTurnedLabel(canvas, tab) {
+  await canvas.evaluate(c => {
+    const { e, f } = c.getContext("2d").getTransform(), box = c.getBoundingClientRect();
+    for (let i = 0; i < 10; i++)
+      c.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true,
+        deltaY: -5, clientX: Math.round(box.left + e + 120), clientY: Math.round(box.top + f + 170) }));
+  });
+  await tab.waitForFunction(c => Math.abs(c.getContext("2d").getTransform().a - 2) < 0.00001, await canvas.elementHandle());
+}
+
+async function zoomedLabelCaret(browser, engine) {
+  const [, point] = JSON.parse(await readFile(capture + "/overlap-turned-carets.json", "utf8"));
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    await zoomTurnedLabel(canvas, tab);
+    const position = await canvas.evaluate((c, point) => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + a * point.x, y: f + a * point.y };
+    }, point);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await canvas.click({ position });
+    await tab.waitForFunction(({ el, offset }) => el.selectionStart === offset && el.selectionEnd === offset,
+      { el: await input.elementHandle(), offset: point.offset });
+    // At 90 degrees the caret runs right to left. Check its ink against
+    // the endpoints measured independently in the Core paragraph.
+    await tab.waitForFunction(({ c, top, bottom }) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const left = Math.round(e + a * bottom.x), right = Math.round(e + a * top.x);
+      const y = Math.floor(f + a * top.y);
+      for (let row = y; row <= y + 1; row++) {
+        const pixels = ctx.getImageData(left - 3, row, right - left + 6, 1).data;
+        const ink = [];
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i + 2] - pixels[i] > 120) ink.push(left - 3 + i / 4);
+        if (Math.abs(ink[0] - left) <= 1 && Math.abs(ink.at(-1) + 1 - right) <= 1 &&
+            ink.length >= right - left - 2) return true;
+      }
+      return false;
+    }, { c: await canvas.elementHandle(), top: point.top, bottom: point.bottom });
+    await canvas.screenshot({ path: capture + "/" + engine + "-turned-caret.png" });
+    await tab.keyboard.type("!");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    assert.equal(await text(), "Tur!n 0");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Turn 0");
+    console.log(engine, "2x rotated caret ink, insertion and Undo");
+  });
+}
+
 async function paintTurnedText(browser, engine) {
   const ref = await readFile(capture + "/overlap-turned.rgba");
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
@@ -17095,13 +17151,7 @@ async function paintTurnedText(browser, engine) {
     }
     await hit(123, "Turn 0");
     await hit(124, "Paper");
-    await canvas.evaluate(c => {
-      const { e, f } = c.getContext("2d").getTransform(), box = c.getBoundingClientRect();
-      for (let i = 0; i < 10; i++)
-        c.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true,
-          deltaY: -5, clientX: Math.round(box.left + e + 120), clientY: Math.round(box.top + f + 170) }));
-    });
-    await tab.waitForFunction(c => Math.abs(c.getContext("2d").getTransform().a - 2) < 0.00001, await canvas.elementHandle());
+    await zoomTurnedLabel(canvas, tab);
     await hit(121, "Turn 0");
     await hit(122, "Paper");
   });
@@ -18969,6 +19019,7 @@ async function paintOverlap(browser, engine) {
   await paintFaces(browser, engine, "lists");
   await paintFaces(browser, engine, "loose");
   await paintTurnedText(browser, engine);
+  await zoomedLabelCaret(browser, engine);
   await textRasterMoves(browser, engine);
   await snappedText(browser, engine);
   await labelCarets(browser, engine);
