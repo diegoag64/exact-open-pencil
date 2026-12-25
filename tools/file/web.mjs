@@ -15909,6 +15909,37 @@ async function replaceLabel(browser, engine, preview = false) {
         const unchanged = await ask({ op: "draftText", id: mixed, text: original.text });
         if (!same(opened.images.find(i => i.id === mixed), unchanged.images[0]))
           throw Error("Unchanged draft lost mixed paragraph styles");
+        const changes = [{ start: 0, end: 5, text: "New" }, { start: 11, end: 16, text: "Old" }];
+        const rich = { id: mixed, text: "New glyphs\nOld again", changes };
+        const draft = await ask({ ...rich, op: "draftText" });
+        const flat = await ask({ op: "draftText", id: mixed, text: rich.text });
+        if (same(draft.images[0], flat.images[0])) throw Error("Draft flattened mixed paragraphs");
+        if (await ask({ ...rich, op: "draftText", text: "Mismatch" }) !== "Invalid text draft")
+          throw Error("Mismatched draft accepted");
+        const point = await ask({ ...rich, op: "draftPoint", x: 62, y: 318 });
+        const movement = await ask({ ...rich, op: "draftMove", motion: "start", offset: 14, anchor: 14, extend: false });
+        if (movement.offset !== 11) throw Error("Wrong second paragraph start");
+        const largeText = "Line\n".repeat(600);
+        if (await ask({ intent: { ...rich, kind: "editText", text: "Mismatch" } }) !== "invalid" ||
+            await ask({ intent: { ...rich, kind: "editText", text: rich.text + largeText,
+              changes: [...changes, { start: rich.text.length, end: rich.text.length, text: largeText }] } }) !== "text-too-large")
+          throw Error("Invalid or oversized rich edit accepted");
+        const changed = await ask({ intent: { ...rich, kind: "editText" } });
+        if (changed.revision !== 1 || !same(draft.images[0], changed.images.find(i => i.id === mixed)))
+          throw Error("Rich text edit differs from draft");
+        if (!point.top || JSON.stringify(point) !== JSON.stringify(await ask({ op: "textPoint", id: mixed, x: 62, y: 318 })))
+          throw Error("Rich text point differs from commit");
+        const richCopy = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        const restored = await ask({ intent: { kind: "undo" } });
+        if (!same(unchanged.images[0], restored.images.find(i => i.id === mixed))) throw Error("Rich undo failed");
+        worker.terminate();
+        start();
+        const again = await ask({ op: "open", name: "Rich.fig", data: richCopy.data });
+        if (!same(draft.images[0], again.images.find(i => i.id === mixed))) throw Error("Saved list styles changed");
+        worker.terminate();
+        start();
+        await ask({ op: "open", name: "Labels.fig", data: new Uint8Array(data).buffer });
         const intent = { kind: "replaceText", id, start: 0, end: 5, text: "Updated" };
         for (const line of ["Line", "مرحبا", "中"]) {
           const large = await ask({ intent: { ...intent, text: (line + "\n").repeat(600) } });

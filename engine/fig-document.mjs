@@ -13,7 +13,6 @@ import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
-import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
@@ -24,7 +23,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, editableLabel, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, editedContent, editableLabel, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -864,14 +863,13 @@ function alignedInk(ink) {
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
 // selection before the session changes history or the original archive.
-async function prepareReplacement(renderer, { id, start, end, text }) {
+async function prepareReplacement(renderer, { id, start, end, text, kind, changes }) {
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
   const original = preview.getNode(id);
-  // The session treats identical content as a no-op. Replacing it would
-  // apply the first character's style across the whole selection.
-  const changed = original.text.slice(start, end) !== text;
-  if (changed)
-    preview.updateNode(id, replacedText(original, [{ start, end }], text, { keepCase: false }));
+  const ordered = kind === "editText";
+  if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
+  const changed = editedContent(original, ordered ? changes : [{ start, end, text }]);
+  if (changed) preview.updateNode(id, changed);
   const label = preview.getNode(id);
   await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
   await renderer.prepareForExport(preview, label.parentId, [id]);
@@ -889,7 +887,12 @@ async function prepareReplacement(renderer, { id, start, end, text }) {
   return { preview, bounds, label };
 }
 
-// A draft replaces the full selection. It owns no revision, undo entry,
+function prepareDraft(renderer, node, { text, changes }) {
+  return prepareReplacement(renderer, { id: node.id, start: 0, end: node.text.length, text, changes,
+    kind: changes === undefined ? "replaceText" : "editText" });
+}
+
+// A draft owns no revision, undo entry,
 // saved glyph cache or page bitmap. The host discards it on cancellation.
 async function draftLabel(node, request) {
   const { text, start = text?.length, end = start } = request;
@@ -897,7 +900,7 @@ async function draftLabel(node, request) {
       start < 0 || end < start || end > text.length) throw Error("Invalid text draft");
   return withHeadlessExport(async (renderer, kit) => {
     const id = node.id;
-    const prepared = await prepareReplacement(renderer, { id, start: 0, end: node.text.length, text });
+    const prepared = await prepareDraft(renderer, node, request);
     if (!prepared) throw Error("text-too-large");
     const { preview, bounds, label } = prepared;
     const editor = new TextEditor(kit);
@@ -1056,7 +1059,7 @@ function selectAdjacentFrame(page, selection, step) {
 
 // Measure against the live paragraph used during editing. Saved glyphs can
 // have different metrics when their original font is unavailable.
-async function textPoint({ id, x, y, op, text, word }, page) {
+async function textPoint({ id, x, y, op, text, changes, word }, page) {
   const node = graph.getNode(id);
   if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
@@ -1067,7 +1070,7 @@ async function textPoint({ id, x, y, op, text, word }, page) {
     let label = node;
     if (op === "draftPoint") {
       if (typeof text !== "string" || !text.isWellFormed()) throw Error("Invalid text draft");
-      const prepared = await prepareReplacement(renderer, { id, start: 0, end: node.text.length, text });
+      const prepared = await prepareDraft(renderer, node, { text, changes });
       if (!prepared) throw Error("text-too-large");
       label = prepared.label;
     }
@@ -1257,7 +1260,7 @@ export async function dispatch(message, rasterizer) {
   }
   let { intent } = message;
   if (
-    !["replaceText", "create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["editText", "replaceText", "create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1276,7 +1279,7 @@ export async function dispatch(message, rasterizer) {
     intent = { kind: "batch", items };
   }
   const request = view.request(intent, message.requestId, message.revision);
-  const result = intent.kind === "replaceText"
+  const result = intent.kind === "replaceText" || intent.kind === "editText"
     ? await view.applyText(request, edit => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit))))
     : view.apply(request);
   if (result.reason) throw Error(result.reason);
