@@ -978,7 +978,7 @@ class Workspace {
     this.beforeUnload = (event) => {
       const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
       const label = this.textSelection;
-      if (working || (label?.changed && label.input.value !== label.text) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      if (working || label?.point?.edits.length || (label?.changed && label.input.value !== label.text) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -1237,6 +1237,17 @@ class Workspace {
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
       this.paint();
     };
+    // The worker may still be shaping the paragraph when typing starts.
+    // Keep that input with its click instead of overwriting the old range.
+    input.onbeforeinput = event => {
+      if (!selection.point || !event.cancelable || event.isComposing) return;
+      const { inputType, data } = event;
+      if ((["insertText", "insertFromPaste"].includes(inputType) && data) ||
+          ["insertLineBreak", "deleteContentBackward", "deleteContentForward"].includes(inputType)) {
+        event.preventDefault();
+        selection.point.edits.push({ inputType, data });
+      }
+    };
     input.oninput = event => {
       if (event?.inputType === "historyUndo" && !input.value && !selection.startedFromText) {
         if (selection.text !== result.text) {
@@ -1322,6 +1333,50 @@ class Workspace {
     if (rejected !== undefined) input.select();
     this.paint();
   }
+  placeLabelCaret(canvas, pane, event) {
+    const selection = this.textSelection;
+    if (selection?.canvas !== canvas || selection.preedit || (!selection.plain && !selection.changed) ||
+        selection.input.hasAttribute("aria-invalid") || event.button || this.hand || this.zoomKey ||
+        !event.isPrimary || this.busy || pane.scale < minZoom) return false;
+    const row = this.selected();
+    const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
+    const local = new DOMMatrix(selection.axes).inverse().transformPoint({ x: x - row.x, y: y - row.y });
+    if (!(local.x >= 0 && local.x <= row.width && local.y >= 0 && local.y <= row.height)) return false;
+    event.preventDefault();
+    const { input } = selection;
+    if (!selection.changed) {
+      selection.startedFromText = selection.changed = true;
+      input.value = selection.text;
+      input.select();
+    }
+    const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
+    if (!selection.point?.edits.length) {
+      selection.point = { x, y, anchor: event.shiftKey ? anchor : null, edits: [] };
+      this.previewLabel(selection);
+    }
+    return true;
+  }
+  replayLabelEdits(selection, point) {
+    delete selection.point;
+    const { input } = selection;
+    for (const { inputType, data } of point.edits) {
+      const backward = inputType === "deleteContentBackward";
+      const remove = backward || inputType === "deleteContentForward";
+      const text = remove ? "" : inputType === "insertLineBreak" ? "\n" : data;
+      let { selectionStart: start, selectionEnd: end } = input;
+      if (remove && start === end) {
+        if (backward) start = previousGraphemeBoundary(input.value, start);
+        else end = nextGraphemeBoundary(input.value, end);
+        if (start === end) continue;
+        input.setSelectionRange(start, end);
+      }
+      // Preserve the textarea's undo stack while focused. Escape or blur
+      // may already have moved focus while the worker was answering.
+      if (this.host.shadowRoot.activeElement === input &&
+          document.execCommand(remove ? "delete" : "insertText", false, text)) continue;
+      input.setRangeText(text, start, end, "end");
+    }
+  }
   async previewLabel(selection) {
     const { input, id } = selection;
     selection.next = { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
@@ -1331,7 +1386,8 @@ class Workspace {
     const worker = this.worker;
     try {
       while (this.textSelection === selection && selection.next && !this.retainingLabel) {
-        const request = selection.next;
+        const point = selection.point;
+        const request = point ? { ...selection.next, op: "draftPoint", x: point.x, y: point.y } : selection.next;
         selection.next = null;
         try {
           // Only one response handler owns the worker. A commit can follow
@@ -1340,6 +1396,18 @@ class Workspace {
           worker.draftReply = reply.catch(() => {});
           let result;
           try { result = await reply; } finally { delete worker.draftReply; }
+          if (point) {
+            if (this.textSelection !== selection || selection.point !== point) continue;
+            if (input.value === request.text && !selection.preedit && selection.changed) {
+              const cursor = result.offset, anchor = point.anchor ?? cursor;
+              input.setSelectionRange(Math.min(anchor, cursor), Math.max(anchor, cursor),
+                cursor < anchor ? "backward" : "forward");
+            }
+            this.replayLabelEdits(selection, point);
+            if (selection.finish && !this.retainingLabel) return this.finishLabelInput();
+            this.previewLabel(selection);
+            continue;
+          }
           if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) continue;
           const raster = (await this.decode(result, true)).get(id);
           if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) {
@@ -1350,6 +1418,10 @@ class Workspace {
           Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
           this.paint();
         } catch (error) {
+          if (point && selection.point === point) {
+            this.replayLabelEdits(selection, point);
+            if (selection.finish && !this.retainingLabel) return this.finishLabelInput();
+          }
           if (this.textSelection === selection && !selection.next) this.notice(error.message, true);
         }
       }
@@ -1359,7 +1431,7 @@ class Workspace {
   }
   finishLabelInput() {
     const selection = this.textSelection;
-    if (selection && this.retainingLabel) {
+    if (selection && (this.retainingLabel || selection.point?.edits.length)) {
       selection.finish = true;
       return;
     }
@@ -1425,7 +1497,7 @@ class Workspace {
       this.inspect();
     }
     if (retained && this.textSelection === retained && !this.closed) {
-      if (retained.finish) await this.finishLabelInput();
+      if (retained.finish && !retained.point?.edits.length) await this.finishLabelInput();
       else if (retained.next) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
@@ -3712,6 +3784,7 @@ class Workspace {
       }
     };
     c.onpointerdown = (e) => {
+      if (this.placeLabelCaret(c, pane, e)) return;
       this.finishLabelInput();
       this.clearHover();
       if (this.fling) this.cancelWheel();

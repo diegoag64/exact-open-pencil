@@ -14777,6 +14777,68 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function labelClicks(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const input = tab.locator("textarea.label-input:focus");
+    const { e, f } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { e, f };
+    });
+    const at = y => ({ x: e + 105, y: f + y });
+    const range = async (start, end = start) => {
+      await tab.waitForFunction(({ el, start, end }) =>
+        el.selectionStart === start && el.selectionEnd === end, { el: await input.elementHandle(), start, end });
+    };
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    await canvas.dblclick({ position: at(170) });
+    await input.waitFor();
+    await canvas.click({ position: at(138) });
+    await range(3);
+    assert.equal(await input.inputValue(), "Turn 0");
+    await canvas.click({ position: at(91), modifiers: ["Shift"] });
+    await range(0, 3);
+    assert.equal(await input.evaluate(el => el.selectionDirection), "backward");
+    await tab.keyboard.type("O");
+    assert.equal(await input.inputValue(), "On 0");
+    await canvas.click({ position: at(235) });
+    await range(4);
+    await canvas.click({ position: at(91), modifiers: ["Shift"] });
+    await range(0, 4);
+    await tab.keyboard.type("Test");
+    await canvas.click({ position: at(91) });
+    await tab.keyboard.type("Go ");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Go Test");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Turn 0");
+    // Hold the point request until after the keystrokes, including Escape.
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftPoint") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releasePoint = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position: at(138) });
+    await tab.waitForFunction(() => !!window.releasePoint);
+    await tab.keyboard.press("Backspace");
+    await tab.keyboard.type("x");
+    await tab.keyboard.press("Escape");
+    await tab.evaluate(() => window.releasePoint());
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Tuxn 0");
+    console.log(engine, "rotated label clicks, backward Shift, draft caret, typing, undo and delayed reply");
+  });
+}
+
 async function labelArrows(browser, engine) {
   await withPaintFixture(browser, engine, "mixed-text", async (canvas, tab) => {
     const input = tab.locator("textarea.label-input:focus");
@@ -17386,6 +17448,7 @@ async function paintOverlap(browser, engine) {
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
+  await labelClicks(browser, engine);
   await labelArrows(browser, engine);
   await composeLabel(browser, engine);
   await labelInputKeys(browser, engine);
