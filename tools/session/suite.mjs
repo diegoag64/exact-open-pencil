@@ -324,6 +324,38 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("add and remove a text link on whole graphemes with independent history", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A😀B\nC", textAutoResize: "NONE", styleRuns: [{ start: 1, length: 2, style: { italic: true } }],
+  });
+  const doc = bindDocument("links", graph), writer = doc.attach("writer");
+  const link = (start, end, input) => ({ kind: "formatText", id: node.id, toggle: "link", start, end, input });
+  const urls = () => Array.from({ length: node.text.length }, (_, i) => getStyleAt(node.styleRuns, i)?.hyperlink?.value ?? null);
+  const web = "https://example.org/page", mail = "mailto:me@example.org";
+  const partial = [null, web, web, web, web, null];
+  send(writer, select(node.id));
+  for (const bad of [null, 7, "not a link", "javascript:void(0)"]) reject(writer, link(1, 4, bad), "invalid");
+  reject(writer, link(2, 4, web), "invalid");
+  equal(send(writer, link(1, 4, " example.org/page ")).revision, 1);
+  equal(urls(), partial);
+  equal(send(writer, link(1, 4, web)).revision, 1);
+  equal(send(writer, link(3, 3, "me@example.org")).revision, 2);
+  equal(urls(), Array(6).fill(mail));
+  equal(send(writer, link(0, 3, " ")).revision, 3);
+  equal(urls(), [null, null, null, mail, mail, mail]);
+  equal(getStyleAt(node.styleRuns, 1).italic, true);
+  send(writer, undo);
+  equal(urls(), Array(6).fill(mail));
+  send(writer, undo);
+  equal(urls(), partial);
+  equal(send(writer, undo).dirty, false);
+  equal(node.styleRuns, [{ start: 1, length: 2, style: { italic: true } }]);
+  equal(send(writer, redo).selection, [node.id]);
+  equal(urls(), partial);
+  doc.close();
+});
+
 test("tick one checklist paragraph without changing the selection or text", () => {
   const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
   const first = { listType: "UNORDERED", indentation: 1 };
@@ -1165,6 +1197,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 33) throw Error("incomplete session suite");
+if (passed.length !== 34) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

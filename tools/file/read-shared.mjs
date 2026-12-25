@@ -130,3 +130,19 @@ for (const engine of ["chromium", "webkit"]) {
   }
   assert.equal(labels[1].derivedTextGlyphs.length, 27);
 }
+
+// Link targets have no reliable visual difference. Read the actual range
+// across the plain and italic runs in each browser's saved document.
+for (const engine of ["chromium", "webkit"]) {
+  const data = await Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-linked.fig").arrayBuffer();
+  const graph = await parseFigFile(data);
+  const label = graph.getChildren(graph.getPages()[0].id).find(n => n.name === "Runs");
+  assert.equal(label.text, "AB test");
+  for (let i = 0; i < label.text.length; i++) {
+    const style = label.styleRuns.find(r => i >= r.start && i < r.start + r.length)?.style;
+    assert.deepEqual(style?.hyperlink ?? null, i >= 1 && i < 5 ? { type: "URL", value: "https://example.invalid/test" } : null);
+    assert.equal(!!style?.italic, i >= 3);
+    assert.equal(style?.fontWeight === 700, i === 0);
+  }
+  console.log(engine, "saved link across styles");
+}

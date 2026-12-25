@@ -869,12 +869,13 @@ function alignedInk(ink) {
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
 // selection before the session changes history or the original archive.
-async function prepareReplacement(renderer, { id, start, end, text, kind, changes, toggle }) {
+async function prepareReplacement(renderer, intent) {
+  const { id, start, end, text, kind, changes } = intent;
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
   const original = preview.getNode(id);
   const ordered = kind === "editText";
   if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
-  const changed = kind === "formatText" ? formattedContent(original, { start, end, toggle })
+  const changed = kind === "formatText" ? formattedContent(original, intent)
     : editedContent(original, ordered ? changes : [{ start, end, text }]);
   if (changed) preview.updateNode(id, changed);
   const label = preview.getNode(id);

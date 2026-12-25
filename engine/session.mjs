@@ -2,7 +2,8 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
-import { fontManager, getStyleAt, insertRunsWithStyle, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
+import { fontManager, getStyleAt, insertRunsWithStyle, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
+import { styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, withIndentation, withListType } from "@open-pencil/scene-graph/text";
@@ -30,7 +31,14 @@ function textRange(value, start, end) {
 
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
-export function formattedContent(node, { start, end, toggle }) {
+export function formattedContent(node, { start, end, toggle, input }) {
+  if (toggle === "link") {
+    // Core selection-style.ts links the whole text for a collapsed range.
+    const hyperlink = linkFromInput(input);
+    const [from, to] = start === end ? [0, node.text.length] : [start, end];
+    const styleRuns = styleRunsWithPatch(node, from, to, { hyperlink });
+    return isEqual(node.styleRuns, styleRuns) ? null : { styleRuns };
+  }
   if (toggle === "check") {
     const paragraph = paragraphIndexAt(node.text, start);
     const style = paragraphStyleAt(node.textParagraphs, paragraph);
@@ -278,6 +286,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
+          if (toggle === "link")
+            return typeof intent.input === "string" && linkFromInput(intent.input) !== undefined &&
+              textRange(node.text, start, end) ? null : "invalid";
           if (toggle === "check") return start === end && validOffsets(node.text, start, end) ? null : "invalid";
           return ["bold", "italic", "underline"].includes(toggle) && textRange(node.text, start, end) ? null : "invalid";
         }
@@ -423,7 +434,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.deleteSelected();
         break;
       case "formatText":
-        editor.updateNodeWithUndo(id, content, "Toggle " + intent.toggle);
+        editor.updateNodeWithUndo(id, content, intent.toggle === "link"
+          ? (intent.input.trim() ? "Add link" : "Remove link") : "Toggle " + intent.toggle);
         break;
       case "editText":
       case "replaceText": {

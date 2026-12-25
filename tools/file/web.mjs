@@ -16954,6 +16954,16 @@ async function replaceLabel(browser, engine, preview = false) {
         const format = (toggle, start, end) => ask({ intent: { kind: "formatText", id: target, toggle, start, end } });
         const invalidFormat = await format("other", 0, 1);
         if (invalidFormat !== "invalid") throw Error("Unexpected format response " + invalidFormat);
+        const link = input => ask({ intent: { kind: "formatText", id: target, toggle: "link", start: 1, end: 5, input } });
+        if (await link("invalid link") !== "invalid") throw Error("Invalid link accepted");
+        const linked = await link("example.invalid/test");
+        if (linked.revision !== 1) throw Error("Link not applied");
+        const linkedFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        if ((await link("")).revision !== 2) throw Error("Link not removed");
+        worker.terminate();
+        start();
+        await ask({ op: "open", name: "Runs.fig", data: new Uint8Array(runs).buffer });
         const bold = await format("bold", 0, 2);
         const italic = await format("italic", 1, 2);
         const underline = await format("underline", 3, 3);
@@ -17006,6 +17016,7 @@ async function replaceLabel(browser, engine, preview = false) {
         start();
         const reopened = await ask({ op: "open", name: "Saved.fig", data: saved.data });
         return {
+          linkedData: [...new Uint8Array(linkedFile.data)],
           data: [...new Uint8Array(saved.data)],
           revisions: [edited.revision, undone.revision, redone.revision],
           dirty: [edited.dirty, undone.dirty, redone.dirty, ack.dirty, reopened.dirty],
@@ -17023,7 +17034,8 @@ async function replaceLabel(browser, engine, preview = false) {
       });
       return;
     }
-    const { data, ...trace } = result;
+    const { data, linkedData, ...trace } = result;
+    await writeFile(capture + "/overlap-" + engine + "-linked.fig", new Uint8Array(linkedData));
     console.log(engine, "replace text", trace);
     await writeFile(capture + "/overlap-" + engine + "-replacement.fig", new Uint8Array(data));
     assert.deepEqual(trace, { revisions: [1, 2, 3], dirty: [true, false, true, false, false],
