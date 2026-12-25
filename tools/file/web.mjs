@@ -14911,10 +14911,7 @@ async function labelClicks(browser, engine) {
     await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.equal(await text(), "Turn 0");
     // Hold the point request while typing and issuing a command.
-    const delay = async () => {
-      await canvas.press("Enter");
-      await input.waitFor();
-      await tab.keyboard.type("Test");
+    const hold = async () => {
       await tab.evaluate(() => {
         window.releasePoint = null;
         const post = Worker.prototype.postMessage;
@@ -14924,13 +14921,48 @@ async function labelClicks(browser, engine) {
           window.releasePoint = () => post.call(this, message, ...args);
         };
       });
+    };
+    const release = () => tab.evaluate(() => window.releasePoint());
+    await canvas.press("Enter");
+    await input.waitFor();
+    await hold();
+    await canvas.click({ position: at(138) });
+    await tab.waitForFunction(() => !!window.releasePoint);
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.press("Shift+ArrowRight");
+    await tab.keyboard.type("X");
+    await release();
+    await tab.waitForFunction(el => el.value === "TurnX0", await input.elementHandle());
+    await hold();
+    await canvas.click({ position: at(138) });
+    await tab.waitForFunction(() => !!window.releasePoint);
+    await canvas.click({ position: at(91), modifiers: ["Shift"] });
+    await release();
+    await range(0, 3);
+    await tab.keyboard.type("O");
+    assert.equal(await input.inputValue(), "OnX0");
+    await hold();
+    await canvas.click({ position: at(91) });
+    await tab.waitForFunction(() => !!window.releasePoint);
+    await tab.keyboard.press("ArrowRight");
+    await canvas.click({ position: at(236), modifiers: ["Shift"] });
+    await tab.keyboard.type("k");
+    await release();
+    await tab.waitForFunction(el => el.value === "Ok", await input.elementHandle());
+    await input.fill("Turn 0");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    const delay = async () => {
+      await canvas.press("Enter");
+      await input.waitFor();
+      await tab.keyboard.type("Test");
+      await hold();
       await canvas.click({ position: at(91) });
       await tab.waitForFunction(() => !!window.releasePoint);
       await tab.keyboard.type("Gob");
       await tab.keyboard.press("Backspace");
       await tab.keyboard.type(" ");
     };
-    const release = () => tab.evaluate(() => window.releasePoint());
     await delay();
     await tab.keyboard.press("Escape");
     await tab.keyboard.press("Escape");

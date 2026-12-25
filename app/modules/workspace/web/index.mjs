@@ -1319,15 +1319,12 @@ class Workspace {
           input.select();
           selection.changed = true;
         }
-        const left = e.key === "ArrowLeft";
-        const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
-        const reverse = selectionDirection === "backward";
-        const cursor = reverse ? start : end;
-        const forward = left === (resolveTextDirection(selection.direction ?? "AUTO", value) === "RTL");
-        const next = !e.shiftKey && start !== end ? (left ? start : end)
-          : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
-        const anchor = e.shiftKey ? (reverse ? end : start) : next;
-        input.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
+        const left = e.key === "ArrowLeft", extend = e.shiftKey;
+        if (selection.point) {
+          selection.point.edits.push({ left, extend });
+          return;
+        }
+        this.moveLabelCaret(selection, left, extend);
         this.previewLabel(selection);
         return;
       }
@@ -1348,6 +1345,17 @@ class Workspace {
     if (rejected !== undefined) input.select();
     this.paint();
   }
+  moveLabelCaret(selection, left, extend) {
+    const { input } = selection;
+    const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
+    const reverse = selectionDirection === "backward";
+    const cursor = reverse ? start : end;
+    const forward = left === (resolveTextDirection(selection.direction ?? "AUTO", value) === "RTL");
+    const next = !extend && start !== end ? (left ? start : end)
+      : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
+    const anchor = extend ? (reverse ? end : start) : next;
+    input.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
+  }
   placeLabelCaret(canvas, pane, event, word = false) {
     const selection = this.textSelection;
     if (selection?.canvas !== canvas || selection.preedit || (!selection.plain && !selection.changed) ||
@@ -1365,10 +1373,16 @@ class Workspace {
       input.select();
     }
     const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
-    if (!selection.point?.edits.length) {
+    if (selection.point?.edits.length) {
+      selection.point.edits.push({ click: { x, y, word, shift: event.shiftKey } });
+    } else {
       if (!word && event.pointerType === "mouse") {
         canvas.setPointerCapture(event.pointerId);
         selection.drag = { pointer: event.pointerId, x, y };
+      }
+      if (!word && event.shiftKey && selection.point) {
+        selection.point.move = { x, y };
+        return true;
       }
       selection.point = { x, y, word, anchor: event.shiftKey ? anchor : null, edits: [] };
       this.previewLabel(selection);
@@ -1395,13 +1409,19 @@ class Workspace {
   }
   replayLabelEdits(selection, point) {
     delete selection.point;
-    // Let the reply handler finish any blur first. Commands then see the
-    // replayed buffer or join the ordinary committed-edit queue.
-    if (point.command) queueMicrotask(() => {
-      if (!this.closed && this.active === point.tab) this.command(...point.command);
-    });
     const { input } = selection;
-    for (const { inputType, data } of point.edits) {
+    for (const [i, { inputType, data, left, extend, click }] of point.edits.entries()) {
+      if (click) {
+        const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
+        selection.point = { ...click, anchor: click.shift ? anchor : null, edits: point.edits.slice(i + 1),
+          command: point.command, tab: point.tab };
+        this.previewLabel(selection);
+        return;
+      }
+      if (left !== undefined) {
+        this.moveLabelCaret(selection, left, extend);
+        continue;
+      }
       const backward = inputType === "deleteContentBackward";
       const remove = backward || inputType === "deleteContentForward";
       const text = remove ? "" : inputType === "insertLineBreak" ? "\n" : data;
@@ -1418,6 +1438,11 @@ class Workspace {
           document.execCommand(remove ? "delete" : "insertText", false, text)) continue;
       input.setRangeText(text, start, end, "end");
     }
+    // Let the reply handler finish any blur first. Commands then see the
+    // replayed buffer or join the ordinary committed-edit queue.
+    if (point.command) queueMicrotask(() => {
+      if (!this.closed && this.active === point.tab) this.command(...point.command);
+    });
   }
   async previewLabel(selection) {
     const { input, id } = selection;
@@ -1443,7 +1468,7 @@ class Workspace {
             if (input.value === request.text && !selection.preedit && selection.changed) {
               const cursor = result.offset, anchor = result.anchor ?? point.anchor ?? cursor;
               if (point.move) {
-                selection.point = { ...point, ...point.move, move: null, anchor };
+                selection.point = { ...point, word: false, ...point.move, move: null, anchor };
                 this.previewLabel(selection);
                 continue;
               }
@@ -1451,7 +1476,7 @@ class Workspace {
                 cursor < anchor ? "backward" : "forward");
             }
             this.replayLabelEdits(selection, point);
-            if (selection.finish && !this.retainingLabel) return this.finishLabelInput();
+            if (!selection.point && selection.finish && !this.retainingLabel) return this.finishLabelInput();
             this.previewLabel(selection);
             continue;
           }
@@ -1467,7 +1492,7 @@ class Workspace {
         } catch (error) {
           if (point && selection.point === point) {
             this.replayLabelEdits(selection, point);
-            if (selection.finish && !this.retainingLabel) return this.finishLabelInput();
+            if (!selection.point && selection.finish && !this.retainingLabel) return this.finishLabelInput();
           }
           if (this.textSelection === selection && !selection.next) this.notice(error.message, true);
         }
