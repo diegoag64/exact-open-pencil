@@ -36,6 +36,15 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
+// Keep native typing groups on their own side of Save or a style
+// shortcut, even if the worker is still processing an earlier request.
+function splitLabelTyping({ input, preedit, point }) {
+  if (preedit || point) return;
+  const { selectionStart, selectionEnd, selectionDirection } = input;
+  input.select();
+  input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+}
+
 function beginLabelRange(label) {
   if (label.changed) return;
   label.startedFromText = label.changed = true;
@@ -1736,20 +1745,15 @@ class Workspace {
   async commitLabel(label, intent) {
     const { text } = intent;
     const before = this.state;
+    const saved = intent.changes ?? [{ start: 0, end: label.text.length, text }];
     if (label.rich) {
-      label.rich.saving = intent.changes;
-      // Close the native typing group before the worker request. Even
-      // input arriving while Save is pending belongs to the next group.
-      if (!label.preedit && !label.point) {
-        const { input } = label;
-        const { selectionStart, selectionEnd, selectionDirection } = input;
-        input.select();
-        input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-      }
-    }
+      label.rich.saving = saved;
+      splitLabelTyping(label);
+    } else label.replacing = saved[0];
     try {
       await this.applyOnce(intent);
     } finally {
+      delete label.replacing;
       if (label.rich) {
         if (label.rich.undoOnCommit && this.state.revision !== before.revision) label.undoAfterSave = true;
         delete label.rich.undoOnCommit;
@@ -1760,13 +1764,10 @@ class Workspace {
         label.text = text;
         if (label.rich) {
           const draft = label.rich;
-          const saved = intent.changes;
           if (this.state.revision !== before.revision) draft.saved = true;
-          if (saved?.every((change, i) => draft.steps[i]?.change === change))
+          if (saved.every((change, i) => draft.steps[i]?.change === change))
             draft.steps.splice(0, saved.length);
           else {
-            // A first shortcut can promote a whole-label replacement to
-            // a rich draft while Save is still committing the plain text.
             draft.steps.length = draft.redo.length = 0;
             draft.value = text;
             recordLabelChange(label);
@@ -1785,10 +1786,16 @@ class Workspace {
     beginLabelRange(label);
     if (!label.rich) {
       // The first range style turns even a plain label into rich text.
-      label.rich = { value: label.text, steps: [], redo: [], range: { start: 0, end: label.text.length } };
+      // A pending whole-label Save and any typing after it need separate
+      // steps so the queued shortcut still owns the latter after Save.
+      const change = label.replacing;
+      label.rich = change
+        ? { value: change.text, steps: [{ change, removed: label.text }], redo: [], saving: [change] }
+        : { value: label.text, steps: [], redo: [], range: { start: 0, end: label.text.length } };
       recordLabelChange(label);
     }
     const { value, selectionStart, selectionEnd } = label.input;
+    splitLabelTyping(label);
     const action = { toggle, start: selectionStart, end: selectionEnd, value, steps: label.rich.steps.slice() };
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);

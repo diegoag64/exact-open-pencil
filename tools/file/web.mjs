@@ -15008,34 +15008,61 @@ async function labelFormatKeys(browser, engine) {
       await wait(revision);
     }
     assert.deepEqual(await content(), original);
-    await canvas.press("Enter");
-    await input.waitFor();
-    await tab.keyboard.type("AB tent");
-    await tab.evaluate(() => {
-      const post = Worker.prototype.postMessage;
-      Worker.prototype.postMessage = function(message, ...args) {
-        if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
-        Worker.prototype.postMessage = post;
-        window.releaseReplacement = () => post.call(this, message, ...args);
-      };
-    });
-    await tab.keyboard.press("ControlOrMeta+s");
-    await tab.waitForFunction(() => !!window.releaseReplacement);
-    await tab.keyboard.press("ControlOrMeta+u");
-    await tab.evaluate(() => window.releaseReplacement());
-    await wait(32);
-    assert.deepEqual(await content(), ["AB tent", "UNDERLINE", Array(7).fill(4)]);
-    await tab.keyboard.press("Escape");
-    for (const revision of [33, 34]) {
-      await tab.getByTestId("undo").click();
+    for (const [suffix, revision] of [["", 32], ["!", 37]]) {
+      await canvas.press("Enter");
+      await input.waitFor();
+      await tab.keyboard.type("AB tent");
+      await tab.evaluate(() => {
+        window.releaseReplacement = null;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.releaseReplacement = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.keyboard.press("ControlOrMeta+s");
+      await tab.waitForFunction(() => !!window.releaseReplacement);
+      if (suffix) await tab.keyboard.type(suffix);
+      await tab.keyboard.press("ControlOrMeta+u");
+      await tab.evaluate(() => window.releaseReplacement());
       await wait(revision);
+      assert.deepEqual(await content(), ["AB tent" + suffix, "UNDERLINE", Array(7 + suffix.length).fill(4)]);
+      await tab.keyboard.press("Escape");
+      for (let step = 1; step <= 2 + suffix.length; step++) {
+        await tab.getByTestId("undo").click();
+        await wait(revision + step);
+      }
+      assert.deepEqual(await content(), original);
     }
-    assert.deepEqual(await content(), original);
+    for (const [early, revision] of [[true, 43], [false, 49]]) {
+      await holdFormat();
+      await tab.keyboard.type("X");
+      await tab.keyboard.press("ControlOrMeta+i");
+      await tab.keyboard.type("Z");
+      if (early) await tab.keyboard.press("ControlOrMeta+z");
+      await tab.evaluate(() => window.releaseFormat());
+      await wait(revision);
+      if (!early) await tab.keyboard.press("ControlOrMeta+z");
+      assert.equal(await input.inputValue(), "X");
+      await tab.keyboard.press("Escape");
+      await wait(revision);
+      assert.deepEqual(await content(), ["X", "NONE", [5]]);
+      assert.equal(await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id)[1].italic;
+      }), true);
+      for (let step = 1; step <= 3; step++) {
+        await tab.getByTestId("undo").click();
+        await wait(revision + step);
+      }
+      assert.deepEqual(await content(), original);
+    }
     await holdFormat();
     await tab.keyboard.type("XY");
     await tab.keyboard.press("ControlOrMeta+s");
     await tab.evaluate(() => window.releaseFormat());
-    await tab.locator('[data-revision="36"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="54"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), ["XY", "NONE", [5, 5]]);
     await input.waitFor();
     await tab.keyboard.press("Escape");
