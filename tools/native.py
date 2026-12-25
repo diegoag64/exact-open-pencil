@@ -1196,6 +1196,7 @@ def verify_paint(product, work):
     verify_p3_frame(product, work, "axes", 8)
     verify_p3_frame(product, work, "features", 11)
     verify_p3_frame(product, work, "leading", 12)
+    verify_p3_frame(product, work, "decorations", 6)
     verify_p3_frame(product, work, "wide", 10)
     verify_p3_frame(product, work, "muted", 15)
     (work / "overlap-p3-strips.json").rename(work / "overlap-p3-layers.json")

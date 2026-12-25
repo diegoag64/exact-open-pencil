@@ -1253,8 +1253,9 @@ async function styledLines(name, text, styles, expectedDifferences) {
     // Compare spacing changes with trimmed text, whose first line is
     // identical. The samples must distinguish the second baseline.
     const control = name === "leading" && (line === 4 || line === 5) ? 48 : 0;
-    // Slashed zero only adds ink.
-    for (const dark of name === "features" && line === 3 ? [true] : [true, false]) {
+    // Slashed zero and decorations only add ink.
+    const addsInk = name === "decorations" || (name === "features" && line === 3);
+    for (const dark of addsInk ? [true] : [true, false]) {
       let point;
       for (let y = 1; y < 47 && !point; y++) for (let x = 1; x < 600; x++)
         if (solid(data, x, y + line * 48, dark) && solid(data, x, y + control, !dark)) {
@@ -1277,6 +1278,13 @@ const lineStyles = [{}, trim, { ...trim, textAlignVertical: "CENTER" }, { ...tri
   { ...trim, lineHeight: pixelLength(25.3) }, { ...trim, paragraphSpacing: 8 }, { lineHeight: percentLength(140) }]
   .map(style => ({ fontSize: 16, fontWeight: 900, textAutoResize: "NONE", lineHeight: percentLength(110), ...style }));
 await styledLines("leading", "HELLO 75\nHELLO 50", lineStyles, [0, 1000, 1000, 1000, 1000, 1000, 1000]);
+
+const underline = { textDecoration: "UNDERLINE", textDecorationThickness: 5 };
+const strike = { textDecoration: "STRIKETHROUGH", textDecorationThickness: 5 };
+const decorations = [{}, underline, strike, { ...underline, textDecorationStyle: "DOTTED" },
+  { ...underline, textDecorationStyle: "WAVY" }, { ...underline, textDecorationSkipInk: false, textUnderlineOffset: 5 },
+  { styleRuns: [{ start: 0, length: 5, style: underline }, { start: 6, length: 6, style: strike }] }].map(style => ({ fontSize: 34, ...style }));
+await styledLines("decorations", "Happy glyphs again", decorations, [0, 900, 700, 400, 900, 900, 500]);
 
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each
 // from a canvas, which here gives a flat color to show where it lands.

@@ -35,9 +35,11 @@ async function textStyles(name) {
   const [frame] = graph.getChildren(graph.getPages()[0].id);
   return graph.getChildren(frame.id).map(node => {
     const { text, fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns,
-      leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize } = node;
+      leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize,
+      textDecoration, textDecorationStyle, textDecorationThickness, textDecorationSkipInk, textUnderlineOffset } = node;
     return { text, fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns,
-      leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize };
+      leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize,
+      textDecoration, textDecorationStyle, textDecorationThickness, textDecorationSkipInk, textUnderlineOffset };
   });
 }
 const reference = await textStyles("axes");
@@ -69,3 +71,14 @@ assert.equal(leading[5].paragraphSpacing, 8);
 assert.equal(leading[6].lineHeight.unit, "PERCENT");
 for (const engine of ["chromium", "webkit"])
   assert.deepEqual(await textStyles(engine + "-leading-saved"), leading, engine + " saved line placement");
+
+const decorations = await textStyles("decorations");
+assert.equal(decorations[1].textDecoration, "UNDERLINE");
+assert.equal(decorations[2].textDecoration, "STRIKETHROUGH");
+assert.equal(decorations[3].textDecorationStyle, "DOTTED");
+assert.equal(decorations[4].textDecorationStyle, "WAVY");
+assert.equal(decorations[5].textDecorationSkipInk, false);
+assert.equal(decorations[5].textUnderlineOffset, 5);
+assert.deepEqual(decorations[6].styleRuns.map(run => run.style.textDecoration), ["UNDERLINE", "STRIKETHROUGH"]);
+for (const engine of ["chromium", "webkit"])
+  assert.deepEqual(await textStyles(engine + "-decorations-saved"), decorations, engine + " saved text decorations");
