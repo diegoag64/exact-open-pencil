@@ -990,7 +990,8 @@ async function textPoint({ id, x, y }, page) {
       editor.start(node);
       editor.setCursorAt(local.x, local.y);
       const caret = editor.getCaretRect();
-      if (!caret) throw Error("Cannot measure text");
+      // Core can resolve an ellipsis to a valid offset beyond the visible line.
+      if (!caret) return { id, offset: editor.caretIndex, top: null, bottom: null };
       return {
         id, offset: editor.caretIndex,
         top: geometry.toWorld(node, { x: caret.x, y: caret.y0 }),

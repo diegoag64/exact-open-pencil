@@ -14782,7 +14782,7 @@ async function labelCarets(browser, engine) {
   try {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
-    for (const fixture of ["turned", "loose", "mixed-text"]) {
+    for (const fixture of ["turned", "loose", "mixed-text", "truncated"]) {
       const path = capture + "/overlap-" + fixture;
       const points = JSON.parse(await readFile(path + "-carets.json", "utf8"));
       const actual = await tab.evaluate(async ({ data, points }) => {
@@ -14814,6 +14814,10 @@ async function labelCarets(browser, engine) {
       for (const [i, point] of points.entries()) {
         const got = actual.results[i];
         assert.deepEqual([got.id, got.offset], [point.id, point.offset]);
+        if (!point.top) {
+          assert.deepEqual([got.top, got.bottom], [null, null]);
+          continue;
+        }
         for (const key of ["top", "bottom"])
           error = Math.max(error, Math.hypot(point[key].x - got[key].x, point[key].y - got[key].y));
       }

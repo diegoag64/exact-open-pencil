@@ -1243,8 +1243,8 @@ async function caretPoints(graph, page, labels, name, positions) {
           editor.setCursorAt(x, y);
           const caret = editor.getCaretRect();
           points.push({ id: label.id, ...geometry.toWorld(label, { x, y }), offset: editor.caretIndex,
-            top: geometry.toWorld(label, { x: caret.x, y: caret.y0 }),
-            bottom: geometry.toWorld(label, { x: caret.x, y: caret.y1 }) });
+            top: caret && geometry.toWorld(label, { x: caret.x, y: caret.y0 }),
+            bottom: caret && geometry.toWorld(label, { x: caret.x, y: caret.y1 }) });
         }
       } finally { editor.stop(); }
     }
@@ -1276,6 +1276,24 @@ async function caretPoints(graph, page, labels, name, positions) {
     if (label.text !== samples[i] || JSON.stringify(stops) !== JSON.stringify(expected[i]))
       throw Error("Unexpected Core caret stops for " + label.name + ": " + stops);
   }
+}
+
+// The ellipsis can resolve to a text boundary without a visible caret.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("RECTANGLE", page, { width: 200, height: 160, fills: [ink(1, 1, 1)] });
+  for (const maxLines of [1, 2]) graph.createNode("TEXT", page, {
+    name: "Truncated " + maxLines, text: "The quick brown fox jumps over the lazy dog",
+    x: 10, y: 10 + (maxLines - 1) * 70, width: 120, height: 60, textAutoResize: "NONE",
+    fontFamily: "Inter", fontSize: 16, textTruncation: "ENDING", maxLines, fills: [ink(0, 0, 0)] });
+  const file = (await figFormat.writeDocument(graph)).data;
+  const { graph: saved } = await figFormat.readDocument({ name: "truncated.fig", data: file });
+  const p = saved.getPages()[0].id, labels = saved.getChildren(p).slice(1);
+  await Bun.write(path + "-truncated.fig", file);
+  const points = await caretPoints(saved, p, labels, "truncated", [[1, 8], [45, 8], [118, 8], [118, 28]]);
+  for (const label of labels)
+    if (!points.some(point => point.id === label.id && point.offset > 0 && !point.top))
+      throw Error("Expected a hidden caret on " + label.name);
 }
 
 // Identical text in all seven rows. The first row is the control. On Mac
