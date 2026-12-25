@@ -555,16 +555,18 @@ function canDrawEffects(page) {
     if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
     const chain = shaderEffectChain(node);
     if (!chain) continue;
-    // A fill with the effect's own image can be a photo that shared its bytes.
-    const [fill] = node.fills;
     // Effects sharing an image share one set of settings, so the file cannot
     // tell them apart. One without settings would be left out of the picture.
-    const images = new Set(node.effects.map(effect => effect.shader?.image));
+    const shaders = node.effects.filter(effect => effect.type === "SHADER");
+    const images = new Set(shaders.map(effect => effect.shader?.image));
+    const paints = [...node.fills, ...node.strokes].filter(paint => paint.visible);
+    // A paint with an effect's image can be a photo that shared its bytes. One
+    // that cannot be drawn would leave a hole in the new frame.
+    const drawn = paint => paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
+      (paint.type === "IMAGE" && !images.has(paint.imageHash) && graph.images.has(paint.imageHash));
     if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
-        images.size !== node.effects.length || node.strokes.length || node.fills.length !== 1 ||
-        node.effects.some(effect => effect.type !== "SHADER" || (effect.visible && !shaderOfEffect(node, effect))) ||
-        !(fill.type === "SOLID" || (fill.type === "IMAGE" && !images.has(fill.imageHash) &&
-          graph.images.has(fill.imageHash))) ||
+        images.size !== shaders.length || !paints.length || paints.length > 8 || !paints.every(drawn) ||
+        shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
         chain.preset.components.length > 8 ||
         chain.preset.components.some(item => JSON.stringify(item) !== '{"type":"WaveDistortion"}')) return false;
   }

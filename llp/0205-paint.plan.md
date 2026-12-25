@@ -271,4 +271,6 @@
 
 [Draw several shader effects on one layer](../evidence/0205.md#draw-several-shader-effects-on-one-layer) checks the order, hidden effects and repeated saves.
 
-Next in step 1, draw shader effects on layers that also have a shadow or a stroke.
+[Distort layers with strokes, shadows and several fills](../evidence/0205.md#distort-layers-with-strokes-shadows-and-several-fills) compares each layer with a plain copy.
+
+Next in step 1, draw shader effects on other shapes, starting with ellipses.

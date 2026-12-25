@@ -1007,6 +1007,31 @@ for (const [i, opacity] of [0.8, 1, 0.6, 0.4].entries()) {
 }
 await Bun.write(path + "-stacked.fig", (await figFormat.writeDocument(stacked)).data);
 
+// Waves on layers with strokes, shadows and more than one fill. Each plain copy
+// beside a distorted layer shows what stays outside the shader.
+const around = new SceneGraph(), aroundPage = around.getPages()[0].id;
+const soft = (type, y) => ({ type, radius: 4, spread: 0, offset: { x: 0, y },
+  color: { r: 0, g: 0, b: 0, a: 1 }, visible: true });
+const borderAurora = createShaderPaint({ components: [{ type: "Aurora" }] });
+around.images.set(posterHash, posterBytes);
+const border = paint => ({ ...paint, weight: 6, align: "INSIDE", cap: "NONE", join: "MITER", dashPattern: [] });
+for (const [i, [name, fills, strokes, effects, shaders]] of [
+  ["Stroke", [ink(1, 1, 1)], [border(ink(1, 0, 0))], [], []],
+  ["Shadow", [imageFill(posterHash)], [], [soft("DROP_SHADOW", 6), soft("INNER_SHADOW", 3)], []],
+  ["Tinted", [imageFill(posterHash), { ...ink(1, 0, 0), opacity: 0.5 }], [], [], []],
+  ["Shader stroke", [ink(1, 1, 1)], [border(borderAurora.paint)], [], [borderAurora.shader]],
+].entries()) {
+  for (const bent of [true, false]) {
+    const { effect, shader } = waveOf();
+    const card = around.createNode("RECTANGLE", aroundPage, { name: name + (bent ? " bent" : ""),
+      x: 60 * i, y: bent ? 0 : 50, width: 40, height: 20, fills, strokes,
+      effects: bent ? [effects, effect].flat() : effects });
+    around.updateNode(card.id, { pluginData: withShaderPaints(card, [...card.fills, ...card.strokes],
+      bent ? [...shaders, shader] : shaders, card.effects) });
+  }
+}
+await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],

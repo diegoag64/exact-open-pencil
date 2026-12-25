@@ -14207,6 +14207,41 @@ async function paintStacked(browser, engine) {
   }
 }
 
+// A shader effect takes in a layer's strokes, fills and inner shadow. Its drop
+// shadow stays around the frame.
+async function paintAround(browser, engine) {
+  let name = "around", first;
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const names = (await tab.locator(".layers button").allInnerTexts()).map(text => text.trim());
+      const [inside, below] = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        const read = (y, height) => [0, 1, 2, 3].map(i => [0, 50].map(top => String(ctx.getImageData(
+          Math.round(e + (60 * i + 1) * a), Math.round(f + (top + y) * a), Math.round(38 * a), Math.round(height * a)).data)));
+        return [read(1, 18), read(21, 8)];
+      });
+      console.log(engine, "effects around a shader", round, gpu, inside.map(([bent, plain]) => bent !== plain), JSON.stringify(names));
+      assert.deepEqual(names, ["Stroke bent", "Stroke", "Shadow bent", "Shadow", "Tinted bent", "Tinted", "Shader stroke bent", "Shader stroke"]);
+      for (const [i, [bent, plain]] of inside.entries()) assert.equal(bent !== plain, gpu, engine + " bent layer " + i);
+      for (const [i, [bent, plain]] of below.entries()) assert(bent === plain, engine + " below layer " + i);
+      assert.equal(new Set(below.map(String)).size, 2, engine + " drop shadow");
+      first ??= [inside, below];
+      assert(String([inside, below]) === String(first), engine + " saved effects around a shader");
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-around-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15420,6 +15455,7 @@ async function paintOverlap(browser, engine) {
   await paintTwins(browser, engine);
   await paintLayered(browser, engine);
   await paintStacked(browser, engine);
+  await paintAround(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);
