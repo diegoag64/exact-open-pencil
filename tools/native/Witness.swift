@@ -525,6 +525,40 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "link-inspector" {
+          guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Link layers") }
+          let id = rows[1].id
+          @MainActor func check(_ revision: Int, _ value: String) async throws {
+            try await settle()
+            layoutSubtreeIfNeeded()
+            guard state?.revision == revision, state?.textTarget == id, !linkField.isHidden,
+                  (state?.textLink?.value ?? "") == value, linkField.stringValue == value,
+                  unlink.isHidden == value.isEmpty else {
+              throw Failure("Link revision \(revision) got \(state?.revision ?? -1) \(linkField.stringValue)")
+            }
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await check(0, "")
+          try type("not a link", into: linkField)
+          window.makeFirstResponder(self)
+          try await settle()
+          guard state?.revision == 0, linkField.textColor == .systemRed else { throw Failure("Invalid link") }
+          try type("example.invalid", into: linkField)
+          window.makeFirstResponder(self)
+          try await check(1, "https://example.invalid")
+          unlink.performClick(nil)
+          try await check(2, "")
+          history("undo")
+          try await check(3, "https://example.invalid")
+          try type("test@example.invalid", into: linkField)
+          afterInspector { [weak self] in self?.apply(["kind": "select", "ids": [rows[2].id]]) }
+          try await settle()
+          guard state?.textTarget == rows[2].id, linkField.stringValue.isEmpty else { throw Failure("Link switch") }
+          apply(["kind": "select", "ids": [id]])
+          try await check(4, "mailto:test@example.invalid")
+          print("link inspector passed")
+          return
+        }
         if trial == "check-tasks" || trial == "check-hanging-tasks" {
           guard let window, let engine, let rows = state?.rows, rows.count == 2 else { throw Failure("Checklist layers") }
           let id = rows[1].id

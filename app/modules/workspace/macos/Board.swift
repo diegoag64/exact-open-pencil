@@ -113,6 +113,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private func updatePanelDirection() {
     let alignment: NSTextAlignment = arabic && mirrorInterface ? .right : .left
     title.alignment = alignment
+    linkLabel.alignment = alignment
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
     needsLayout = true
@@ -485,6 +486,21 @@ final class Board: NSView, NSTextFieldDelegate {
   private let yLabel = NSTextField(labelWithString: "Y")
   private let xField = NSTextField()
   private let yField = NSTextField()
+  private let linkLabel = NSTextField(labelWithString: "Link")
+  private let linkField = NSTextField()
+  private let unlink = NSButton()
+  private var validLink: ((String) -> Bool)?
+  private var inspectorFocused: Bool {
+    xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil
+  }
+  func configureLinks(_ labels: [String], validate: @escaping (String) -> Bool) {
+    validLink = validate
+    linkLabel.stringValue = labels[0]
+    linkField.setAccessibilityLabel(labels[0])
+    linkField.placeholderString = labels[1]
+    unlink.toolTip = labels[2]
+    unlink.setAccessibilityLabel(labels[2])
+  }
   private var paneLabels = [String: [String: String]]()
   var paneNames: ((String) -> [String: String])? {
     didSet {
@@ -854,6 +870,18 @@ final class Board: NSView, NSTextFieldDelegate {
       field.action = #selector(position(_:))
       field.isEnabled = false
     }
+    linkField.cell?.sendsActionOnEndEditing = true
+    linkField.delegate = self
+    linkField.target = self
+    linkField.action = #selector(editLink(_:))
+    linkField.lineBreakMode = .byClipping
+    unlink.image = NSImage(systemSymbolName: "link.badge.minus", accessibilityDescription: nil)
+      ?? NSImage(systemSymbolName: "minus.circle", accessibilityDescription: nil)
+    unlink.imagePosition = .imageOnly
+    unlink.bezelStyle = .accessoryBarAction
+    unlink.target = self
+    unlink.action = #selector(editLink(_:))
+    for view in [linkLabel, linkField, unlink] as [NSView] { addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
@@ -898,6 +926,7 @@ final class Board: NSView, NSTextFieldDelegate {
     restorePanels.isHidden = true
     addSubview(restorePanels)
     xField.nextKeyView = yField
+    yField.nextKeyView = linkField
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
@@ -1190,6 +1219,10 @@ final class Board: NSView, NSTextFieldDelegate {
     }
     if count == 0 { resizing = nil; ratios.removeAll() }
     for item in [title, xLabel, yLabel, xField, yField] { item.isHidden = panelsHidden || state == nil }
+    let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false
+    linkLabel.isHidden = !showLink
+    linkField.isHidden = !showLink
+    unlink.isHidden = !showLink || state?.textLink == nil
     restorePanels.isHidden = !panelsHidden
     if panelsHidden {
       restorePanels.sizeToFit()
@@ -1226,7 +1259,10 @@ final class Board: NSView, NSTextFieldDelegate {
       let x = notice.alignment == .right ? bounds.width - width - 16 : 16
       notice.frame = CGRect(x: x, y: max(0, bounds.height - height - 12), width: width, height: height)
     } else {
-      notice.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 160)
+      linkLabel.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 18)
+      linkField.frame = CGRect(x: left, y: 120 + shift, width: unlink.isHidden ? 170 : 140, height: 24)
+      unlink.frame = CGRect(x: left + 143, y: 118 + shift, width: 28, height: 28)
+      notice.frame = CGRect(x: left, y: (showLink ? 156 : 98) + shift, width: 172, height: 160)
     }
     defer {
       if panes.isEmpty {
@@ -1715,6 +1751,12 @@ final class Board: NSView, NSTextFieldDelegate {
       row = state?.selected
       title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     }
+    linkField.isEnabled = !busy && state?.textTarget != nil && state?.textLink?.type != "NODE"
+    unlink.isEnabled = !busy && state?.textLink != nil
+    if linkField.currentEditor() == nil {
+      linkField.stringValue = state?.textLink?.value ?? ""
+      linkField.textColor = .labelColor
+    }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
       field.isEnabled = !busy && row?.nested != true && row?.frame != true && row?.locked != true && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
@@ -1765,6 +1807,13 @@ final class Board: NSView, NSTextFieldDelegate {
 
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
+    if field === linkField {
+      field.textColor = .labelColor
+      if field.stringValue != (state.textLink?.value ?? "") && validLink?(field.stringValue) == true {
+        historyState?("undo")
+      } else { publishHistory(state) }
+      return
+    }
     if let value = Double(field.stringValue), value.isFinite,
        value != (field === xField ? row.panel?.x ?? row.x : row.panel?.y ?? row.y) {
       historyState?("undo")
@@ -2034,7 +2083,7 @@ final class Board: NSView, NSTextFieldDelegate {
   private func openDrops(after earlier: String? = nil) {
     guard !drops.isEmpty, !closed, !busy else { return }
     // Commit a typed coordinate to its own document. That move opens the files when it ends.
-    if xField.currentEditor() != nil || yField.currentEditor() != nil { window?.makeFirstResponder(self) }
+    if inspectorFocused { window?.makeFirstResponder(self) }
     guard !busy else { return }
     if start != nil { cancelOperation(nil) }
     run { [self] in
@@ -2064,7 +2113,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   // A toolbar press can end field editing before its command reaches the module.
   func afterInspector(_ command: @escaping () -> Void) {
-    if xField.currentEditor() != nil || yField.currentEditor() != nil {
+    if inspectorFocused {
       window?.makeFirstResponder(self)
     }
     if editingPosition || sendingWheel {
@@ -2196,6 +2245,31 @@ final class Board: NSView, NSTextFieldDelegate {
     guard !busy, !closed, start == nil else { return }
     applyingHistory = true
     apply(["kind": kind])
+  }
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    guard control === linkField, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+    textView.string = state?.textLink?.value ?? ""
+    linkField.textColor = .labelColor
+    window?.makeFirstResponder(self)
+    if let state { publishHistory(state) }
+    return true
+  }
+  @objc private func editLink(_ sender: NSControl) {
+    guard !busy, !closed, let state, let id = state.textTarget else { return }
+    let removing = sender === unlink
+    let input = removing ? "" : linkField.stringValue
+    guard removing || (state.textLink?.type != "NODE" && input != (state.textLink?.value ?? "")) else { return }
+    guard removing || validLink?(input) == true else {
+      linkField.textColor = .systemRed
+      publishHistory(state)
+      return
+    }
+    // Use the inspector's existing command queue so a click or Save
+    // that ends editing sees the link in the new revision.
+    editingPosition = true
+    run { [self] in
+      try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
+    }
   }
   @objc private func position(_ field: NSTextField) {
     guard !closed, start == nil, let row = state?.selected, row.nested != true,
@@ -2533,7 +2607,7 @@ final class Board: NSView, NSTextFieldDelegate {
                                shift: Bool = false, zoom: CGFloat? = nil, world: CGPoint? = nil) {
     guard !closed, state?.tour == false, start == nil, resizing == nil,
           !busy || (sendingWheel && afterEdit == nil),
-          xField.currentEditor() == nil, yField.currentEditor() == nil else { return }
+          !inspectorFocused else { return }
     layoutSubtreeIfNeeded()
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
@@ -2623,7 +2697,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func beginPan(_ event: NSEvent, middle: Bool) {
     guard !closed, state?.tour == false, !busy, start == nil, resizing == nil,
-          xField.currentEditor() == nil, yField.currentEditor() == nil else { return }
+          !inspectorFocused else { return }
     layoutSubtreeIfNeeded()
     let point = convert(event.locationInWindow, from: nil)
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -2846,7 +2920,7 @@ final class Board: NSView, NSTextFieldDelegate {
       nestedPress?.index == index ? nestedPress.map { [$0.id] } : nil
     let hit = state.layerHit(in: index, at: world, scale: pane.scale, secondary: secondary,
                              deep: !secondary && event.modifierFlags.contains(.command), pendingSelection: pending)
-    if !secondary && !sendingWheel && (xField.currentEditor() != nil || yField.currentEditor() != nil) {
+    if !secondary && !sendingWheel && (inspectorFocused) {
       guard window?.makeFirstResponder(self) == true else { return }
     }
     if !checks.isEmpty, !secondary, start == nil, index == (state.activePane ?? 0),
@@ -2912,7 +2986,7 @@ final class Board: NSView, NSTextFieldDelegate {
       }
       return
     }
-    if hit == nil && !busy && xField.currentEditor() == nil && yField.currentEditor() == nil {
+    if hit == nil && !busy && !inspectorFocused {
       guard window?.makeFirstResponder(self) == true else { return }
       let scope = rows.reversed().lazy.compactMap { $0.marqueeScope(at: world, scale: pane.scale) }.first
       start = p
@@ -2960,7 +3034,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let pressIDs = hit.map { $0.nested == true && selected.contains($0.id) ? selected : [$0.id] } ?? []
     let activating = index != (state.activePane ?? 0)
     if activating && (hit == nil || hit?.nested == true || hit?.frame == true ||
-                      busy || xField.currentEditor() != nil || yField.currentEditor() != nil) {
+                      busy || inspectorFocused) {
       paneCommand("focusPane", index: index, ids: pressIDs)
       if busy, let hit, hit.nested == true {
         hoverLocation = event.locationInWindow

@@ -147,6 +147,12 @@ private final class Drawing: LocalWorkspace_DrawingView {
       guard let value = formatter?.call(withArguments: [revision, nodes]), value.isString else { return nil }
       return value.toString()
     }
+    if let labels = module.forProperty("textLinkLabels")?.forProperty(code)?.toArray() as? [String],
+       labels.count == 3, let parser = module.forProperty("linkFromInput") {
+      board.configureLinks(labels) { value in
+        !value.contains("\0") && parser.call(withArguments: [value])?.isUndefined == false
+      }
+    }
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitHomeNewLabel(newDesign)

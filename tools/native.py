@@ -21,9 +21,10 @@ def package(work, out, test):
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
     web.bundle_palette(assets / "palette.js", native=True)
-    subprocess.run([SOURCE / "node_modules/.bin/esbuild", module.parent / "web/locale.mjs",
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",
-                    "--outfile=" + str(assets / "locale.js")], check=True)
+                    "--outfile=" + str(assets / "locale.js")], check=True, cwd=module.parent / "web",
+                   input=b'export * from "./locale.mjs"; export { linkFromInput } from "./text-input.mjs";')
     web.palette_notices(assets)
     if test:
         # Mutate the fixture through the test engine only. A subsequent
@@ -1183,6 +1184,15 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_link_inspector(product, work):
+    target = work / "link-inspector"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "link-inspector", "wait:5500", "light")
+    assert "link inspector passed" in result, result
+
+
 def verify_checklists(product, work):
     for name in ("tasks", "hanging-tasks"):
         target = work / name
@@ -1200,6 +1210,7 @@ def verify_paint(product, work):
                    check=True, env={**os.environ, "PAINT": str(work / "overlap"),
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_checklists(product, work)
+    verify_link_inspector(product, work)
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)

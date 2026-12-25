@@ -496,6 +496,9 @@ struct FontIssue: Decodable, Equatable {
 }
 
 struct Snapshot: Decodable {
+  struct TextLink: Decodable { let type, value: String }
+  let textTarget: String?
+  let textLink: TextLink?
   let fontIssues: [FontIssue]
   let visit: Int
   let hasPreviousPage, hasNextPage: Bool
