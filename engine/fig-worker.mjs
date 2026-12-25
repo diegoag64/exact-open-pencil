@@ -1,4 +1,5 @@
 import { drawableEffects } from "./layer-effects.mjs";
+import { drawableFill } from "./shader-fills.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
@@ -20,23 +21,16 @@ self.onmessage = ({ data }) => {
   );
 };
 
-const procedural = new Set([
-  "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
-]);
-
-// Request only built-in defaults, settings listed in layer-effects.mjs and
-// Core-rendered layer pixels. Imported textures and URLs never reach the
-// browser renderer. Keep saved frames on
-// unsupported hosts and bound the time spent preparing a page.
+// Request only listed shaders and settings, and Core-rendered layer pixels.
+// Imported textures and URLs never reach the browser renderer. Keep saved
+// frames on unsupported hosts and bound the time spent preparing a page.
 function pageRasterizer(effectInput) {
   let deadline;
   return {
     effectInput,
     render(preset, { width, height }, input) {
-      const { components, ...rest } = preset, { type } = components[0];
-      if ((input ? !effectInput || !drawableEffects(preset) :
-            !procedural.has(type) || JSON.stringify(components) !== JSON.stringify([{ type }])) ||
-          Object.keys(rest).length ||
+      const { components, ...rest } = preset;
+      if (!(input ? effectInput && drawableEffects(preset) : drawableFill(preset)) || Object.keys(rest).length ||
           ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 2048)) return null;
       deadline ??= performance.now() + 5000;
       const remaining = deadline - performance.now();

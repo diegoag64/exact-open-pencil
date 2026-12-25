@@ -14465,6 +14465,63 @@ async function paintRetry(browser, engine) {
 }
 
 // Effects run in order with their default settings.
+async function paintFillKinds(browser, engine) {
+  let name = "fills", first;
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const requests = [];
+      tab.on("request", request => { if (!/^(blob|data):/.test(request.url()) && new URL(request.url()).hostname !== "127.0.0.1") requests.push(request.url()); });
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const cards = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [0, 1, 2, 3].map(i => [2, 37].map(x =>
+          [...ctx.getImageData(Math.round(e + (60 * i + x) * a), Math.round(f + 10 * a), 1, 1).data].slice(0, 3)));
+      });
+      console.log(engine, "fills", round, gpu, JSON.stringify(cards));
+      const near = (got, want) => got.flat().every((value, i) => Math.abs(value - want.flat()[i]) <= 6);
+      const poster = [[0, 255, 0], [0, 0, 255]];
+      if (gpu) {
+        // The pinned library turns a setting's #ff0000 into this in every browser.
+        assert(near(cards[0], [[234, 51, 35], [234, 51, 35]]), engine + " solid fill");
+        assert(near(cards[1], [[0, 0, 0], [0, 0, 0]]), engine + " stacked fill");
+        assert(cards[2][0][0] < 80 && cards[2][1][0] > 200, engine + " gradient stops");
+      } else for (const card of cards.slice(0, 3)) assert(near(card, poster), engine + " fallback");
+      assert(near(cards[3], poster), engine + " refused fill");
+      first ??= cards;
+      assert.deepEqual(cards, first, engine + " saved fills");
+      const pages = round ? [] : ["Fills 1", "Fills 2", "Fills 3", "Fills 4"];
+      for (const page of pages) {
+        await canvas.press("PageDown");
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+        const missing = await tab.workers()[0].evaluate(page => {
+          const graph = self.viewportTestGraph();
+          return graph.getChildren(graph.getPages().find(({ name }) => name === page).id)
+            .filter(node => !graph.images.has(node.fills[0].imageHash)).map(node => node.name);
+        }, page);
+        console.log(engine, page, "fills not drawn", missing.length);
+        if (gpu) assert.deepEqual(missing, [], engine + " " + page);
+      }
+      assert.deepEqual(requests, [], engine + " loaded something for a fill");
+      for (const page of ["Page 1", ...pages].slice(0, -1).reverse()) {
+        await canvas.press("PageUp");
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+      }
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-fills-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintEvery(browser, engine) {
   let name = "every", first;
   for (let round = 0; round < 2; round++) {
@@ -15753,6 +15810,7 @@ async function paintOverlap(browser, engine) {
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
   await paintEvery(browser, engine);
+  await paintFillKinds(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

@@ -948,7 +948,7 @@ for (const [i, [type, bend]] of [["Aurora", true], ["Aurora", false], [null, tru
 }
 // This Aurora has custom settings the port cannot draw and no picture. The wave
 // frame saved for another size must stay instead of a distorted blank.
-const custom = createShaderPaint({ components: [{ type: "Aurora", props: { speed: 2 } }] });
+const custom = createShaderPaint({ components: [{ type: "Aurora", props: { opacity: 0.5 } }] });
 const kept = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
 kept.shader.frame = { width: 30, height: 20, preset: stillContentKey(kept.shader.preset) };
 layered.images.set(kept.shader.image, posterBytes);
@@ -1191,16 +1191,19 @@ for (const [i, components] of [[], [{ type: "Invert" }], [{ type: "Grayscale" }]
   filterCard(everyGraph.getPages()[0].id, 60 * i, 0, components);
 filterCard(everyGraph.addPage("Settings").id, 0, 0, [{ type: "Grayscale", props: { opacity: 0.5 } }], true);
 const { layerEffects, drawableEffects } = await import(process.env.EFFECTS);
+const { shaderFills, drawableFill } = await import(process.env.EFFECTS.replace("layer-effects", "shader-fills"));
 const every = Object.keys(layerEffects);
-// The settings table must match the pinned library, apart from what it leaves out.
-const leftOut = ["DisplacementMap.source", "Form3D.shape3d", "ObjectTracker.fontFamily", "ObjectTracker.fontWeight"];
+// The settings tables must match the pinned library. They leave out fonts,
+// custom shapes, layer references and lists of lights.
 const effectCatalog = new Map((await loadShaderCatalog()).map(item => [item.name, item]));
-for (const type of every) {
-  const rules = effectCatalog.get(type).props.filter(({ key }) => !leftOut.includes(type + "." + key)).map(prop => [prop.key,
-    type + "." + prop.key === "ObjectTracker.labelMode" ? ["none"] : prop.kind === "range" ? [prop.min, prop.max] :
-    prop.kind === "select" ? prop.options.map(({ value }) => value) :
-    { checkbox: "switch", color: "color", position: "point" }[prop.kind]]);
-  if (!Bun.deepEquals(Object.fromEntries(rules), layerEffects[type], true)) throw Error("Settings of " + type + " differ from the library");
+for (const [type, settings] of Object.entries({ ...layerEffects, ...shaderFills })) {
+  const known = effectCatalog.get(type);
+  if (known.filter !== type in layerEffects) throw Error(type + " is in the wrong table");
+  const rules = known.props.filter(({ kind }) => !["other", "list"].includes(kind))
+    .map(prop => [prop.key, type + "." + prop.key === "ObjectTracker.labelMode" ? ["none"] :
+      prop.kind === "range" ? [prop.min, prop.max] : prop.kind === "select" ? prop.options.map(({ value }) => value) :
+      { checkbox: "switch", color: "color", position: "point", stops: "stops" }[prop.kind]]);
+  if (!Bun.deepEquals(Object.fromEntries(rules), settings, true)) throw Error("Settings of " + type + " differ from the library");
 }
 for (const [allowed, component] of [
   [true, { type: "Flip", props: {} }], [true, { type: "Tint", props: red }],
@@ -1215,11 +1218,45 @@ for (const [allowed, component] of [
   [false, { type: "DisplacementMap", props: { source: "https://example.com/a.png" } }],
   [false, { type: "ObjectTracker", props: { labelMode: "dimensions" } }],
 ]) if (drawableEffects({ components: [component] }) !== allowed) throw Error("Wrong answer for " + JSON.stringify(component));
+const blackWhite = [{ color: "#000000", position: 0 }, { color: "#ffffff", position: 1 }];
+const gradientOf = stops => [{ type: "LinearGradient", props: { stops } }];
+for (const [allowed, components] of [
+  [true, [{ type: "Aurora" }]], [true, gradientOf(blackWhite)], [true, [{ type: "SolidColor" }, { type: "Invert" }, { type: "Circle" }]],
+  [true, Array(8).fill({ type: "Circle" })], [false, Array(9).fill({ type: "Circle" })], [false, []],
+  [false, [{ type: "Invert" }, { type: "SolidColor" }]], [false, [{ type: "SolidColor" }, { type: "Ascii" }]],
+  [false, [{ type: "ImageTexture", props: { url: "https://example.com/a.png" } }]], [false, [{ type: "WebcamTexture" }]],
+  [false, [{ type: "Text" }]], [false, [{ type: "Chrome", props: { shape: "{}" } }]], [false, gradientOf(null)],
+  [false, gradientOf(blackWhite.slice(1))], [false, gradientOf(Array(9).fill(blackWhite[0]))],
+  [false, gradientOf([blackWhite[0], { color: "red", position: 1 }])], [false, gradientOf([blackWhite[0], { ...blackWhite[1], position: 2 }])],
+  [false, gradientOf([blackWhite[0], { ...blackWhite[1], url: "a" }])],
+]) if (drawableFill({ components }) !== allowed) throw Error("Wrong answer for fill " + JSON.stringify(components));
 for (let i = 0; i < every.length; i += 16) {
   const page = everyGraph.addPage("Every " + (i / 16 + 1)).id;
   every.slice(i, i + 16).forEach((type, n) => filterCard(page, 60 * (n % 4), 30 * Math.floor(n / 4), [{ type }]));
 }
 await Bun.write(path + "-every.fig", (await figFormat.writeDocument(everyGraph)).data);
+
+// Shader fills with known colors, one the port must not draw, then every kind.
+const fillsGraph = new SceneGraph();
+function shaderCard(page, x, y, components, saved) {
+  const { paint, shader } = createShaderPaint({ components });
+  if (saved) fillsGraph.images.set(shader.image, posterBytes);
+  const card = fillsGraph.createNode("RECTANGLE", page, { name: components.map(({ type }) => type).join(" "),
+    x, y, width: 40, height: 20, fills: [paint] });
+  fillsGraph.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, [shader]) });
+}
+for (const [i, components] of [
+  [{ type: "SolidColor", props: { color: "#ff0000" } }],
+  [{ type: "SolidColor", props: { color: "#ffffff" } }, { type: "Invert" }],
+  gradientOf(blackWhite),
+  [{ type: "SolidColor", props: { color: "#ffffff" } }, { type: "ImageTexture", props: { url: "https://example.com/a.png" } }],
+].entries()) shaderCard(fillsGraph.getPages()[0].id, 60 * i, 0, components, true);
+const fillTypes = Object.keys(shaderFills);
+for (let i = 0; i < fillTypes.length; i += 22) {
+  const page = fillsGraph.addPage("Fills " + (i / 22 + 1)).id;
+  fillTypes.slice(i, i + 22).forEach((type, n) => shaderCard(page, 60 * (n % 6), 30 * Math.floor(n / 6), [{ type }]));
+}
+await Bun.write(path + "-fills.fig", (await figFormat.writeDocument(fillsGraph)).data);
 
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
@@ -1229,7 +1266,7 @@ for (const [i, type] of [
   "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
   "Aurora", "ImageTexture",
 ].entries()) {
-  const component = i === 8 ? { type, props: { speed: 2 } } : { type };
+  const component = i === 8 ? { type, props: { opacity: 0.5 } } : { type };
   const { paint, shader } = createShaderPaint({ components: [component] });
   atlas.images.set(shader.image, posterBytes);
   const card = atlas.createNode("RECTANGLE", field.id, {

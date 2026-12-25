@@ -2,8 +2,8 @@
 // Each gave the same pixels in repeated runs, at both ends of every setting,
 // without loading anything. Other effects react to the pointer, need several
 // frames or, like Ascii, fetch a font. ObjectTracker's labels fetch one too.
-const edges = ["stretch", "transparent", "mirror", "wrap"];
-const spaces = ["linear", "oklch", "oklab", "hsl", "hsv", "lch"];
+export const edges = ["stretch", "transparent", "mirror", "wrap"];
+export const spaces = ["linear", "oklch", "oklab", "hsl", "hsv", "lch"];
 
 // [least, most] for a number, a list of names for a choice.
 export const layerEffects = {
@@ -166,21 +166,29 @@ export const layerEffects = {
 };
 
 const isNumber = (value, least, most) => typeof value === "number" && value >= least && value <= most;
+const isColor = value => typeof value === "string" &&
+  /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|transparent)$/i.test(value);
+const hasOnly = (value, keys) => typeof value === "object" && value !== null &&
+  Object.keys(value).sort().join() === keys;
 
 function drawableSetting(rule, value) {
   if (rule === "switch") return typeof value === "boolean";
-  if (rule === "color") return typeof value === "string" && /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|transparent)$/i.test(value);
+  if (rule === "color") return isColor(value);
   // Handles can be dragged a little outside the layer.
-  if (rule === "point") return typeof value === "object" && value !== null &&
-    Object.keys(value).sort().join() === "x,y" && isNumber(value.x, -10, 10) && isNumber(value.y, -10, 10);
+  if (rule === "point") return hasOnly(value, "x,y") && isNumber(value.x, -10, 10) && isNumber(value.y, -10, 10);
+  // The library draws at most eight gradient stops.
+  if (rule === "stops") return Array.isArray(value) && value.length >= 2 && value.length <= 8 &&
+    value.every(stop => hasOnly(stop, "color,position") && isColor(stop.color) && isNumber(stop.position, 0, 1));
   return typeof rule[0] === "number" ? isNumber(value, ...rule) : rule.includes(value);
 }
 
 // Imported settings can hold URLs or anything else, so accept only known ones.
 // Any other key, such as an ID, a mask or children, is refused too.
-export function drawableEffects({ components }) {
+export function drawableComponents(known, components) {
   return components.length > 0 && components.length <= 8 && components.every(({ type, props = {}, ...rest }) =>
-    Object.hasOwn(layerEffects, type) && !Object.keys(rest).length &&
+    Object.hasOwn(known, type) && !Object.keys(rest).length &&
     Object.entries(props).every(([key, value]) =>
-      Object.hasOwn(layerEffects[type], key) && drawableSetting(layerEffects[type][key], value)));
+      Object.hasOwn(known[type], key) && drawableSetting(known[type][key], value)));
 }
+
+export const drawableEffects = ({ components }) => drawableComponents(layerEffects, components);
