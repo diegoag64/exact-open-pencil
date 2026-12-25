@@ -14814,6 +14814,29 @@ async function labelDrag(browser, engine) {
   });
 }
 
+async function labelTripleClick(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 105, y: f + 130 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.click({ position, clickCount: 3 });
+    await input.waitFor();
+    await tab.keyboard.type("Two words");
+    assert.equal(await input.inputValue(), "Two words");
+    await canvas.click({ position, clickCount: 3 });
+    await tab.waitForFunction(el => el.selectionStart === 0 && el.selectionEnd === 9, await input.elementHandle());
+    await tab.keyboard.type("All");
+    assert.equal(await input.inputValue(), "All");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    console.log(engine, "triple-click opens the whole label and reselects the draft");
+  });
+}
+
 async function labelWords(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const input = tab.locator("textarea.label-input:focus");
@@ -17590,6 +17613,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
+  await labelTripleClick(browser, engine);
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
   await labelDeletion(browser, engine);

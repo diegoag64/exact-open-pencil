@@ -3732,6 +3732,15 @@ class Workspace {
       }, false, true);
     };
     let choosingLayer;
+    c.onclick = e => {
+      const selection = this.textSelection;
+      if (e.detail < 3 || selection?.canvas !== c || !selection.changed || selection.preedit ||
+          selection.point?.edits.length || selection.input.hasAttribute("aria-invalid")) return;
+      // The third press may still have a caret request in flight.
+      delete selection.point;
+      selection.input.select();
+      this.previewLabel(selection);
+    };
     c.ondblclick = async e => {
       if (this.textSelection?.canvas === c) {
         this.placeLabelCaret(c, pane, e, true);
@@ -3838,6 +3847,13 @@ class Workspace {
       }
     };
     c.onpointerdown = (e) => {
+      // Another press on the opening label must not cancel its full
+      // selection while either the layer or text request is outstanding.
+      if (!e.button && this.selectingText === c &&
+          this.canvasHit(index, e, false, true)?.id === (choosingLayer?.id ?? this.state.textTarget)) {
+        e.preventDefault();
+        return;
+      }
       if (this.placeLabelCaret(c, pane, e)) return;
       this.finishLabelInput();
       this.clearHover();
