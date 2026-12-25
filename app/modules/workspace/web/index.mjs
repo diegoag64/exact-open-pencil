@@ -1235,7 +1235,7 @@ class Workspace {
       this.previewLabel(selection);
     };
     input.addEventListener("compositionstart", () => {
-      selection.preedit = { value: input.value, changed: selection.changed,
+      selection.preedit = { value: input.value, changed: selection.changed, invalid: input.hasAttribute("aria-invalid"),
         start: input.selectionStart, end: input.selectionEnd };
     });
     input.addEventListener("compositionend", e => {
@@ -1251,14 +1251,15 @@ class Workspace {
       input.value = prior.value;
       input.setSelectionRange(prior.start, prior.end);
       selection.changed = prior.changed;
-      if (prior.changed) return this.previewLabel(selection);
+      if (prior.invalid) input.setAttribute("aria-invalid", "true");
+      else if (prior.changed) return this.previewLabel(selection);
       selection.next = null;
       selection.raster?.bitmap.close();
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
       this.paint();
     });
     input.onselectionchange = () => {
-      if (selection.changed) this.previewLabel(selection);
+      if (selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
@@ -1297,9 +1298,9 @@ class Workspace {
           worker.draftReply = reply.catch(() => {});
           let result;
           try { result = await reply; } finally { delete worker.draftReply; }
-          if (this.textSelection !== selection || !selection.changed || selection.next) continue;
+          if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) continue;
           const raster = (await this.decode(result, true)).get(id);
-          if (this.textSelection !== selection || !selection.changed || selection.next) {
+          if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) {
             raster?.bitmap.close();
             continue;
           }

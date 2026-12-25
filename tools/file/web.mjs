@@ -14835,6 +14835,31 @@ async function composeLabel(browser, engine) {
     await tab.getByTestId("undo").click();
     await wait(3);
     assert.equal(await text(), "한");
+    // A cancelled composition must restore even a rejected draft.
+    await canvas.press("Enter");
+    await input.waitFor();
+    const large = "中\n".repeat(600);
+    await input.fill(large);
+    await tab.keyboard.press("Escape");
+    await tab.locator('textarea.label-input[aria-invalid="true"]:focus').waitFor();
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return ctx.getImageData(e + 60, f + 90, 60, 160).data.reduce((h, v) => (Math.imul(h, 31) + v) | 0, 0);
+    });
+    const before = await pixels();
+    await compose("compositionstart");
+    await compose("compositionupdate", "ㅎ");
+    await tab.waitForFunction(({ c, before }) => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return ctx.getImageData(e + 60, f + 90, 60, 160).data.reduce((h, v) => (Math.imul(h, 31) + v) | 0, 0) !== before;
+    }, { c: await canvas.elementHandle(), before });
+    await compose("compositionend");
+    assert.equal(await input.inputValue(), large);
+    assert.equal(await input.getAttribute("aria-invalid"), "true");
+    assert.equal(await pixels(), before);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "hidden" });
+    assert.equal(await text(), "한");
     if (engine === "chromium") {
       const client = await tab.context().newCDPSession(tab);
       try {
