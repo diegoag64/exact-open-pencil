@@ -1239,6 +1239,10 @@ async function caretPoints(graph, page, labels, name, positions) {
       editor.setRenderer(renderer);
       try {
         editor.start(label);
+        if (label.fontFamily === "Noto Naskh Arabic") {
+          const runs = editor.state.paragraph.getShapedLines().flatMap(line => line.runs);
+          if (!runs.length || runs.some(run => run.glyphs.includes(0))) throw Error("Missing Arabic glyph");
+        }
         for (const [x, y] of positions) {
           editor.setCursorAt(x, y);
           const caret = editor.getCaretRect();
@@ -1257,11 +1261,11 @@ async function caretPoints(graph, page, labels, name, positions) {
 // Sweep the same local line across combining marks, emoji and RTL digits.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;
-  graph.createNode("RECTANGLE", page, { name: "Paper", width: 500, height: 240, fills: [ink(1, 1, 1)] });
-  const samples = ["A\u0301 test", "A😀B", "مرحبا 123"];
+  graph.createNode("RECTANGLE", page, { name: "Paper", width: 500, height: 310, fills: [ink(1, 1, 1)] });
+  const samples = ["A\u0301 test", "A😀B", "مرحبا 123", "مرحبا 123"];
   for (const [i, text] of samples.entries()) graph.createNode("TEXT", page, {
     name: "Sample " + i, text, x: 10, y: 10 + i * 70, width: 460, height: 60, textAutoResize: "NONE",
-    fontFamily: "Inter", fontSize: 32, fontWeight: 400, textDirection: "AUTO", fills: [ink(0, 0, 0)] });
+    fontFamily: i === 3 ? "Noto Naskh Arabic" : "Inter", fontSize: 32, fontWeight: 400, textDirection: "AUTO", fills: [ink(0, 0, 0)] });
   const file = (await figFormat.writeDocument(graph)).data;
   const { graph: saved } = await figFormat.readDocument({ name: "mixed-text.fig", data: file });
   const p = saved.getPages()[0].id, labels = saved.getChildren(p).slice(1);
@@ -1270,6 +1274,12 @@ async function caretPoints(graph, page, labels, name, positions) {
   // A combining sequence and a surrogate pair each have no interior stop.
   // Digits advance left to right before the surrounding Arabic runs back.
   const expected = [[0, 2, 3, 4, 5, 6, 7], [0, 1, 3, 4], [6, 7, 8, 9, 6, 5, 4, 3, 2, 1, 0]];
+  expected.push(expected[2]);
+  // Inter lacks Arabic without a fallback. A second run explicitly uses
+  // the bundled Arabic face and must have different glyph advances.
+  const rightEdge = label => points.find(point => point.id === label.id && point.offset === 0).top.x;
+  if (Math.abs(rightEdge(labels[2]) - rightEdge(labels[3])) < 10)
+    throw Error("Expected shaped Arabic to differ from missing glyphs");
   for (const [i, label] of labels.entries()) {
     const offsets = points.filter(point => point.id === label.id).map(point => point.offset);
     const stops = offsets.filter((offset, index) => offset !== offsets[index - 1]);
