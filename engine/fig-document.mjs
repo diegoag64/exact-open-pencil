@@ -13,6 +13,7 @@ import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
+import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
@@ -156,6 +157,7 @@ const compositeModes = new Set([
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const rasterFields = new Set([
+  "text", "styleRuns", "textParagraphs", "derivedTextGlyphs", "derivedTextHeight",
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "layoutMode", "itemReverseZIndex", "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
@@ -853,6 +855,21 @@ async function drawPageFrames(page, rasterizer) {
   }
 }
 
+function alignedInk(ink) {
+  return ink && { minX: Math.floor(ink.minX), minY: Math.floor(ink.minY),
+    maxX: Math.ceil(ink.maxX), maxY: Math.ceil(ink.maxY) };
+}
+
+// Fixed boxes can still overflow. Measure the proposed text in an isolated
+// selection before the session changes history or the original archive.
+function fitsReplacement(renderer, { id, start, end, text }) {
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
+  const content = replacedText(preview.getNode(id), [{ start, end }], text, { keepCase: false });
+  preview.updateNode(id, content);
+  const bounds = withTextInkMeasurer(node => renderer.measureTextInk(node), () => alignedInk(exportBounds(preview, [id])));
+  return !bounds || fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
+}
+
 // Use Core's isolated selection and transparent surface, with the crop
 // aligned to page pixels after applying rotation, skew and effects.
 function renderLabel(ck, renderer, ids, bounds) {
@@ -889,10 +906,7 @@ async function render(rows) {
       await renderer.prepareForExport(graph, node.parentId, ids);
       withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
         const ink = exportBounds(graph, ids);
-        const bounds = node.type === "TEXT" && ink ? {
-          minX: Math.floor(ink.minX), minY: Math.floor(ink.minY),
-          maxX: Math.ceil(ink.maxX), maxY: Math.ceil(ink.maxY),
-        } : ink;
+        const bounds = node.type === "TEXT" ? alignedInk(ink) : ink;
         // Keep unpainted layers selectable without an empty PNG.
         if (!bounds && (pageLeaf(node) || container(node))) {
           // The host may still hold the layer's previous painted image.
@@ -1143,7 +1157,7 @@ export async function dispatch(message, rasterizer) {
   }
   let { intent } = message;
   if (
-    !["create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["replaceText", "create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1161,7 +1175,10 @@ export async function dispatch(message, rasterizer) {
     });
     intent = { kind: "batch", items };
   }
-  const result = view.apply(view.request(intent, message.requestId, message.revision));
+  const request = view.request(intent, message.requestId, message.revision);
+  const result = intent.kind === "replaceText"
+    ? await withHeadlessExport(async renderer => view.apply(request, edit => fitsReplacement(renderer, edit)))
+    : view.apply(request);
   if (result.reason) throw Error(result.reason);
   return projection();
 }

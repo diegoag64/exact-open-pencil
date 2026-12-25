@@ -115,3 +115,18 @@ for (const engine of ["chromium", "webkit"]) {
     assert.equal(label.listSpacing, lists[i].listSpacing);
   }
 }
+
+for (const engine of ["chromium", "webkit"]) {
+  const file = process.env.CAPTURE + "/overlap-" + engine + "-replacement.fig";
+  const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
+  const [paper, ...labels] = graph.getChildren(graph.getPages()[0].id);
+  assert.equal(paper.type, "RECTANGLE");
+  assert.equal(labels.length, lists.length);
+  for (const [i, label] of labels.entries()) {
+    assert.equal(label.text, i === 1 ? "Updated glyphs\nHappy again" : lists[i].text);
+    assert.deepEqual(label.textParagraphs, lists[i].textParagraphs);
+    assert.deepEqual([label.type, label.name, label.textAutoResize, label.x, label.y, label.width, label.height],
+      ["TEXT", "loose " + i, "NONE", 10, 48 * i, 600, 48]);
+  }
+  assert.equal(labels[1].derivedTextGlyphs.length, 27);
+}

@@ -207,7 +207,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return kind === "move" || kind === "batch";
   }
 
-  function execute(view, intent) {
+  function execute(view, intent, fitsText) {
     const { kind, id, x, y } = intent ?? {};
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
     if (!allowed(view, kind)) return refuse("forbidden");
@@ -237,6 +237,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
+    if (kind === "replaceText" && fitsText && !fitsText(intent)) return refuse("text-too-large");
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     sequence++;
     if (kind === "camera") {
@@ -358,7 +359,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return { ...metadata(view), created };
   }
 
-  function apply(view, request) {
+  function apply(view, request, fitsText) {
     if (closed || views.get(view.id) !== view) return refuse("detached");
     if (
       !request ||
@@ -381,7 +382,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const result =
       baseRevision !== revision || visit !== view.visit
         ? refuse("stale")
-        : execute(view, structuredClone(intent));
+        : execute(view, structuredClone(intent), fitsText);
     replies.set(requestId, { signature, result });
     return structuredClone(result);
   }
@@ -415,7 +416,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     });
     return {
       request,
-      apply: (message) => apply(view, message),
+      apply: (message, fitsText) => apply(view, message, fitsText),
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {

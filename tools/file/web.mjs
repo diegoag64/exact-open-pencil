@@ -14777,6 +14777,64 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function replaceLabel(browser, engine) {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.goto(origin);
+    const bytes = await readFile(capture + "/overlap-loose.fig");
+    const result = await tab.evaluate(async data => {
+      let worker, revision = 0;
+      function start() {
+        worker = new Worker("/engine/worker.js", { type: "module" });
+        revision = 0;
+      }
+      const ask = args => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("Text replacement timeout")), 15000);
+        worker.onerror = event => reject(Error(event.message));
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (data.error) return resolve(data.error);
+          revision = data.result.revision;
+          resolve(data.result);
+        };
+        worker.postMessage({ op: "apply", requestId: crypto.randomUUID(), revision, ...args });
+      });
+      start();
+      try {
+        const opened = await ask({ op: "open", name: "Labels.fig", data: new Uint8Array(data).buffer });
+        const id = opened.rows.find(row => row.name === "loose 1").id;
+        const image = state => state.images.find(i => i.id === id);
+        const same = (a, b) => a.dx === b.dx && a.dy === b.dy && a.data.length === b.data.length &&
+          a.data.every((v, i) => v === b.data[i]);
+        const intent = { kind: "replaceText", id, start: 0, end: 5, text: "Updated" };
+        const large = await ask({ intent: { ...intent, text: "Line\n".repeat(600) } });
+        if (large !== "text-too-large") throw Error("Oversize result: " + JSON.stringify(large).slice(0, 120));
+        const edited = await ask({ intent });
+        const undone = await ask({ intent: { kind: "undo" } });
+        const redone = await ask({ intent: { kind: "redo" } });
+        const saved = await ask({ op: "save" });
+        const ack = await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const reopened = await ask({ op: "open", name: "Saved.fig", data: saved.data });
+        return {
+          data: [...new Uint8Array(saved.data)],
+          revisions: [edited.revision, undone.revision, redone.revision],
+          dirty: [edited.dirty, undone.dirty, redone.dirty, ack.dirty, reopened.dirty],
+          matches: [same(image(opened), image(edited)), same(image(opened), image(undone)),
+            same(image(edited), image(redone)), same(image(edited), image(reopened))],
+        };
+      } finally { worker.terminate(); }
+    }, [...bytes]);
+    const { data, ...trace } = result;
+    console.log(engine, "replace text", trace);
+    await writeFile(capture + "/overlap-" + engine + "-replacement.fig", new Uint8Array(data));
+    assert.deepEqual(trace, { revisions: [1, 2, 3], dirty: [true, false, true, false, false],
+      matches: [false, true, true, true] });
+  } finally { await tab.close(); }
+}
+
 async function labelCarets(browser, engine) {
   const tab = await browser.newPage();
   try {
@@ -16737,6 +16795,7 @@ async function paintOverlap(browser, engine) {
   await textRasterMoves(browser, engine);
   await snappedText(browser, engine);
   await labelCarets(browser, engine);
+  await replaceLabel(browser, engine);
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
