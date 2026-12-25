@@ -14181,6 +14181,11 @@ async function paintStacked(browser, engine) {
         if (page === "Shared" && round) continue;
         if (count === 1) assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
           [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " " + page + " " + round);
+        if (page === "Kept") assert.deepEqual(await tab.workers()[0].evaluate(() => {
+          const graph = self.viewportTestGraph();
+          return graph.getChildren(graph.getPages().find(({ name }) => name === "Kept").id)
+            .map(node => node.effects.map(effect => self.testShaderOfEffect(node, effect).preset));
+        }), [["Ascii", "WaveDistortion"].map(type => ({ components: [{ type }] }))], engine + " both effects " + round);
         seen.push(await layers(count));
       }
       const [names, once, twice, partly] = seen[0];

@@ -436,9 +436,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a layer draws through each of its Shader effects in turn, into the last one’s frame",
       "owner": "0205",
-      "expected": "a layer draws through each of its Shader effects in turn, into the last one’s frame",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A rectangle with two wave effects differs from one wave, and a hidden second effect draws the same as one wave, on WebKit with WebGPU",
+      "evidence": "evidence/0205.md#draw-several-shader-effects-on-one-layer",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.split-effects",
@@ -546,9 +547,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::its frame stands in for the layer and its children, with the shadow around it",
       "owner": "0205",
-      "expected": "its frame stands in for the layer and its children, with the shadow around it",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Shader frames replace two shadowed rectangles while the shadow below matches an undistorted copy, on WebKit with WebGPU",
+      "evidence": "evidence/0205.md#distort-layers-with-strokes-shadows-and-several-fills",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.missing-frame",
@@ -567,9 +569,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::an ellipse’s frame is see-through outside it, inside it where it has no fill",
       "owner": "0205",
-      "expected": "an ellipse’s frame is see-through outside it, inside it where it has no fill",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A distorted filled ellipse draws nothing outside its outline on WebKit with WebGPU",
+      "evidence": "evidence/0205.md#distort-ellipses-polygons-stars-and-vectors",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.group-clip",
@@ -577,9 +580,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a group’s frame shows only where its children are",
       "owner": "0205",
-      "expected": "a group’s frame shows only where its children are",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A distorted group draws nothing where an undistorted copy shows no child, on WebKit with WebGPU",
+      "evidence": "evidence/0205.md#distort-frames-and-groups-with-their-contents",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.corner-clip",
@@ -587,9 +591,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a frame’s shows within its rounded corners, its children’s shapes left out",
       "owner": "0205",
-      "expected": "a frame’s shows within its rounded corners, its children’s shapes left out",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A distorted frame with a yellow fill and 12 px corners draws nothing outside those corners, on WebKit with WebGPU",
+      "evidence": "evidence/0205.md#distort-frames-and-groups-with-their-contents",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.path-clip",
@@ -658,9 +663,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::reading the .fig back puts the Shader effect back and drops the frame standing in",
       "owner": "0205",
-      "expected": "reading the .fig back puts the Shader effect back and drops the frame standing in",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "WaveDistortion rectangles in two downloaded copies read back as one layer each with their effect, preset and frame bytes, with WebGPU disabled",
+      "evidence": "evidence/0205.md#keep-shader-frames-across-two-web-saves",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-missing",
@@ -729,9 +735,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a layer with two Shader effects shows Figma one frame, and reads back with both",
       "owner": "0205",
-      "expected": "a layer with two Shader effects shows Figma one frame, and reads back with both",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A layer with Ascii and WaveDistortion effects reads back from two downloaded copies as one layer with both presets in order",
+      "evidence": "evidence/0205.md#draw-several-shader-effects-on-one-layer",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "history.interleave",

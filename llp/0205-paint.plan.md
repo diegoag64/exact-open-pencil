@@ -284,3 +284,5 @@
 [Draw layer effects with changed settings](../evidence/0205.md#draw-layer-effects-with-changed-settings) checks known colors, refused settings and the list against the pinned library.
 
 [Draw 84 shader fills and their settings](../evidence/0205.md#draw-84-shader-fills-and-their-settings) checks known colors, stacks, refused fills and a moving mouse.
+
+[Map seven more pinned shader tests](../evidence/0205.md#map-seven-more-pinned-shader-tests) leaves 29 shader selectors unmeasured.
