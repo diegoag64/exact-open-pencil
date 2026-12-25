@@ -299,6 +299,30 @@ test("retyping remembers emptied styles and records style-only changes", () => {
   session.close();
 });
 
+test("matching font metrics do not erase different bindings or links", () => {
+  const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
+  const first = { fontSize: 16, boundVariables: { fontSize: "VariableID:1:1" } };
+  for (const second of [{ fontSize: 16, boundVariables: { fontSize: "VariableID:1:2" } },
+    { ...first, hyperlink: { type: "URL", value: "https://example.invalid/" } }]) {
+    const runs = [first, second].map((style, start) => ({ start, length: 1, style }));
+    const label = graph.createNode("TEXT", page, { text: "AB", textAutoResize: "NONE", styleRuns: runs });
+    const session = bindDocument("bindings", graph), writer = session.attach("writer");
+    const remove = { start: 0, end: 1, text: "" };
+    for (const changes of [[remove], [remove, remove, { start: 0, end: 0, text: "C" }]]) {
+      const text = changes.length === 1 ? "B" : "C";
+      send(writer, { kind: "editText", id: label.id, text, changes });
+      const check = () => equal([label.text, label.styleRuns], [text, [{ start: 0, length: 1, style: second }]]);
+      check();
+      equal(send(writer, undo).dirty, false);
+      equal(label.styleRuns, runs);
+      send(writer, redo);
+      check();
+      send(writer, undo);
+    }
+    session.close();
+  }
+});
+
 test("card labels can be selected but cannot become top-level edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -1007,6 +1031,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 27) throw Error("incomplete session suite");
+if (passed.length !== 28) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

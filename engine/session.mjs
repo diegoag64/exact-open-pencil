@@ -4,7 +4,7 @@ import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { getStyleAt, insertRunsWithStyle } from "@open-pencil/core/text";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
-import { textSnapshotChanged } from "../node_modules/@open-pencil/core/dist/editor/text/session.js";
+import { isEqual } from "es-toolkit/predicate";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const uuid = () => crypto.randomUUID();
@@ -31,6 +31,13 @@ export function changedText(value, changes) {
   return value;
 }
 
+// Core's textSnapshotChanged compares only a subset of character fields.
+// Links and variable bindings can differ even when the font is identical.
+function textChanged(node, content) {
+  return node.text !== content.text || !isEqual(node.styleRuns, content.styleRuns) ||
+    !isEqual(node.textParagraphs, content.textParagraphs);
+}
+
 // As in Vue's text-edit/editing.ts, keep the first deleted character's
 // overrides only while typing in this editing session.
 export function editedContent(node, changes) {
@@ -42,7 +49,7 @@ export function editedContent(node, changes) {
     if (!content.text.length) next.styleRuns = insertRunsWithStyle([], 0, text.length, emptied);
     content = next;
   }
-  return content !== node && textSnapshotChanged(node, content) ? content : null;
+  return content !== node && textChanged(node, content) ? content : null;
 }
 
 export function editableLabel(node, page) {
@@ -344,7 +351,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // Restore the projected runs and paragraphs in the same undo step.
           const node = graph.getNode(id);
           if (content.text !== node.text) replace({ start: 0, end: node.text.length, text: content.text });
-          if (node.text === content.text && textSnapshotChanged(node, content))
+          if (node.text === content.text && textChanged(node, content))
             editor.updateNodeWithUndo(id, { styleRuns: content.styleRuns, textParagraphs: content.textParagraphs });
         });
         break;
