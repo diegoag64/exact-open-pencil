@@ -869,7 +869,8 @@ async function prepareReplacement(renderer, { id, start, end, text }) {
   const original = preview.getNode(id);
   // The session treats identical content as a no-op. Replacing it would
   // apply the first character's style across the whole selection.
-  if (original.text.slice(start, end) !== text)
+  const changed = original.text.slice(start, end) !== text;
+  if (changed)
     preview.updateNode(id, replacedText(original, [{ start, end }], text, { keepCase: false }));
   const label = preview.getNode(id);
   await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
@@ -880,6 +881,9 @@ async function prepareReplacement(renderer, { id, start, end, text }) {
     await renderer.prepareForExport(preview, label.parentId, [id]);
     if (renderer.measureTextInk(label) === undefined) throw Error("Text ink unavailable");
   }
+  // The editor measures overflowing lines even on fixed boxes. Core uses
+  // this height for the offscreen surfaces that draw shadows.
+  if (changed) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
   const bounds = withTextInkMeasurer(node => renderer.measureTextInk(node), () => alignedInk(exportBounds(preview, [id])));
   if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) return null;
   return { preview, bounds, label };
@@ -900,7 +904,8 @@ async function draftLabel(node, text) {
       editor.start(label);
       const caret = editor.getCaretRect();
       if (!bounds) return { caret, images: [] };
-      const data = renderLabel(kit, renderer, [id], bounds, preview);
+      const data = withTextInkMeasurer(text => renderer.measureTextInk(text),
+        () => renderLabel(kit, renderer, [id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
       return { caret, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
     } finally {

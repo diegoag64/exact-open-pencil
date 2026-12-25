@@ -1435,6 +1435,11 @@ await styledLines("loose", "Happy glyphs\nHappy again", listStyles, [0, 2000, 20
     throw Error("Missing text at " + angle);
   });
   await Bun.write(path + "-turned.fig", file);
+  const overflow = graph.createNode("TEXT", page, { name: "Shadow", text: "Hi", x: 350, y: 240,
+    width: 60, height: 24, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 16,
+    opacity: 0.5, effects: [glowEffect(4, 0.75)], fills: [ink(0, 0, 0)] });
+  await Bun.write(path + "-draft.fig", (await figFormat.writeDocument(graph)).data);
+  graph.deleteNode(overflow.id);
   await Bun.write(path + "-turned.rgba", data);
   await Bun.write(path + "-turned.json", JSON.stringify(points));
   graph.updateNode(graph.getChildren(page)[1].id, { rotation: 0, flipX: true, text: "Hi" });

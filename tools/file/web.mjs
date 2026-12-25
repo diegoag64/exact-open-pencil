@@ -14982,7 +14982,7 @@ async function replaceLabel(browser, engine, preview = false) {
   try {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
-    const bytes = await readFile(capture + (preview ? "/overlap-turned.fig" : "/overlap-loose.fig"));
+    const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
     const result = await tab.evaluate(async ({ data, preview }) => {
       let worker, revision = 0;
       function start() {
@@ -15025,6 +15025,13 @@ async function replaceLabel(browser, engine, preview = false) {
           worker.terminate();
           start();
           const reopened = await ask({ op: "open", name: "Draft.fig", data: copy.data });
+          const shadow = reopened.rows.find(row => row.name === "Shadow").id;
+          await ask({ intent: { kind: "select", ids: [shadow] } });
+          const lines = "One\nTwo\nThree\nFour";
+          const overflow = await ask({ op: "draftText", id: shadow, text: lines });
+          const committed = await ask({ intent: { kind: "replaceText", id: shadow, start: 0, end: 2, text: lines } });
+          if (!same(overflow.images[0], committed.images.find(i => i.id === shadow)))
+            throw Error("Clipped draft for translucent label with shadow");
           return {
             empty: empty.images.length, carets: [empty, first, final].every(r => r.caret?.y1 > r.caret?.y0),
             tooBig, invalid, original: selected.text,
