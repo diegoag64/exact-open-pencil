@@ -14815,6 +14815,35 @@ async function labelDrag(browser, engine) {
 }
 
 async function labelTripleClick(browser, engine) {
+  await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 120, y: f + 305 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const node = graph.getChildren(graph.getPages()[0].id).find(row => row.name === "loose 6");
+      return [node.text, node.textParagraphs.map(p => p.listType)];
+    });
+    const original = ["Happy glyphs\nHappy again", ["ORDERED", "UNORDERED"]];
+    assert.deepEqual(await content(), original);
+    await canvas.click({ position, clickCount: 3, delay: 80 });
+    await input.waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await content(), original);
+    await canvas.click({ position, clickCount: 3, delay: 80 });
+    await input.waitFor();
+    await tab.keyboard.type("New");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    assert.equal((await content())[0], "New");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await content(), original);
+    console.log(engine, "triple-click mixed paragraphs, cancel, replace and undo");
+  });
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();

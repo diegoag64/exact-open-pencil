@@ -3849,6 +3849,9 @@ class Workspace {
     };
     let nestedPress;
     c.onmousedown = e => {
+      const selection = this.textSelection;
+      if (!e.button && e.detail >= 3 && selection?.canvas === c && !selection.plain && !selection.changed)
+        return e.preventDefault();
       // MouseDown carries the system click count after PointerDown has
       // armed capture. A repeated press on a leaf selects it without moving it.
       const drag = this.drag;
@@ -3942,6 +3945,12 @@ class Workspace {
         return;
       }
       if (this.placeLabelCaret(c, pane, e)) return;
+      // MouseDown carries the click count. Keep an unchanged rich label
+      // focused until then so a third press can preserve its full selection.
+      const label = this.textSelection;
+      if (e.pointerType === "mouse" && !e.button && label?.canvas === c && !label.plain && !label.changed &&
+          !label.preedit && !this.hand && !this.zoomKey && this.canvasHit(index, e, false, true, true)?.id === label.id)
+        return;
       this.finishLabelInput();
       this.clearHover();
       if (this.fling) this.cancelWheel();
