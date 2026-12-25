@@ -3847,11 +3847,18 @@ class Workspace {
       if (!this.closed && !this.busy && this.host.shadowRoot.activeElement === c &&
           index === (this.state?.activePane ?? 0) && this.state?.textTarget === hit.id) selectLabel();
     };
-    let nestedPress;
+    let nestedPress, styledPress;
     c.onmousedown = e => {
-      const selection = this.textSelection;
-      if (!e.button && e.detail >= 3 && selection?.canvas === c && !selection.plain && !selection.changed)
-        return e.preventDefault();
+      if (styledPress && !e.button) {
+        const press = styledPress;
+        styledPress = null;
+        if (e.detail >= 3) return e.preventDefault();
+        this.finishLabelInput();
+        this.clearHover();
+        this.cancelWheel();
+        c.focus();
+        if (!this.busy) beginMove(press, this.selected(), false);
+      }
       // MouseDown carries the system click count after PointerDown has
       // armed capture. A repeated press on a leaf selects it without moving it.
       const drag = this.drag;
@@ -3937,6 +3944,7 @@ class Workspace {
       }
     };
     c.onpointerdown = (e) => {
+      styledPress = null;
       // Another press on the opening label must not cancel its full
       // selection while either the layer or text request is outstanding.
       if (!e.button && this.selectingText === c &&
@@ -3949,8 +3957,11 @@ class Workspace {
       // focused until then so a third press can preserve its full selection.
       const label = this.textSelection;
       if (e.pointerType === "mouse" && !e.button && label?.canvas === c && !label.plain && !label.changed &&
-          !label.preedit && !this.hand && !this.zoomKey && this.canvasHit(index, e, false, true, true)?.id === label.id)
+          !label.preedit && !this.hand && !this.zoomKey && !guideTarget(e) &&
+          this.canvasHit(index, e, false, true, true)?.id === label.id) {
+        styledPress = e;
         return;
+      }
       this.finishLabelInput();
       this.clearHover();
       if (this.fling) this.cancelWheel();

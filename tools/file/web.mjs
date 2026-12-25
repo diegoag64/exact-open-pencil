@@ -14842,7 +14842,25 @@ async function labelTripleClick(browser, engine) {
     await tab.getByTestId("undo").click();
     await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), original);
-    console.log(engine, "triple-click mixed paragraphs, cancel, replace and undo");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await canvas.click({ position, modifiers: ["Shift"] });
+    await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    const box = await canvas.boundingBox();
+    await tab.mouse.move(box.x + position.x, box.y + position.y);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + position.x + 36, box.y + position.y, { steps: 5 });
+    await tab.mouse.up();
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    const moved = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id).find(row => row.name === "loose 6").x;
+    });
+    assert.equal(moved, 46);
+    assert.deepEqual(await content(), original);
+    console.log(engine, "triple-click mixed paragraphs, cancel, replace, undo, Shift and drag");
   });
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
