@@ -14059,27 +14059,36 @@ async function paintMix(browser, engine) {
 
 // Saving layers with equal shader frames must not add layers or mix up opacity.
 async function paintTwins(browser, engine) {
-  let name = "twins", first;
-  for (let round = 0; round < 3; round++) {
+  let name = "twins", first, stored;
+  for (let round = 0; round < 4; round++) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       const layers = async () => [await tab.locator(".layers button").allInnerTexts(),
+        // Nested leftovers only show in the node count.
+        (await tab.locator(".inspector").innerText()).match(/(\d+) nodes/)[1],
         // Sample the middle of each twin.
         await canvas.evaluate(c => {
           const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
           return [20, 80, 140].map(x => [...ctx.getImageData(Math.round(e + x * a), Math.round(f + 10 * a), 1, 1).data]);
         })];
-      const page = index => tab.locator("#page").filter({ hasText: index ? "Saved" : "Page 1" }).waitFor();
+      const page = index => tab.locator("#page").filter({ hasText: ["Page 1", "Saved", "Parts"][index] }).waitFor();
       const idle = tab.locator('[aria-busy="false"][data-page]');
       const seen = [await layers()];
       await canvas.press("PageDown");
       await page(1);
       await idle.waitFor();
       seen.push(await layers());
+      await canvas.press("PageDown");
+      await page(2);
+      await idle.waitFor();
+      seen.push(await layers());
       console.log(engine, "equal shader frames", round, JSON.stringify(seen));
       first ??= seen;
       assert.deepEqual(first[0][0].map(text => text.trim()), ["Twin 0", "Twin 1", "Twin 2"]);
-      assert.equal(new Set(first[0][1].map(String)).size, 3, engine + " twin opacity");
+      assert.equal(new Set(first[0][2].map(String)).size, 3, engine + " twin opacity");
       assert.deepEqual(seen, first, engine + " after " + round + " saves");
+      await canvas.press("PageUp");
+      await page(1);
+      await idle.waitFor();
       await canvas.press("PageUp");
       await page(0);
       await idle.waitFor();
@@ -14093,6 +14102,12 @@ async function paintTwins(browser, engine) {
       await tab.getByRole("link", { name: "Download FIG" }).click();
       name = engine + "-twins-" + round;
       await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+      // Saving the same frames again must not store more pictures.
+      const file = await readFile(capture + "/overlap-" + name + ".fig", "latin1");
+      const pictures = [...new Set(file.match(/images\/[0-9a-f]{40}/g))].sort();
+      console.log(engine, "stored pictures", pictures.length);
+      stored ??= pictures;
+      assert.deepEqual(pictures, stored, engine + " pictures after " + round + " saves");
     }, { persistent: true });
   }
 }

@@ -617,8 +617,8 @@ function protectPosters(page) {
 
 // The same picture with its own bytes. Shader frames are PNG or JPEG, and
 // readers skip the added text.
-function distinctImage(bytes) {
-  const label = new TextEncoder().encode("Frame\0" + crypto.randomUUID());
+function distinctImage(bytes, copy) {
+  const label = new TextEncoder().encode("Frame\0" + copy);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const insert = (at, size, write) => {
     const next = new Uint8Array(bytes.length + size);
@@ -653,22 +653,28 @@ function distinctImage(bytes) {
 // and mix up the layers' opacity, so give the repeats their own bytes.
 function separateEffectFrames() {
   for (const page of graph.getPages(true)) {
-    const nodes = graph.flattenTree(page.id).map(item => item.node);
-    // Stand-ins left by an earlier save are ordinary layers now, but the
-    // reader would still match them.
-    const seen = nodes.filter(node => readPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shaderFrame) !== undefined)
-      .flatMap(node => node.fills.map(fill => graph.images.get(fill.imageHash)).filter(Boolean));
-    for (const node of nodes) {
+    const seen = [], shared = new Set(), layers = [];
+    const taken = bytes => seen.some(other => other === bytes ||
+      (other.length === bytes.length && other.every((byte, i) => byte === bytes[i])));
+    for (const { node } of graph.flattenTree(page.id)) {
+      if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node.type) || shared.has(node.parentId)) shared.add(node.id);
       const shader = shaderEffectChain(node)?.shader;
       const bytes = shader && graph.images.get(shader.image);
-      if (!bytes) continue;
-      if (!seen.some(other => other === bytes ||
-          (other.length === bytes.length && other.every((byte, i) => byte === bytes[i])))) {
-        seen.push(bytes);
-        continue;
-      }
-      const next = distinctImage(bytes);
-      if (next) moveShaderFrame(node, shader, next);
+      // An update to a component reaches its instances. Leave both as they are.
+      if (bytes && !shared.has(node.id)) layers.push({ node, shader, bytes });
+      else if (bytes) seen.push(bytes);
+      // Stand-ins left by an earlier save are ordinary layers now, but the
+      // reader would still match them.
+      if (readPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shaderFrame) !== undefined)
+        seen.push(...node.fills.map(fill => graph.images.get(fill.imageHash)).filter(Boolean));
+    }
+    for (const { node, shader, bytes } of layers) {
+      let next = bytes;
+      // Count up so redrawing the same frames yields the same files.
+      for (let copy = 1; next && taken(next); copy++) next = distinctImage(bytes, copy);
+      if (!next) continue;
+      seen.push(next);
+      if (next !== bytes) moveShaderFrame(node, shader, next);
     }
   }
 }

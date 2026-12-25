@@ -922,6 +922,15 @@ for (const saved of [false, true]) {
     twins.updateNode(card.id, { pluginData: withShaderPaints(card, [], [shader], [effect]) });
   }
 }
+// Saving must leave a component and its instance alone.
+const parts = twins.createNode("FRAME", twins.addPage("Parts").id, {
+  name: "Parts", width: 160, height: 20, fills: [ink(1, 1, 1)] });
+const { effect: partEffect, shader: partShader } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+twins.images.set(partShader.image, posterBytes);
+const part = twins.createNode("COMPONENT", parts.id, { name: "Part", width: 40, height: 20,
+  fills: [ink(1, 0, 0)], effects: [partEffect] });
+twins.updateNode(part.id, { pluginData: withShaderPaints(part, [], [partShader], [partEffect]) });
+twins.createInstance(part.id, parts.id, { x: 60 });
 await Bun.write(path + "-twins.fig", (await figFormat.writeDocument(twins)).data);
 
 const atlas = new SceneGraph();
