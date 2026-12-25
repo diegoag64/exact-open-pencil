@@ -45,6 +45,37 @@ function splitLabelTyping({ input, preedit, point }) {
   input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 }
 
+function undoQueued(point, redo) {
+  if (!point) return false;
+  if (redo && point.redo?.length) {
+    point.edits.push(...point.redo.pop());
+    return true;
+  }
+  if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
+  const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.undoPress);
+  if (point.edits[last]?.undoPress) return false;
+  if (point.edits[last]?.click?.check || (last < 0 && point.check)) {
+    // Defer native Undo until we know whether the press was a tick.
+    point.edits.push({ undoPress: true });
+    return true;
+  }
+  if (last < 0) return false;
+  let first = last;
+  const type = point.edits[last].inputType;
+  while (type && first && point.edits[first - 1].inputType === type) first--;
+  (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
+  return true;
+}
+
+function labelMovement(e, deleting) {
+  const horizontal = deleting || e.key === "ArrowLeft" || e.key === "ArrowRight";
+  const left = e.key === "ArrowLeft" || e.key === "Backspace", extend = deleting || e.shiftKey;
+  const motion = horizontal ? (e.metaKey || e.ctrlKey ? (left ? "start" : "end")
+    : e.altKey ? (left ? "wordLeft" : "wordRight") : null)
+    : ({ ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end" })[e.key];
+  return { horizontal, motion, left, extend };
+}
+
 function beginLabelRange(label) {
   if (label.changed) return;
   label.startedFromText = label.changed = true;
@@ -1354,28 +1385,6 @@ class Workspace {
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
       this.paint();
     };
-    const undoQueued = (redo) => {
-      const point = selection.point;
-      if (!point) return false;
-      if (redo && point.redo?.length) {
-        point.edits.push(...point.redo.pop());
-        return true;
-      }
-      if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
-      const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.undoPress);
-      if (point.edits[last]?.undoPress) return false;
-      if (point.edits[last]?.click?.check || (last < 0 && point.check)) {
-        // Defer native Undo until we know whether the press was a tick.
-        point.edits.push({ undoPress: true });
-        return true;
-      }
-      if (last < 0) return false;
-      let first = last;
-      const type = point.edits[last].inputType;
-      while (type && first && point.edits[first - 1].inputType === type) first--;
-      (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
-      return true;
-    };
     // Once Save commits a rich edit, only document history can restore
     // the old runs. Native textarea history knows just the string.
     const undoSaved = event => {
@@ -1424,7 +1433,7 @@ class Workspace {
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
       if (inputType === "historyUndo") {
-        if (selection.point && undoQueued(false)) return event.preventDefault();
+        if (selection.point && undoQueued(selection.point, false)) return event.preventDefault();
         if (undoSaved(event)) return;
         const rich = selection.rich;
         if (rich) {
@@ -1438,7 +1447,7 @@ class Workspace {
         return;
       }
       if (inputType === "historyUndo" || inputType === "historyRedo") {
-        if (inputType === "historyRedo" && undoQueued(true)) event.preventDefault();
+        if (inputType === "historyRedo" && undoQueued(selection.point, true)) event.preventDefault();
         return;
       }
       if ((["insertText", "insertFromPaste"].includes(inputType) && data) ||
@@ -1511,7 +1520,7 @@ class Workspace {
         if (!e.repeat) this.formatLabel(selection, toggle);
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyZ" && undoQueued(e.shiftKey)) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyZ" && undoQueued(selection.point, e.shiftKey)) {
         e.preventDefault();
         return;
       }
@@ -1530,11 +1539,7 @@ class Workspace {
       // WebKit may decide how much to delete before firing beforeinput.
       if (!deleting && selection.changed && !selection.point && (e.key === "Backspace" || e.key === "Delete"))
         selectCluster(e.key === "Backspace" ? "deleteContentBackward" : "deleteContentForward");
-      const horizontal = deleting || e.key === "ArrowLeft" || e.key === "ArrowRight";
-      const left = e.key === "ArrowLeft" || e.key === "Backspace", extend = deleting || e.shiftKey;
-      const motion = horizontal ? (e.metaKey || e.ctrlKey ? (left ? "start" : "end")
-        : e.altKey ? (left ? "wordLeft" : "wordRight") : null)
-        : ({ ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end" })[e.key];
+      const { horizontal, motion, left, extend } = labelMovement(e, deleting);
       if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.changed || !selection.text.includes("\r"))) {
         e.preventDefault();
         beginLabelRange(selection);
@@ -4806,10 +4811,30 @@ class Workspace {
     c.onkeydown = (e) => {
       // The outgoing label may still be committing. Replay ordinary keys
       // at the new caret just as for a delayed press within one label.
-      if (switchingLabel && this.selectingText === c && !e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (switchingLabel && this.selectingText === c && !e.isComposing && !switchingLabel.finish) {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyZ") {
+          e.preventDefault();
+          undoQueued(switchingLabel, e.shiftKey);
+          return;
+        }
+        const deleting = (e.key === "Backspace" || e.key === "Delete") && (e.altKey || e.metaKey || e.ctrlKey);
+        const { horizontal, motion, left, extend } = labelMovement(e, deleting);
+        if (horizontal || motion) {
+          e.preventDefault();
+          switchingLabel.edits.push(motion ? { motion, extend } : { left, extend });
+          if (deleting) {
+            delete switchingLabel.redo;
+            switchingLabel.edits.push({
+              inputType: left ? "deleteContentBackward" : "deleteContentForward", needsMotion: true,
+            });
+          }
+          return;
+        }
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
         const inputType = e.key === "Enter" ? "insertLineBreak" : e.key === "Backspace" ? "deleteContentBackward"
           : e.key === "Delete" ? "deleteContentForward" : [...e.key].length === 1 ? "insertText" : null;
-        if (inputType && !switchingLabel.finish) {
+        if (inputType) {
+          delete switchingLabel.redo;
           e.preventDefault();
           switchingLabel.edits.push({ inputType, data: inputType === "insertText" ? e.key : null });
           return;

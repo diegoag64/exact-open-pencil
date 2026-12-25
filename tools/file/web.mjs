@@ -15565,23 +15565,44 @@ async function switchLabelAtPoint(browser, engine) {
     await check(3, ["AB test", "Z1️⃣ Step"]);
     await tab.getByTestId("undo").click();
     await check(4, ["AB test", "1️⃣ Step"]);
-    await canvas.dblclick({ position: { x: x + 30, y } });
-    await input.waitFor();
-    await tab.keyboard.type("First");
-    await tab.evaluate(() => {
-      const post = Worker.prototype.postMessage;
-      Worker.prototype.postMessage = function(message, ...args) {
-        if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
-        Worker.prototype.postMessage = post;
-        window.resumeSwitch = () => post.call(this, message, ...args);
-      };
-    });
-    await canvas.click({ position: { x: x + 1, y: y + 90 } });
-    await tab.waitForFunction(() => !!window.resumeSwitch);
+    const holdSwitch = async text => {
+      await canvas.dblclick({ position: { x: x + 30, y } });
+      await input.waitFor();
+      await tab.keyboard.type(text);
+      await tab.evaluate(() => {
+        delete window.resumeSwitch;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.resumeSwitch = () => post.call(this, message, ...args);
+        };
+      });
+      await canvas.click({ position: { x: x + 1, y: y + 90 } });
+      await tab.waitForFunction(() => !!window.resumeSwitch);
+    };
+    await holdSwitch("First");
+    await tab.keyboard.type("Go");
+    await tab.keyboard.press("Meta+z");
+    await tab.evaluate(() => window.resumeSwitch());
+    await at("1️⃣ Step", 0);
+    await check(5, ["First", "1️⃣ Step"]);
+    await tab.keyboard.press("Escape");
+    await holdSwitch("Second");
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.type("X");
+    await tab.keyboard.press("Shift+ArrowRight");
+    await tab.keyboard.type("!");
+    await tab.keyboard.press("Escape");
+    await tab.evaluate(() => window.resumeSwitch());
+    await check(7, ["Second", "1️⃣X!Step"]);
+    await tab.getByTestId("undo").click();
+    await check(8, ["Second", "1️⃣ Step"]);
+    await holdSwitch("Third");
     await tab.keyboard.type("Go ");
     await tab.keyboard.press("Escape");
     await tab.evaluate(() => window.resumeSwitch());
-    await check(6, ["First", "Go 1️⃣ Step"]);
+    await check(10, ["Third", "Go 1️⃣ Step"]);
     await tab.locator("textarea.label-input").waitFor({ state: "detached" });
     console.log(engine, "switch edit target on a single click and undo both labels independently");
   });
