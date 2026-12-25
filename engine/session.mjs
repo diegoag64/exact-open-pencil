@@ -11,7 +11,22 @@ const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
-const edits = new Set(["replaceText", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const edits = new Set(["editText", "replaceText", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+
+// Each range addresses the result of all preceding changes. Check the
+// entire sequence before applying any part of it to the document.
+export function changedText(value, changes) {
+  if (!Array.isArray(changes) || !changes.length) return null;
+  for (const change of changes) {
+    const { start, end, text } = change ?? {};
+    if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) ||
+        !Number.isInteger(end) || start < 0 || start > end || end > value.length) return null;
+    const segments = graphemes.segment(value);
+    if (![start, end].every(i => i === value.length || segments.containing(i)?.index === i)) return null;
+    value = value.slice(0, start) + text + value.slice(end);
+  }
+  return value;
+}
 
 export function editableLabel(node, page) {
   return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
@@ -158,14 +173,13 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         return Array.isArray(intent.ids) && intent.ids.every(id => selectable(page, id)) ? null : "unknown-layer";
       case "camera":
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
+      case "editText":
       case "replaceText": {
         const node = graph.getNode(id);
         if (!editableLabel(node, page)) return "unknown-layer";
-        const { start, end, text } = intent;
-        if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) ||
-            !Number.isInteger(end) || start < 0 || start > end || end > node.text.length) return "invalid";
-        const segments = graphemes.segment(node.text);
-        return [start, end].every(i => i === node.text.length || segments.containing(i)?.index === i) ? null : "invalid";
+        const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
+        if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";
+        return null;
       }
       case "move":
         if (!live(page, id)) return "unknown-layer";
@@ -242,8 +256,11 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
-    if (kind === "replaceText" && textBudget === measureText) return measureText;
-    if (kind === "replaceText" && textBudget === false) return refuse("text-too-large");
+    if (kind === "editText" && graph.getNode(id).text === intent.text) return metadata(view);
+    if (kind === "replaceText" || kind === "editText") {
+      if (textBudget === measureText) return measureText;
+      if (textBudget === false) return refuse("text-too-large");
+    }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     sequence++;
     if (kind === "camera") {
@@ -299,10 +316,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.select([id]);
         editor.deleteSelected();
         break;
+      case "editText":
       case "replaceText": {
-        const { start, end, text } = intent;
-        editor.replaceTextMatches([{ field: "text", nodeId: id, text: graph.getNode(id).text, start, end }],
-          text, { keepCase: false });
+        const replace = ({ start, end, text }) => editor.replaceTextMatches(
+          [{ field: "text", nodeId: id, text: graph.getNode(id).text, start, end }], text, { keepCase: false });
+        if (kind === "editText") history.runBatch("Edit text", () => intent.changes.forEach(replace));
+        else replace(intent);
         break;
       }
       case "move":
@@ -427,7 +446,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       // Only valid, new replacements need fonts. Recheck the attachment,
       // visit and revision after the asynchronous measurement.
       async applyText(message, fits) {
-        if (message?.intent?.kind !== "replaceText") return refuse("invalid");
+        if (!["replaceText", "editText"].includes(message?.intent?.kind)) return refuse("invalid");
         const request = structuredClone(message);
         const result = apply(view, request, measureText);
         if (result !== measureText) return result;

@@ -230,6 +230,51 @@ test("one text replacement preserves style, list state and history across panes"
   session.close();
 });
 
+test("ordered text edits keep independent styles and paragraphs in one history step", () => {
+  const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
+  const label = graph.createNode("TEXT", page, {
+    text: "One\nTwo\nThree", textAutoResize: "NONE", width: 240, height: 140,
+    styleRuns: [{ start: 0, length: 3, style: { fontWeight: 700 } },
+      { start: 8, length: 5, style: { italic: true } }],
+    textParagraphs: ["ORDERED", "UNORDERED", "ORDERED"].map(listType => ({ listType, indentation: 1 })),
+  });
+  const session = bindDocument("styled", graph);
+  const writer = session.attach("writer"), reader = session.attach("reader", "read"), mover = session.attach("move", "move");
+  const content = () => structuredClone([label.text, label.styleRuns, label.textParagraphs]);
+  const original = content();
+  send(writer, select(label.id));
+  const first = { start: 0, end: 3, text: "A\u0301" };
+  const changes = [first, { start: 7, end: 12, text: "Last" }];
+  const edit = { kind: "editText", id: label.id, changes, text: "A\u0301\nTwo\nLast" };
+  reject(writer, { ...edit, text: "mismatched draft" }, "invalid");
+  reject(writer, { ...edit, text: "A\nTwo\nThree",
+    changes: [first, { start: 1, end: 2, text: "" }] }, "invalid");
+  equal(send(writer, { ...edit, text: label.text,
+    changes: [first, { start: 0, end: 2, text: "One" }] }).revision, 0);
+  for (const view of [reader, mover]) reject(view, edit, "forbidden");
+  for (const invalid of [null, [], [first, null], [first, { start: 1, end: 2, text: "" }],
+    [first, { start: 0, end: 13, text: "" }], [first, { start: 3, end: 4, text: "\ud800" }]])
+    reject(writer, { ...edit, changes: invalid }, "invalid");
+  equal(content(), original);
+  equal(writer.snapshot().revision, 0);
+  const request = writer.request(edit);
+  const accepted = writer.apply(request);
+  equal(accepted.revision, 1);
+  equal(writer.apply(request), accepted);
+  equal(content(), ["A\u0301\nTwo\nLast", [
+    { start: 0, length: 2, style: { fontWeight: 700 } },
+    { start: 7, length: 4, style: { italic: true } },
+  ], original[2]]);
+  const changed = content();
+  equal(reader.snapshot().dirty, true);
+  equal(send(writer, undo).dirty, false);
+  equal(content(), original);
+  equal(writer.snapshot().selection, [label.id]);
+  send(writer, redo);
+  equal(content(), changed);
+  session.close();
+});
+
 test("card labels can be selected but cannot become top-level edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -923,10 +968,21 @@ test("FIG guide identities stay distinct after transfer", () => {
   equal((await a.applyText(a.request({ ...edit, start: -1 }), unexpected)).reason, "invalid");
   equal((await a.applyText(a.request({ ...edit, text: "C" }), unexpected)).revision, 1);
   equal(label.text, "C");
+  const multi = { kind: "editText", id: label.id, text: "BC", changes: [
+    { start: 0, end: 1, text: "B" }, { start: 1, end: 1, text: "C" },
+  ] };
+  const budget = a.request(multi);
+  equal((await a.applyText(budget, async () => false)).reason, "text-too-large");
+  equal((await a.applyText(budget, unexpected)).reason, "text-too-large");
+  equal(label.text, "C");
+  const later = a.applyText(a.request(multi), async () => true);
+  send(b, { ...edit, text: "D" });
+  equal((await later).reason, "stale");
+  equal(label.text, "D");
   doc.close();
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 25) throw Error("incomplete session suite");
+if (passed.length !== 26) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
