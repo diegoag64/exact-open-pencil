@@ -1029,6 +1029,7 @@ class Workspace {
     this.unlink.onpointerdown = e => e.preventDefault();
     this.unlink.onclick = () => this.commitLink(true);
     this.fields = [...root.querySelectorAll('[type="number"]')];
+    this.inspectorInputs = [...this.fields, this.linkInput];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -1038,7 +1039,7 @@ class Workspace {
       if (!this.tabs.has(key)) return;
       event.preventDefault();
       // Finish any field edit and give the close dialog a focus return target.
-      if (this.fields.includes(root.activeElement)) {
+      if (this.inspectorInputs.includes(root.activeElement)) {
         document.getElementById("tab-" + key)?.focus({ preventScroll: true });
       }
       this.command(key === this.active ? "closeTab" : "closeInactive", { key, middle: true });
@@ -2075,7 +2076,7 @@ class Workspace {
   openDrops(earlier) {
     if (!this.drops.length || this.closed || this.early || this.busy) return;
     // Commit a typed coordinate to its own document. That move opens the files when it ends.
-    const field = this.fields.find(field => field === this.host.shadowRoot.activeElement);
+    const field = this.inspectorInputs.find(field => field === this.host.shadowRoot.activeElement);
     field?.blur();
     if (this.busy) return;
     this.cancelMove();
@@ -2410,7 +2411,7 @@ class Workspace {
       this.finishLabelInput();
     // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
     if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign"].includes(name) &&
-        [...this.fields, this.linkInput].includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
+        this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
     // Like their keys, these need no reply from the document worker.
     if (name === "toggleCanvasAid") {
       if (this.closed || !this.state || this.state.tour) return;
@@ -3900,7 +3901,7 @@ class Workspace {
   flushWheel() {
     this.wheelFrame = undefined;
     if (this.closed || !this.state || this.drag || this.resizing || document.hidden ||
-        this.fields.includes(this.host.shadowRoot.activeElement)) return this.cancelWheel();
+        this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) return this.cancelWheel();
     if (this.busy) return this.scheduleWheel();
     const [index, pending] = this.wheelFrames.entries().next().value;
     this.wheelFrames.delete(index);
@@ -4149,7 +4150,7 @@ class Workspace {
     // Core applyZoom uses raw deltaY here, including on a plain wheel.
     map.onwheel = e => {
       if (e.defaultPrevented || this.closed || !this.state || this.drag || this.resizing ||
-          !pane.overview || pane.scale < minZoom || this.fields.includes(this.host.shadowRoot.activeElement)) return;
+          !pane.overview || pane.scale < minZoom || this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) return;
       e.preventDefault();
       if (!e.deltaY) return;
       if (this.fling) this.cancelWheel();
@@ -4220,7 +4221,7 @@ class Workspace {
     this.bindMinimap(pane, index);
     const wheelStep = createWheelSteps(undefined, () => Number(this.zoomSpeed ?? 1));
     const canNavigate = () => !this.closed && this.state && !this.state.tour &&
-      !this.drag && !this.resizing && !this.fields.includes(this.host.shadowRoot.activeElement) &&
+      !this.drag && !this.resizing && !this.inspectorInputs.includes(this.host.shadowRoot.activeElement) &&
       pane.scale >= minZoom;
     // WebKit gesture scales are relative to the start, not the last event.
     c.addEventListener("gesturestart", event => {
@@ -4393,7 +4394,7 @@ class Workspace {
       const hit = this.canvasHit(index, e, true, true);
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const ids = !hit ? [] : selected.includes(hit.id) ? selected : [hit.id];
-      this.fields.find(field => field.matches(":focus"))?.blur();
+      this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
       this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
     };
     const beginMove = (e, hit, activate, origin = hit) => {
@@ -4617,7 +4618,7 @@ class Workspace {
           const ids = selected.includes(hit.id) ? selected.filter(id => id !== hit.id)
             : [...selected.filter(id => !ancestors.has(id)), hit.id];
           e.preventDefault();
-          this.fields.find(field => field.matches(":focus"))?.blur();
+          this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
           return this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
         }
       }
@@ -4646,7 +4647,7 @@ class Workspace {
         // The existing mousedown path can queue drill-in behind focusPane.
         if (hit?.nested && e.pointerType === "mouse" && !e.shiftKey) {
           if (nestedPress && this.busy) return;
-          this.fields.find(field => field.matches(":focus"))?.blur();
+          this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
           if (!this.busy) {
             nestedPress = hit.id;
             const active = this.active;
@@ -4662,7 +4663,7 @@ class Workspace {
             hit && this.activatingGroup.group.has(hit.id)) return;
         // Blur first so a pending coordinate change queues activation behind the move.
         // Retain the hit from the frame the user clicked, even if the move changes it.
-        this.fields.find(field => field.matches(":focus"))?.blur();
+        this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
         const ids = pressIds;
         if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !hit.frame)
           return beginMove(e, hit, true);
@@ -4680,7 +4681,16 @@ class Workspace {
       // the drag from that coordinate even if the worker has yet to reply.
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
+      const linking = this.host.shadowRoot.activeElement === this.linkInput;
       c.focus();
+      if (linking && this.editing) {
+        // The blur submitted the link. Preserve the click that ended the edit.
+        const ids = hit && e.shiftKey && e.pointerType === "mouse" && !hit.locked
+          ? prior.includes(hit.id) ? prior.filter(id => id !== hit.id) : [...prior, hit.id]
+          : pressIds;
+        this.pendingEdits.push({ selection: ids });
+        return;
+      }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
       if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || hit.frame) {

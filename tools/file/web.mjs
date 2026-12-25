@@ -15250,6 +15250,11 @@ async function labelLinkField(browser, engine) {
     await field.press("Escape");
     await check(0, "");
     await field.fill("example.invalid/docs");
+    await canvas.hover({ position });
+    await tab.mouse.wheel(0, 10);
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await field.inputValue(), "example.invalid/docs");
     await field.press("Enter");
     await check(1, "https://example.invalid/docs");
     await tab.locator("#design-panel").screenshot({ path: capture + "/" + engine + "-link-panel.png" });
@@ -15264,8 +15269,12 @@ async function labelLinkField(browser, engine) {
     await field.press("ControlOrMeta+s");
     await tab.locator('[data-revision="5"][data-dirty="false"][aria-busy="false"]').waitFor();
     await check(5, "https://save.invalid");
+    await field.fill("blur.invalid");
     await canvas.click({ position: { ...position, y: position.y + 90 } });
     await tab.waitForFunction(el => el.value === "", await field.elementHandle());
+    await canvas.click({ position });
+    await tab.waitForFunction(el => el.value === "https://blur.invalid", await field.elementHandle());
+    await check(6, "https://blur.invalid");
     console.log(engine, "whole-label link field, invalid, revert, normalize, remove, undo, save and switch");
   }, { persistent: true });
 }
