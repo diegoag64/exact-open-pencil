@@ -324,6 +324,29 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("indent only list items and preserve ticks, spacing and history at both limits", () => {
+  const graph = new SceneGraph(ids());
+  const plain = { listType: "NONE", indentation: 0 };
+  const item = { listType: "CHECKLIST", indentation: 1, checked: true, paragraphSpacing: 7 };
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A\nB", textAutoResize: "NONE", textParagraphs: [plain, item]
+  });
+  const doc = bindDocument("indent", graph), writer = doc.attach("writer");
+  const change = (toggle, end = 3) => send(writer, { kind: "formatText", id: node.id, start: 0, end, toggle });
+  equal(change("outdent").revision, 0);
+  equal(change("indent", 2).revision, 0);
+  for (let depth = 2; depth <= 5; depth++) {
+    equal(change("indent").revision, depth - 1);
+    equal(node.textParagraphs, [plain, { ...item, indentation: depth }]);
+  }
+  equal(change("indent").revision, 4);
+  send(writer, undo);
+  equal(node.textParagraphs, [plain, { ...item, indentation: 4 }]);
+  change("outdent");
+  equal(node.textParagraphs, [plain, { ...item, indentation: 3 }]);
+  doc.close();
+});
+
 test("list shortcuts toggle only the paragraphs touched by a selection or caret", () => {
   const graph = new SceneGraph(ids());
   const first = { listType: "ORDERED", indentation: 3, paragraphSpacing: 8 };
@@ -1113,6 +1136,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 31) throw Error("incomplete session suite");
+if (passed.length !== 32) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

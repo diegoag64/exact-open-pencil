@@ -592,8 +592,11 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
-    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page))
+    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
       state.textTarget = state.selection[0];
+      const paragraphs = graph.getNode(state.textTarget).textParagraphs;
+      if (paragraphs.some(style => style.listType !== "NONE")) state.listParagraphs = paragraphs;
+    }
     hitRows(state.rows);
     for (const page of state.panePages ?? []) if (page.rows !== state.rows) hitRows(page.rows);
     (state.paneSelections ?? [state.selection]).forEach((ids, i) =>

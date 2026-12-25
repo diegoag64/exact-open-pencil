@@ -35,6 +35,7 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "text-input.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { nextGraphemeBoundary, previousGraphemeBoundary } from "./packages/core/src/text/graphemes.ts";'
+                          b'export { paragraphIndexAt, paragraphStylesAfterEdit } from "./packages/scene-graph/src/text/paragraphs.ts";'
                           b'export { resolveTextDirection } from "./packages/scene-graph/src/text/direction.ts";'))
     # Settings counts and clears the fonts that the document workers keep.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",

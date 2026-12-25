@@ -12,7 +12,7 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection } from "./text-input.mjs";
+import { nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
@@ -112,6 +112,25 @@ function labelChanges(label, value) {
   // A composing range is transient until compositionend.
   if (prior !== value) changes.push(labelChange(prior, value, label.input.selectionStart, label.preedit));
   return changes.length ? changes : undefined;
+}
+
+// Tab must decide synchronously whether to let the browser move focus.
+// Use the same paragraph edits as the worker for lines still in the draft.
+function inLabelList(label, paragraphs) {
+  if (label.pendingList || label.point?.edits.some(edit => ["numbers", "bullets"].includes(edit.toggle))) return true;
+  if (!paragraphs) return false;
+  if (!label.changed || label.point) return true;
+  const { value, selectionStart: start, selectionEnd: end } = label.input;
+  let text = label.text;
+  const changes = labelChanges(label, value) ?? (value === text ? [] : [{ start: 0, end: text.length, text: value }]);
+  for (const change of changes) {
+    if (text.slice(change.start, change.end) === change.text) continue;
+    paragraphs = paragraphStylesAfterEdit(paragraphs, text, change.start, change.end, change.text);
+    text = text.slice(0, change.start) + change.text + text.slice(change.end);
+  }
+  const first = paragraphIndexAt(value, start);
+  const last = end > start ? paragraphIndexAt(value, end - 1) : first;
+  return paragraphs.slice(first, last + 1).some(style => style.listType !== "NONE");
 }
 
 function labelIntent(label, text) {
@@ -1476,6 +1495,11 @@ class Workspace {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyZ" && undoSaved(e)) return;
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && inLabelList(selection, this.state.listParagraphs)) {
+        e.preventDefault();
+        this.formatLabel(selection, e.shiftKey ? "outdent" : "indent");
+        return;
+      }
       if (e.key === "Tab" && !selection.changed && !this.busy && !e.ctrlKey && !e.metaKey && !e.altKey) {
         this.clearTextSelection();
         return canvas.onkeydown(e);
@@ -1766,6 +1790,7 @@ class Workspace {
     }
     const { value, selectionStart, selectionEnd } = label.input;
     const action = { toggle, start: selectionStart, end: selectionEnd, value, steps: label.rich.steps.slice() };
+    if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
     label.formats = [action];
@@ -1808,6 +1833,7 @@ class Workspace {
         }
       }
     } finally {
+      delete label.pendingList;
       delete label.formatTail;
       delete label.formats;
     }

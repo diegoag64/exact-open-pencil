@@ -5,7 +5,7 @@ import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
-import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, withListType } from "@open-pencil/scene-graph/text";
+import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, withIndentation, withListType } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const uuid = () => crypto.randomUUID();
@@ -27,6 +27,12 @@ function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle }) {
+  if (toggle === "indent" || toggle === "outdent") {
+    const delta = toggle === "indent" ? 1 : -1;
+    const textParagraphs = paragraphStylesInRange(node.textParagraphs, node.text, start, end,
+      style => style.listType === "NONE" ? style : withIndentation(style, style.indentation + delta));
+    return isEqual(node.textParagraphs, textParagraphs) ? null : { textParagraphs };
+  }
   if (toggle === "numbers" || toggle === "bullets") {
     const { text, textParagraphs } = node;
     const type = toggle === "numbers" ? "ORDERED" : "UNORDERED";
@@ -256,7 +262,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "replaceText": {
         const node = graph.getNode(id);
         if (!editableLabel(node, page)) return "unknown-layer";
-        if (kind === "formatText") return ["bold", "italic", "underline", "numbers", "bullets"].includes(intent.toggle) &&
+        if (kind === "formatText") return ["bold", "italic", "underline", "numbers", "bullets", "indent", "outdent"].includes(intent.toggle) &&
           textRange(node.text, intent.start, intent.end) ? null : "invalid";
         const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
         if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";

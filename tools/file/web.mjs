@@ -14814,6 +14814,41 @@ async function labelDrag(browser, engine) {
   });
 }
 
+async function labelIndentKeys(browser, engine) {
+  await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 120, y: f + 305 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const check = async (revision, levels) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      await input.waitFor();
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const node = graph.getChildren(graph.getPages()[0].id).find(row => row.name === "loose 6");
+        return node.textParagraphs.map(p => p.indentation);
+      }), levels);
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("Tab");
+    await check(1, [2, 2]);
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.press("Shift+Tab");
+    await check(2, [2, 1]);
+    await tab.keyboard.press("Enter");
+    await tab.keyboard.type("Next");
+    await tab.keyboard.press("Tab");
+    await check(4, [2, 1, 2]);
+    await tab.keyboard.press("ControlOrMeta+Shift+8");
+    await check(5, [2, 1]);
+    await tab.keyboard.press("Tab");
+    await input.waitFor({ state: "hidden" });
+    console.log(engine, "indent selection, outdent caret, indent typed line, leave plain paragraph");
+  });
+}
+
 async function labelListKeys(browser, engine) {
   await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -18477,6 +18512,7 @@ async function paintOverlap(browser, engine) {
   await labelDrag(browser, engine);
   await labelFormatKeys(browser, engine);
   await labelListKeys(browser, engine);
+  await labelIndentKeys(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
   await labelTripleClick(browser, engine);
