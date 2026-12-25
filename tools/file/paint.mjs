@@ -341,7 +341,8 @@ await Bun.write(path + "-mask.json", JSON.stringify(stages));
 // The child extends beyond both sides of its frame. Check the same
 // transformed gradient before and after switching clipping off and on.
 import { renderNodesToPixels, exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
-import { documentFontStatus, fontManager, prepareGraphFonts } from "@open-pencil/core/text";
+import { createSceneGeometry } from "@open-pencil/core/geometry";
+import { TextEditor, documentFontStatus, fontManager, prepareGraphFonts } from "@open-pencil/core/text";
 const gradients = new SceneGraph();
 const gradientPage = gradients.getPages()[0];
 const gradientFrame = gradients.createNode("FRAME", gradientPage.id, {
@@ -1226,6 +1227,32 @@ const featureStyles = [{}, feature("CALT", false), feature("TNUM"), feature("ZER
   { styleRuns: [{ start: 5, length: 4, style: feature("CALT", false) }] },
   { styleRuns: [{ start: 10, length: 9, style: feature("TNUM") }] }];
 
+// Ask Core at known local positions and map both ends of its caret to the
+// page. The host worker must recover that offset from the page point alone.
+async function caretPoints(graph, page, labels, name, positions) {
+  const geometry = createSceneGeometry(graph);
+  const points = [];
+  await withHeadlessExport(async (renderer, kit) => {
+    await renderer.prepareForExport(graph, page, labels.map(node => node.id));
+    for (const label of labels) {
+      const editor = new TextEditor(kit);
+      editor.setRenderer(renderer);
+      try {
+        editor.start(label);
+        for (const [x, y] of positions) {
+          editor.setCursorAt(x, y);
+          const caret = editor.getCaretRect();
+          points.push({ id: label.id, ...geometry.toWorld(label, { x, y }), offset: editor.caretIndex,
+            top: geometry.toWorld(label, { x: caret.x, y: caret.y0 }),
+            bottom: geometry.toWorld(label, { x: caret.x, y: caret.y1 }) });
+        }
+      } finally { editor.stop(); }
+    }
+  });
+  if (new Set(points.map(p => p.offset)).size < 3) throw Error("Expected distinct caret offsets");
+  await Bun.write(path + "-" + name + "-carets.json", JSON.stringify(points));
+}
+
 // Identical text in all seven rows. The first row is the control. On Mac
 // sample only solid pixels where ignoring a style draws the opposite color.
 async function styledLines(name, text, styles, expectedDifferences, sampleControls = {}) {
@@ -1240,6 +1267,7 @@ async function styledLines(name, text, styles, expectedDifferences, sampleContro
   const file = (await figFormat.writeDocument(graph)).data;
   const { graph: saved } = await figFormat.readDocument({ name: name + ".fig", data: file });
   const page = saved.getPages()[0].id, ids = saved.getChildren(page).map(node => node.id);
+  if (loose) await caretPoints(saved, page, saved.getChildren(page).slice(1), name, [[0, 8], [52, 8], [90, 30]]);
   if (loose && saved.hitTestSelectable(550, 70, page, new Set(), { pad: 3.5 })?.name !== "loose 1")
     throw Error("Expected a text box hit beyond the last glyph");
   const { data } = await withHeadlessExport(async (renderer, kit) => {
@@ -1343,6 +1371,7 @@ await styledLines("loose", "Happy glyphs\nHappy again", listStyles, [0, 2000, 20
     await renderer.prepareForExport(saved, p, ids);
     return renderNodesToPixels(kit, renderer, saved, p, ids, { scale: 1, trimTransparent: false });
   });
+  await caretPoints(saved, p, saved.getChildren(p).slice(1), "turned", [[0, 15], [48, 15], [150, 15]]);
   // The right edge of the first rotated box is x = 120.
   for (const [x, zoom, name] of [[123, 1, "Turn 0"], [124, 1, "Paper"], [121, 2, "Turn 0"], [122, 2, "Paper"]])
     if (saved.hitTestSelectable(x, 170, p, new Set(), { pad: 3.5 / zoom })?.name !== name)

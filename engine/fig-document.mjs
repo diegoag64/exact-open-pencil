@@ -1,6 +1,6 @@
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
-import { panelNumber, panelPosition } from "@open-pencil/core/geometry";
+import { createSceneGeometry, panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
@@ -17,7 +17,7 @@ import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
+import { TextEditor, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -974,6 +974,34 @@ function selectAdjacentFrame(page, selection, step) {
   return false;
 }
 
+// Measure against the live paragraph used during editing. Saved glyphs can
+// have different metrics when their original font is unavailable.
+async function textPoint({ id, x, y }, page) {
+  const node = graph.getNode(id);
+  if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
+      !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
+  const geometry = createSceneGeometry(graph);
+  const local = geometry.toLocal(node, { x, y });
+  if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
+  return withHeadlessExport(async (renderer, kit) => {
+    const editor = new TextEditor(kit);
+    editor.setRenderer(renderer);
+    try {
+      editor.start(node);
+      editor.setCursorAt(local.x, local.y);
+      const caret = editor.getCaretRect();
+      if (!caret) throw Error("Cannot measure text");
+      return {
+        id, offset: editor.caretIndex,
+        top: geometry.toWorld(node, { x: caret.x, y: caret.y0 }),
+        bottom: geometry.toWorld(node, { x: caret.x, y: caret.y1 }),
+      };
+    } finally {
+      editor.stop();
+    }
+  });
+}
+
 export async function dispatch(message, rasterizer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
@@ -1015,6 +1043,7 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "textPoint") return textPoint(message, current.page);
   if (message.op === "fonts") {
     if (message.retry) forgetMissingFonts();
     return projection();

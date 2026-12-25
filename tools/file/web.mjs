@@ -14777,6 +14777,52 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function labelCarets(browser, engine) {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.goto(origin);
+    for (const fixture of ["turned", "loose"]) {
+      const path = capture + "/overlap-" + fixture;
+      const points = JSON.parse(await readFile(path + "-carets.json", "utf8"));
+      const actual = await tab.evaluate(async ({ data, points }) => {
+        const worker = new Worker("/engine/worker.js", { type: "module" });
+        const ask = args => new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error("Caret timeout")), 15000);
+          worker.onerror = event => reject(Error(event.message));
+          worker.onmessage = ({ data }) => {
+            clearTimeout(timer);
+            resolve(data.error ?? data.result);
+          };
+          worker.postMessage({ requestId: crypto.randomUUID(), revision: 0, ...args });
+        });
+        try {
+          const opened = await ask({ op: "open", name: "Labels.fig", data: new Uint8Array(data).buffer });
+          const results = [];
+          for (const { id, x, y } of points) results.push(await ask({ op: "textPoint", id, x, y }));
+          const query = { op: "textPoint", id: points[0].id, x: 0, y: 0 };
+          const rejected = [];
+          for (const changes of [{ id: opened.rows[0].id }, { x: NaN }, { revision: 1 }, { visit: 1 }])
+            rejected.push(await ask({ ...query, ...changes }));
+          const { revision, dirty, selection, images } = await ask({ op: "previousPage" });
+          return { results, rejected, revision, dirty, selection, images: images.length };
+        } finally { worker.terminate(); }
+      }, { data: [...await readFile(path + ".fig")], points });
+      assert.deepEqual(actual.rejected, ["Invalid text point", "Invalid text point", "Revision changed", "Page changed"]);
+      assert.deepEqual([actual.revision, actual.dirty, actual.selection, actual.images], [0, false, [], 0]);
+      let error = 0;
+      for (const [i, point] of points.entries()) {
+        const got = actual.results[i];
+        assert.deepEqual([got.id, got.offset], [point.id, point.offset]);
+        for (const key of ["top", "bottom"])
+          error = Math.max(error, Math.hypot(point[key].x - got[key].x, point[key].y - got[key].y));
+      }
+      console.log(engine, fixture, points.length, "caret points, max error", error);
+      assert(error < 0.01);
+    }
+  } finally { await tab.close(); }
+}
+
 async function paintTurnedText(browser, engine) {
   const ref = await readFile(capture + "/overlap-turned.rgba");
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
@@ -16686,6 +16732,7 @@ async function paintOverlap(browser, engine) {
   await paintTurnedText(browser, engine);
   await textRasterMoves(browser, engine);
   await snappedText(browser, engine);
+  await labelCarets(browser, engine);
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
