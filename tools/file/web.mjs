@@ -14988,6 +14988,14 @@ async function labelDeletion(browser, engine) {
     assert.equal(await input.inputValue(), " test");
     await tab.keyboard.press("ControlOrMeta+z");
     assert.equal(await input.inputValue(), "A\u0301 test");
+    if (engine === "chromium") {
+      await input.selectText();
+      await tab.keyboard.type("Hello");
+      for (let i = 0; i < 3; i++) await tab.keyboard.press("Backspace");
+      assert.equal(await input.inputValue(), "He");
+      await tab.keyboard.press("ControlOrMeta+z");
+      assert.equal(await input.inputValue(), "Hello", "grouped plain deletion");
+    }
     for (const cluster of ["A\u0301", "👩🏽‍💻", "🇰🇷", "한"]) {
       const value = "x" + cluster + "y";
       await input.fill(value);

@@ -1246,10 +1246,15 @@ class Workspace {
         // Let the browser delete the selected cluster and record native undo.
         const { selectionStart: cursor, selectionEnd, value } = input;
         if (cursor !== selectionEnd) return;
-        if (inputType === "deleteContentBackward" && cursor > 0)
-          input.setSelectionRange(previousGraphemeBoundary(value, cursor), cursor);
-        if (inputType === "deleteContentForward" && cursor < value.length)
-          input.setSelectionRange(cursor, nextGraphemeBoundary(value, cursor));
+        // Changing the selection breaks Chromium's grouped delete undo.
+        // Only intervene for clusters spanning multiple UTF-16 units.
+        if (inputType === "deleteContentBackward") {
+          const start = previousGraphemeBoundary(value, cursor);
+          if (cursor - start > 1) input.setSelectionRange(start, cursor);
+        } else if (inputType === "deleteContentForward") {
+          const end = nextGraphemeBoundary(value, cursor);
+          if (end - cursor > 1) input.setSelectionRange(cursor, end);
+        }
         return;
       }
       if ((["insertText", "insertFromPaste"].includes(inputType) && data) ||
