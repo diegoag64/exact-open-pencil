@@ -401,6 +401,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       request,
       apply: (message) => apply(view, message),
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
+      // The layer itself, or the closest one around it that can be selected.
+      selectable(id) {
+        const seen = new Set();
+        while (id && !seen.has(id) && !selectable(view.page, id)) {
+          seen.add(id);
+          id = graph.getNode(id)?.parentId;
+        }
+        return seen.has(id) ? undefined : id;
+      },
       // A single shared delta is enough. A slow consumer pulls a fresh snapshot.
       sync(lastRevision, lastVisit = 0) {
         if (!active()) return refuse("detached");

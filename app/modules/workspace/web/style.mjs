@@ -64,13 +64,28 @@ header { font-weight:650; margin:0 0 12px }
 h3 {font-size:calc(11em / 13);font-weight:650;letter-spacing:1px;text-transform:uppercase;color:var(--muted);margin:24px 0 9px}
 main,.home aside,.drawer,.mobile-history {font-size:13px}
 main { min-width:0;min-height:0;background-color:var(--canvas);background-image:radial-gradient(var(--border) 0.8px,transparent 0.8px);background-size:16px 16px;position:relative;overflow:hidden }
-.collapsed:not(.compact) .gamut {display:none}
-.shell:not(.collapsed:not(.compact)) main:has(.gamut:not([hidden])) {grid-template-rows:fit-content(35%) minmax(0,1fr)}
+.notices:not(:has(> :not([hidden]))),.collapsed:not(.compact) .notices {display:none}
+.shell:not(.collapsed:not(.compact)) main:has(.notices > :not([hidden])) {grid-template-rows:fit-content(35%) minmax(0,1fr)}
+.notices {overflow:auto;overflow-wrap:anywhere}
 .gamut {display:flex;align-items:safe center;gap:12px;background:var(--selected);color:var(--surface);
-  padding:8px 12px;overflow:auto;overflow-wrap:anywhere;border-bottom:1px solid var(--border)}
+  padding:8px 12px;border-bottom:1px solid var(--border)}
 .gamut a {color:light-dark(#1d4ed8,#93c5fd);display:inline;margin:0}
 .gamut button {margin-inline-start:auto;flex-shrink:0;max-width:36%;text-align:center;background:var(--panel)}
-.arabic .gamut {direction:rtl}
+.arabic .notices {direction:rtl}
+.fonts {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:6px 12px;font-size:12px;
+  background:var(--selected);color:var(--surface);border-bottom:1px solid var(--border)}
+.fonts.warning {background:light-dark(#fef3c7,#3b2f12);color:light-dark(#78350f,#fde68a)}
+.fonts p {margin:0;flex:1 1 180px;min-width:0}
+.fonts > div {display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.fonts button {width:auto;margin:0;padding:4px 8px;border:0;background:transparent;color:inherit;font:inherit;font-weight:600}
+.fonts button:hover {background:color-mix(in srgb,currentColor 14%,transparent)}
+.fonts button[aria-disabled=true] {opacity:.6}
+.fonts svg {display:block;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
+.fonts [aria-expanded=true] svg {transform:rotate(180deg)}
+.fonts ul {flex-basis:100%;margin:0;padding:6px 0 0;list-style:none;border-top:1px solid color-mix(in srgb,currentColor 30%,transparent)}
+.fonts strong {display:inline}
+.fonts small {color:inherit}
+.fonts li {display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;padding:2px 0}
 main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
 .pair {display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--tracks)}
 .pair.stacked {grid-template-columns:minmax(0,1fr);grid-template-rows:var(--tracks)}

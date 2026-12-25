@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { onlineFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontIssueLabels, plural, onlineFontLabels, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -657,11 +657,19 @@ class Workspace {
           </div>
         </div>
         <main>
+          <div class="notices"><div class="fonts" data-testid="font-status-banner" role="group" aria-labelledby="fonts-heading" hidden>
+            <p id="fonts-heading"></p>
+            <div><button type="button" data-testid="font-status-select"></button>
+              <button type="button" data-testid="font-status-retry"></button>
+              <button type="button" data-testid="font-status-toggle" aria-controls="font-issues" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
+            <ul id="font-issues" hidden></ul>
+          </div>
           <div class="gamut" data-testid="wide-gamut" role="status" hidden>
             <div><span></span> <a href="https://caniuse.com/mdn-api_webglrenderingcontext_drawingbufferstorage"
               target="_blank" rel="noopener noreferrer"></a></div>
             <button type="button"></button>
-          </div>
+          </div></div>
           ${Array.from({ length: 4 }, (_, index) => `
             <section ${index ? "hidden" : ""}>
               <div class="pane-bar" hidden>
@@ -699,6 +707,15 @@ class Workspace {
       this.gamutDismissed = this.gamut.hidden = true;
       try { localStorage.setItem(gamutKey, "true"); } catch {}
       this.activeCanvas().focus();
+    };
+    this.fonts = this.find(".fonts");
+    const [selectFonts, retryFonts, toggleFonts] = this.fonts.querySelectorAll("button");
+    selectFonts.onclick = () => this.command("selectFontIssues");
+    retryFonts.onclick = () => this.command("retryFonts");
+    toggleFonts.onclick = () => {
+      const tab = this.tabs.get(this.active);
+      tab.fontsOpen = !tab.fontsOpen;
+      this.showFontIssues();
     };
     this.previews = tabPreviews(this.tabs, root);
     this.panes = [...root.querySelectorAll("section")].map((section, index) => {
@@ -1280,6 +1297,7 @@ class Workspace {
     this.gamut.querySelector("span").textContent = warning;
     this.gamut.querySelector("a").textContent = support;
     this.gamut.querySelector("button").textContent = dismiss;
+    this.showFontIssues();
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
@@ -1552,7 +1570,7 @@ class Workspace {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
     }
-    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "toggleMinimap", "focusPane", "closePane", "zoomPane", "selectAll", "selectInverse", "zoomSelection", "previousFrame", "nextFrame", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "toggleMinimap", "focusPane", "closePane", "zoomPane", "selectAll", "selectInverse", "selectFontIssues", "retryFonts", "zoomSelection", "previousFrame", "nextFrame", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -1634,7 +1652,15 @@ class Workspace {
         if (!this.closed && this.active === id) this.activeCanvas().focus();
       });
     }
-    if (["selectAll", "selectInverse", "zoomSelection", "previousFrame", "nextFrame"].includes(name)) {
+    if (name === "retryFonts") {
+      this.retryingFonts = true;
+      this.showFontIssues();
+      return void this.apply(null, { op: "fonts", retry: true, revision: this.state.revision }).finally(() => {
+        this.retryingFonts = false;
+        if (!this.closed) this.showFontIssues();
+      });
+    }
+    if (["selectAll", "selectInverse", "selectFontIssues", "zoomSelection", "previousFrame", "nextFrame"].includes(name)) {
       const canvas = this.activeCanvas();
       if (name === "zoomSelection" && !this.state.selection.length) return canvas.focus();
       const id = this.active;
@@ -2067,6 +2093,45 @@ class Workspace {
     link.title = file.name;
     link.hidden = false;
   }
+  // As in FontStatusBanner.vue.
+  showFontIssues() {
+    const issues = this.state?.fontIssues ?? [];
+    this.fonts.hidden = !issues.length;
+    if (!issues.length) return;
+    const text = fontIssueLabels[this.language], count = issues.length;
+    const saved = issues.every(issue => issue.status === "saved-glyphs");
+    const heading = this.fonts.querySelector("p"), list = this.fonts.querySelector("ul");
+    const [select, retry, toggle] = this.fonts.querySelectorAll("button");
+    const open = this.tabs.get(this.active)?.fontsOpen === true;
+    this.fonts.classList.toggle("warning", !saved);
+    heading.setAttribute("role", saved ? "status" : "alert");
+    const headline = saved
+      ? count === 1 ? text.savedIssueFound : plural(this.language, text.savedIssuesFound, count)
+      : count === 1 ? text.issueFound : plural(this.language, text.issuesFound, count);
+    // Setting the same text again would announce it after every edit.
+    if (heading.textContent !== headline) heading.textContent = headline;
+    select.textContent = text.selectAffectedLayers;
+    retry.textContent = this.retryingFonts ? text.retrying : text.retry;
+    retry.setAttribute("aria-disabled", this.retryingFonts === true);
+    toggle.setAttribute("aria-label", open ? text.collapseIssues : text.expandIssues);
+    toggle.setAttribute("aria-expanded", open);
+    list.hidden = !open;
+    if (!open) return list.replaceChildren();
+    const order = new Intl.Collator(this.language).compare;
+    list.replaceChildren(...issues.toSorted((a, b) => order(a.family, b.family) || order(a.name, b.name)).map(issue => {
+      const row = document.createElement("li"), name = document.createElement("strong");
+      const face = document.createElement("span"), layers = document.createElement("small");
+      name.dir = "auto";
+      name.textContent = issue.family + " " + issue.name;
+      face.append(name, issue.status !== "saved-glyphs"
+        ? issue.substitute ? (this.language === "ar" ? " ← " : " → ") + issue.substitute : " — " + text.noSubstitute
+        : " · " + (issue.substitute ? text.drawsAsSaved.replace("{family}", () => issue.substitute) : text.drawsAsSavedNoSubstitute));
+      layers.textContent = issue.layers === 1 ? text.affectedLayer : plural(this.language, text.affectedLayerCount, issue.layers);
+      row.dataset.testid = "font-status-issue";
+      row.append(face, layers);
+      return row;
+    }));
+  }
   update(state) {
     if (this.closed) return;
     const tab = this.tabs.get(this.active);
@@ -2081,6 +2146,7 @@ class Workspace {
     this.state = state;
     // The default 2D canvas presents scene images in sRGB even on a P3 display.
     this.gamut.hidden = this.gamutDismissed || state.colorSpace !== "display-p3";
+    this.showFontIssues();
     state.images = [];
     const { revision, dirty, page, pageName, rows, selection, nodes } = state;
     Object.assign(this.host.dataset, {
@@ -2229,7 +2295,7 @@ class Workspace {
         pair.style.minHeight = height + "px";
         return { element: pair, width, height };
       };
-      this.find("main").replaceChildren(this.gamut, build(this.state.layout, []).element);
+      this.find("main").replaceChildren(this.find(".notices"), build(this.state.layout, []).element);
       this.labelPanes();
     }
     this.panes.slice(0, count).forEach(({ section, activate }, index) => {

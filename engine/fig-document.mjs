@@ -15,10 +15,10 @@ import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { documentFontStatus, fontManager, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
+import { documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { drawableEffects } from "./layer-effects.mjs";
-import { allowOnlineFonts, onlineFontsAllowed, startOnlineFonts } from "./online-fonts.mjs";
+import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -501,6 +501,30 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
   }
 }
 
+// The fonts a drawn page lacks, and what draws in their place.
+let fontIssues = [], fontsKey;
+function missingFonts({ page, revision }) {
+  const key = [page, revision, fontManager.generation()].join(" ");
+  if (fontsKey !== key) {
+    fontIssues = documentFontStatus(graph, page).issues;
+    fontsKey = key;
+  }
+  return fontIssues.map(({ family, name, status, substituteFamily, nodeIds }) =>
+    ({ family, name, status, substitute: substituteFamily, layers: nodeIds.length }));
+}
+
+function forgetMissingFonts() {
+  retryOnlineFonts();
+  for (const { family, style, nodeIds } of fontIssues) {
+    fontManager.resetWebFontFailures(family, style);
+    fontResolver.reset(fontFaceDemand(family, style));
+    for (const id of nodeIds) {
+      const owner = graph.closest(id, node => rendered.has(node.id));
+      if (owner) rendered.delete(owner.id);
+    }
+  }
+}
+
 async function projection(index = chapter, prepared) {
   const state = view.snapshot();
   const pages = graph.getPages();
@@ -558,6 +582,7 @@ async function projection(index = chapter, prepared) {
   if (!chapters) releaseDepartedPages(visited, images, clearedImages);
   const framed = container(graph.getChildren(state.page)[0]);
   chapter = index;
+  state.fontIssues = chapters ? [] : missingFonts(state);
   return { ...state, tour: !!chapters, framed: !!chapters || framed, images, clearedImages,
     pageColor: getPageColor(graph.getNode(state.page)), colorSpace: graph.documentColorSpace,
     pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };
@@ -941,7 +966,17 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "fonts") return projection();
+  if (message.op === "fonts") {
+    if (message.retry) forgetMissingFonts();
+    return projection();
+  }
+  if (message.op === "selectFontIssues") {
+    const ids = new Set(fontIssues.flatMap(({ nodeIds }) => nodeIds.map(id => view.selectable(id))));
+    ids.delete(undefined);
+    const result = view.apply(view.request({ kind: "select", ids: [...ids] }));
+    if (result.reason) throw Error(result.reason);
+    return projection();
+  }
   if (message.op === "previousPage" || message.op === "nextPage") {
     const pages = graph.getPages();
     const index = pages.findIndex(page => page.id === current.page);

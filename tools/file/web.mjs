@@ -14604,6 +14604,103 @@ async function paintFaces(browser, engine) {
   }
 }
 
+async function openFile(tab, file) {
+  const pending = tab.waitForEvent("filechooser");
+  await tab.getByTestId("home-open").click();
+  await (await pending).setFiles(file);
+  await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+}
+
+// A window whose Fontsource requests are recorded and answered by the stand-in.
+async function fontWindow(profile, asked, answer) {
+  const tab = await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  tab.on("pageerror", error => errors.push(error.message));
+  await tab.route("**/*", localOnly);
+  await tab.route(url => ["api.fontsource.org", "cdn.jsdelivr.net"].includes(url.hostname), async route => {
+    const request = route.request();
+    asked.push({ url: request.url(), headers: await request.allHeaders() });
+    if (answer() === "offline") return route.abort();
+    if (answer() === "silent") return;
+    if (answer() === "slow") await new Promise(resolve => setTimeout(resolve, 400));
+    const file = await fontsource(request.url(), source + "/tests/fixtures/fonts");
+    return route.fulfill(file ? { contentType: file.type, body: file.body, headers: { "Access-Control-Allow-Origin": "*" } } : { status: 404 });
+  });
+  await tab.goto(origin);
+  return tab;
+}
+
+// The list of missing fonts matches Core's for the same file.
+async function paintMissingFonts(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", colorScheme: "light", viewport: { width: 1400, height: 900 } });
+  const asked = [];
+  let answer = "offline";
+  const idle = '[data-revision="0"][data-dirty="false"][aria-busy="false"]';
+  const lines = issues => issues.map(({ family, name, status, substitute, layers }) => family + " " + name +
+    (status === "saved-glyphs" ? " · looks as saved; edits switch to " + substitute : " → " + substitute) +
+    (layers.length === 1 ? "1 affected layer" : layers.length + " affected layers"));
+  try {
+    const want = JSON.parse(await readFile(capture + "/overlap-font-issues.json", "utf8"));
+    assert.deepEqual(want.map(({ family, status }) => [family, status]),
+      [["Figma Hand", "substituted"], ["Roboto Mono", "saved-glyphs"], ["Zeta Gone", "saved-glyphs"]]);
+    const tab = await fontWindow(profile, asked, () => answer);
+    const banner = tab.getByTestId("font-status-banner"), rows = tab.getByTestId("font-status-issue");
+    const select = tab.getByTestId("font-status-select"), retry = tab.getByTestId("font-status-retry");
+    const toggle = tab.getByTestId("font-status-toggle"), heading = banner.locator("p");
+    await tab.getByTestId("welcome-skip").click();
+    await openFile(tab, capture + "/overlap-font-issues.fig");
+    await banner.waitFor();
+    assert.equal(await heading.textContent(), "3 font faces are unavailable or substituted");
+    assert.equal(await heading.getAttribute("role"), "alert");
+    assert.equal(await rows.count(), 0);
+    await toggle.press("Enter");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await toggle.getAttribute("aria-label"), "Hide font issues");
+    assert.deepEqual(await rows.allTextContents(), lines(want));
+    await tab.screenshot({ path: capture + "/" + engine + "-font-issues.png" });
+    // Text this version cannot select stands for the frame around it.
+    await select.click();
+    await tab.locator('[data-selection*=","][aria-busy="false"]').waitFor();
+    const picked = await tab.locator("[data-selection]").getAttribute("data-selection");
+    const names = await tab.workers()[0].evaluate(ids => ids.map(id => self.viewportTestGraph().getNode(id).name), picked.split(","));
+    assert.deepEqual(names.sort(), ["Board", "Other"]);
+    await tab.locator(idle).waitFor();
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    assert(await canvas.evaluate(c => c.matches(":focus")));
+    // The next page lacks nothing.
+    await canvas.press("PageDown");
+    await banner.waitFor({ state: "hidden" });
+    await canvas.press("PageUp");
+    await banner.waitFor();
+    assert.equal(await rows.count(), 3);
+    await tab.setViewportSize({ width: 390, height: 844 });
+    assert(await banner.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert((await canvas.boundingBox()).height > 100);
+    await tab.screenshot({ path: capture + "/" + engine + "-font-issues-mobile.png" });
+    await tab.setViewportSize({ width: 1400, height: 900 });
+    // Retrying asks again once the network is back.
+    await tab.keyboard.press("ControlOrMeta+,");
+    await tab.getByTestId("settings-online-fonts").click();
+    await tab.locator('[data-testid="settings-online-fonts"][aria-pressed="true"]').waitFor();
+    await tab.locator(idle).waitFor();
+    await tab.getByTestId("app-settings-done").click();
+    assert(asked.length > 0);
+    assert.equal(await rows.count(), 3);
+    answer = "slow";
+    await retry.press("Enter");
+    assert.equal(await retry.textContent(), "Retrying…");
+    await rows.nth(2).waitFor({ state: "detached" });
+    await tab.locator(idle).waitFor();
+    assert.deepEqual(await rows.allTextContents(), lines(want.filter(({ family }) => family !== "Roboto Mono")));
+    assert.equal(await heading.textContent(), "2 font faces are unavailable or substituted");
+    assert.equal(await retry.textContent(), "Retry fonts");
+    assert(await retry.evaluate(button => button.matches(":focus")));
+    console.log(engine, "missing fonts listed, selected and retried");
+  } finally {
+    await profile.close();
+  }
+}
+
 // Online fonts stay off until asked for, then draw like Core with the same
 // files. The stand-in answers for Fontsource, so nothing leaves this machine.
 async function paintOnline(browser, engine) {
@@ -14619,29 +14716,7 @@ async function paintOnline(browser, engine) {
     });
     return got.reduce((sum, value, i) => sum + (i % 4 === 0 && Math.abs(value - want[i]) > 8), 0);
   };
-  const open = async (tab, file) => {
-    const pending = tab.waitForEvent("filechooser");
-    await tab.getByTestId("home-open").click();
-    await (await pending).setFiles(file);
-    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
-  };
-  const start = async () => {
-    const tab = await profile.newPage();
-    tab.setDefaultTimeout(8000);
-    tab.on("pageerror", error => errors.push(error.message));
-    await tab.route("**/*", localOnly);
-    await tab.route(url => ["api.fontsource.org", "cdn.jsdelivr.net"].includes(url.hostname), async route => {
-      const request = route.request();
-      asked.push({ url: request.url(), headers: await request.allHeaders() });
-      if (answer === "offline") return route.abort();
-      if (answer === "silent") return;
-      if (answer === "slow") await new Promise(resolve => setTimeout(resolve, 400));
-      const file = await fontsource(request.url(), source + "/tests/fixtures/fonts");
-      return route.fulfill(file ? { contentType: file.type, body: file.body, headers: { "Access-Control-Allow-Origin": "*" } } : { status: 404 });
-    });
-    await tab.goto(origin);
-    return tab;
-  };
+  const open = openFile, start = () => fontWindow(profile, asked, () => answer);
   try {
     assert.notDeepEqual(off, on);
     let tab = await start();
@@ -16041,6 +16116,7 @@ async function paintOverlap(browser, engine) {
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
   await paintFaces(browser, engine);
+  await paintMissingFonts(browser, engine);
   await paintOnline(browser, engine);
   await paintEvery(browser, engine);
   await paintFillKinds(browser, engine);

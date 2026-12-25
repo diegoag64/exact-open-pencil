@@ -59,5 +59,10 @@ export function allowOnlineFonts(value) {
   return true;
 }
 
+// Forget what failed, including a provider's list.
+export function retryOnlineFonts() {
+  if (allowed) fontManager.setWebFontFetch(download);
+}
+
 // Turning the setting off also ends the downloads of a request under way.
 self.addEventListener("stoponlinefonts", () => allowOnlineFonts(false));

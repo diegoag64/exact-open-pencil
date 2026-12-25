@@ -17,7 +17,7 @@ import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/pa
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { onlineFontLabels, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -57,6 +57,11 @@ for (const code of AVAILABLE_LOCALES) {
   assert.deepEqual(motionLabels[code].split("|"), [settings.animations, settings.animationsSystem, settings.animationsOff]);
   const fonts = code === "en" ? fontsMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/fonts.json`).json();
+  for (const [key, text] of Object.entries(fontIssueLabels[code])) {
+    const own = code === "en" ? fonts[key]?.input ?? fonts[key] : fonts[key];
+    assert.deepEqual(text, own, code + " " + key);
+  }
+  for (const count of [0, 1, 2, 3, 5, 11, 100]) assert(plural(code, fontIssueLabels[code].affectedLayerCount, count));
   assert.deepEqual(onlineFontLabels[code].split("|"), [fonts.onlineFonts, fonts.downloadMissingWebFonts]);
   const prefs = settingsLabels[code].split("|");
   const range = code === "en" ? settings.recentFilesLimitRange.input : settings.recentFilesLimitRange;

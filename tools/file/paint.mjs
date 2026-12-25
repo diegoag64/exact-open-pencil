@@ -340,7 +340,7 @@ await Bun.write(path + "-mask.json", JSON.stringify(stages));
 // The child extends beyond both sides of its frame. Check the same
 // transformed gradient before and after switching clipping off and on.
 import { renderNodesToPixels, exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
-import { fontManager } from "@open-pencil/core/text";
+import { documentFontStatus, fontManager, prepareGraphFonts } from "@open-pencil/core/text";
 const gradients = new SceneGraph();
 const gradientPage = gradients.getPages()[0];
 const gradientFrame = gradients.createNode("FRAME", gradientPage.id, {
@@ -1207,6 +1207,31 @@ const facesPoints = [2, 3, 4, 5, 6].flatMap(line => [true, false].map(dark => {
   throw Error("No sample on faces line " + line);
 }));
 await Bun.write(path + "-faces.json", JSON.stringify(facesPoints));
+
+// Missing fonts in nested, plain and hidden text, and a hidden text whose font
+// the app does have. Core lists what the reopened page lacks.
+const issueGraph = new SceneGraph(), issuePage = issueGraph.getPages()[0].id;
+const issueBoard = issueGraph.createNode("FRAME", issuePage, { name: "Board", width: 400, height: 200, fills: [ink(1, 1, 1)] });
+const issueOther = issueGraph.createNode("FRAME", issuePage, { name: "Other", x: 450, width: 200, height: 100, fills: [ink(1, 1, 1)] });
+const issueCard = issueGraph.createNode("FRAME", issueBoard.id, { name: "Card", x: 10, y: 60, width: 300, height: 120, fills: [] });
+for (const [name, parent, fontFamily, fontWeight, visible] of [["Inter", issueBoard.id, "Inter", 400, true], ["Hand", issueBoard.id, "Figma Hand", 400, true],
+  ["Mono", issueCard.id, "Roboto Mono", 400, true], ["Mono too", issueOther.id, "Roboto Mono", 400, true],
+  ["Gone", issueBoard.id, "Zeta Gone", 700, false], ["Black", issueBoard.id, "Inter", 900, false]])
+  issueGraph.createNode("TEXT", parent, { name, text: name, x: 10, y: name === "Hand" ? 30 : 5, width: 130, height: 24,
+    fontFamily, fontWeight, fontSize: 16, fills: [ink(0, 0, 0)], visible });
+issueGraph.createNode("TEXT", issueGraph.createNode("FRAME", issueGraph.addPage("Fine").id, { name: "Fine", width: 100, height: 40,
+  fills: [ink(1, 1, 1)] }).id, { name: "Fine", text: "Fine", fontFamily: "Inter", fontWeight: 400, fontSize: 20, width: 60, height: 24, fills: [ink(0, 0, 0)] });
+const issueFile = (await figFormat.writeDocument(issueGraph)).data;
+await Bun.write(path + "-font-issues.fig", issueFile);
+async function listIssues(data) {
+  const { graph } = await figFormat.readDocument({ name: "issues.fig", data });
+  const page = graph.getPages()[0].id;
+  await prepareGraphFonts(graph, [page]);
+  return documentFontStatus(graph, page).issues.map(({ family, name, status, substituteFamily, nodeNames }) =>
+    ({ family, name, status, substitute: substituteFamily, layers: nodeNames }));
+}
+await Bun.write(path + "-font-issues.json", JSON.stringify(await listIssues(issueFile)));
+await Bun.write(path + "-faces-issues.json", JSON.stringify(await listIssues(faces.file)));
 
 // Two lines that need a downloaded font, drawn by Core without and with one.
 const { fontsource, split } = await import(process.env.EFFECTS.replace("engine/layer-effects.mjs", "tools/file/fontsource.mjs"));
