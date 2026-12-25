@@ -15610,6 +15610,17 @@ async function replaceLabel(browser, engine, preview = false) {
           if (await point(0) !== "Invalid text selection") throw Error("Point without selection");
           if (await draft("X") !== "Invalid text selection") throw Error("Draft without selection");
           await ask({ intent: { kind: "select", ids: [id] } });
+          const move = (motion, offset, anchor = offset, extend = false, value = "ABC\nABC  \nABC") =>
+            ask({ op: "draftMove", id, text: value, motion, offset, anchor, extend });
+          const moves = [
+            await move("down", 1), await move("up", 5, 6, true),
+            await move("start", 5, 1, true), await move("end", 5),
+            await move("wordLeft", 7), await move("wordRight", 4, 4, true),
+            await move("start", 3, 3, false, "אב 1"), await move("end", 3, 3, false, "אב 1"),
+          ];
+          if (await move("up", -1) !== "Invalid text motion" ||
+              await move("down", 2, 90) !== "Invalid text motion" ||
+              await move("other", 0) !== "Invalid text motion") throw Error("Invalid motion accepted");
           const empty = await draft("");
           if (await point(0, { revision: 1 }) !== "Revision changed" ||
               await point(0, { text: "\ud800" }) !== "Invalid text draft" ||
@@ -15644,6 +15655,7 @@ async function replaceLabel(browser, engine, preview = false) {
           if (!same(overflow.images[0], committed.images.find(i => i.id === shadow)))
             throw Error("Clipped draft for translucent label with shadow");
           return {
+            moves: moves.map(m => [m.offset, m.anchor]),
             offsets: [...new Set(points.map(p => p.offset))],
             empty: empty.images.length, carets: [empty, first, final].every(r => r.caret?.y1 > r.caret?.y0),
             tooBig, invalid, original: selected.text,
@@ -15687,6 +15699,7 @@ async function replaceLabel(browser, engine, preview = false) {
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
+        moves: [[5, null], [1, 6], [4, 1], [7, null], [4, null], [10, 4], [4, null], [0, null]],
         offsets: [0, 2, 3, 5], empty: 0, carets: true, tooBig: "text-too-large", invalid: "Invalid text draft", original: "Turn 3",
         history: [0, false, false, false, 1, false], images: [false, true, true, true],
       });

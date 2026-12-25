@@ -891,7 +891,8 @@ async function prepareReplacement(renderer, { id, start, end, text }) {
 
 // A draft replaces the full selection. It owns no revision, undo entry,
 // saved glyph cache or page bitmap. The host discards it on cancellation.
-async function draftLabel(node, { text, start = text?.length, end = start }) {
+async function draftLabel(node, request) {
+  const { text, start = text?.length, end = start } = request;
   if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) || !Number.isInteger(end) ||
       start < 0 || end < start || end > text.length) throw Error("Invalid text draft");
   return withHeadlessExport(async (renderer, kit) => {
@@ -903,6 +904,23 @@ async function draftLabel(node, { text, start = text?.length, end = start }) {
     editor.setRenderer(renderer);
     try {
       editor.start(label);
+      if (request.op === "draftMove") {
+        const { motion, offset, anchor, extend } = request;
+        const valid = i => Number.isInteger(i) && i >= 0 && i <= text.length;
+        if (!valid(offset) || !valid(anchor) || typeof extend !== "boolean") throw Error("Invalid text motion");
+        editor.state.cursor = offset;
+        editor.state.selectionAnchor = anchor;
+        switch (motion) {
+          case "up": editor.moveUp(extend); break;
+          case "down": editor.moveDown(extend); break;
+          case "start": editor.moveToLineStart(extend); break;
+          case "end": editor.moveToLineEnd(extend); break;
+          case "wordLeft": editor.moveWordLeft(extend); break;
+          case "wordRight": editor.moveWordRight(extend); break;
+          default: throw Error("Invalid text motion");
+        }
+        return { offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
+      }
       editor.state.selectionAnchor = start;
       editor.state.cursor = end;
       const caret = start === end ? editor.getCaretRect() : null;
@@ -1117,12 +1135,12 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (["selectText", "draftText", "draftPoint"].includes(message.op)) {
+  if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
         !editableLabel(node, current.page)) throw Error("Invalid text selection");
     if (message.op === "draftPoint") return textPoint(message, current.page);
-    if (message.op === "draftText") return draftLabel(node, message);
+    if (message.op === "draftText" || message.op === "draftMove") return draftLabel(node, message);
     return withHeadlessExport(async (renderer, kit) => {
       const editor = new TextEditor(kit);
       editor.setRenderer(renderer);
