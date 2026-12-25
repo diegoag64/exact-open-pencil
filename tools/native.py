@@ -909,12 +909,53 @@ def verify_p3_frame(product, work, name, count):
             assert max(errors) <= 3, errors
 
 
+def verify_installed(product, work):
+    """Compare text in installed fonts with Core, line by line."""
+    subprocess.run([runtime(), "-e", (ROOT / "tools/file/installed.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "PAINT": str(work / "overlap")})
+    target = work / "installed"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    (work / "overlap-installed.fig").rename(target / "gold-preview.fig")
+    result = launch(product, target, "paint-modes", "wait:8000", "light")
+    assert "paint roots passed" in result, result
+    subprocess.run(["sips", "--matchTo", "/System/Library/ColorSync/Profiles/sRGB Profile.icc",
+                    "-s", "format", "bmp", target / "direct.png", "--out", target / "direct.bmp"],
+                   stdout=subprocess.DEVNULL, check=True)
+    data = (target / "direct.bmp").read_bytes()
+    start, width, height = (int.from_bytes(data[at:at + 4], "little", signed=True) for at in (10, 18, 22))
+    size = int.from_bytes(data[28:30], "little") // 8
+    stride = (width * size + 3) // 4 * 4
+    scale = width // 850
+    assert scale in (1, 2) and abs(height) == 340 * scale, (width, height)
+
+    def shown(x, y):
+        total = 0
+        for row in range(y * scale, (y + 1) * scale):
+            at = start + (row if height < 0 else height - 1 - row) * stride + x * scale * size
+            total += sum(data[at:at + scale * size:size])
+        return total / scale ** 2
+
+    want, plain = ((work / f"overlap-{name}.rgba").read_bytes() for name in ("installed", "installed-plain"))
+    for line in range(7):
+        wrong = apart = 0
+        for y in range(line * 48, (line + 1) * 48):
+            for x in range(600):
+                at = (y * 850 + x) * 4
+                wrong += abs(shown(x, y) - want[at])
+                apart += abs(plain[at] - want[at])
+        print("installed font line", line, round(wrong), round(apart), flush=True)
+        # Drawing at the display's scale only softens edges.
+        assert wrong < apart / 4, (line, wrong, apart)
+
+
 def verify_paint(product, work):
     work.mkdir(exist_ok=True)
     (work / "welcome.done").touch()
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "PAINT": str(work / "overlap"),
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
+    verify_installed(product, work)
     # Text in Inter's italics and a stand-in, at points upright Inter gets wrong.
     verify_p3_frame(product, work, "faces", 10)
     verify_p3_frame(product, work, "wide", 10)

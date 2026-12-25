@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import WebKit
 
 struct CanvasGuide: Decodable {
@@ -526,15 +527,86 @@ struct Failure: LocalizedError {
   init(_ message: String) { errorDescription = message }
 }
 
-// Only these packaged resources are addressable. No user paths or network bridge.
+private struct FontFile: Encodable {
+  let path: String
+  let size: Int
+
+  // The files macOS lists, for one family or for all of them.
+  static func list(_ family: String?) -> [FontFile] {
+    let urls: [URL]
+    if let family {
+      let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: family] as CFDictionary)
+      let matches = CTFontDescriptorCreateMatchingFontDescriptors(
+        descriptor, [kCTFontFamilyNameAttribute] as NSSet) as? [CTFontDescriptor] ?? []
+      urls = matches.compactMap { CTFontDescriptorCopyAttribute($0, kCTFontURLAttribute) as? URL }
+    } else {
+      urls = CTFontManagerCopyAvailableFontURLs() as? [URL] ?? []
+    }
+    return Set(urls.map(\.path)).sorted().compactMap { path in
+      let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+      let size = (try? FileManager.default.attributesOfItem(atPath: resolved))?[.size] as? Int
+      return size.map { FontFile(path: path, size: $0) }
+    }
+  }
+
+  static func read(_ path: String, from: UInt64, length: Int) throws -> Data {
+    let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+    defer { try? file.close() }
+    try file.seek(toOffset: from)
+    return try file.read(upToCount: length) ?? Data()
+  }
+}
+
+// Only packaged resources and the font files macOS lists are addressable. No other
+// user paths or network bridge.
 private final class Assets: NSObject, WKURLSchemeHandler {
   static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm",
                       "InterVariable.ttf", "InterVariable-Italic.ttf", "Inter-SemiBold.ttf", "CaveatVariable.woff2",
                       "OpenPencilEmojiMetrics-Regular.ttf", "NotoNaskhArabic-Regular.ttf"]
   static let folder = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle")
+  private var listed = Set<String>()
+  private var reading = Set<ObjectIdentifier>()
+
+  // List and read away from the main thread. A stopped task must not be answered.
+  private func font(_ url: URL, _ task: WKURLSchemeTask) {
+    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    let query = Dictionary(items.map { ($0.name, $0.value ?? "") }) { first, _ in first }
+    let listing = url.path == "/fonts"
+    let path = query["path"] ?? "", from = UInt64(query["from"] ?? ""), length = Int(query["length"] ?? "")
+    guard listing || (listed.contains(path) && from != nil && (length ?? 0) > 0) else {
+      return task.didFailWithError(Failure("Bad font"))
+    }
+    let id = ObjectIdentifier(task)
+    reading.insert(id)
+    Task { @MainActor in
+      let result = await Task.detached { () -> Result<(Data, [String]), Error> in
+        Result {
+          guard listing else { return (try FontFile.read(path, from: from!, length: length!), []) }
+          let files = FontFile.list(query["family"])
+          return (try JSONEncoder().encode(files), files.map(\.path))
+        }
+      }.value
+      guard reading.remove(id) != nil else { return }
+      switch result {
+      case .success(let (data, paths)):
+        listed.formUnion(paths)
+        answer(task, url, listing ? "application/json" : "application/octet-stream", data)
+      case .failure(let error): task.didFailWithError(error)
+      }
+    }
+  }
+
+  private func answer(_ task: WKURLSchemeTask, _ url: URL, _ type: String, _ data: Data) {
+    task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+      headerFields: ["Content-Type": type, "Content-Length": String(data.count)])!)
+    task.didReceive(data)
+    task.didFinish()
+  }
+
   func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
     do {
       guard let url = task.request.url, url.host == "local" else { throw Failure("Bad origin") }
+      if url.path == "/fonts" || url.path == "/font" { return font(url, task) }
       let type: String
       let data: Data
       if url.path == "/index.html" {
@@ -554,13 +626,10 @@ private final class Assets: NSObject, WKURLSchemeHandler {
           (file.hasSuffix(".js") ? "text/javascript" : "font/ttf")
         data = try Data(contentsOf: Self.folder.appendingPathComponent(file))
       }
-      task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-        headerFields: ["Content-Type": type, "Content-Length": String(data.count)])!)
-      task.didReceive(data)
-      task.didFinish()
+      answer(task, url, type, data)
     } catch { task.didFailWithError(error) }
   }
-  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { reading.remove(ObjectIdentifier(task)) }
 }
 
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
