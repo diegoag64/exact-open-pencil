@@ -283,4 +283,4 @@
 
 [Draw layer effects with changed settings](../evidence/0205.md#draw-layer-effects-with-changed-settings) checks known colors, refused settings and the list against the pinned library.
 
-[Draw 88 shader fills and their settings](../evidence/0205.md#draw-88-shader-fills-and-their-settings) checks known colors, stacks and refused fills.
+[Draw 84 shader fills and their settings](../evidence/0205.md#draw-84-shader-fills-and-their-settings) checks known colors, stacks, refused fills and a moving mouse.

@@ -14490,18 +14490,29 @@ async function paintFillKinds(browser, engine) {
       first ??= cards;
       assert.deepEqual(cards, first, engine + " saved fills");
       const pages = round ? [] : ["Fills 1", "Fills 2", "Fills 3", "Fills 4"];
+      // The library follows the mouse anywhere in the window, even mid-draw.
+      await tab.evaluate(() => {
+        self.testMoves = setInterval(() => window.dispatchEvent(new MouseEvent("mousemove", { clientX: 600, clientY: 500 })));
+      });
       for (const page of pages) {
         await canvas.press("PageDown");
         await tab.locator("#page").filter({ hasText: page }).waitFor();
         await tab.locator('[aria-busy="false"][data-page]').waitFor();
-        const missing = await tab.workers()[0].evaluate(page => {
-          const graph = self.viewportTestGraph();
-          return graph.getChildren(graph.getPages().find(({ name }) => name === page).id)
-            .filter(node => !graph.images.has(node.fills[0].imageHash)).map(node => node.name);
+        const missing = await tab.workers()[0].evaluate(async page => {
+          const graph = self.viewportTestGraph(), names = [];
+          for (const node of graph.getChildren(graph.getPages().find(({ name }) => name === page).id)) {
+            const bytes = graph.images.get(node.fills[0].imageHash);
+            const picture = bytes && await createImageBitmap(new Blob([bytes]));
+            const ctx = new OffscreenCanvas(160, 100).getContext("2d");
+            if (picture) ctx.drawImage(picture, 0, 0);
+            if (!ctx.getImageData(0, 0, 160, 100).data.some(Boolean)) names.push(node.name);
+          }
+          return names;
         }, page);
-        console.log(engine, page, "fills not drawn", missing.length);
+        console.log(engine, page, "fills not drawn", ...missing);
         if (gpu) assert.deepEqual(missing, [], engine + " " + page);
       }
+      await tab.evaluate(() => clearInterval(self.testMoves));
       assert.deepEqual(requests, [], engine + " loaded something for a fill");
       for (const page of ["Page 1", ...pages].slice(0, -1).reverse()) {
         await canvas.press("PageUp");

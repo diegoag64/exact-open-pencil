@@ -1195,10 +1195,14 @@ const { shaderFills, drawableFill } = await import(process.env.EFFECTS.replace("
 const every = Object.keys(layerEffects);
 // The settings tables must match the pinned library. They leave out fonts,
 // custom shapes, layer references and lists of lights.
+const { getAllShaders } = await import(process.cwd() + "/packages/core/node_modules/shaders/dist/registry.js");
+const followsPointer = new Set(getAllShaders().filter(({ definition }) => definition.usesPointer).map(({ name }) => name));
+if (!followsPointer.has("Particles")) throw Error("The library no longer marks pointer shaders");
 const effectCatalog = new Map((await loadShaderCatalog()).map(item => [item.name, item]));
 for (const [type, settings] of Object.entries({ ...layerEffects, ...shaderFills })) {
   const known = effectCatalog.get(type);
   if (known.filter !== type in layerEffects) throw Error(type + " is in the wrong table");
+  if (followsPointer.has(type)) throw Error(type + " follows the pointer");
   const rules = known.props.filter(({ kind }) => !["other", "list"].includes(kind))
     .map(prop => [prop.key, type + "." + prop.key === "ObjectTracker.labelMode" ? ["none"] :
       prop.kind === "range" ? [prop.min, prop.max] : prop.kind === "select" ? prop.options.map(({ value }) => value) :
@@ -1225,7 +1229,7 @@ for (const [allowed, components] of [
   [true, Array(8).fill({ type: "Circle" })], [false, Array(9).fill({ type: "Circle" })], [false, []],
   [false, [{ type: "Invert" }, { type: "SolidColor" }]], [false, [{ type: "SolidColor" }, { type: "Ascii" }]],
   [false, [{ type: "ImageTexture", props: { url: "https://example.com/a.png" } }]], [false, [{ type: "WebcamTexture" }]],
-  [false, [{ type: "Text" }]], [false, [{ type: "Chrome", props: { shape: "{}" } }]], [false, gradientOf(null)],
+  [false, [{ type: "Text" }]], [false, [{ type: "SolidColor" }, { type: "Particles" }]], [false, [{ type: "Chrome", props: { shape: "{}" } }]], [false, gradientOf(null)],
   [false, gradientOf(blackWhite.slice(1))], [false, gradientOf(Array(9).fill(blackWhite[0]))],
   [false, gradientOf([blackWhite[0], { color: "red", position: 1 }])], [false, gradientOf([blackWhite[0], { ...blackWhite[1], position: 2 }])],
   [false, gradientOf([blackWhite[0], { ...blackWhite[1], url: "a" }])],
@@ -1238,11 +1242,11 @@ await Bun.write(path + "-every.fig", (await figFormat.writeDocument(everyGraph))
 
 // Shader fills with known colors, one the port must not draw, then every kind.
 const fillsGraph = new SceneGraph();
-function shaderCard(page, x, y, components, saved) {
+function shaderCard(page, x, y, components, saved, width = 40, height = 20) {
   const { paint, shader } = createShaderPaint({ components });
   if (saved) fillsGraph.images.set(shader.image, posterBytes);
   const card = fillsGraph.createNode("RECTANGLE", page, { name: components.map(({ type }) => type).join(" "),
-    x, y, width: 40, height: 20, fills: [paint] });
+    x, y, width, height, fills: [paint] });
   fillsGraph.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, [shader]) });
 }
 for (const [i, components] of [
@@ -1252,9 +1256,10 @@ for (const [i, components] of [
   [{ type: "SolidColor", props: { color: "#ffffff" } }, { type: "ImageTexture", props: { url: "https://example.com/a.png" } }],
 ].entries()) shaderCard(fillsGraph.getPages()[0].id, 60 * i, 0, components, true);
 const fillTypes = Object.keys(shaderFills);
+// Smaller cards show no DotGrid.
 for (let i = 0; i < fillTypes.length; i += 22) {
   const page = fillsGraph.addPage("Fills " + (i / 22 + 1)).id;
-  fillTypes.slice(i, i + 22).forEach((type, n) => shaderCard(page, 60 * (n % 6), 30 * Math.floor(n / 6), [{ type }]));
+  fillTypes.slice(i, i + 22).forEach((type, n) => shaderCard(page, 100 * (n % 6), 70 * Math.floor(n / 6), [{ type }], false, 80, 50));
 }
 await Bun.write(path + "-fills.fig", (await figFormat.writeDocument(fillsGraph)).data);
 

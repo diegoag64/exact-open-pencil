@@ -2,8 +2,8 @@ import { drawableComponents, edges, layerEffects, spaces } from "./layer-effects
 
 // Shader fills the port draws, and the settings it passes on. Each gave the same
 // pixels in repeated runs, at both ends of every setting, without loading
-// anything. Left out are images, videos, the webcam, page content and text, the
-// ones that draw nothing until the pointer moves, and Boids, which varied.
+// anything. Left out are images, videos, the webcam, page content, text and all
+// that follow the pointer. Some of those turn blank if it moves during a draw.
 const origins = [
   "top-left", "top-center", "top-right", "center-left", "center", "center-right",
   "bottom-left", "bottom-center", "bottom-right",
@@ -117,11 +117,6 @@ export const shaderFills = {
     speedVariance: [0, 1], density: [1, 60], trailLength: [0.01, 1], balance: [0, 1],
     strokeWidth: [0.02, 1], rounding: [0, 1],
   },
-  FloatingParticles: {
-    particleColor: "color", shape: ["dot", "square", "glow"], count: [100, 8192], particleSize: [0.3, 4],
-    softness: [0, 1], speed: [0, 1], angle: [0, 360], speedVariance: [0, 1], angleVariance: [0, 180],
-    randomness: [0, 1], twinkle: [0, 1], cursorStrength: [0, 1],
-  },
   Flower: {
     origin: origins, color: "color", center: "point", radius: [0, 1], sides: [3, 12],
     innerRatio: [0.1, 0.95], rotation: [0, 360], softness: [0, 0.1], strokeThickness: [0, 0.2],
@@ -223,12 +218,6 @@ export const shaderFills = {
     environment: [0, 2], envRotation: [0, 360], sharpness: [0, 1], dispersion: [0, 1],
     lightAngle: [0, 360], bevelWidth: [0.005, 0.2], bevelShape: [0, 1], edgeSoftness: [0, 1],
   },
-  MagneticFilings: {
-    colorA: "color", colorB: "color", colorSpace: spaces,
-    shape: ["arrow", "streak", "dot", "square", "glow"], count: [500, 12000], size: [0.5, 3],
-    restOrientation: ["random", "horizontal", "vertical"], fieldType: ["dipole", "radial"],
-    strength: [0, 3], reach: [0.1, 1], response: [0, 1],
-  },
   Marble: {
     colorA: "color", colorB: "color", colorC: "color", scale: [0.1, 10], turbulence: [0, 50],
     speed: [0, 0.25], seed: [0, 100], colorSpace: spaces,
@@ -269,13 +258,6 @@ export const shaderFills = {
     skew: [-0.4, 0.4], rotation: [0, 360], softness: [0, 0.1], strokeThickness: [0, 0.2],
     strokeColor: "color", strokePosition: ["outside", "center", "inside"], colorSpace: spaces,
   },
-  Particles: {
-    origin: origins, center: "point", scale: [0.1, 3], rotation: [0, 360], colorA: "color",
-    colorB: "color", count: [1000, 16000], size: [0.6, 6], particleShape: ["dot", "square", "glow"],
-    spread: [0.1, 3], agitation: [0, 1], damping: [0, 1], gravity: [-2, 2], mouseInfluence: [-5, 5],
-    mouseRadius: [0.05, 0.8], exposure: [0.2, 3], softness: [0, 1], depth: [0.02, 0.6],
-    colorSpace: spaces,
-  },
   PerlinNoise: {
     colorA: "color", colorB: "color", stops: "stops", colorSpace: spaces, scale: [-2, 5],
     contrast: [-1, 5], balance: [-1, 1], seed: [0, 100], speed: [0, 5],
@@ -304,15 +286,6 @@ export const shaderFills = {
   RadialGradient: {
     colorA: "color", colorB: "color", stops: "stops", center: "point", radius: [0, 2], repeat: [1, 20],
     aspect: [0.1, 4], skewAngle: [0, 360], colorSpace: spaces,
-  },
-  ReactionDiffusion: {
-   
-    preset: ["coral", "mitosis", "spots", "maze", "worms", "fingerprints", "holes", "solitons", "bubbles", "waves", "flowers", "custom"],
-    feed: [0.01, 0.1], kill: [0.03, 0.07], diffusionRatio: [0.2, 0.9], featureSize: [1, 6],
-    speed: [1, 16], brushSize: [0.01, 0.3], brushStrength: [0, 1], colorA: "color", colorC: "color",
-    colorB: "color", contrast: [0, 1], threshold: [0.05, 0.6], colorSpace: spaces, relief: [0, 1],
-    lightAngle: [0, 360], childInfluence: [0, 1], childContrast: [0, 1], childThreshold: [0, 1],
-    childInvert: "switch",
   },
   Ring: {
     origin: origins, color: "color", center: "point", radius: [0, 1], thickness: [0.005, 0.3],
