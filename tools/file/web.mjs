@@ -14858,10 +14858,20 @@ async function styledLabelKeys(browser, engine) {
     await tab.keyboard.press("Escape");
     await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
     assert.deepEqual(await content(), original);
+    await canvas.press("Enter");
+    await tab.locator("textarea.label-input:focus").waitFor();
+    await tab.keyboard.press("ArrowRight");
+    for (let i = 0; i < 4; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    await tab.keyboard.press("Delete");
+    await tab.keyboard.type("tests");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+    assert.deepEqual(await content(), original);
     await startRange();
     await tab.keyboard.insertText("AX");
     await tab.keyboard.press("ControlOrMeta+s");
-    await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="5"][data-dirty="false"][aria-busy="false"]').waitFor();
     const saved = ["AX test", [[0, 2, true, false], [3, 4, false, true]]];
     assert.deepEqual(await content(), saved);
     await tab.keyboard.press("ControlOrMeta+z");
@@ -14871,8 +14881,24 @@ async function styledLabelKeys(browser, engine) {
     await tab.getByTestId("redo").click();
     await tab.locator('[data-revision="7"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), saved);
+    await startRange();
+    await tab.keyboard.press("Delete");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.kind !== "editText") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseEdit = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("ControlOrMeta+s");
+    await tab.waitForFunction(() => !!window.releaseEdit);
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseEdit());
+    await tab.locator('[data-revision="9"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await content(), saved);
     console.log(engine, "replace AB with AX across bold boundary, keep italic suffix and undo");
-  });
+  }, { persistent: true });
   await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
@@ -14915,7 +14941,7 @@ async function styledLabelKeys(browser, engine) {
     await tab.keyboard.press("ArrowLeft");
     await replaceWord("First");
     await tab.keyboard.press("ControlOrMeta+s");
-    await wait(3);
+    await tab.locator('[data-revision="3"][data-dirty="false"][aria-busy="false"]').waitFor();
     await check("First glyphs\nHappy again");
     await input.waitFor();
     await tab.keyboard.type("!");
@@ -14930,7 +14956,7 @@ async function styledLabelKeys(browser, engine) {
     await wait(5);
     await check("First glyphs\nHappy again");
     console.log(engine, "styled keyboard selection, draft undo/redo, mixed lists, save and continue");
-  });
+  }, { persistent: true });
 }
 
 async function styledLabelPointer(browser, engine) {

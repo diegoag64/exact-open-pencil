@@ -75,20 +75,31 @@ function recordLabelChange(label, inputType) {
   const redo = inputType === "historyRedo";
   if (redo || inputType === "historyUndo") {
     const from = redo ? draft.redo : draft.steps, to = redo ? draft.steps : draft.redo;
-    let result = draft.value;
+    let result = draft.value, match;
     for (let i = from.length - 1; i >= 0; i--) {
       const { change: { start, end, text }, removed } = from[i];
       result = result.slice(0, start) + (redo ? text : removed) + result.slice(redo ? end : start + text.length);
       if (result === value) {
-        to.push(...from.splice(i).reverse());
-        draft.value = value;
-        return;
+        // An intermediate string can equal the original. Prefer the
+        // boundary whose selection the browser actually restored.
+        match ??= i;
+        const span = redo ? from[i].after : from[i].before;
+        if (span?.start === selectionStart && span.end === label.input.selectionEnd) {
+          match = i;
+          break;
+        }
       }
+    }
+    if (match !== undefined) {
+      to.push(...from.splice(match).reverse());
+      draft.value = value;
+      return;
     }
   }
   if (value === draft.value) return;
   const change = labelChange(draft.value, value, selectionStart, range);
-  draft.steps.push({ change, removed: draft.value.slice(change.start, change.end) });
+  draft.steps.push({ change, removed: draft.value.slice(change.start, change.end),
+    before: range && { start: range.start, end: range.end }, after: { start: selectionStart, end: label.input.selectionEnd } });
   draft.value = value;
   draft.redo.length = 0;
 }
@@ -1328,11 +1339,22 @@ class Workspace {
     // Once Save commits a rich edit, only document history can restore
     // the old runs. Native textarea history knows just the string.
     const undoSaved = event => {
-      if (!selection.rich?.saved || selection.rich.steps.length || selection.point?.edits.length) return false;
+      const rich = selection.rich;
+      if (!rich || selection.point?.edits.length) return false;
+      if (rich.saving && rich.steps.length === rich.saving.length &&
+          rich.saving.every((edit, i) => edit === rich.steps[i].change)) {
+        event.preventDefault();
+        rich.undoOnCommit = true;
+        return true;
+      }
+      if (!rich.saved || rich.steps.length) return false;
       event.preventDefault();
       // WebKit can send another beforeinput for the same shortcut after
       // already undoing the last unsaved keystroke. Stop at the checkpoint.
-      if (event.type === "keydown" && !this.busy) this.command("undo");
+      if (event.type === "keydown") {
+        if (this.retainingLabel) selection.undoAfterSave = true;
+        else if (!this.busy) this.command("undo");
+      }
       return true;
     };
     const selectCluster = inputType => {
@@ -1729,7 +1751,15 @@ class Workspace {
       this.inspect();
     }
     if (retained && this.textSelection === retained && !this.closed) {
-      if (retained.finish && !retained.point?.edits.length) await this.finishLabelInput();
+      // Even a failed file write can follow a committed document edit.
+      // Undo that revision only if no subsequent typing has superseded it.
+      const requestedUndo = retained.undoAfterSave;
+      delete retained.undoAfterSave;
+      if (requestedUndo && !retained.rich.steps.length && !retained.point?.edits.length && !retained.preedit) {
+        this.clearTextSelection();
+        await this.apply({ kind: "undo" });
+        if (failure && !this.closed) this.notice(failure instanceof DocumentFailure ? failure : failure.message, true);
+      } else if (retained.finish && !retained.point?.edits.length) await this.finishLabelInput();
       else if (retained.next) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
@@ -2229,9 +2259,15 @@ class Workspace {
       const intent = label?.changed && labelIntent(label, text);
       if (intent) {
         const before = this.state;
+        if (label.rich) label.rich.saving = intent.changes;
         try {
           await this.applyOnce(intent);
         } finally {
+          if (label.rich) {
+            if (label.rich.undoOnCommit && this.state.revision !== before.revision) label.undoAfterSave = true;
+            delete label.rich.undoOnCommit;
+            delete label.rich.saving;
+          }
           // Decoding can fail after the worker has committed the replacement.
           if (this.state !== before) {
             label.text = text;
