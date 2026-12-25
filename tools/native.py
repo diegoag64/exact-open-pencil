@@ -932,8 +932,8 @@ def verify_installed_case(product, work, case, lines):
     compare_lines(target, work, ("installed", "installed-plain"), range(lines))
 
 
-def compare_lines(target, work, references, lines):
-    """Each line looks far more like the first reference than the second."""
+def page_reader(target):
+    """Read one channel of the direct picture at the page's own scale."""
     subprocess.run(["sips", "--matchTo", "/System/Library/ColorSync/Profiles/sRGB Profile.icc",
                     "-s", "format", "bmp", target / "direct.png", "--out", target / "direct.bmp"],
                    stdout=subprocess.DEVNULL, check=True)
@@ -944,13 +944,20 @@ def compare_lines(target, work, references, lines):
     scale = width // 850
     assert scale in (1, 2) and abs(height) == 340 * scale, (width, height)
 
-    def shown(x, y):
+    # The bitmap stores blue first.
+    def shown(x, y, channel=2):
         total = 0
         for row in range(y * scale, (y + 1) * scale):
             at = start + (row if height < 0 else height - 1 - row) * stride + x * scale * size
-            total += sum(data[at:at + scale * size:size])
+            total += sum(data[at + 2 - channel:at + scale * size:size])
         return total / scale ** 2
 
+    return shown
+
+
+def compare_lines(target, work, references, lines):
+    """Each line looks far more like the first reference than the second."""
+    shown = page_reader(target)
     want, plain = ((work / f"overlap-{name}.rgba").read_bytes() for name in references)
     for line in lines:
         wrong = apart = 0
@@ -962,6 +969,50 @@ def compare_lines(target, work, references, lines):
         print(target.name, line, round(wrong), round(apart), flush=True)
         # Drawing at the display's scale only softens edges.
         assert wrong < apart / 4, (line, wrong, apart)
+
+
+def verify_emoji(product, work):
+    """Compare each emoji with the one macOS draws at the place Core gives it."""
+    texts = json.loads((work / "overlap-emoji.json").read_text())
+    marks = (work / "overlap-emoji.rgba").read_bytes()
+    boxes = []
+    for index, text in enumerate(texts):
+        blue, faint = 255 - (index + 1) * 10, text == "\U0001f30d"
+        inside = [(at // 4 % 850, at // 4 // 850) for at in range(0, len(marks), 4)
+                  if marks[at] == 255 and abs(marks[at + 1] - (128 if faint else 0)) < 3
+                  and abs(marks[at + 2] - ((blue + 255) / 2 if faint else blue)) < 3]
+        assert inside, text
+        left, top = (min(point[i] for point in inside) for i in (0, 1))
+        right = max(point[0] for point in inside) + 1
+        size = 36 if right - left > 28 else 24
+        # The pixel before the mark's first full one holds the rest of its edge.
+        edge = lambda x, y: (255 - marks[(y * 850 + x) * 4 + 1]) / (127 if faint else 255)
+        # Beside another emoji only the other side shows it.
+        across = right + edge(right, top + 5) - size if edge(left - 2, top + 5) else left - edge(left - 1, top + 5)
+        boxes.append([across, top - edge(left + 5, top - 1), size])
+    pictures = json.loads(subprocess.run(["swift", ROOT / "tools/native/emoji.swift"], text=True, check=True,
+        input=json.dumps([dict(text=text, x=x % 1, y=y % 1, size=size) for text, (x, y, size) in zip(texts, boxes)]),
+        stdout=subprocess.PIPE).stdout)
+    target = work / "emoji"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-emoji.fig", target / "gold-preview.fig")
+    result = launch(product, target, "paint-modes", "wait:5000", "light")
+    assert "paint roots passed" in result, result
+    shown = page_reader(target)
+    for text, (x, y, size), picture in zip(texts, boxes, pictures):
+        wrong = ink = 0
+        for row in range(size + 1):
+            for column in range(size + 1):
+                for channel in range(3):
+                    value = picture[(row * (size + 1) + column) * 4 + channel]
+                    if text == "\U0001f30d":
+                        value = (value + 255) / 2
+                    wrong += abs(shown(int(x) + column, int(y) + row, channel) - value)
+                    ink += 255 - value
+        print("emoji", ascii(text), round(wrong), round(ink), flush=True)
+        # macOS shrinks pictures more smoothly than Core. The next emoji would differ far more.
+        assert ink and wrong < ink / 4, (ascii(text), wrong, ink)
 
 
 def verify_online_fonts(product, work):
@@ -1063,6 +1114,7 @@ def verify_paint(product, work):
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)
+    verify_emoji(product, work)
     # Text in Inter's italics and a stand-in, at points upright Inter gets wrong.
     verify_p3_frame(product, work, "faces", 10)
     verify_p3_frame(product, work, "wide", 10)

@@ -1134,9 +1134,15 @@ for (const bent of [true, false]) {
   if (bent) for (const node of [title, card]) waveOver(node);
 }
 // The port has neither this font nor this character, so the saved frames must stay.
-for (const [name, text, more] of [["Font", "Hi", { fontFamily: "No Such Font" }], ["Symbol", "\u2603", {}]]) {
+for (const [name, text, more] of [["Font", "Hi", { fontFamily: "No Such Font" }], ["Symbol", "\u20b0", {}]]) {
   const board = wording.createNode("FRAME", wording.addPage(name).id, { name, width: 40, height: 20, fills: [] });
   waveOver(wordLabel(board.id, text, { ...more, width: 40, height: 20, fontSize: 12, textAutoResize: "NONE" }), true);
+}
+// Emoji under a wave, beside a plain copy.
+const smiles = wording.createNode("FRAME", wording.addPage("Emoji").id, { name: "Emoji", width: 120, height: 50, fills: [ink(1, 1, 1)] });
+for (const x of [5, 65]) {
+  const smile = wordLabel(smiles.id, "\u{1f600}", { x, y: 0, width: 50, height: 48, fontSize: 36, textAutoResize: "NONE" });
+  if (x === 5) waveOver(smile, true);
 }
 // Text taller than the port would lay it out pushes a photo down. A wave on the
 // same page must not move it.
@@ -1207,6 +1213,40 @@ const facesPoints = [2, 3, 4, 5, 6].flatMap(line => [true, false].map(dark => {
   throw Error("No sample on faces line " + line);
 }));
 await Bun.write(path + "-faces.json", JSON.stringify(facesPoints));
+
+// Emoji in text, first laid out and then drawn from saved glyphs. Core draws each
+// from a canvas, which here gives a flat color to show where it lands.
+const emojiGraph = new SceneGraph(), emojiBoard = emojiGraph.createNode("FRAME", emojiGraph.getPages()[0].id,
+  { name: "Emoji", width: 850, height: 340, fills: [ink(1, 1, 1)] });
+for (const [i, [text, more]] of [["Hi 😀🎉 there", {}], ["👨‍👩‍👧‍👦 👍🏽 🇯🇵 1️⃣ ❤️", {}], ["Red 🍎 apple", { fills: [ink(1, 0, 0)] }], ["Faint 🌍", { opacity: 0.5 }],
+  ["Bold 🚀", { fontWeight: 700 }], ["Missing 🐢", { fontFamily: "Nope Sans" }], ["Tall 🌲", { fontSize: 24 }]].entries())
+  emojiGraph.createNode("TEXT", emojiBoard.id, { name: "Emoji " + i, text, x: 10, y: 48 * i, width: 600, height: 48,
+    fontFamily: "Inter", fontWeight: 400, fontSize: 36, fills: [ink(0, 0, 0)], ...more });
+const emojiFile = (await figFormat.writeDocument(emojiGraph)).data;
+await Bun.write(path + "-emoji.fig", emojiFile);
+const emojiDrawn = [];
+globalThis.OffscreenCanvas = class {
+  constructor(width, height) { Object.assign(this, { width, height }); }
+  getContext() {
+    const { width, height } = this;
+    let mark = 0;
+    return { fillText(text) { if (!emojiDrawn.includes(text)) emojiDrawn.push(text); mark = emojiDrawn.indexOf(text) + 1; },
+      getImageData: () => ({ data: new Uint8ClampedArray(width * height * 4).map((_, i) => [255, 0, 255 - mark * 10, 255][i % 4]) }) };
+  }
+};
+try {
+  const { graph } = await figFormat.readDocument({ name: "emoji.fig", data: emojiFile });
+  const page = graph.getPages()[0].id, ids = [graph.getChildren(page)[0].id];
+  await withHeadlessExport(async (renderer, ck) => {
+    await renderer.prepareForExport(graph, page, ids);
+    const { width, height, data } = renderNodesToPixels(ck, renderer, graph, page, ids, { scale: 1, trimTransparent: false });
+    if (width !== 850 || height !== 340) throw Error("Unexpected size of the emoji reference");
+    await Bun.write(path + "-emoji.rgba", data);
+  });
+} finally {
+  delete globalThis.OffscreenCanvas;
+}
+await Bun.write(path + "-emoji.json", JSON.stringify(emojiDrawn));
 
 // Missing fonts in nested, plain and hidden text, and a hidden text whose font
 // the app does have. Core lists what the reopened page lacks.

@@ -14426,8 +14426,8 @@ async function paintWording(browser, engine) {
       first ??= [nodes, columns];
       assert(String([nodes, columns]) === String(first), engine + " saved wording");
       let chinese = 0;
-      for (const [key, page] of [["PageDown", "Font"], ["PageDown", "Symbol"], ["PageDown", "Snow"], ["PageDown", "Arabic"], ["PageDown", "Chinese"],
-        ["PageUp", "Arabic"], ["PageDown", "Chinese"], ["PageUp", "Arabic"], ["PageUp", "Snow"], ["PageUp", "Symbol"], ["PageUp", "Font"], ["PageUp", "Page 1"]]) {
+      for (const [key, page] of [["PageDown", "Font"], ["PageDown", "Symbol"], ["PageDown", "Emoji"], ["PageDown", "Snow"], ["PageDown", "Arabic"], ["PageDown", "Chinese"],
+        ["PageUp", "Arabic"], ["PageDown", "Chinese"], ["PageUp", "Arabic"], ["PageUp", "Snow"], ["PageUp", "Emoji"], ["PageUp", "Symbol"], ["PageUp", "Font"], ["PageUp", "Page 1"]]) {
         await canvas.press(key);
         await tab.locator("#page").filter({ hasText: page }).waitFor();
         await tab.locator('[aria-busy="false"][data-page]').waitFor();
@@ -14444,6 +14444,18 @@ async function paintWording(browser, engine) {
           // Core lays Chinese out again on a second visit, but saves the original.
           if (page === "Snow") assert.equal(tops, 23, engine + " moved " + page);
           else assert.equal(tops, chinese++ ? 24 : 60, engine + " moved " + page + " " + chinese);
+        } else if (page === "Emoji") {
+          const [bent, plain] = await canvas.evaluate(c => {
+            const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+            return [0, 60].map(x => [...ctx.getImageData(Math.round(e + x * a), Math.round(f), Math.round(60 * a), Math.round(50 * a)).data]);
+          });
+          const yellow = data => data.reduce((sum, value, i) => sum + (i % 4 === 0 && value > 200 && data[i + 1] > 130 && data[i + 2] < 120), 0);
+          const moved = bent.reduce((sum, value, i) => sum + (Math.abs(value - plain[i]) > 100), 0);
+          await canvas.screenshot({ path: capture + "/" + engine + "-wavy-emoji.png" });
+          console.log(engine, "wavy emoji", key, round, yellow(bent), yellow(plain), moved);
+          assert(yellow(plain) > 300, engine + " plain emoji");
+          if (gpu) assert(yellow(bent) > yellow(plain) / 2, engine + " wavy emoji");
+          assert(moved > 20, engine + " wave over emoji");
         } else if (page !== "Page 1") assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
           [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " " + page + " " + round);
       }
@@ -14599,6 +14611,86 @@ async function paintFaces(browser, engine) {
       const pending = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
       name = engine + "-faces-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
+// Outside the emoji every pixel matches Core. Core's marks say where each one goes.
+async function paintEmoji(browser, engine) {
+  const want = [...await readFile(capture + "/overlap-emoji.rgba")];
+  const texts = JSON.parse(await readFile(capture + "/overlap-emoji.json", "utf8"));
+  let name = "emoji";
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const shown = await canvas.evaluate((c, { want, texts }) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform(), width = 850, height = 340;
+        if (a !== 1) throw Error("Expected unit scale");
+        const got = ctx.getImageData(Math.round(e), Math.round(f), width, height).data;
+        // The page behind an emoji comes from its corner, since one is half transparent.
+        const marks = texts.map((_, i) => {
+          let left = width, top = height, right = 0, bottom = 0;
+          for (let at = 0; at < want.length; at += 4) {
+            const [r, g, b] = want.slice(at, at + 3), mark = 255 - (i + 1) * 10;
+            const solid = r === 255 && g === 0 && Math.abs(b - mark) < 3;
+            const faint = r === 255 && Math.abs(g - 128) < 3 && Math.abs(b - (mark + 255) / 2) < 3;
+            if (!solid && !faint) continue;
+            const x = at / 4 % width, y = Math.floor(at / 4 / width);
+            left = Math.min(left, x); right = Math.max(right, x + 1); top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
+          }
+          return { left, top, right, bottom };
+        });
+        let outside = 0;
+        for (let at = 0; at < want.length; at += 4) {
+          const x = at / 4 % width, y = Math.floor(at / 4 / width);
+          if (marks.some(m => x >= m.left - 1 && x <= m.right && y >= m.top - 1 && y <= m.bottom)) continue;
+          if ([0, 1, 2].some(i => Math.abs(got[at + i] - want[at + i]) > 8)) outside++;
+        }
+        const pictures = texts.map((text, i) => {
+          // The mark's edges fall between pixels, so try quarter steps around it.
+          const { left, top, right, bottom } = marks[i], size = right - left < 30 ? 24 : 36, room = size + 4;
+          const big = new OffscreenCanvas(160, 160), draw = big.getContext("2d");
+          draw.font = '160px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+          draw.fillText(text, 0, 160 * 0.8775);
+          // Browsers shrink pictures differently. Average the pixels under each spot.
+          const source = draw.getImageData(0, 0, 160, 160).data, strength = text === "🌍" ? 0.5 : 1;
+          const at = (x, y, part) => {
+            let sum = 0, count = 0;
+            for (let v = Math.ceil(y * 160 / size); v < (y + 1) * 160 / size; v++)
+              for (let u = Math.ceil(x * 160 / size); u < (x + 1) * 160 / size; u++, count++)
+                if (u >= 0 && v >= 0 && u < 160 && v < 160)
+                  sum += (255 - source[(v * 160 + u) * 4 + part]) * source[(v * 160 + u) * 4 + 3] / 255;
+            return 255 - strength * sum / count;
+          };
+          let wrong = Infinity, blank = 0;
+          for (let dx = 0; dx <= 2; dx += 0.25) for (let dy = 0; dy <= 2; dy += 0.25) {
+            let off = 0, ink = 0;
+            for (let y = 1; y < room - 1; y++) for (let x = 1; x < room - 1; x++) for (let part = 0; part < 3; part++) {
+              const value = at(x - 1 - dx, y - 1 - dy, part);
+              off += Math.abs(got[((y + top - 2) * width + x + left - 2) * 4 + part] - value);
+              ink += 255 - value;
+            }
+            if (off < wrong) [wrong, blank] = [Math.round(off), Math.round(ink)];
+          }
+          return { text, size: [right - left, bottom - top], wrong, blank };
+        });
+        return { outside, pictures };
+      }, { want, texts });
+      console.log(engine, "emoji", round, JSON.stringify(shown));
+      await canvas.screenshot({ path: capture + "/" + engine + "-emoji.png" });
+      assert.equal(shown.outside, 0, engine + " text around emoji");
+      assert.equal(shown.pictures.length, 10);
+      for (const { text, size, wrong, blank } of shown.pictures)
+        assert(size[0] > 20 && blank > 0 && wrong < blank / 10, engine + " emoji " + text);
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-emoji-saved";
       await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
     }, { persistent: true });
   }
@@ -16148,6 +16240,7 @@ async function paintOverlap(browser, engine) {
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
   await paintFaces(browser, engine);
+  await paintEmoji(browser, engine);
   await paintMissingFonts(browser, engine);
   await paintOnline(browser, engine);
   await paintEvery(browser, engine);
