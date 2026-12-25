@@ -1165,7 +1165,7 @@ component App:
                     row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=12):
                       text(part(fontCacheLabels, 4), flex=1, min-width=0, color="surface", font-size=16, font-weight=600, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                       button(tabindex=0, style=[Tool], justify-content="center", aria-label=part(fontCacheLabels, 4), aria-describedby="keep-hint", aria-disabled=(fontRetention == "kept" || fontRetention == "pending"), aria-pressed=(fontRetention == "kept"), press=keepFonts, keydown=guardActivationRepeat, id="settings-keep-fonts", testId="settings-keep-fonts", background-color="panel.field", color="surface", height=38):
-                        text(part(fontCacheLabels, fontRetention == "kept" ? 7 : 6))
+                        text(fontRetention == "kept" ? `✓  ${part(fontCacheLabels, 7)}` : part(fontCacheLabels, 6))
                     text(part(fontCacheLabels, 5), id="keep-hint", color="muted", font-size=14, white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                     if fontRetention == "refused":
                       text(part(fontCacheLabels, 8), role="status", testId="keep-refused", color="muted", font-size=14, white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))

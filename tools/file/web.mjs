@@ -4781,12 +4781,12 @@ async function fontRetention(browser, engine) {
         assert(await keep.evaluate(el => el.matches(":focus")));
       }
       await keep.click();
-      await keep.filter({ hasText: "Kept" }).waitFor();
+      await keep.filter({ hasText: "✓  Kept" }).waitFor();
       await tab.getByTestId("keep-refused").waitFor({ state: "hidden" });
       assert.equal(await keep.getAttribute("aria-disabled"), "true");
       await tab.keyboard.press("Escape");
       await tab.getByTestId("settings-open").click();
-      await keep.filter({ hasText: "Kept" }).waitFor();
+      await keep.filter({ hasText: "✓  Kept" }).waitFor();
       await keep.press("Enter");
       assert.equal(await tab.evaluate(() => window.requests), 3);
       await tab.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-retention.png" });
