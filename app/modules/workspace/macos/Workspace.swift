@@ -25,6 +25,25 @@ private final class Drawing: LocalWorkspace_DrawingView {
     context.evaluateScript(source)
     return context.objectForKeyedSubscript("PencilLocale")
   }()
+  private var cacheLanguage = "en"
+  private var watchingCache = false
+  private var cacheNote = ""
+  private var cacheUpdate: Task<Void, Never>?
+
+  @objc private func refreshCache() {
+    guard watchingCache else { return }
+    cacheUpdate?.cancel()
+    cacheUpdate = Task { [weak self] in
+      let (files, bytes) = await FontCache.shared.usage()
+      guard !Task.isCancelled, let self, let module = localeModule,
+            let forms = module.forProperty("keptFontCounts")?.forProperty(cacheLanguage),
+            let count = module.forProperty("plural")?.call(withArguments: [cacheLanguage, forms, files])?.toString() else { return }
+      if files > 0 && cacheNote == "cleared" { cacheNote = "" }
+      let size = bytes == 0 ? "0" : String(format: "%.1f", Double(bytes) / 1048576)
+      try? emitFontCache([String(files), count + " · " + size + " MB", cacheNote].joined(separator: "|"))
+    }
+  }
+
   private func localize(_ languages: [String], _ saved: String, persist: Bool) {
     guard let module = localeModule,
           let code = module.forProperty("resolveLocale")?.call(withArguments: [languages, saved])?.toString(),
@@ -107,6 +126,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
+    cacheLanguage = code
+    try? emitFontCacheLabels(module.forProperty("fontCacheLabels")?.forProperty(code)?.toString() ?? "")
+    refreshCache()
     if let labels = module.forProperty("onlineFontLabels")?.forProperty(code), labels.isString {
       try? emitOnlineFontLabels(labels.toString())
     }
@@ -153,6 +175,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.recentViewChanged = { [weak self] value in try? self?.emitRecentView(value) }
     board.zoomSpeedChanged = { [weak self] value in try? self?.emitZoomSpeed(value) }
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
+    NotificationCenter.default.addObserver(self, selector: #selector(refreshCache), name: FontStore.changed, object: nil)
     board.onlineFontsChanged = { [weak self] value in try? self?.emitOnlineFonts(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
@@ -193,8 +216,27 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .setOnlineFonts(let value) = command { board.setOnlineFonts(value); return }
-    // The Mac app keeps no downloaded fonts yet.
-    if case .watchFontCache = command { return }
+    if case .watchFontCache(let shown) = command {
+      watchingCache = shown
+      cacheNote = ""
+      cacheUpdate?.cancel()
+      refreshCache()
+      return
+    }
+    if case .clearFontCache = command {
+      Task {
+        do {
+          try await FontCache.shared.clear()
+          FontStore.version += 1
+          cacheNote = "cleared"
+          NotificationCenter.default.post(name: FontStore.changed, object: nil)
+        } catch {
+          cacheNote = "failed"
+          refreshCache()
+        }
+      }
+      return
+    }
     if case .setMirror(let value) = command { board.setMirror(value); return }
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }
     if case .finishWelcome = command { board.finishWelcome(); return }
@@ -263,5 +305,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
       }
     }
   }
-  override func destroy() { board.dispose() }
+  override func destroy() {
+    NotificationCenter.default.removeObserver(self)
+    watchingCache = false
+    cacheUpdate?.cancel()
+    board.dispose()
+  }
 }

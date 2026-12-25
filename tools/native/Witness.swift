@@ -3750,6 +3750,12 @@ extension Board {
 
   private func testOnlineFonts() async throws {
     func issues() -> [String] { fontIssues.map(\.family) }
+    if trial.hasSuffix("offline") || trial.hasSuffix("cleared") {
+      let expected = trial.hasSuffix("offline") ? [] : ["Roboto Mono"]
+      guard !OnlineFonts.allowed, issues() == expected else { throw Failure("Cached fonts \(issues())") }
+      print("offline check passed")
+      return
+    }
     if trial.hasSuffix("kept") {
       guard OnlineFonts.allowed, issues().isEmpty else { throw Failure("Online fonts were not kept") }
       return

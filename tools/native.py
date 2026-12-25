@@ -51,6 +51,10 @@ window.exchange = async message => {
                          .replace("active = UUID().uuidString",
                                   'active = trial.hasPrefix("search-close-") ? "probeDoc" : UUID().uuidString')
                          .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+        cache = module / "FontCache.swift"
+        assert cache.read_text().count("URL.cachesDirectory") == 1
+        cache.write_text(cache.read_text().replace("URL.cachesDirectory",
+                         'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
         engine = module / "Engine.swift"
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
@@ -1062,6 +1066,7 @@ console.log(server.port);
         else:
             assert asked and len({request["path"] for request in asked}) == len(asked), asked
             compare_lines(target, work, ("online", "online-off"), [0])
+    verify_font_cache(product, work)
     target = work / "online-setting"
     target.mkdir()
     (target / "welcome.done").touch()
@@ -1072,6 +1077,28 @@ console.log(server.port);
         report = json.loads((target / (trial + ".json")).read_text())
         assert (target / "online.txt").read_text() == expected
         assert ("✓  Online fonts" in report["texts"]) == (expected == "on"), report["texts"]
+
+
+def verify_font_cache(product, work):
+    """Relaunch offline, clear the downloaded font in Settings and relaunch again."""
+    target = work / "online-fonts"
+    (target / "online.txt").write_text("off")
+    (target / "language.txt").write_text("en")
+
+    def reopen(state, references):
+        (target / "direct.png").unlink()
+        result = launch(product, target, "online-fonts-" + state, "wait:6000", "light")
+        assert "offline check passed" in result, result
+        compare_lines(target, work, references, [0])
+
+    reopen("offline", ("online", "online-off"))
+    for name, action, count in [("stored", "", "1 font"), ("clear", "press:settings-clear-fonts;wait:600", "0 fonts")]:
+        trial = "welcome-cache-" + name
+        launch(product, target, trial, "press:settings-open;wait:700;" + action, "light")
+        texts = json.loads((target / (trial + ".json")).read_text())["texts"]
+        assert any(text.startswith(count + " · ") for text in texts), texts
+        assert ("Downloaded font cache cleared." in texts) == bool(action), texts
+    reopen("cleared", ("online-off", "online"))
 
 
 def verify_font_notice(product, work):
@@ -1987,13 +2014,13 @@ def verify_limit_tabs(product, folder):
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
     # Native popup buttons may be skipped when Full Keyboard Access is off.
-    order = ["settings-online-fonts", "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
-    for steps in range(1, 10):
+    order = ["settings-online-fonts", "settings-clear-fonts", "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
+    for steps in range(1, 11):
         name = "welcome-limit-tabs-" + str(steps)
         launch(product, work, name, "press:settings-open;wait:550;" + "tab;wait:100;" * steps + "wait:200")
         focus = json.loads((work / (name + ".json")).read_text())["focused_test_id"]
         if steps == 1 and focus == "settings-theme":
-            order = ["settings-theme", "settings-motion", order[0], "settings-zoom-speed", *order[1:]]
+            order = ["settings-theme", "settings-motion", *order[:2], "settings-zoom-speed", *order[2:]]
         assert focus == order[steps - 1], (steps, focus)
         if steps == len(order):
             break

@@ -4,6 +4,7 @@ import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/format
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
 import { dispatch, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
+import { fontManager } from "@open-pencil/core/text";
 import { downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
 
@@ -42,7 +43,29 @@ function traceRows(rows) {
   }
 }
 
+// Clear invalidates provider lists in open documents too. A late write
+// from the previous store cannot repopulate the cleared directory.
+let cacheVersion;
+function useFontCache(version) {
+  if (cacheVersion === version) return;
+  cacheVersion = version;
+  const send = (key, value) => window.webkit.messageHandlers.fontStore.postMessage(
+    value === undefined ? { key, version } : { key, version, value });
+  fontManager.setWebFontStore({
+    async getItem(key) {
+      try { return JSON.parse(await send(key)); } catch { return null; }
+    },
+    setItem: (key, value) => send(key, JSON.stringify(value)),
+    async getItemRaw(key) {
+      const data = await send(key);
+      return data ? Uint8Array.from(atob(data), c => c.charCodeAt(0)) : null;
+    },
+    setItemRaw: (key, bytes) => send(key, encode(bytes)),
+  });
+}
+
 window.exchange = async (message) => {
+  useFontCache(message.fontCacheVersion);
   if (message.op === "open") {
     message.data = Uint8Array.from(atob(message.data), (v) => v.charCodeAt(0)).buffer;
   }

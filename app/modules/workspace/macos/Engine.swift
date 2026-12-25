@@ -744,6 +744,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
 
   override init() {
     let config = WKWebViewConfiguration()
+    config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(assets, forURLScheme: "pencil")
     web = WKWebView(frame: .zero, configuration: config)
@@ -789,6 +790,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {
     var message = request
+    message["fontCacheVersion"] = FontStore.version
     message["onlineFonts"] = OnlineFonts.allowed
     let result = try await web.callAsyncJavaScript("""
       try { await window.loaded; return await window.exchange(message) }
