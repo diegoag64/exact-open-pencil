@@ -16331,8 +16331,9 @@ async function replaceLabel(browser, engine, preview = false) {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
+    const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
     const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -16464,6 +16465,23 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(listed, listAgain.images.find(i => i.id === mixed))) throw Error("Reopened bullets changed");
         worker.terminate();
         start();
+        const todo = await ask({ op: "open", name: "Tasks.fig", data: new Uint8Array(tasks).buffer });
+        const tasksId = todo.rows.find(row => row.name === "Tasks").id;
+        const boxes = state => state.images.find(i => i.id === tasksId);
+        const tick = { kind: "formatText", id: tasksId, start: 0, end: 0, toggle: "check" };
+        const done = await ask({ intent: tick });
+        if (done.revision !== 1 || same(boxes(todo), boxes(done))) throw Error("Checkbox did not change");
+        const unticked = await ask({ intent: { kind: "undo" } });
+        if (!same(boxes(todo), boxes(unticked))) throw Error("Checkbox undo failed");
+        await ask({ intent: { kind: "redo" } });
+        const checked = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const reopenedTasks = await ask({ op: "open", name: "Done.fig", data: checked.data });
+        if (!same(boxes(done), boxes(reopenedTasks))) throw Error("Reopened checkbox changed");
+        worker.terminate();
+        start();
         const initial = await ask({ op: "open", name: "Runs.fig", data: new Uint8Array(runs).buffer });
         const target = initial.rows.find(row => row.name === "Runs").id;
         const pixels = state => state.images.find(i => i.id === target);
@@ -16529,7 +16547,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs });
+    }, { data: [...bytes], preview, runs, tasks });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {

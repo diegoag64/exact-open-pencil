@@ -324,6 +324,28 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("tick one checklist paragraph without changing the selection or text", () => {
+  const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
+  const first = { listType: "UNORDERED", indentation: 1 };
+  const second = { listType: "CHECKLIST", indentation: 2, paragraphSpacing: 6 };
+  const node = graph.createNode("TEXT", page, { text: "A\nB", textAutoResize: "NONE", textParagraphs: [first, second] });
+  const other = graph.createNode("RECTANGLE", page, {});
+  const doc = bindDocument("checks", graph), writer = doc.attach("writer");
+  const tick = { kind: "formatText", id: node.id, start: 2, end: 2, toggle: "check" };
+  send(writer, select(other.id));
+  reject(writer, { ...tick, start: 0 }, "invalid");
+  equal(send(writer, { ...tick, start: 0, end: 0 }).revision, 0);
+  equal(send(writer, tick).selection, [other.id]);
+  equal(node.textParagraphs, [first, { ...second, checked: true }]);
+  equal(send(writer, undo).dirty, false);
+  equal(node.textParagraphs, [first, second]);
+  send(writer, redo);
+  send(writer, tick);
+  equal(node.textParagraphs, [first, { ...second, checked: false }]);
+  equal(node.text, "A\nB");
+  doc.close();
+});
+
 test("indent only list items and preserve ticks, spacing and history at both limits", () => {
   const graph = new SceneGraph(ids());
   const plain = { listType: "NONE", indentation: 0 };
@@ -1136,6 +1158,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 32) throw Error("incomplete session suite");
+if (passed.length !== 33) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

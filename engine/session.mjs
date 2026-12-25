@@ -27,6 +27,12 @@ function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle }) {
+  if (toggle === "check") {
+    const paragraph = paragraphIndexAt(node.text, start);
+    const style = paragraphStyleAt(node.textParagraphs, paragraph);
+    if (style.listType !== "CHECKLIST") return null;
+    return { textParagraphs: node.textParagraphs.with(paragraph, { ...style, checked: !style.checked }) };
+  }
   if (toggle === "indent" || toggle === "outdent") {
     const delta = toggle === "indent" ? 1 : -1;
     const textParagraphs = paragraphStylesInRange(node.textParagraphs, node.text, start, end,
@@ -262,7 +268,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "replaceText": {
         const node = graph.getNode(id);
         if (!editableLabel(node, page)) return "unknown-layer";
-        if (kind === "formatText") return ["bold", "italic", "underline", "numbers", "bullets", "indent", "outdent"].includes(intent.toggle) &&
+        if (kind === "formatText") return ["bold", "italic", "underline", "numbers", "bullets", "indent", "outdent", "check"].includes(intent.toggle) &&
+          (intent.toggle !== "check" || intent.start === intent.end) &&
           textRange(node.text, intent.start, intent.end) ? null : "invalid";
         const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
         if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";

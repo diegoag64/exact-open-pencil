@@ -1288,6 +1288,17 @@ async function caretPoints(graph, page, labels, name, positions) {
   }
 }
 
+// A checklist with both box states and a plain line.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("RECTANGLE", page, { width: 500, height: 160, fills: [ink(1, 1, 1)] });
+  const box = { listType: "CHECKLIST", indentation: 1 };
+  graph.createNode("TEXT", page, { name: "Tasks", text: "Pay\nShip\nNotes", x: 20, y: 10,
+    width: 460, height: 140, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
+    fontWeight: 400, fills: [ink(0, 0, 0)], textParagraphs: [box, { ...box, checked: true }] });
+  await Bun.write(path + "-tasks.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // A replacement can keep the first letter while changing its neighbours.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;
