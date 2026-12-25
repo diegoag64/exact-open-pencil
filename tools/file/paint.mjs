@@ -1220,37 +1220,53 @@ const small = { ...axis("opsz", 14), opticalSizeFromFontSize: false };
 const axisStyles = [{}, axis("opsz", 14), small, { ...axis("opsz", 32), opticalSizeFromFontSize: false },
   axis("wght", 850), { styleRuns: [{ start: 0, length: 5, style: small }] },
   { styleRuns: [{ start: 6, length: 6, style: axis("wght", 850) }] }];
-const variable = new SceneGraph();
-const axisBoard = variable.createNode("FRAME", variable.getPages()[0].id, {
-  name: "Axes", width: 850, height: 340, fills: [ink(1, 1, 1)] });
-for (const [i, style] of axisStyles.entries()) variable.createNode("TEXT", axisBoard.id, {
-  name: "Axis " + i, text: "Quick pencil 0123456789", fontFamily: "Inter", fontSize: 36,
-  x: 10, y: i * 48, width: 600, height: 48, fills: [ink(0, 0, 0)], ...style });
-const axesFile = (await figFormat.writeDocument(variable)).data;
-const { graph: axesGraph } = await figFormat.readDocument({ name: "axes.fig", data: axesFile });
-const axesPage = axesGraph.getPages()[0].id, axesFrame = axesGraph.getChildren(axesPage)[0].id;
+const feature = (tag, enabled = true) => ({ fontFeatures: [{ tag, enabled }] });
+const featureStyles = [{}, feature("CALT", false), feature("TNUM"), feature("ZERO"), feature("FRAC"),
+  { styleRuns: [{ start: 5, length: 4, style: feature("CALT", false) }] },
+  { styleRuns: [{ start: 10, length: 9, style: feature("TNUM") }] }];
 
-const axesPixels = await withHeadlessExport(async (renderer, kit) => {
-  await renderer.prepareForExport(axesGraph, axesPage, [axesFrame]);
-  return renderNodesToPixels(kit, renderer, axesGraph, axesPage, [axesFrame], { scale: 1, trimTransparent: false });
-});
-const lineSize = 850 * 48 * 4;
-for (let i = 1; i < 7; i++) {
-  let differences = 0;
-  for (let x = 0; x < lineSize; x += 4)
-    if (Math.abs(axesPixels.data[x] - axesPixels.data[i * lineSize + x]) > 8) differences++;
-  if (i === 1 || i === 3 ? differences !== 0 : differences < 1000)
-    throw Error("Expected Inter optical size and weight to distinguish line " + i);
+// Identical text in all seven rows. The first row is the control. On Mac
+// sample only solid pixels where ignoring a style draws the opposite color.
+async function styledLines(name, text, styles, expectedDifferences) {
+  const graph = new SceneGraph();
+  const frame = graph.createNode("FRAME", graph.getPages()[0].id, {
+    name, width: 850, height: 340, fills: [ink(1, 1, 1)] });
+  for (const [i, style] of styles.entries()) graph.createNode("TEXT", frame.id, {
+    name: name + " " + i, text, fontFamily: "Inter", fontSize: 36,
+    x: 10, y: i * 48, width: 600, height: 48, fills: [ink(0, 0, 0)], ...style });
+  const file = (await figFormat.writeDocument(graph)).data;
+  const { graph: saved } = await figFormat.readDocument({ name: name + ".fig", data: file });
+  const page = saved.getPages()[0].id, ids = [saved.getChildren(page)[0].id];
+  const { data } = await withHeadlessExport(async (renderer, kit) => {
+    await renderer.prepareForExport(saved, page, ids);
+    return renderNodesToPixels(kit, renderer, saved, page, ids, { scale: 1, trimTransparent: false });
+  });
+  const lineSize = 850 * 48 * 4, points = [];
+  for (const [line, minimum] of expectedDifferences.entries()) {
+    let differences = 0;
+    for (let x = 0; x < lineSize; x += 4)
+      if (Math.abs(data[x] - data[line * lineSize + x]) > 8) differences++;
+    if (minimum ? differences < minimum : differences !== 0)
+      throw Error(name + " line " + line + " differs from the control at " + differences + " pixels");
+    if (!minimum) continue;
+    // Slashed zero only adds ink.
+    for (const dark of name === "features" && line === 3 ? [true] : [true, false]) {
+      let point;
+      for (let y = 1; y < 47 && !point; y++) for (let x = 1; x < 600; x++)
+        if (solid(data, x, y + line * 48, dark) && solid(data, x, y, !dark)) {
+          point = { x, y: y + line * 48, rgba: dark ? [0, 0, 0, 255] : [255, 255, 255, 255] };
+          break;
+        }
+      if (!point) throw Error("No sample on " + name + " line " + line);
+      points.push(point);
+    }
+  }
+  await Bun.write(path + "-" + name + ".fig", file);
+  await Bun.write(path + "-" + name + ".rgba", data);
+  await Bun.write(path + "-" + name + ".json", JSON.stringify(points));
 }
-await Bun.write(path + "-axes.fig", axesFile);
-await Bun.write(path + "-axes.rgba", axesPixels.data);
-const axesPoints = [2, 4, 5, 6].flatMap(line => [true, false].map(dark => {
-  for (let y = 1; y < 47; y++) for (let x = 1; x < 600; x++)
-    if (solid(axesPixels.data, x, y + line * 48, dark) && solid(axesPixels.data, x, y, !dark))
-      return { x, y: y + line * 48, rgba: dark ? [0, 0, 0, 255] : [255, 255, 255, 255] };
-  throw Error("No sample on axes line " + line);
-}));
-await Bun.write(path + "-axes.json", JSON.stringify(axesPoints));
+await styledLines("axes", "Quick pencil 0123456789", axisStyles, [0, 0, 1000, 0, 1000, 1000, 1000]);
+await styledLines("features", "a->b a->b 101010101 1/2", featureStyles, [0, 1000, 1000, 300, 500, 1000, 1000]);
 
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each
 // from a canvas, which here gives a flat color to show where it lands.

@@ -16528,6 +16528,7 @@ async function paintOverlap(browser, engine) {
   await paintRetry(browser, engine);
   await paintFaces(browser, engine);
   await paintFaces(browser, engine, "axes");
+  await paintFaces(browser, engine, "features");
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);

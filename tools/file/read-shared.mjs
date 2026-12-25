@@ -29,16 +29,27 @@ for (const engine of ["chromium", "webkit"]) {
 
 // An attached optical size can render identically after its stored axis has
 // been lost. Compare the recorded axes, attachment flags and ranges too.
-async function axes(name) {
+async function textStyles(name) {
   const data = await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer();
   const graph = await parseFigFile(data);
   const [frame] = graph.getChildren(graph.getPages()[0].id);
-  return graph.getChildren(frame.id).map(({ fontVariations, opticalSizeFromFontSize, styleRuns }) =>
-    ({ fontVariations, opticalSizeFromFontSize, styleRuns }));
+  return graph.getChildren(frame.id).map(({ fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns }) =>
+    ({ fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns }));
 }
-const reference = await axes("axes");
+const reference = await textStyles("axes");
 assert.equal(reference.length, 7);
 assert.deepEqual(reference[1].fontVariations, [{ axis: "opsz", value: 14 }]);
 for (const engine of ["chromium", "webkit"]) {
-  assert.deepEqual(await axes(engine + "-axes-saved"), reference, engine + " saved font axes");
+  assert.deepEqual(await textStyles(engine + "-axes-saved"), reference, engine + " saved font axes");
+}
+
+const features = await textStyles("features");
+assert.equal(features.length, 7);
+// Whole layers include the default ligature flags. Ranges only set the override.
+for (const [line, tag, enabled] of [[1, "CALT", false], [2, "TNUM", true], [3, "ZERO", true], [4, "FRAC", true]])
+  assert.equal(features[line].fontFeatures.find(feature => feature.tag === tag)?.enabled, enabled);
+assert.deepEqual(features[5].styleRuns[0].style.fontFeatures, [{ tag: "CALT", enabled: false }]);
+assert.deepEqual(features[6].styleRuns[0].style.fontFeatures, [{ tag: "TNUM", enabled: true }]);
+for (const engine of ["chromium", "webkit"]) {
+  assert.deepEqual(await textStyles(engine + "-features-saved"), features, engine + " saved OpenType features");
 }
