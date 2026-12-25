@@ -18,8 +18,12 @@ const measureText = Symbol("measure text");
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
+function validOffsets(value, start, end) {
+  return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
+}
+
 function textRange(value, start, end) {
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || end > value.length) return false;
+  if (!validOffsets(value, start, end)) return false;
   const segments = graphemes.segment(value);
   return [start, end].every(i => i === value.length || segments.containing(i)?.index === i);
 }
@@ -268,9 +272,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "replaceText": {
         const node = graph.getNode(id);
         if (!editableLabel(node, page)) return "unknown-layer";
-        if (kind === "formatText") return ["bold", "italic", "underline", "numbers", "bullets", "indent", "outdent", "check"].includes(intent.toggle) &&
-          (intent.toggle !== "check" || intent.start === intent.end) &&
-          textRange(node.text, intent.start, intent.end) ? null : "invalid";
+        if (kind === "formatText") {
+          const { toggle, start, end } = intent;
+          // Paragraph operations only count newlines. Core can place the
+          // caret inside a cluster, which is safe unless we edit its runs.
+          if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
+            return validOffsets(node.text, start, end) ? null : "invalid";
+          if (toggle === "check") return start === end && validOffsets(node.text, start, end) ? null : "invalid";
+          return ["bold", "italic", "underline"].includes(toggle) && textRange(node.text, start, end) ? null : "invalid";
+        }
         const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
         if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";
         return null;

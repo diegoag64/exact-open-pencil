@@ -15286,11 +15286,20 @@ async function styledLabelPointer(browser, engine) {
     await tab.waitForFunction(el => el.selectionEnd === 8 && el.selectionStart > 0, await input.elementHandle());
     const start = await input.evaluate(el => el.selectionStart);
     assert(start < 3, "Expected a hit inside the keycap, got " + start);
+    for (const revision of [4, 5]) {
+      await tab.keyboard.press("ControlOrMeta+Shift+8");
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      await range(start, 8);
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id)[2].textParagraphs.map(style => style.listType);
+      }), revision === 4 ? ["UNORDERED"] : []);
+    }
     await tab.keyboard.type("X");
     const typed = await input.inputValue();
     assert(["1X", "1️⃣X"].includes(typed));
     await tab.keyboard.press("Escape");
-    await tab.locator('[data-revision="4"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="6"][aria-busy="false"]').waitFor();
     const value = await tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
       return graph.getChildren(graph.getPages()[0].id)[2].text;

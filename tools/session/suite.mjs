@@ -406,6 +406,9 @@ test("text formatting toggles selected graphemes or the label default", () => {
   reject(mover, bold, "forbidden");
   for (const invalid of [{ start: -1 }, { end: 2 }, { end: 5 }, { start: 4 }, { toggle: "fontFamily" }])
     reject(writer, { ...bold, ...invalid }, "invalid");
+  const bullet = { ...bold, toggle: "bullets", start: 2, end: 2 };
+  for (const invalid of [{ start: -1 }, { start: 0.5 }, { end: 5 }, { start: 3 }])
+    reject(writer, { ...bullet, ...invalid }, "invalid");
   const style = offset => getStyleAt(label.styleRuns, offset);
   equal(send(writer, bold).revision, 1);
   equal([style(0).hyperlink, style(0).fontWeight, style(2).fontWeight, style(3).fontWeight], [link, 700, 700, undefined]);
@@ -428,6 +431,10 @@ test("text formatting toggles selected graphemes or the label default", () => {
     equal(label[field], original);
   }
   equal(label.text, "A😀B");
+  send(writer, bullet);
+  equal(label.textParagraphs, [{ listType: "UNORDERED", indentation: 1 }]);
+  send(writer, { ...bullet, start: 0, toggle: "indent" });
+  equal(label.textParagraphs, [{ listType: "UNORDERED", indentation: 2 }]);
   doc.close();
 });
 
