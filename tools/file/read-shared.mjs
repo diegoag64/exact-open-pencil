@@ -33,7 +33,14 @@ async function textStyles(name) {
   const data = await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer();
   const graph = await parseFigFile(data);
   const [frame] = graph.getChildren(graph.getPages()[0].id);
-  return graph.getChildren(frame.id).map(node => {
+  const lines = graph.getChildren(frame.id);
+  if (name === "decorations" || name.endsWith("-decorations-saved")) {
+    assert.deepEqual(lines[6].styleRuns.map(({ start, length, style }) => [start, length, style.hyperlink]), [
+      [0, 5, { type: "URL", value: "https://example.invalid/guide?q=1#links" }],
+      [6, 6, { type: "NODE", value: frame.id }],
+    ], name + " link destinations");
+  }
+  return lines.map(node => {
     const { text, fontVariations, opticalSizeFromFontSize, fontFeatures, styleRuns,
       leadingTrim, textAlignVertical, lineHeight, paragraphSpacing, textAutoResize,
       textDecoration, textDecorationStyle, textDecorationThickness, textDecorationSkipInk, textUnderlineOffset, textParagraphs, listSpacing } = node;

@@ -1234,7 +1234,8 @@ async function styledLines(name, text, styles, expectedDifferences, sampleContro
     name, width: 850, height: 340, fills: [ink(1, 1, 1)] });
   for (const [i, style] of styles.entries()) graph.createNode("TEXT", frame.id, {
     name: name + " " + i, text, fontFamily: "Inter", fontSize: 36,
-    x: 10, y: i * 48, width: 600, height: 48, fills: [ink(0, 0, 0)], ...style });
+    x: 10, y: i * 48, width: 600, height: 48, fills: [ink(0, 0, 0)],
+    ...(typeof style === "function" ? style(frame) : style) });
   const file = (await figFormat.writeDocument(graph)).data;
   const { graph: saved } = await figFormat.readDocument({ name: name + ".fig", data: file });
   const page = saved.getPages()[0].id, ids = [saved.getChildren(page)[0].id];
@@ -1281,8 +1282,12 @@ await styledLines("leading", "HELLO 75\nHELLO 50", lineStyles, [0, 1000, 1000, 1
 const underline = { textDecoration: "UNDERLINE", textDecorationThickness: 5 };
 const strike = { textDecoration: "STRIKETHROUGH", textDecorationThickness: 5 };
 const decorations = [{}, underline, strike, { ...underline, textDecorationStyle: "DOTTED" },
-  { ...underline, textDecorationStyle: "WAVY" }, { ...underline, textDecorationSkipInk: false, textUnderlineOffset: 5 },
-  { styleRuns: [{ start: 0, length: 5, style: underline }, { start: 6, length: 6, style: strike }] }].map(style => ({ fontSize: 34, ...style }));
+  { ...underline, textDecorationStyle: "WAVY" }, { ...underline, textDecorationSkipInk: false, textUnderlineOffset: 5 }].map(style => ({ fontSize: 34, ...style }));
+// Keep the link destinations separate from the visual decoration check.
+decorations.push(frame => ({ fontSize: 34, styleRuns: [
+  { start: 0, length: 5, style: { ...underline, hyperlink: { type: "URL", value: "https://example.invalid/guide?q=1#links" } } },
+  { start: 6, length: 6, style: { ...strike, hyperlink: { type: "NODE", value: frame.id } } },
+] }));
 await styledLines("decorations", "Happy glyphs again", decorations, [0, 900, 700, 400, 900, 900, 500]);
 
 const bullet = { listType: "UNORDERED", indentation: 1 };
