@@ -1018,16 +1018,32 @@ class Workspace {
     this.linkGroup = this.find(".text-link");
     this.linkInput = this.linkGroup.querySelector("input");
     this.unlink = this.linkGroup.querySelector("button");
+    this.linkInput.oninput = () => {
+      if (this.textSelection?.linking) this.textSelection.linking.typed = true;
+    };
     this.linkInput.onkeydown = e => {
       if (e.isComposing || !["Escape", "Enter"].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === "Escape") this.inspectLink();
+      if (e.key === "Escape") this.textSelection?.linking ? this.endRangeLink({ cancel: true }) : this.inspectLink();
       else if (!e.repeat) this.commitLink();
     };
-    this.linkInput.onblur = () => this.commitLink();
+    this.linkInput.onblur = e => {
+      if (this.textSelection?.linking && e.relatedTarget === this.unlink) return;
+      if (this.textSelection?.linking) this.endRangeLink({ blur: true });
+      else if (!this.textSelection) this.commitLink();
+    };
     this.unlink.onpointerdown = e => e.preventDefault();
     this.unlink.onclick = () => this.commitLink(true);
+    this.unlink.onkeydown = e => {
+      if (e.key !== "Escape" || !this.textSelection?.linking) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.endRangeLink({ cancel: true });
+    };
+    this.unlink.onblur = () => {
+      if (this.textSelection?.linking) this.endRangeLink({ blur: true });
+    };
     this.fields = [...root.querySelectorAll('[type="number"]')];
     this.inspectorInputs = [...this.fields, this.linkInput];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
@@ -1553,6 +1569,22 @@ class Workspace {
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyK" &&
+          this.canFormatLabel(selection) && this.find("#design-panel").getClientRects().length) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) {
+          beginLabelRange(selection);
+          // Take keyboard input immediately, even with a draft measurement
+          // in flight. Its reply may populate only an untouched field.
+          selection.linking = { loading: true };
+          this.inspectLink();
+          this.linkInput.focus();
+          if (this.host.shadowRoot.activeElement !== this.linkInput) return this.endRangeLink({ cancel: true });
+          this.previewLabel(selection);
+        }
+        return;
+      }
       const toggle = (e.ctrlKey || e.metaKey) && !e.altKey && (e.shiftKey
         ? { Digit7: "numbers", Digit8: "bullets" }
         : { KeyB: "bold", KeyI: "italic", KeyU: "underline" })[e.code];
@@ -1611,7 +1643,9 @@ class Workspace {
         input.oninput();
       }
     };
-    input.onblur = () => this.finishLabelInput();
+    input.onblur = () => {
+      if (!selection.linking) this.finishLabelInput();
+    };
     this.host.shadowRoot.append(input);
     input.focus({ preventScroll: true });
     if (rejected !== undefined) input.select();
@@ -1717,7 +1751,7 @@ class Workspace {
   replayLabelEdits(selection, point) {
     delete selection.point;
     const { input } = selection;
-    for (const [i, { inputType, data, left, extend, click, motion, toggle, checkAt, undoPress }] of point.edits.entries()) {
+    for (const [i, { inputType, data, left, extend, click, motion, toggle, input: linkInput, checkAt, undoPress }] of point.edits.entries()) {
       if (undoPress) {
         if (selection.formats) selection.formats.push({ history: "undo" });
         else if (selection.rich?.saved && !selection.rich.steps.length) this.command("undo");
@@ -1725,7 +1759,7 @@ class Workspace {
         continue;
       }
       if (toggle) {
-        this.formatLabel(selection, toggle, checkAt);
+        this.formatLabel(selection, toggle, checkAt, linkInput);
         continue;
       }
       if (click || motion) {
@@ -1837,6 +1871,19 @@ class Workspace {
           }
           selection.raster?.bitmap.close();
           Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
+          if (selection.linking?.loading) {
+            const link = selection.linking;
+            link.loading = false;
+            link.current = result.textLink;
+            if (!link.typed || link.current?.type === "NODE") {
+              if (link.current?.type === "NODE") {
+                this.unlink.hidden = false;
+                this.unlink.focus();
+              }
+              this.inspectLink();
+              if (this.host.shadowRoot.activeElement === this.linkInput) this.linkInput.select();
+            }
+          }
           this.resetCaretBlink(selection);
           this.paint();
         } catch (error) {
@@ -1892,10 +1939,10 @@ class Workspace {
     return (!this.busy || this.retainingLabel) && !label.input.hasAttribute("aria-invalid") &&
       (label.changed || !label.text.includes("\r"));
   }
-  formatLabel(label, toggle, checkAt) {
+  formatLabel(label, toggle, checkAt, input) {
     if (label.point) {
       delete label.point.redo;
-      label.point.edits.push({ toggle });
+      label.point.edits.push({ toggle, input });
       return;
     }
     if (!this.canFormatLabel(label)) return;
@@ -1913,6 +1960,7 @@ class Workspace {
     const { value, selectionStart, selectionEnd } = label.input;
     splitLabelTyping(label);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
+    if (toggle === "link") action.input = input;
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
@@ -1924,7 +1972,7 @@ class Workspace {
     let available = 0;
     try {
       while (label.formats.length && !this.closed) {
-        const { toggle, start, end, value, steps, history } = label.formats.shift();
+        const { toggle, start, end, value, steps, history, input } = label.formats.shift();
         if (history) {
           // Never undo a different document action for a no-op toggle.
           if (!available) continue;
@@ -1957,7 +2005,7 @@ class Workspace {
         }
         const revision = this.state.revision;
         try {
-          await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end });
+          await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end, input });
         } finally {
           if (!this.closed && this.state.revision !== revision) {
             available++;
@@ -2392,6 +2440,10 @@ class Workspace {
       this.displayedLimit = count;
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
+    }
+    if (name === "saveCopy" && this.textSelection?.linking) {
+      this.endRangeLink();
+      if (this.textSelection?.linking) return;
     }
     if (name === "saveCopy" && this.textSelection?.formats) {
       this.afterEdit ??= [name, args];
@@ -3231,23 +3283,41 @@ class Workspace {
       : row?.name ?? this.panelText.noSelection;
   }
   inspectLink() {
-    const link = this.state?.textLink;
-    this.linkGroup.hidden = !this.state?.textTarget || !!this.textSelection;
-    this.linkInput.disabled = this.busy || link?.type === "NODE";
+    const editing = this.textSelection?.linking;
+    const link = this.textSelection ? editing?.current : this.state?.textLink;
+    if (editing?.typed && link?.type !== "NODE") return;
+    this.linkGroup.hidden = !this.state?.textTarget || (!!this.textSelection && !editing);
+    this.linkInput.disabled = (this.busy && !editing) || link?.type === "NODE";
     this.linkInput.value = link?.value ?? "";
     this.linkInput.removeAttribute("aria-invalid");
     this.unlink.hidden = !link;
     this.unlink.disabled = this.busy;
   }
+  endRangeLink({ cancel, blur, remove } = {}) {
+    const label = this.textSelection;
+    const current = label.linking.current;
+    const input = remove ? "" : this.linkInput.value;
+    const change = !cancel && (remove || current?.type !== "NODE" && input !== (current?.value ?? ""));
+    const valid = !change || this.validLink(input);
+    if (!valid && !blur) return;
+    delete label.linking;
+    if (!blur) label.input.focus({ preventScroll: true });
+    this.inspectLink();
+    if (change && valid) this.formatLabel(label, "link", undefined, input);
+    if (blur) this.finishLabelInput();
+  }
+  validLink(input) {
+    if (input.isWellFormed() && !input.includes("\0") && linkFromInput(input) !== undefined) return true;
+    this.linkInput.setAttribute("aria-invalid", "true");
+    return false;
+  }
   commitLink(remove = false) {
+    if (this.textSelection?.linking) return this.endRangeLink({ remove });
     const id = this.state?.textTarget, current = this.state?.textLink;
     if (!id || this.busy || this.linkGroup.hidden || (!remove && current?.type === "NODE")) return;
     const input = remove ? "" : this.linkInput.value;
     if (!remove && input === (current?.value ?? "")) return this.inspectLink();
-    if (!input.isWellFormed() || input.includes("\0") || linkFromInput(input) === undefined) {
-      this.linkInput.setAttribute("aria-invalid", "true");
-      return;
-    }
+    if (!this.validLink(input)) return;
     this.apply({ kind: "formatText", id, toggle: "link", start: 0, end: 0, input });
   }
   inspect() {
@@ -4464,6 +4534,7 @@ class Workspace {
         e.preventDefault();
         return;
       }
+      if (this.textSelection?.linking) this.endRangeLink({ blur: true });
       if (this.placeLabelCaret(c, pane, e)) return;
       // A textarea normalizes CR to LF. Keep whole-label editing for these
       // labels and wait for the mouse click count before dismissing them.

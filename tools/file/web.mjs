@@ -15225,6 +15225,90 @@ async function labelListKeys(browser, engine) {
   });
 }
 
+async function labelRangeLink(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const field = tab.locator('[data-property="text-link"]:focus');
+    const press = async (...keys) => { for (const key of keys) await tab.keyboard.press(key); };
+    const check = async (revision, expected) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      const links = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const label = graph.getChildren(graph.getPages()[0].id)[1];
+        return Array.from(label.text, (_, i) => label.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style.hyperlink?.value ?? "");
+      });
+      assert.deepEqual(links, expected);
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await press("ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "ControlOrMeta+k");
+    await field.waitFor({ timeout: 3000 });
+    assert.equal(await tab.locator("dialog[open]").count(), 0);
+    await field.fill("bad link");
+    await press("Enter");
+    assert.equal(await field.getAttribute("aria-invalid"), "true");
+    await field.fill("range.invalid");
+    await press("Enter");
+    const url = "https://range.invalid", partial = ["", url, url, url, "", "", ""];
+    await check(1, partial);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 4]);
+    await press("ControlOrMeta+k");
+    await tab.waitForFunction(el => el.value === "https://range.invalid", await field.elementHandle());
+    await field.fill("cancel.invalid");
+    await press("Escape");
+    await input.waitFor();
+    await check(1, partial);
+    await press("ArrowRight", "ControlOrMeta+k");
+    await field.fill("all.invalid");
+    await press("Enter");
+    await check(2, Array(7).fill("https://all.invalid"));
+    await press("Escape");
+    await tab.getByTestId("undo").click();
+    await check(3, partial);
+    await tab.getByTestId("undo").click();
+    await check(4, Array(7).fill(""));
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftText") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseLink = () => post.call(this, message, ...args);
+      };
+    });
+    await press("ArrowLeft", "Shift+ArrowRight", "ControlOrMeta+k");
+    await tab.waitForFunction(() => !!window.releaseLink);
+    await tab.keyboard.insertText("fast.invalid");
+    await tab.evaluate(() => window.releaseLink());
+    await field.waitFor();
+    assert.equal(await field.inputValue(), "fast.invalid");
+    await press("ControlOrMeta+s");
+    await tab.locator('[data-revision="5"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await check(5, ["https://fast.invalid", "", "", "", "", "", ""]);
+    await input.waitFor();
+    await press("ControlOrMeta+k");
+    await tab.getByRole("button", { name: "Remove link" }).click();
+    await check(6, Array(7).fill(""));
+    await input.waitFor();
+    await tab.keyboard.insertText("XY");
+    await press("Shift+ArrowLeft", "ControlOrMeta+k");
+    await field.fill("typed.invalid");
+    await press("Enter");
+    await check(8, ["", "https://typed.invalid", "", "", "", "", "", ""]);
+    await press("Escape");
+    await tab.getByTestId("undo").click();
+    await check(9, Array(8).fill(""));
+    await tab.getByTestId("undo").click();
+    await check(10, Array(7).fill(""));
+    console.log(engine, "Mod+K across runs, invalid, restore focus, cancel, caret, pending Save, remove and undo typing");
+  }, { persistent: true });
+}
+
 async function labelLinkField(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -19168,6 +19252,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
   await labelLinkField(browser, engine);
+  await labelRangeLink(browser, engine);
   await labelFormatKeys(browser, engine);
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);

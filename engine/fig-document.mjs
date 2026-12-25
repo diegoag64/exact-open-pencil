@@ -598,9 +598,7 @@ async function projection(index = chapter, prepared) {
     if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
-      const link = getStyleAt(node.styleRuns, 0).hyperlink;
-      if (link) state.textLink = link.type === "NODE"
-        ? { type: link.type, value: graph.getNode(link.value)?.name ?? link.value } : link;
+      state.textLink = textLinkAt(node, 0);
       const paragraphs = node.textParagraphs;
       if (paragraphs.some(style => style.listType !== "NONE")) state.listParagraphs = paragraphs;
     }
@@ -904,6 +902,12 @@ function prepareDraft(renderer, node, { text, changes }) {
     kind: changes === undefined ? "replaceText" : "editText" });
 }
 
+function textLinkAt(node, offset) {
+  const link = getStyleAt(node.styleRuns, offset).hyperlink;
+  return link?.type === "NODE"
+    ? { type: link.type, value: graph.getNode(link.value)?.name ?? link.value } : link;
+}
+
 // A draft owns no revision, undo entry,
 // saved glyph cache or page bitmap. The host discards it on cancellation.
 async function draftLabel(node, request) {
@@ -940,11 +944,12 @@ async function draftLabel(node, request) {
       editor.state.cursor = end;
       const caret = start === end ? editor.getCaretRect() : null;
       const rects = editor.getSelectionRects();
-      if (!bounds) return { caret, rects, images: [] };
+      const textLink = textLinkAt(label, start === end ? 0 : start);
+      if (!bounds) return { caret, rects, textLink, images: [] };
       const data = withTextInkMeasurer(text => renderer.measureTextInk(text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
-      return { caret, rects, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+      return { caret, rects, textLink, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
     } finally {
       editor.stop();
     }
