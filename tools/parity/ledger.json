@@ -547,7 +547,7 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::its frame stands in for the layer and its children, with the shadow around it",
       "owner": "0205",
-      "expected": "Shader frames replace two shadowed rectangles while the shadow below matches an undistorted copy, on WebKit with WebGPU",
+      "expected": "A shader frame replaces a shadowed rectangle while the shadow below matches an undistorted copy, on WebKit with WebGPU",
       "evidence": "evidence/0205.md#distort-layers-with-strokes-shadows-and-several-fills",
       "target": "python3 tools/file.py --paint",
       "result": "matched"
@@ -663,7 +663,7 @@
       "mode": "browser",
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::reading the .fig back puts the Shader effect back and drops the frame standing in",
       "owner": "0205",
-      "expected": "WaveDistortion rectangles in two downloaded copies read back as one layer each with their effect, preset and frame bytes, with WebGPU disabled",
+      "expected": "A WaveDistortion rectangle with a stored frame reads back from two downloaded copies as one layer with its effect, preset and frame bytes, with WebGPU disabled",
       "evidence": "evidence/0205.md#keep-shader-frames-across-two-web-saves",
       "target": "python3 tools/file.py --paint",
       "result": "matched"
@@ -736,7 +736,7 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a layer with two Shader effects shows Figma one frame, and reads back with both",
       "owner": "0205",
       "expected": "A layer with Ascii and WaveDistortion effects reads back from two downloaded copies as one layer with both presets in order",
-      "evidence": "evidence/0205.md#draw-several-shader-effects-on-one-layer",
+      "evidence": "evidence/0205.md#map-seven-more-pinned-shader-tests",
       "target": "python3 tools/file.py --paint",
       "result": "matched"
     },
