@@ -14933,6 +14933,7 @@ async function labelClicks(browser, engine) {
     const release = () => tab.evaluate(() => window.releasePoint());
     await delay();
     await tab.keyboard.press("Escape");
+    await tab.keyboard.press("Escape");
     await release();
     await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
     assert.equal(await text(), "Go Test");
@@ -14959,7 +14960,16 @@ async function labelClicks(browser, engine) {
     await tab.keyboard.press("Control+Shift+Tab");
     await tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]').waitFor();
     assert.equal(await text(), "Go Test");
-    console.log(engine, "rotated label clicks, backward Shift, draft caret, typing, undo and delayed reply");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="8"][aria-busy="false"]').waitFor();
+    await delay();
+    await tab.keyboard.type("a ");
+    await tab.getByTestId("close").click();
+    await release();
+    await tab.getByTestId("unsaved").waitFor();
+    await tab.getByTestId("close-cancel").click();
+    assert.equal(await text(), "Go a Test");
+    console.log(engine, "rotated clicks, Shift and delayed double Escape, Save, switch and close");
   });
 }
 

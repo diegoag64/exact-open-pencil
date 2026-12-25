@@ -4254,7 +4254,9 @@ class Workspace {
         }
         if (e.key === "Escape" && !e.shiftKey && !e.repeat) {
           e.preventDefault();
-          if (this.textSelection) return this.clearTextSelection();
+          // The field can already have handed focus back while a click
+          // and its typing are pending. Repeat the finish, never discard it.
+          if (this.textSelection) return this.finishLabelInput();
           return this.apply({ kind: "select", ids: [] });
         }
         const rows = this.state.rows;
