@@ -1238,20 +1238,23 @@ class Workspace {
     };
     input.addEventListener("compositionstart", () => {
       selection.preedit = { value: input.value, changed: selection.changed, invalid: input.hasAttribute("aria-invalid"),
-        start: input.selectionStart, end: input.selectionEnd };
+        start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
     });
     input.addEventListener("compositionend", e => {
       const prior = selection.preedit;
       if (!prior || this.textSelection !== selection) return;
       delete selection.preedit;
-      if (e.data) {
+      // WebKit can end with empty event data while retaining the final
+      // syllable. Cancellation actually removes the composing range.
+      const withoutRange = prior.value.slice(0, prior.start) + prior.value.slice(prior.end);
+      if (e.data || (input.value !== prior.value && input.value !== withoutRange && input.value)) {
         // The native textarea already includes the composed characters.
         // A trailing input event reports this same value again.
         input.oninput();
         return;
       }
       input.value = prior.value;
-      input.setSelectionRange(prior.start, prior.end);
+      input.setSelectionRange(prior.start, prior.end, prior.direction);
       selection.changed = prior.changed;
       if (prior.invalid) input.setAttribute("aria-invalid", "true");
       else if (prior.changed) return this.previewLabel(selection);
@@ -1339,10 +1342,10 @@ class Workspace {
   }
   finishLabelInput() {
     const selection = this.textSelection;
+    // Capture the live edit before removing the composing textarea.
+    const value = selection?.input.value;
     this.clearTextSelection();
-    if (!selection) return;
-    const { changed, value } = selection.preedit ?? { changed: selection.changed, value: selection.input.value };
-    if (changed && value !== selection.text)
+    if (selection?.changed && value !== selection.text)
       return this.apply({ kind: "replaceText", id: selection.id, start: 0, end: selection.text.length,
         text: value }, null, null, selection);
   }

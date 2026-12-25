@@ -14840,6 +14840,7 @@ async function composeLabel(browser, engine) {
     await input.waitFor();
     await compose("compositionstart");
     await compose("compositionupdate", "ㅎ");
+    await input.evaluate(el => { el.value = ""; });
     await compose("compositionend");
     assert.equal(await input.inputValue(), "");
     await tab.keyboard.press("Escape");
@@ -14859,7 +14860,7 @@ async function composeLabel(browser, engine) {
       return count(92) > 10 && count(155) === 0;
     }, await canvas.elementHandle());
     await canvas.screenshot({ path: capture + "/" + engine + "-composing.png" });
-    await compose("compositionend", "한");
+    await compose("compositionend"); // WebKit can leave the syllable in the input with empty event data.
     await compose("input", "한");
     await tab.keyboard.press("Escape");
     await wait(1);
@@ -14871,7 +14872,7 @@ async function composeLabel(browser, engine) {
     await compose("compositionupdate", "Doneㅎ");
     await input.evaluate(el => el.blur());
     await wait(2);
-    assert.equal(await text(), "Done");
+    assert.equal(await text(), "Doneㅎ");
     await tab.getByTestId("undo").click();
     await wait(3);
     assert.equal(await text(), "한");
@@ -14893,6 +14894,7 @@ async function composeLabel(browser, engine) {
       const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
       return ctx.getImageData(e + 60, f + 90, 60, 160).data.reduce((h, v) => (Math.imul(h, 31) + v) | 0, 0) !== before;
     }, { c: await canvas.elementHandle(), before });
+    await input.evaluate(el => { el.value = ""; });
     await compose("compositionend");
     assert.equal(await input.inputValue(), large);
     assert.equal(await input.getAttribute("aria-invalid"), "true");
@@ -14921,10 +14923,42 @@ async function composeLabel(browser, engine) {
         await tab.keyboard.press("Escape");
         await wait(4);
         assert.equal(await text(), "Hi 환경설정");
-        console.log(engine, "browser composition protocol cancel and commit");
+        for (const [exit, revision] of [["canvas", 5], ["blur", 6]]) {
+          await canvas.press("Enter");
+          await input.waitFor();
+          await tab.keyboard.type(exit + " ");
+          for (const value of ["ㅎ", "하", "한"]) await set(value);
+          if (exit === "canvas") await canvas.click({ position: { x: 900, y: 500 } });
+          else await input.evaluate(el => el.blur());
+          await wait(revision);
+          assert.equal(await text(), exit + " 한");
+        }
+        console.log(engine, "browser composition protocol cancel, commit, canvas click and blur");
       } finally { await client.detach(); }
     }
-    console.log(engine, "composition cancel, preview, commit and interrupted preedit");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("ABCD");
+    await tab.keyboard.press("Shift+ArrowLeft");
+    if (engine === "chromium") {
+      const client = await tab.context().newCDPSession(tab);
+      try {
+        for (const value of ["ㅎ", ""]) await client.send("Input.imeSetComposition",
+          { text: value, selectionStart: value.length, selectionEnd: value.length });
+      } finally { await client.detach(); }
+    } else {
+      await compose("compositionstart");
+      await compose("compositionupdate", "ABCㅎ");
+      await input.evaluate(el => { el.value = "ABC"; });
+      await compose("compositionend");
+    }
+    await tab.keyboard.press("Shift+ArrowLeft");
+    await tab.keyboard.type("Z");
+    assert.equal(await input.inputValue(), "ABZ");
+    await tab.keyboard.press("Escape");
+    await wait(engine === "chromium" ? 7 : 4);
+    assert.equal(await text(), "ABZ");
+    console.log(engine, "composition cancel, backward anchor, preview, commit and interrupted preedit");
   });
 }
 
