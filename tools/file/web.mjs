@@ -15420,6 +15420,14 @@ async function labelLinkField(browser, engine) {
     await canvas.click({ position });
     await tab.waitForFunction(el => el.value === "https://blur.invalid", await field.elementHandle());
     await check(6, "https://blur.invalid");
+    await field.fill("layer.invalid");
+    const keycap = tab.locator(".layers button").filter({ hasText: "Keycap" });
+    await keycap.click({ delay: 200 });
+    await tab.locator('[data-revision="7"][aria-busy="false"]').waitFor();
+    assert.equal(await keycap.getAttribute("aria-pressed"), "true");
+    await canvas.click({ position });
+    await tab.waitForFunction(el => el.value === "https://layer.invalid", await field.elementHandle());
+    await check(7, "https://layer.invalid");
     console.log(engine, "whole-label link field, invalid, revert, normalize, remove, undo, save and switch");
   }, { persistent: true });
 }

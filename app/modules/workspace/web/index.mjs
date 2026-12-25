@@ -3251,23 +3251,27 @@ class Workspace {
     this.layoutPanes();
     const layers = this.find(".layers");
     const focused = layers.querySelector("button:focus")?.dataset.layer;
-    let restore;
-    layers.replaceChildren(
-      ...rows.map((row) => {
+    // A blur can commit and redraw between pointerdown and click on
+    // another layer. Keep its button mounted when the order is unchanged.
+    if (rows.length !== layers.children.length ||
+        rows.some((row, i) => layers.children[i].dataset.layer !== row.id)) {
+      layers.replaceChildren(...rows.map(({ id }) => {
         const button = document.createElement("button");
-        button.dataset.layer = row.id;
-        if (row.frame) button.classList.add("frame");
-        if (row.id === focused) restore = button;
-        button.textContent = row.name;
-        button.setAttribute("aria-pressed", selection.includes(row.id));
+        button.dataset.layer = id;
         button.onclick = () => {
-          if (this.editing) this.pendingEdits.push({ selection: [row.id] });
-          else this.apply({ kind: "select", ids: [row.id] });
+          if (this.editing) this.pendingEdits.push({ selection: [id] });
+          else this.apply({ kind: "select", ids: [id] });
         };
         return button;
-      }),
-    );
-    if (focused) (restore || this.activeCanvas()).focus();
+      }));
+      if (focused) ([...layers.children].find(button => button.dataset.layer === focused) || this.activeCanvas()).focus();
+    }
+    rows.forEach((row, i) => {
+      const button = layers.children[i];
+      button.classList.toggle("frame", !!row.frame);
+      if (button.textContent !== row.name) button.textContent = row.name;
+      button.setAttribute("aria-pressed", selection.includes(row.id));
+    });
     if (!this.navigating) this.showRevision();
     this.inspect();
     this.paint();
