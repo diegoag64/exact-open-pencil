@@ -14814,6 +14814,65 @@ async function labelDrag(browser, engine) {
   });
 }
 
+async function labelCheckBoxes(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const { x, y } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 20, y: f + 10 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const check = async (revision, text, ticks) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const node = graph.getChildren(graph.getPages()[0].id)[1];
+        return [node.text, node.textParagraphs.map(p => !!p.checked)];
+      }), [text, ticks]);
+    };
+    const original = "Pay\nShip\nNotes";
+    const first = { x: x + 24, y: y + 20 }, second = { x: x + 24, y: y + 59 };
+    await canvas.dblclick({ position: { x: x + 78, y: y + 20 } });
+    await input.waitFor();
+    await canvas.click({ position: first });
+    await check(1, original, [true, true]);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, original.length]);
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.type("!");
+    await canvas.click({ position: second });
+    await check(3, original + "!", [true, false]);
+    assert.equal(await input.evaluate(el => el.selectionStart), original.length + 1);
+    await tab.keyboard.press("Escape");
+    for (const [revision, text, ticks] of [[4, original + "!", [true, true]], [5, original, [true, true]], [6, original, [false, true]]]) {
+      await tab.getByTestId("undo").click();
+      await check(revision, text, ticks);
+    }
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await canvas.click({ position: second, modifiers: ["Shift"] });
+    await tab.waitForFunction(el => el.selectionStart === 4 && el.selectionEnd === el.value.length, await input.elementHandle());
+    await check(6, original, [false, true]);
+    await tab.keyboard.press("ArrowRight");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftPoint") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseBox = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position: first });
+    await tab.waitForFunction(() => !!window.releaseBox);
+    await tab.keyboard.type("?");
+    await tab.keyboard.press("Escape");
+    await tab.evaluate(() => window.releaseBox());
+    await check(8, original + "?", [true, true]);
+    await tab.getByTestId("undo").click();
+    await check(9, original, [true, true]);
+    console.log(engine, "tick and clear while editing, preserve range and undo separately from typing");
+  });
+}
+
 async function labelIndentKeys(browser, engine) {
   await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -18615,6 +18674,7 @@ async function paintOverlap(browser, engine) {
   await labelFormatKeys(browser, engine);
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);
+  await labelCheckBoxes(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
   await labelTripleClick(browser, engine);

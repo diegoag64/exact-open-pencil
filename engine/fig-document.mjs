@@ -2,6 +2,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { createSceneGeometry, panelNumber, panelPosition } from "@open-pencil/core/geometry";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
+import { textParagraphRanges } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
@@ -1063,7 +1064,7 @@ function selectAdjacentFrame(page, selection, step) {
 
 // Measure against the live paragraph used during editing. Saved glyphs can
 // have different metrics when their original font is unavailable.
-async function textPoint({ id, x, y, op, text, changes, word }, page) {
+async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   const node = graph.getNode(id);
   if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
@@ -1082,6 +1083,10 @@ async function textPoint({ id, x, y, op, text, changes, word }, page) {
     editor.setRenderer(renderer);
     try {
       editor.start(label);
+      if (op === "draftPoint" && check === true) {
+        const box = editor.checklistBoxAt(local.x, local.y);
+        if (box !== null) return { id, checkAt: textParagraphRanges(label.text)[box].start };
+      }
       if (op === "draftPoint" && word === true) {
         editor.selectWordAt(local.x, local.y);
         return { id, offset: editor.caretIndex, anchor: editor.state.selectionAnchor };

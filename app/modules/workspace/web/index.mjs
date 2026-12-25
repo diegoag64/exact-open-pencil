@@ -1590,8 +1590,9 @@ class Workspace {
       canvas.setPointerCapture(event.pointerId);
       selection.drag = { pointer: event.pointerId, x, y };
     }
-    if (selection.point?.edits.length) {
-      const click = { x, y, word, shift: event.shiftKey };
+    const check = !word && !event.shiftKey && this.state.listParagraphs?.some(p => p.listType === "CHECKLIST");
+    if (selection.point?.edits.length || selection.point?.check) {
+      const click = { x, y, word, check, shift: event.shiftKey };
       selection.point.edits.push({ click });
       if (!word && selection.drag?.pointer === event.pointerId) selection.drag.queued = click;
     } else {
@@ -1599,7 +1600,7 @@ class Workspace {
         selection.point.move = { x, y };
         return true;
       }
-      selection.point = { x, y, word, anchor: event.shiftKey ? anchor : null, edits: [] };
+      selection.point = { x, y, word, check, anchor: event.shiftKey ? anchor : null, edits: [] };
       this.previewLabel(selection);
     }
     return true;
@@ -1633,9 +1634,9 @@ class Workspace {
   replayLabelEdits(selection, point) {
     delete selection.point;
     const { input } = selection;
-    for (const [i, { inputType, data, left, extend, click, motion, toggle }] of point.edits.entries()) {
+    for (const [i, { inputType, data, left, extend, click, motion, toggle, checkAt }] of point.edits.entries()) {
       if (toggle) {
-        this.formatLabel(selection, toggle);
+        this.formatLabel(selection, toggle, checkAt);
         continue;
       }
       if (click || motion) {
@@ -1693,7 +1694,7 @@ class Workspace {
           Object.assign(request, { op: "draftMove", motion: point.motion, extend: point.extend,
             offset: reverse ? request.start : request.end, anchor: reverse ? request.end : request.start });
         } else if (point) {
-          Object.assign(request, { op: "draftPoint", x: point.x, y: point.y, word: point.word });
+          Object.assign(request, { op: "draftPoint", x: point.x, y: point.y, word: point.word, check: point.check });
         }
         selection.next = null;
         try {
@@ -1706,10 +1707,15 @@ class Workspace {
           if (point) {
             if (this.textSelection !== selection || selection.point !== point) continue;
             if (selection.preedit) return;
-            if (input.value === request.text && selection.changed) {
+            if (input.value === request.text && result.checkAt !== undefined) {
+              // A box press edits its own paragraph without moving the
+              // active selection. It precedes any keys typed during layout.
+              point.edits.unshift({ toggle: "check", checkAt: result.checkAt });
+              delete selection.drag;
+            } else if (input.value === request.text && selection.changed) {
               const cursor = result.offset, anchor = result.anchor ?? point.anchor ?? cursor;
               if (point.move) {
-                selection.point = { ...point, motion: null, word: false, ...point.move, move: null, anchor };
+                selection.point = { ...point, motion: null, word: false, check: false, ...point.move, move: null, anchor };
                 this.previewLabel(selection);
                 continue;
               }
@@ -1786,7 +1792,7 @@ class Workspace {
     return (!this.busy || this.retainingLabel) && !label.input.hasAttribute("aria-invalid") &&
       (label.changed || !label.text.includes("\r"));
   }
-  formatLabel(label, toggle) {
+  formatLabel(label, toggle, checkAt) {
     if (label.point) {
       delete label.point.redo;
       label.point.edits.push({ toggle });
@@ -1806,7 +1812,7 @@ class Workspace {
     }
     const { value, selectionStart, selectionEnd } = label.input;
     splitLabelTyping(label);
-    const action = { toggle, start: selectionStart, end: selectionEnd, value, steps: label.rich.steps.slice() };
+    const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
@@ -1867,7 +1873,7 @@ class Workspace {
   finishLabelInput() {
     const selection = this.textSelection;
     if (selection?.point && selection.preedit) selection.endComposition();
-    if (selection && (this.retainingLabel || selection.point?.edits.length)) {
+    if (selection && (this.retainingLabel || selection.point?.check || selection.point?.edits.length)) {
       selection.finish = true;
       return;
     }
@@ -2273,7 +2279,7 @@ class Workspace {
       return;
     }
     const point = this.textSelection?.point;
-    if (point?.edits.length && name !== "choose") {
+    if ((point?.check || point?.edits.length) && name !== "choose") {
       point.tab = this.active;
       point.command ??= [name, args];
       return;
