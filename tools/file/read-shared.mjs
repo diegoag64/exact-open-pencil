@@ -99,3 +99,19 @@ assert.deepEqual(lists.map(line => line.textParagraphs), [[], [unordered, unorde
 assert.equal(lists[5].listSpacing, 6);
 for (const engine of ["chromium", "webkit"])
   assert.deepEqual(await textStyles(engine + "-lists-saved"), lists, engine + " saved lists");
+
+// The page-level label moved and was undone before saving. Confirm it
+// stayed editable text at its original position, independent of the pixels.
+for (const engine of ["chromium", "webkit"]) {
+  const file = process.env.CAPTURE + "/overlap-" + engine + "-loose-saved.fig";
+  const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
+  const [backdrop, ...labels] = graph.getChildren(graph.getPages()[0].id);
+  assert.equal(backdrop.type, "RECTANGLE");
+  assert.equal(labels.length, lists.length);
+  for (const [i, label] of labels.entries()) {
+    assert.deepEqual([label.type, label.name, label.text, label.x, label.y, label.width, label.height],
+      ["TEXT", "loose " + i, lists[i].text, 10, 48 * i, 600, 48]);
+    assert.deepEqual(label.textParagraphs, lists[i].textParagraphs);
+    assert.equal(label.listSpacing, lists[i].listSpacing);
+  }
+}

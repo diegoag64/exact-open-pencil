@@ -1230,15 +1230,18 @@ const featureStyles = [{}, feature("CALT", false), feature("TNUM"), feature("ZER
 // sample only solid pixels where ignoring a style draws the opposite color.
 async function styledLines(name, text, styles, expectedDifferences, sampleControls = {}) {
   const graph = new SceneGraph();
-  const frame = graph.createNode("FRAME", graph.getPages()[0].id, {
+  const loose = name === "loose";
+  const frame = graph.createNode(loose ? "RECTANGLE" : "FRAME", graph.getPages()[0].id, {
     name, width: 850, height: 340, fills: [ink(1, 1, 1)] });
-  for (const [i, style] of styles.entries()) graph.createNode("TEXT", frame.id, {
+  for (const [i, style] of styles.entries()) graph.createNode("TEXT", loose ? frame.parentId : frame.id, {
     name: name + " " + i, text, fontFamily: "Inter", fontSize: 36,
     x: 10, y: i * 48, width: 600, height: 48, fills: [ink(0, 0, 0)],
     ...(typeof style === "function" ? style(frame) : style) });
   const file = (await figFormat.writeDocument(graph)).data;
   const { graph: saved } = await figFormat.readDocument({ name: name + ".fig", data: file });
-  const page = saved.getPages()[0].id, ids = [saved.getChildren(page)[0].id];
+  const page = saved.getPages()[0].id, ids = saved.getChildren(page).map(node => node.id);
+  if (loose && saved.hitTestSelectable(550, 70, page, new Set(), { pad: 3.5 })?.name !== "loose 1")
+    throw Error("Expected a text box hit beyond the last glyph");
   const { data } = await withHeadlessExport(async (renderer, kit) => {
     await renderer.prepareForExport(saved, page, ids);
     return renderNodesToPixels(kit, renderer, saved, page, ids, { scale: 1, trimTransparent: false });
@@ -1298,6 +1301,10 @@ const listStyles = [{}, { textParagraphs: [bullet, bullet] }, { textParagraphs: 
   { textParagraphs: [bullet, bullet], listSpacing: 6 },
   { textParagraphs: [ordered, bullet] }].map(style => ({ fontWeight: 900, fontSize: 16, textAutoResize: "NONE", ...style }));
 await styledLines("lists", "Happy glyphs\nHappy again", listStyles, [0, 2000, 2000, 2000, 2000, 2000, 2000],
+  { 2: 1, 3: 1, 4: 2, 5: 1, 6: 2 });
+
+// The same layout without a frame. Each label now owns a separate raster.
+await styledLines("loose", "Happy glyphs\nHappy again", listStyles, [0, 2000, 2000, 2000, 2000, 2000, 2000],
   { 2: 1, 3: 1, 4: 2, 5: 1, 6: 2 });
 
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each

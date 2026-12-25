@@ -221,15 +221,21 @@ function transformedSection(n) {
         c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
 }
 
+// Both kinds have independent page rasters and move by their saved origin.
+// A mask needs its siblings and a path can have a separate layout box.
+function pageLeaf(node) {
+  return node?.type === "RECTANGLE" ||
+    (node?.type === "TEXT" && !node.isMask && !node.internalOnly && !node.textPathData);
+}
+
 function supported(page) {
   const layers = page && graph.getChildren(page.id);
   return !(
     !layers ||
     layers.some(
       (n, i) =>
-        (n.type !== "RECTANGLE" && (!container(n) || (i !== 0 && !container(layers[0])))) ||
-        (n.rotation && n.type !== "RECTANGLE" && !(i === 0 && transformedSection(n))) ||
-        (!n.visible && n.type !== "RECTANGLE") ||
+        (!pageLeaf(n) && (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
+          (n.rotation && !(i === 0 && transformedSection(n))))) ||
         !(n.width > 0 && n.height > 0) ||
         ((n.width > 4096 || n.height > 4096) &&
           (!container(n) || !fitsRaster(n.width, n.height))),
@@ -243,7 +249,7 @@ async function open({ name, data }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, text and pages starting with a frame or section");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -861,10 +867,17 @@ async function render(rows) {
         await prepareGraphFonts(graph, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
       }
       await renderer.prepareForExport(graph, node.parentId, ids);
-      withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
+      // A standalone label has fractional ink edges. Rasterize from a whole
+      // local pixel so the host does not filter the glyphs a second time.
+      withTextInkMeasurer(text => {
+        const ink = renderer.measureTextInk(text);
+        if (node.type !== "TEXT" || !ink) return ink;
+        return { minX: Math.floor(ink.minX), minY: Math.floor(ink.minY),
+          maxX: Math.ceil(ink.maxX), maxY: Math.ceil(ink.maxY) };
+      }, () => {
         const bounds = exportBounds(graph, ids);
         // Keep unpainted layers selectable without an empty PNG.
-        if (!bounds && (node.type === "RECTANGLE" || container(node))) {
+        if (!bounds && (pageLeaf(node) || container(node))) {
           // The host may still hold the layer's previous painted image.
           clearedImages.push(row.id);
           return;
@@ -1084,7 +1097,7 @@ export async function dispatch(message, rasterizer) {
   let { intent } = message;
   if (
     !["create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
-    (intent.kind === "move" && graph.getNode(intent.id)?.type !== "RECTANGLE")
+    (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
   }
@@ -1096,7 +1109,7 @@ export async function dispatch(message, rasterizer) {
       throw Error("Invalid selection move");
     const items = ids.map(id => {
       const node = graph.getNode(id);
-      if (node?.type !== "RECTANGLE" || node.locked) throw Error("Unsupported layer");
+      if (!pageLeaf(node) || node.locked) throw Error("Unsupported layer");
       return { kind: "move", id, x: node.x + dx, y: node.y + dy };
     });
     intent = { kind: "batch", items };

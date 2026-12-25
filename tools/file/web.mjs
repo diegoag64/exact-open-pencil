@@ -14659,7 +14659,32 @@ async function paintFaces(browser, engine, fixture = "faces") {
         assert.equal(wrong, 0, engine + " face on line " + line + " round " + round);
       }
       await canvas.screenshot({ path: capture + "/" + engine + "-" + fixture + ".png" });
-      await tab.getByTestId("insert").click();
+      if (fixture === "loose") {
+        const { x, y } = await canvas.evaluate(c => {
+          const { e, f } = c.getContext("2d").getTransform();
+          return { x: e + 550, y: f + 70 };
+        });
+        const label = await tab.workers()[0].evaluate(() => {
+          const graph = self.viewportTestGraph();
+          return graph.getChildren(graph.getPages()[0].id).find(n => n.name === "loose 1").id;
+        });
+        await canvas.click({ position: { x, y } });
+        await tab.locator(`[data-selection="${label}"][aria-busy="false"]`).waitFor();
+        if (!round) {
+          const box = await canvas.boundingBox();
+          await tab.mouse.move(box.x + x, box.y + y);
+          await tab.mouse.down();
+          await tab.mouse.move(box.x + x + 40, box.y + y + 24, { steps: 5 });
+          await tab.mouse.up();
+          await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+          const moved = await tab.workers()[0].evaluate(id => {
+            const { x, y } = self.viewportTestGraph().getNode(id);
+            return [x, y];
+          }, label);
+          assert.deepEqual(moved, [50, 72]);
+        }
+      }
+      if (fixture !== "loose" || round) await tab.getByTestId("insert").click();
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       await tab.getByTestId("undo").click();
       await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
@@ -16533,6 +16558,7 @@ async function paintOverlap(browser, engine) {
   await paintFaces(browser, engine, "leading");
   await paintFaces(browser, engine, "decorations");
   await paintFaces(browser, engine, "lists");
+  await paintFaces(browser, engine, "loose");
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
