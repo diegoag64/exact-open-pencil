@@ -1358,6 +1358,11 @@ class Workspace {
   }
   replayLabelEdits(selection, point) {
     delete selection.point;
+    // Let the reply handler finish any blur first. Commands then see the
+    // replayed buffer or join the ordinary committed-edit queue.
+    if (point.command) queueMicrotask(() => {
+      if (!this.closed && this.active === point.tab) this.command(...point.command);
+    });
     const { input } = selection;
     for (const { inputType, data } of point.edits) {
       const backward = inputType === "deleteContentBackward";
@@ -1820,6 +1825,12 @@ class Workspace {
       this.displayedLimit = count;
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
+    }
+    const point = this.textSelection?.point;
+    if (point?.edits.length && name !== "choose") {
+      point.tab = this.active;
+      point.command ??= [name, args];
+      return;
     }
     if (this.textSelection && ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
         "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name))

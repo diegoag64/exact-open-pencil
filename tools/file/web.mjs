@@ -14816,25 +14816,55 @@ async function labelClicks(browser, engine) {
     await tab.getByTestId("undo").click();
     await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.equal(await text(), "Turn 0");
-    // Hold the point request until after the keystrokes, including Escape.
-    await canvas.press("Enter");
-    await input.waitFor();
-    await tab.evaluate(() => {
-      const post = Worker.prototype.postMessage;
-      Worker.prototype.postMessage = function(message, ...args) {
-        if (message.op !== "draftPoint") return post.call(this, message, ...args);
-        Worker.prototype.postMessage = post;
-        window.releasePoint = () => post.call(this, message, ...args);
-      };
-    });
-    await canvas.click({ position: at(138) });
-    await tab.waitForFunction(() => !!window.releasePoint);
-    await tab.keyboard.press("Backspace");
-    await tab.keyboard.type("x");
+    // Hold the point request while typing and issuing a command.
+    const delay = async () => {
+      await canvas.press("Enter");
+      await input.waitFor();
+      await tab.keyboard.type("Test");
+      await tab.evaluate(() => {
+        window.releasePoint = null;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.op !== "draftPoint") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.releasePoint = () => post.call(this, message, ...args);
+        };
+      });
+      await canvas.click({ position: at(91) });
+      await tab.waitForFunction(() => !!window.releasePoint);
+      await tab.keyboard.type("Gob");
+      await tab.keyboard.press("Backspace");
+      await tab.keyboard.type(" ");
+    };
+    const release = () => tab.evaluate(() => window.releasePoint());
+    await delay();
     await tab.keyboard.press("Escape");
-    await tab.evaluate(() => window.releasePoint());
+    await release();
     await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
-    assert.equal(await text(), "Tuxn 0");
+    assert.equal(await text(), "Go Test");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="4"][aria-busy="false"]').waitFor();
+    await delay();
+    await tab.keyboard.press("ControlOrMeta+s");
+    await release();
+    await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Go Test");
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="6"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("file-menu").click();
+    await tab.getByTestId("file-new-design").click();
+    const blank = tab.locator('[data-selection=""][aria-busy="false"]');
+    await blank.waitFor();
+    await tab.keyboard.press("Control+Shift+Tab");
+    await tab.locator('[data-revision="6"][aria-busy="false"]').waitFor();
+    await delay();
+    await tab.keyboard.press("Control+Tab");
+    await release();
+    await blank.waitFor();
+    await tab.keyboard.press("Control+Shift+Tab");
+    await tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Go Test");
     console.log(engine, "rotated label clicks, backward Shift, draft caret, typing, undo and delayed reply");
   });
 }
