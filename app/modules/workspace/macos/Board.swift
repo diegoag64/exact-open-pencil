@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class Board: NSView, NSTextFieldDelegate {
+final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
   var themeChanged: ((String) -> Void)?
@@ -2595,13 +2595,25 @@ final class Board: NSView, NSTextFieldDelegate {
     let item = NSPasteboardItem()
     return item.setString(text, forType: .string) ? item : nil
   }
+  private func copyKey(_ event: NSEvent) -> Bool {
+    event.charactersIgnoringModifiers?.lowercased() == "c" || (event.keyCode == 8 && typesOther(event, comma: false))
+  }
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(NSText.copy(_:)) {
+      return window?.attachedSheet == nil && textCopy() != nil
+    }
+    return true
+  }
+  @objc func copy(_ sender: Any?) {
+    guard window?.attachedSheet == nil, let item = textCopy() else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.writeObjects([item])
+  }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if window?.attachedSheet == nil, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-       event.charactersIgnoringModifiers?.lowercased() == "c", let item = textCopy() {
-      if !event.isARepeat {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([item])
-      }
+       copyKey(event), window?.firstResponder === self,
+       selectedText?.text.isEmpty == false {
+      if !event.isARepeat { copy(nil) }
       return true
     }
     if !closed, window?.attachedSheet == nil, let command = fileCommand(event) {

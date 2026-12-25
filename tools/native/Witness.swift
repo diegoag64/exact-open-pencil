@@ -542,6 +542,15 @@ extension Board {
             guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Missing selection pixels") }
             return png
           }
+          @MainActor func matchesCopy(_ text: String, _ code: UInt16) -> Bool {
+            copyKey(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          guard matchesCopy("c", 8), matchesCopy("с", 8), !matchesCopy("x", 8), !matchesCopy("с", 7)
+            else { throw Failure("Copy key layout") }
+          let menuCopy = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+          guard responds(to: menuCopy.action!), !validateMenuItem(menuCopy) else { throw Failure("Copy without selection") }
           let original = try pixels()
           key(36, "\r")
           key(53, "\u{1b}")
@@ -550,12 +559,12 @@ extension Board {
           key(36, "\r")
           try await settle()
           let selected = try pixels()
-          guard selected != original, textCopy()?.string(forType: .string) == "Turn 0" else {
+          guard selected != original, validateMenuItem(menuCopy), textCopy()?.string(forType: .string) == "Turn 0" else {
             throw Failure("Missing native selection or copy")
           }
           try selected.write(to: folder.appendingPathComponent("selected.png"))
           key(53, "\u{1b}")
-          guard try pixels() == original, textCopy() == nil, state?.selection == [row.id] else { throw Failure("Escape lost layer") }
+          guard try pixels() == original, textCopy() == nil, !validateMenuItem(menuCopy), state?.selection == [row.id] else { throw Failure("Escape lost layer") }
           key(76, "\r")
           try await settle()
           guard try pixels() == selected, window.makeFirstResponder(xField) else { throw Failure("Keypad selection") }
