@@ -919,6 +919,20 @@ export const fontCacheLabels = {
   "ru": "Кэш загрузок|Очистить кэш|Кэш загруженных шрифтов очищен.|Не удалось очистить кэш загруженных шрифтов.",
   "zh-CN": "下载缓存|清除缓存|已清除下载的字体缓存。|无法清除下载的字体缓存。"
 };
+export const keepLabels = {
+  "en": "Keep downloaded fonts|Ask the browser not to remove them when storage runs low. Some browsers ask you first.|Keep|Kept|The browser may still remove downloaded fonts when storage runs low.",
+  "ar": "الاحتفاظ بالخطوط التي تم تنزيلها|يطلب من المتصفح عدم حذفها عند امتلاء التخزين. بعض المتصفحات تسألك أولًا.|احتفاظ|محفوظة|قد يحذف المتصفح الخطوط التي تم تنزيلها عند امتلاء التخزين.",
+  "de": "Heruntergeladene Schriften behalten|Den Browser bitten, sie bei knappem Speicher nicht zu entfernen. Manche Browser fragen vorher nach.|Behalten|Behalten|Der Browser kann heruntergeladene Schriften bei knappem Speicher weiterhin entfernen.",
+  "es": "Conservar las fuentes descargadas|Pide al navegador que no las elimine cuando falte espacio. Algunos navegadores te preguntan antes.|Conservar|Conservadas|El navegador aún puede eliminar las fuentes descargadas cuando falte espacio.",
+  "fr": "Conserver les polices téléchargées|Demande au navigateur de ne pas les supprimer quand l’espace manque. Certains navigateurs vous le demandent d’abord.|Conserver|Conservées|Le navigateur peut encore supprimer les polices téléchargées quand l’espace manque.",
+  "it": "Conserva i font scaricati|Chiede al browser di non rimuoverli quando lo spazio scarseggia. Alcuni browser te lo chiedono prima.|Conserva|Conservati|Il browser può ancora rimuovere i font scaricati quando lo spazio scarseggia.",
+  "ja": "ダウンロードしたフォントを保持|空き容量が少ないときにも削除しないようブラウザーに依頼します。ブラウザーによっては先に確認されます。|保持|保持中|空き容量が少なくなると、ブラウザーがダウンロードしたフォントを削除する場合があります。",
+  "ko": "다운로드한 글꼴 보관|저장 공간이 부족해도 삭제하지 않도록 브라우저에 요청합니다. 일부 브라우저는 먼저 묻습니다.|보관|보관됨|저장 공간이 부족하면 브라우저가 다운로드한 글꼴을 삭제할 수 있습니다.",
+  "pl": "Zachowaj pobrane czcionki|Prosi przeglądarkę, by nie usuwała ich, gdy brakuje miejsca. Niektóre przeglądarki najpierw pytają.|Zachowaj|Zachowane|Przeglądarka nadal może usunąć pobrane czcionki, gdy zabraknie miejsca.",
+  "pt-BR": "Manter fontes baixadas|Pede ao navegador que não as remova quando faltar espaço. Alguns navegadores perguntam antes.|Manter|Mantidas|O navegador ainda pode remover as fontes baixadas quando faltar espaço.",
+  "ru": "Сохранять загруженные шрифты|Просить браузер не удалять их при нехватке места. Некоторые браузеры сначала спросят вас.|Сохранять|Сохраняются|Браузер всё ещё может удалить загруженные шрифты при нехватке места.",
+  "zh-CN": "保留已下载的字体|请求浏览器在存储空间不足时不要删除它们。有些浏览器会先询问你。|保留|已保留|存储空间不足时，浏览器仍可能删除已下载的字体。"
+};
 export const keptFontCounts = {
   "en": {"one": "{count} font", "many": "{count} fonts"},
   "ar": {"zero": "لا توجد خطوط", "one": "خط واحد", "two": "خطان", "few": "{count} خطوط", "many": "{count} خطًا", "other": "{count} خط"},

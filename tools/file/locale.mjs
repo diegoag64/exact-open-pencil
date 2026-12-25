@@ -17,7 +17,7 @@ import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/pa
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -67,6 +67,8 @@ for (const code of AVAILABLE_LOCALES) {
     common.allow, common.enabled, common.unavailable, common.denied]);
   assert.deepEqual(fontCacheLabels[code].split("|"), [fonts.downloadedCache, fonts.clearCache, fonts.downloadedFontCacheCleared,
     fonts.downloadedFontCacheClearFailed]);
+  assert.deepEqual(keepLabels[code].split("|"), [fonts.keepDownloadedFonts, fonts.keepDownloadedFontsDescription,
+    fonts.keep, fonts.downloadedFontsKept, fonts.downloadedFontsKeepRefused]);
   assert.deepEqual(keptFontCounts[code], code === "en" ? fonts.cachedFontCount.input ?? fonts.cachedFontCount : fonts.cachedFontCount);
   for (const count of [0, 1, 2, 3, 5, 11, 100]) assert(plural(code, keptFontCounts[code], count));
   const prefs = settingsLabels[code].split("|");

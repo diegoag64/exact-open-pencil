@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
@@ -1346,7 +1346,7 @@ class Workspace {
     this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("systemFontLabels", systemFontLabels[code]);
-    this.events.emit("fontCacheLabels", window.indexedDB ? fontCacheLabels[code] : "");
+    this.events.emit("fontCacheLabels", window.indexedDB ? fontCacheLabels[code] + "|" + keepLabels[code] : "");
     this.showFontCache();
     this.events.emit("settingsLabels", settingsLabels[code]);
     this.events.emit("paletteLabels", paletteLabels[code]);
@@ -1514,9 +1514,11 @@ class Workspace {
     if (name === "allowSystemFonts") return void this.listSystemFonts();
     if (name === "watchFontCache") {
       this.fontCacheShown = args.shown;
+      if (args.shown && !this.requestingRetention) void this.fontRetention(false);
       this.fontCacheNote = "";
       return void this.countFonts();
     }
+    if (name === "keepFonts") return void this.fontRetention(true);
     if (name === "clearFontCache") return void this.clearFonts();
     if (name === "setMirror") {
       if (args.value !== "off" && args.value !== "on") return;
@@ -1822,6 +1824,27 @@ class Workspace {
     const { files, bytes } = this.fontUsage;
     const size = bytes ? (bytes / 1024 / 1024).toFixed(1) : "0";
     this.events.emit("fontCache", [files, plural(this.language, keptFontCounts[this.language], files) + " · " + size + " MB", this.fontCacheNote].join("|"));
+  }
+  async fontRetention(request) {
+    if (this.requestingRetention || !this.fontCacheShown) return;
+    const ticket = this.retentionTicket = {};
+    const storage = navigator.storage;
+    if (!storage?.persist || !storage.persisted) return;
+    let state;
+    try {
+      if (request) {
+        this.requestingRetention = true;
+        this.events.emit("fontRetention", "pending");
+      }
+      const kept = await (request ? storage.persist() : storage.persisted());
+      state = kept ? "kept" : request ? "refused" : "available";
+    } catch {
+      state = request ? "refused" : "";
+    } finally {
+      if (request) this.requestingRetention = false;
+    }
+    if (!this.closed && this.fontCacheShown && ticket === this.retentionTicket)
+      this.events.emit("fontRetention", state);
   }
   async clearFonts() {
     try {

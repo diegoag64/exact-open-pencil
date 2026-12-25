@@ -4743,6 +4743,59 @@ async function dialogTraversal(browser, engine) {
   }
 }
 
+async function fontRetention(browser, engine) {
+  for (const supported of [true, false]) {
+    const tab = await browser.newPage({ locale: "en", viewport: { width: 720, height: 660 } });
+    tab.setDefaultTimeout(5000);
+    try {
+      await tab.route("**/*", localOnly);
+      await tab.addInitScript(supported => {
+        window.requests = 0;
+        let held = false;
+        Object.defineProperty(navigator, "storage", { value: supported ? {
+          persisted: async () => held,
+          persist: async () => {
+            window.requests++;
+            if (window.requests === 1) return false;
+            if (window.requests === 2) throw Error("denied");
+            return held = true;
+          },
+        } : {} });
+      }, supported);
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      await tab.getByTestId("settings-open").click();
+      const keep = tab.getByTestId("settings-keep-fonts");
+      await tab.getByTestId("font-cache-count").filter({ hasText: "0 fonts" }).waitFor();
+      if (!supported) {
+        assert.equal(await keep.count(), 0);
+        continue;
+      }
+      await keep.waitFor();
+      assert.equal(await tab.evaluate(() => window.requests), 0);
+      await keep.focus();
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await keep.press("Enter");
+        await tab.waitForFunction(n => window.requests === n, attempt);
+        await tab.getByTestId("keep-refused").waitFor();
+        assert(await keep.evaluate(el => el.matches(":focus")));
+      }
+      await keep.click();
+      await keep.filter({ hasText: "Kept" }).waitFor();
+      await tab.getByTestId("keep-refused").waitFor({ state: "hidden" });
+      assert.equal(await keep.getAttribute("aria-disabled"), "true");
+      await tab.keyboard.press("Escape");
+      await tab.getByTestId("settings-open").click();
+      await keep.filter({ hasText: "Kept" }).waitFor();
+      await keep.press("Enter");
+      assert.equal(await tab.evaluate(() => window.requests), 3);
+      await tab.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-retention.png" });
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function settingsTraversal(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 640, height: 560 } });
   const byId = id => tab.getByTestId(id);
@@ -4755,7 +4808,8 @@ async function settingsTraversal(browser, engine) {
     await byId("settings-open").click();
     const order = ["settings-language", "settings-theme", "settings-motion",
       // Only Chromium can ask for installed fonts.
-      ...engine === "chromium" ? ["settings-system-fonts"] : [], "settings-online-fonts", "settings-clear-fonts", "settings-zoom-speed", "settings-scale",
+      ...engine === "chromium" ? ["settings-system-fonts"] : [], "settings-online-fonts", "settings-clear-fonts",
+      ...await tab.evaluate(() => !!(navigator.storage?.persist && navigator.storage.persisted)) ? ["settings-keep-fonts"] : [], "settings-zoom-speed", "settings-scale",
       "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit", "apply-limit", "reset-limit", "app-settings-done"];
     for (const id of order) {
       assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + id);
@@ -16779,6 +16833,7 @@ async function localeSearch(browser, engine) {
   await mirrorHome(browser, engine);
   await toolbarTraversal(browser, engine);
   await dialogTraversal(browser, engine);
+  await fontRetention(browser, engine);
   await settingsTraversal(browser, engine);
   await mirrorSettings(browser, engine);
   await recentMenu(browser, engine);

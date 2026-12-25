@@ -75,8 +75,10 @@ module:
     event systemFontLabels(value: string)
     command allowSystemFonts() once
     event fontCache(value: string)
+    event fontRetention(value: string)
     event fontCacheLabels(value: string)
     command watchFontCache(shown: bool) once
+    command keepFonts() once
     command clearFontCache() once
     event motion(value: string)
     event motionLabels(value: string)
