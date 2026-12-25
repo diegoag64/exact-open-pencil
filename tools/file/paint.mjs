@@ -1221,6 +1221,12 @@ for (const [name, parent, fontFamily, fontWeight, visible] of [["Inter", issueBo
     fontFamily, fontWeight, fontSize: 16, fills: [ink(0, 0, 0)], visible });
 issueGraph.createNode("TEXT", issueGraph.createNode("FRAME", issueGraph.addPage("Fine").id, { name: "Fine", width: 100, height: 40,
   fills: [ink(1, 1, 1)] }).id, { name: "Fine", text: "Fine", fontFamily: "Inter", fontWeight: 400, fontSize: 20, width: 60, height: 24, fills: [ink(0, 0, 0)] });
+// The same missing font on two pages.
+const pairGraph = new SceneGraph();
+for (const [i, page] of [pairGraph.getPages()[0], pairGraph.addPage("Two")].entries())
+  pairGraph.createNode("TEXT", pairGraph.createNode("FRAME", page.id, { name: "Pair " + i, width: 200, height: 60, fills: [ink(1, 1, 1)] }).id,
+    { name: "Quick", text: "Quick", fontFamily: "Roboto Mono", fontWeight: 400, fontSize: 36, width: 200, height: 60, fills: [ink(0, 0, 0)] });
+await Bun.write(path + "-font-pair.fig", (await figFormat.writeDocument(pairGraph)).data);
 const issueFile = (await figFormat.writeDocument(issueGraph)).data;
 await Bun.write(path + "-font-issues.fig", issueFile);
 async function listIssues(data) {

@@ -2096,8 +2096,9 @@ class Workspace {
   // As in FontStatusBanner.vue.
   showFontIssues() {
     const issues = this.state?.fontIssues ?? [];
+    const focused = this.fonts.contains(this.fonts.getRootNode().activeElement);
     this.fonts.hidden = !issues.length;
-    if (!issues.length) return;
+    if (!issues.length) return void (focused && this.activeCanvas().focus());
     const text = fontIssueLabels[this.language], count = issues.length;
     const saved = issues.every(issue => issue.status === "saved-glyphs");
     const heading = this.fonts.querySelector("p"), list = this.fonts.querySelector("ul");

@@ -14695,6 +14695,38 @@ async function paintMissingFonts(browser, engine) {
     assert.equal(await heading.textContent(), "2 font faces are unavailable or substituted");
     assert.equal(await retry.textContent(), "Retry fonts");
     assert(await retry.evaluate(button => button.matches(":focus")));
+    // A retry reaches both panes when their pages lack the same font. The
+    // notice then goes and gives focus to the canvas.
+    answer = "offline";
+    const pair = await fontWindow(profile, asked, () => answer);
+    await openFile(pair, capture + "/overlap-font-pair.fig");
+    const ready = pair.locator('[data-revision="0"][aria-busy="false"]'), notice = pair.getByTestId("font-status-banner");
+    const panes = pair.locator("canvas[tabindex]:visible");
+    const ink = index => panes.nth(index).evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const { data, width } = ctx.getImageData(Math.round(e), Math.round(f), Math.floor(190 * a), Math.floor(58 * a));
+      let last = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 128) last = Math.max(last, i / 4 % width);
+      return Math.round(last / a);
+    });
+    await notice.waitFor();
+    const narrow = await ink(0);
+    await pair.getByTestId("view-menu").click();
+    await pair.getByTestId("split-right").click();
+    await panes.nth(1).waitFor();
+    await ready.waitFor();
+    await panes.nth(1).press("PageDown");
+    await ready.waitFor();
+    answer = "files";
+    await pair.getByTestId("font-status-retry").press("Enter");
+    await notice.waitFor({ state: "hidden" });
+    await ready.waitFor();
+    const wide = [await ink(0), await ink(1)];
+    console.log(engine, "retried pair", narrow, wide);
+    assert.equal(wide[0], wide[1], engine + " left a pane without its font");
+    assert.notEqual(wide[0], narrow);
+    assert(await panes.nth(1).evaluate(c => c.matches(":focus")), engine + " lost focus");
+    await pair.close();
     console.log(engine, "missing fonts listed, selected and retried");
   } finally {
     await profile.close();

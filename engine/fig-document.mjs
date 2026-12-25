@@ -515,14 +515,12 @@ function missingFonts({ page, revision }) {
 
 function forgetMissingFonts() {
   retryOnlineFonts();
-  for (const { family, style, nodeIds } of fontIssues) {
+  for (const { family, style } of fontIssues) {
     fontManager.resetWebFontFailures(family, style);
     fontResolver.reset(fontFaceDemand(family, style));
-    for (const id of nodeIds) {
-      const owner = graph.closest(id, node => rendered.has(node.id));
-      if (owner) rendered.delete(owner.id);
-    }
   }
+  // Another pane can show a page that lacks the same font.
+  rendered.clear();
 }
 
 async function projection(index = chapter, prepared) {
