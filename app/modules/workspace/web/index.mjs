@@ -1947,6 +1947,8 @@ class Workspace {
     if (changed) {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
+      // WebKit can reattach a focused canvas without sending blur.
+      this.selectingText = this.textSelection = null;
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
       this.closeFileMenu();

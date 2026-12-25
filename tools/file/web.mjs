@@ -14828,6 +14828,36 @@ async function selectLabelText(browser, engine) {
     await canvas.evaluate(c => c.blur());
     assert.equal(await copy(), null);
     assert.equal(await blue(), initial);
+    if (fixture === "turned") {
+      // WebKit can detach a focused canvas without delivering blur.
+      await tab.getByTestId("file-menu").click();
+      await tab.getByTestId("file-new-design").click();
+      const blank = tab.locator('[data-selection=""][aria-busy="false"]');
+      await blank.waitFor();
+      await tab.keyboard.press("Control+Shift+Tab");
+      await selected.waitFor();
+      await canvas.press("Enter");
+      await selected.waitFor();
+      assert.equal(await copy(), expected);
+      await tab.keyboard.press("Control+Tab");
+      await blank.waitFor();
+      assert.equal(await copy(), null);
+      await tab.getByTestId("insert").click();
+      const rectangle = tab.locator('[data-revision="1"][aria-busy="false"]');
+      await rectangle.waitFor();
+      await tab.keyboard.press("Control+Shift+Tab");
+      await selected.waitFor();
+      assert.equal(await copy(), null);
+      await canvas.press("Enter");
+      await selected.waitFor();
+      assert.equal(await copy(), expected);
+      await tab.keyboard.press("Control+Tab");
+      await rectangle.waitFor();
+      assert.equal(await copy(), null);
+      await tab.keyboard.press("Control+Shift+Tab");
+      await selected.waitFor();
+      assert.equal(await copy(), null);
+    }
     await canvas.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
   });
