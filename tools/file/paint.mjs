@@ -1307,6 +1307,36 @@ await styledLines("lists", "Happy glyphs\nHappy again", listStyles, [0, 2000, 20
 await styledLines("loose", "Happy glyphs\nHappy again", listStyles, [0, 2000, 2000, 2000, 2000, 2000, 2000],
   { 2: 1, 3: 1, 4: 2, 5: 1, 6: 2 });
 
+// Separate text rasters must put angled glyphs on the same pixel grid as
+// a single Core render of the page.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("RECTANGLE", page, { name: "Paper", width: 850, height: 340, fills: [ink(1, 1, 1)] });
+  const angles = [90, -90, 180, 30, -25];
+  for (const [i, rotation] of angles.entries()) graph.createNode("TEXT", page, {
+    name: "Turn " + i, text: "Turn " + i, x: 10 + i * 166, y: 140, width: 160, height: 60,
+    fontFamily: "Inter", fontSize: 34, fontWeight: 900, textAutoResize: "NONE", rotation, fills: [ink(0, 0, 0)] });
+  const file = (await figFormat.writeDocument(graph)).data;
+  const { graph: saved } = await figFormat.readDocument({ name: "turned.fig", data: file });
+  const p = saved.getPages()[0].id, ids = saved.getChildren(p).map(n => n.id);
+  const { data } = await withHeadlessExport(async (renderer, kit) => {
+    await renderer.prepareForExport(saved, p, ids);
+    return renderNodesToPixels(kit, renderer, saved, p, ids, { scale: 1, trimTransparent: false });
+  });
+  // The right edge of the first rotated box is x = 120.
+  for (const [x, zoom, name] of [[123, 1, "Turn 0"], [124, 1, "Paper"], [121, 2, "Turn 0"], [122, 2, "Paper"]])
+    if (saved.hitTestSelectable(x, 170, p, new Set(), { pad: 3.5 / zoom })?.name !== name)
+      throw Error("Unexpected rotated text hit at " + x);
+  const points = angles.map((angle, i) => {
+    for (let y = 1; y < 340; y++) for (let x = i * 166 + 1; x < (i + 1) * 166; x++)
+      if (solid(data, x, y, true)) return { x, y, rgba: [0, 0, 0, 255] };
+    throw Error("Missing text at " + angle);
+  });
+  await Bun.write(path + "-turned.fig", file);
+  await Bun.write(path + "-turned.rgba", data);
+  await Bun.write(path + "-turned.json", JSON.stringify(points));
+}
+
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each
 // from a canvas, which here gives a flat color to show where it lands.
 const emojiGraph = new SceneGraph(), emojiBoard = emojiGraph.createNode("FRAME", emojiGraph.getPages()[0].id,

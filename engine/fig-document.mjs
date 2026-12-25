@@ -12,7 +12,9 @@ import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
-import { figFormat } from "@open-pencil/core/io";
+import { extractExportGraph, figFormat } from "@open-pencil/core/io";
+import { renderToBytes } from "raster-surface";
+import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
@@ -847,6 +849,20 @@ async function drawPageFrames(page, rasterizer) {
   }
 }
 
+// Use Core's isolated selection and transparent surface, with the crop
+// aligned to page pixels after applying rotation, skew and effects.
+function renderLabel(ck, renderer, ids, bounds) {
+  const { graph: isolated, pageId } = extractExportGraph(graph, { scope: "selection", nodeIds: ids }, { shareNodes: true });
+  prepareSelectionRenderGraph(graph, isolated, pageId, ids);
+  return renderer.withoutTextEdit(() => renderToBytes(ck, renderer, {
+    graph: isolated, pageId, width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY,
+    setup(canvas) {
+      canvas.clear(ck.TRANSPARENT);
+      canvas.translate(-bounds.minX, -bounds.minY);
+    },
+  }, { format: "PNG", quality: 100, trimTransparent: false }));
+}
+
 async function render(rows) {
   const images = [], clearedImages = [];
   // Look fonts up for the whole page. Online ones come in many small files that
@@ -867,15 +883,12 @@ async function render(rows) {
         await prepareGraphFonts(graph, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
       }
       await renderer.prepareForExport(graph, node.parentId, ids);
-      // A standalone label has fractional ink edges. Rasterize from a whole
-      // local pixel so the host does not filter the glyphs a second time.
-      withTextInkMeasurer(text => {
-        const ink = renderer.measureTextInk(text);
-        if (node.type !== "TEXT" || !ink) return ink;
-        return { minX: Math.floor(ink.minX), minY: Math.floor(ink.minY),
-          maxX: Math.ceil(ink.maxX), maxY: Math.ceil(ink.maxY) };
-      }, () => {
-        const bounds = exportBounds(graph, ids);
+      withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
+        const ink = exportBounds(graph, ids);
+        const bounds = node.type === "TEXT" && ink ? {
+          minX: Math.floor(ink.minX), minY: Math.floor(ink.minY),
+          maxX: Math.ceil(ink.maxX), maxY: Math.ceil(ink.maxY),
+        } : ink;
         // Keep unpainted layers selectable without an empty PNG.
         if (!bounds && (pageLeaf(node) || container(node))) {
           // The host may still hold the layer's previous painted image.
@@ -885,7 +898,7 @@ async function render(rows) {
         if (!bounds) throw Error("Layer has no render bounds");
         if (!chapters && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
           throw new UnsupportedPage();
-        const data = renderNodesToImage(ck, renderer, graph, node.parentId, ids, {
+        const data = node.type === "TEXT" ? renderLabel(ck, renderer, ids, bounds) : renderNodesToImage(ck, renderer, graph, node.parentId, ids, {
           scale: 1, format: "PNG", trimTransparent: false,
         });
         if (!data) throw Error("Cannot render layer");

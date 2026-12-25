@@ -175,6 +175,8 @@ def bundle(work, engine, fixed, entry, output):
         work / "node_modules/.bin/esbuild", "engine/" + entry, "--bundle",
         "--loader:.fig=binary", "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
         "--alias:woff2-encoder/decompress=" + str(font_decoder(work)),
+        "--alias:raster-surface=" + str(SOURCE / "packages/core/dist/io/formats/raster/surface.js"),
+        "--alias:raster-selection=" + str(SOURCE / "packages/core/dist/io/formats/raster/render.js"),
         "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
         "--alias:local-fonts=" + str(SOURCE / "packages/core/src/text/font/local.ts"),

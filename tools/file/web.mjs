@@ -14698,6 +14698,51 @@ async function paintFaces(browser, engine, fixture = "faces") {
   }
 }
 
+async function paintTurnedText(browser, engine) {
+  const ref = await readFile(capture + "/overlap-turned.rgba");
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const got = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      if (a !== 1) throw Error("Expected unit scale");
+      return [...ctx.getImageData(Math.round(e), Math.round(f), 850, 340).data];
+    });
+    const counts = Array.from({ length: 5 }, () => [0, 0]);
+    for (let i = 0; i < 850 * 340; i++) {
+      const column = counts[Math.min(4, Math.floor((i % 850) / 166))];
+      if (Math.abs(got[4 * i] - ref[4 * i]) > 8) column[0]++;
+      if (ref[4 * i] < 128) column[1]++;
+    }
+    console.log(engine, "rotated text", counts);
+    for (const [wrong, dark] of counts) {
+      assert(dark > 900);
+      assert.equal(wrong, 0);
+    }
+    const ids = await tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return Object.fromEntries(g.getChildren(g.getPages()[0].id).map(n => [n.name, n.id]));
+    });
+    async function hit(x, name) {
+      const position = await canvas.evaluate((c, x) => {
+        const { a, e, f } = c.getContext("2d").getTransform();
+        return { x: e + a * x, y: f + a * 170 };
+      }, x);
+      await canvas.click({ position });
+      await tab.locator(`[data-selection="${ids[name]}"][data-revision="0"][aria-busy="false"]`).waitFor();
+    }
+    await hit(123, "Turn 0");
+    await hit(124, "Paper");
+    await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform(), box = c.getBoundingClientRect();
+      for (let i = 0; i < 10; i++)
+        c.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true,
+          deltaY: -5, clientX: Math.round(box.left + e + 120), clientY: Math.round(box.top + f + 170) }));
+    });
+    await tab.waitForFunction(c => Math.abs(c.getContext("2d").getTransform().a - 2) < 0.00001, await canvas.elementHandle());
+    await hit(121, "Turn 0");
+    await hit(122, "Paper");
+  });
+}
+
 // Outside the emoji every pixel matches Core. Core's marks say where each one goes.
 async function paintEmoji(browser, engine) {
   const want = [...await readFile(capture + "/overlap-emoji.rgba")];
@@ -16559,6 +16604,7 @@ async function paintOverlap(browser, engine) {
   await paintFaces(browser, engine, "decorations");
   await paintFaces(browser, engine, "lists");
   await paintFaces(browser, engine, "loose");
+  await paintTurnedText(browser, engine);
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
