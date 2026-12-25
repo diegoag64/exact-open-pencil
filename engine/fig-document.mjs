@@ -807,6 +807,7 @@ async function drawPageFrames(page, rasterizer) {
 
 async function render(rows) {
   const images = [], clearedImages = [];
+  let fontsReady = !installedFonts;
   for (const row of rows) {
     if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
     // Bounds, budget and raster must see the same glyph ink. A fixed text
@@ -816,7 +817,11 @@ async function render(rows) {
     await withHeadlessExport(async (renderer, ck) => {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();
-      if (installedFonts) await prepareGraphFonts(graph, ids, { treatUnknownCoverageAsMissing: true });
+      if (!fontsReady) {
+        fontsReady = true;
+        const drawn = rows.filter(row => !rendered.has(row.id) && graph.getNode(row.id).visible);
+        await prepareGraphFonts(graph, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
+      }
       await renderer.prepareForExport(graph, node.parentId, ids);
       withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
         const bounds = exportBounds(graph, ids);
