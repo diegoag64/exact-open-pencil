@@ -15316,6 +15316,11 @@ async function labelNodeLink(browser, engine) {
       assert.deepEqual(links, linked ? [[1, 2, "NODE", true]] : []);
     };
     await check(true);
+    await canvas.click({ position });
+    const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+    await x.fill("11");
+    await x.press("Enter");
+    await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
     await canvas.dblclick({ position });
     await input.waitFor();
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
@@ -15327,19 +15332,30 @@ async function labelNodeLink(browser, engine) {
       await tab.keyboard.insertText("fast.invalid");
       await tab.keyboard.press(key);
       await tab.evaluate(() => window.releaseLink());
-      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      const dirty = key === "Enter";
+      await tab.locator(`[data-revision="1"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
       await check(true);
       await input.waitFor();
     }
     await tab.keyboard.press("ControlOrMeta+k");
     await tab.waitForFunction(el => el.disabled && el.value === "Destination", await field.elementHandle());
     await tab.getByRole("button", { name: "Remove link" }).click();
-    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
     await check(false);
     await tab.keyboard.press("Escape");
     await tab.getByTestId("undo").click();
-    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
     await check(true);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await holdLinkDraft(tab);
+    await tab.keyboard.press("ControlOrMeta+k");
+    await tab.waitForFunction(() => !!window.releaseLink);
+    await tab.keyboard.insertText("blocked.invalid");
+    await tab.keyboard.press("ControlOrMeta+t");
+    await tab.evaluate(() => window.releaseLink());
+    await tab.getByTestId("home-new-design").waitFor();
     console.log(engine, "layer link protected before layout on Enter and Save, shown by name, removed and restored");
   }, { persistent: true });
 }

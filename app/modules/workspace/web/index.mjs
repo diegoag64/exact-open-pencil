@@ -1573,7 +1573,7 @@ class Workspace {
     };
     input.addEventListener("compositionend", e => selection.endComposition(e.data));
     input.onselectionchange = () => {
-      if (selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
+      if (this.textSelection === selection && selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
@@ -2004,7 +2004,12 @@ class Workspace {
         // can only be removed, never replaced by typing a URL.
         if (toggle === "link" && input !== "") {
           const offset = start === end ? 0 : start;
-          if (this.state.layerLinks?.some(span => span.start <= offset && offset < span.end)) continue;
+          if (this.state.layerLinks?.some(span => span.start <= offset && offset < span.end)) {
+            // Keep the queue alive until the command that submitted the
+            // draft can attach its Save or tab change to this run.
+            await Promise.resolve();
+            continue;
+          }
         }
         // A reserved Tab can resolve to a plain paragraph after a caret
         // move or list removal. Hand it back to canvas navigation.
