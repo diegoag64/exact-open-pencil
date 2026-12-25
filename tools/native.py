@@ -59,7 +59,9 @@ window.exchange = async message => {
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
-        engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))"))
+        engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
+                          .replace('let files = FontFile.list(query["family"])',
+                                   'let files = ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-fallback") == true ? [] : FontFile.list(query["family"])'))
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
@@ -1028,7 +1030,7 @@ const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) 
   console.log(JSON.stringify({ path: url.pathname, headers: Object.fromEntries(request.headers) }));
   await Bun.sleep(Number(process.env.DELAY));
   if (process.env.LARGE && url.pathname.includes("/roboto-mono:")) return new Response(new Uint8Array(9 * 1024 * 1024));
-  const file = await fontsource("https:/" + url.pathname + url.search, "tests/fixtures/fonts");
+  const file = await fontsource("https:/" + url.pathname + url.search, "tests/fixtures/fonts", process.env.FALLBACK);
   return file ? new Response(file.body, { headers: { "Content-Type": file.type, "Set-Cookie": "seen=1" } }) : new Response(null, { status: 404 });
 } });
 console.log(server.port);
@@ -1066,6 +1068,7 @@ console.log(server.port);
         else:
             assert asked and len({request["path"] for request in asked}) == len(asked), asked
             compare_lines(target, work, ("online", "online-off"), [0])
+    verify_fallbacks(product, work, script)
     verify_font_cache(product, work)
     target = work / "online-setting"
     target.mkdir()
@@ -1077,6 +1080,39 @@ console.log(server.port);
         report = json.loads((target / (trial + ".json")).read_text())
         assert (target / "online.txt").read_text() == expected
         assert ("✓  Online fonts" in report["texts"]) == (expected == "on"), report["texts"]
+
+
+def verify_fallbacks(product, work, script):
+    """Exercise the Mac-only action with no installed fonts and no open document."""
+    target = work / "fallbacks"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    (target / "language.txt").write_text("en")
+    def press(name, expected):
+        trial = "welcome-fallback-" + name
+        launch(product, target, trial, "press:settings-open;wait:650;press:settings-fallbacks;wait:4500", "light")
+        texts = json.loads((target / (trial + ".json")).read_text())["texts"]
+        assert "Fallback packs" in texts and expected in texts, texts
+        return texts
+
+    texts = press("disabled", "Online fonts")
+    assert "Could not download fallback fonts." not in texts and "Fallback fonts downloaded." not in texts
+    (target / "online.txt").write_text("on")
+    press("offline", "Could not download fallback fonts.")
+    server = subprocess.Popen([runtime(), "-e", script], cwd=SOURCE, stdout=subprocess.PIPE, text=True,
+                              env={**os.environ, "STAND_IN": str(ROOT / "tools/file/fontsource.mjs"), "DELAY": "0",
+                                   "FALLBACK": "1"})
+    try:
+        os.environ["WITNESS_FONTS"] = "http://127.0.0.1:" + server.stdout.readline().strip()
+        texts = press("download", "Fallback fonts downloaded.")
+        assert not any(text.startswith("0 fonts") for text in texts), texts
+    finally:
+        del os.environ["WITNESS_FONTS"]
+        server.terminate()
+        asked = [json.loads(line)["path"] for line in server.stdout]
+    for family in ("noto-sans-sc", "noto-naskh-arabic"):
+        assert any("/" + family + ":" in path for path in asked), asked
+    press("cached", "Fallback fonts downloaded.")
 
 
 def verify_font_cache(product, work):
@@ -2014,13 +2050,13 @@ def verify_limit_tabs(product, folder):
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
     # Native popup buttons may be skipped when Full Keyboard Access is off.
-    order = ["settings-online-fonts", "settings-clear-fonts", "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
-    for steps in range(1, 11):
+    order = ["settings-online-fonts", "settings-clear-fonts", "settings-fallbacks", "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
+    for steps in range(1, 12):
         name = "welcome-limit-tabs-" + str(steps)
         launch(product, work, name, "press:settings-open;wait:550;" + "tab;wait:100;" * steps + "wait:200")
         focus = json.loads((work / (name + ".json")).read_text())["focused_test_id"]
         if steps == 1 and focus == "settings-theme":
-            order = ["settings-theme", "settings-motion", *order[:2], "settings-zoom-speed", *order[2:]]
+            order = ["settings-theme", "settings-motion", *order[:3], "settings-zoom-speed", *order[3:]]
         assert focus == order[steps - 1], (steps, focus)
         if steps == len(order):
             break

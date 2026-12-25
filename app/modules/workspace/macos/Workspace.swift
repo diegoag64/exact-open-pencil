@@ -25,6 +25,36 @@ private final class Drawing: LocalWorkspace_DrawingView {
     context.evaluateScript(source)
     return context.objectForKeyedSubscript("PencilLocale")
   }()
+  // Settings also works from Home, without an open document. A temporary
+  // engine runs the same installed-first lookup without editing any tab.
+  private var fallbackEngine: Engine?
+  private func downloadFallbacks() {
+    guard fallbackEngine == nil, OnlineFonts.allowed else { return }
+    let engine = Engine()
+    fallbackEngine = engine
+    try? emitFallbackStatus("busy")
+    Task { [weak self] in
+      defer { engine.close() }
+      var ready = false
+      do {
+        try await engine.start()
+        guard self?.fallbackEngine === engine else { return }
+        ready = try await engine.request(["op": "fallbacks"])
+      } catch { }
+      guard let self, fallbackEngine === engine else { return }
+      fallbackEngine = nil
+      try? emitFallbackStatus(ready ? "done" : "failed")
+      refreshCache()
+    }
+  }
+  private func stopFallbacks() {
+    guard let engine = fallbackEngine else { return }
+    fallbackEngine = nil
+    engine.stopOnlineFonts()
+    engine.close()
+    try? emitFallbackStatus("")
+  }
+
   private var cacheLanguage = "en"
   private var watchingCache = false
   private var cacheNote = ""
@@ -126,6 +156,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
+    try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     cacheLanguage = code
     try? emitFontCacheLabels(module.forProperty("fontCacheLabels")?.forProperty(code)?.toString() ?? "")
     refreshCache()
@@ -215,7 +246,12 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setRecentView(let value) = command { board.setRecentView(value); return }
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
-    if case .setOnlineFonts(let value) = command { board.setOnlineFonts(value); return }
+    if case .downloadFallbacks = command { downloadFallbacks(); return }
+    if case .setOnlineFonts(let value) = command {
+      if value == "off" { stopFallbacks() }
+      board.setOnlineFonts(value)
+      return
+    }
     if case .watchFontCache(let shown) = command {
       watchingCache = shown
       cacheNote = ""
@@ -268,7 +304,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         board.toggleMinimap(nil)
         board.window?.makeFirstResponder(board)
       case .toggleUI: board.toggleUI()
-      case .keepFonts, .toggleCanvasAid, .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setOnlineFonts, .allowSystemFonts, .watchFontCache, .clearFontCache, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
+      case .downloadFallbacks, .keepFonts, .toggleCanvasAid, .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setOnlineFonts, .allowSystemFonts, .watchFontCache, .clearFontCache, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate: break
       case .closeTab(let fromMenu):
         if fromMenu {
@@ -306,6 +342,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
   }
   override func destroy() {
+    stopFallbacks()
     NotificationCenter.default.removeObserver(self)
     watchingCache = false
     cacheUpdate?.cancel()

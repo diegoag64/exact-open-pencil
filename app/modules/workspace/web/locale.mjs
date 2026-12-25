@@ -919,6 +919,20 @@ export const fontCacheLabels = {
   "ru": "Кэш загрузок|Очистить кэш|Кэш загруженных шрифтов очищен.|Не удалось очистить кэш загруженных шрифтов.",
   "zh-CN": "下载缓存|清除缓存|已清除下载的字体缓存。|无法清除下载的字体缓存。"
 };
+export const fallbackLabels = {
+  "en": "Fallback packs|Download CJK and Arabic fallbacks before opening files that need them.|Download|Fallback fonts downloaded.|Could not download fallback fonts.",
+  "ar": "حزم الخطوط البديلة|تنزيل الخطوط البديلة لـ CJK والعربية قبل فتح الملفات التي تحتاج إليها.|تنزيل|تم تنزيل الخطوط البديلة.|تعذّر تنزيل الخطوط البديلة.",
+  "de": "Fallback-Pakete|CJK- und Arabisch-Fallbacks vor dem Öffnen von Dateien herunterladen, die sie benötigen.|Herunterladen|Fallback-Schriften heruntergeladen.|Fallback-Schriften konnten nicht heruntergeladen werden.",
+  "es": "Paquetes de respaldo|Descarga respaldos CJK y árabes antes de abrir archivos que los necesiten.|Descargar|Fuentes de respaldo descargadas.|No se pudieron descargar las fuentes de respaldo.",
+  "fr": "Packs de secours|Téléchargez les polices de secours CJK et arabes avant d’ouvrir les fichiers qui en ont besoin.|Télécharger|Polices de secours téléchargées.|Impossible de télécharger les polices de secours.",
+  "it": "Pacchetti di fallback|Scarica fallback CJK e arabi prima di aprire file che li richiedono.|Scarica|Font di fallback scaricati.|Impossibile scaricare i font di fallback.",
+  "ja": "フォールバックパック|必要なファイルを開く前に、CJKとアラビア語のフォールバックをダウンロードします。|ダウンロード|フォールバックフォントをダウンロードしました。|フォールバックフォントをダウンロードできませんでした。",
+  "ko": "대체 글꼴 팩|CJK 및 아랍어 대체 글꼴이 필요한 파일을 열기 전에 미리 다운로드합니다.|다운로드|대체 글꼴을 다운로드했습니다.|대체 글꼴을 다운로드할 수 없습니다.",
+  "pl": "Pakiety zapasowe|Pobierz zapasowe czcionki CJK i arabskie przed otwarciem plików, które ich wymagają.|Pobierz|Pobrano czcionki zapasowe.|Nie udało się pobrać czcionek zapasowych.",
+  "pt-BR": "Pacotes de fallback|Baixe os fallbacks de CJK e árabe antes de abrir arquivos que precisem deles.|Baixar|Fontes de fallback baixadas.|Não foi possível baixar as fontes de fallback.",
+  "ru": "Резервные наборы|Загрузите резервные CJK- и арабские шрифты перед открытием файлов, которым они нужны.|Загрузить|Резервные шрифты загружены.|Не удалось загрузить резервные шрифты.",
+  "zh-CN": "后备字体包|在打开需要这些字体的文件前，下载 CJK 和阿拉伯语后备字体。|下载|后备字体已下载。|无法下载后备字体。"
+};
 export const keepLabels = {
   "en": "Keep downloaded fonts|Ask the browser not to remove them when storage runs low. Some browsers ask you first.|Keep|Kept|The browser may still remove downloaded fonts when storage runs low.",
   "ar": "الاحتفاظ بالخطوط التي تم تنزيلها|يطلب من المتصفح عدم حذفها عند امتلاء التخزين. بعض المتصفحات تسألك أولًا.|احتفاظ|محفوظة|قد يحذف المتصفح الخطوط التي تم تنزيلها عند امتلاء التخزين.",

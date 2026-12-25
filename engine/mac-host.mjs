@@ -5,7 +5,7 @@ import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
 import { dispatch, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
 import { fontManager } from "@open-pencil/core/text";
-import { downloadThroughHost } from "./online-fonts.mjs";
+import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
@@ -46,6 +46,19 @@ function traceRows(rows) {
 // Clear invalidates provider lists in open documents too. A late write
 // from the previous store cannot repopulate the cleared directory.
 let cacheVersion;
+// Core returns before the files are stored. Settings owns a short-lived
+// engine, so keep it alive until its final writes reach the host.
+const writing = new Set();
+let writeFailed = false;
+function storeWrite(promise) {
+  writing.add(promise);
+  const done = result => {
+    writing.delete(promise);
+    if (result !== "stored") writeFailed = true;
+  };
+  promise.then(done, done);
+  return promise;
+}
 function useFontCache(version) {
   if (cacheVersion === version) return;
   cacheVersion = version;
@@ -55,17 +68,26 @@ function useFontCache(version) {
     async getItem(key) {
       try { return JSON.parse(await send(key)); } catch { return null; }
     },
-    setItem: (key, value) => send(key, JSON.stringify(value)),
+    setItem: (key, value) => storeWrite(send(key, JSON.stringify(value))),
     async getItemRaw(key) {
       const data = await send(key);
       return data ? Uint8Array.from(atob(data), c => c.charCodeAt(0)) : null;
     },
-    setItemRaw: (key, bytes) => send(key, encode(bytes)),
+    setItemRaw: (key, bytes) => storeWrite(send(key, encode(bytes))),
   });
 }
 
 window.exchange = async (message) => {
   useFontCache(message.fontCacheVersion);
+  if (message.op === "fallbacks") {
+    if (!message.onlineFonts) return "false";
+    allowOnlineFonts(true);
+    // This context is created for this one action and hosts no document.
+    self.loadingFallbackPack = true;
+    const pack = await fontManager.ensureFallbackPack();
+    await Promise.allSettled(writing);
+    return JSON.stringify(Boolean(!writeFailed && pack.cjk?.length && pack.arabic?.length));
+  }
   if (message.op === "open") {
     message.data = Uint8Array.from(atob(message.data), (v) => v.charCodeAt(0)).buffer;
   }

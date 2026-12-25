@@ -182,6 +182,17 @@ def bundle(work, engine, fixed, entry, output):
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)
+    if entry == "mac-host.mjs":
+        # Core uses no characters for a whole pack. Its default subset list
+        # omits the scripts being requested. Supply script hints only for
+        # subset selection, keeping the empty coverage that loads all shards.
+        script = engine / output
+        source = script.read_text()
+        lookup = "subsets: webFontSubsetsForText(characters),"
+        if source.count(lookup) != 1:
+            raise ValueError("Check Core's fallback pack subset selection")
+        script.write_text(source.replace(lookup,
+            'subsets: webFontSubsetsForText(characters || (self.loadingFallbackPack ? "中あ한ا" : "")),'))
     for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
                   "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
                   "core/assets/InterVariable-Italic.ttf", "core/assets/Inter-SemiBold.ttf", "core/assets/CaveatVariable.woff2",

@@ -20,7 +20,7 @@ actor FontCache {
             data.count <= limit else { return nil }
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try data.write(to: url, options: .atomic)
-      return nil
+      return "stored"
     }
     let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
     guard info.isRegularFile == true, let size = info.fileSize, size <= limit else { return nil }
