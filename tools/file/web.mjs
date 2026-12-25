@@ -14009,6 +14009,51 @@ async function paintShared(browser, engine) {
   }, { persistent: true });
 }
 
+// Shaders and ordinary images can share stored bytes on one page.
+async function paintMix(browser, engine) {
+  const seen = {};
+  let gpu;
+  const saved = engine + "-mix-saved";
+  for (const name of ["apart", "mix", saved]) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      assert.equal(await tab.locator(".layers button").count(), 6, engine + " " + name + " layers");
+      const read = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        // Stay a pixel inside each 40 by 20 layer.
+        return Array.from({ length: 6 }, (_, i) => [...ctx.getImageData(
+          Math.round(e + (60 * i + 1) * a), Math.round(f + a), Math.round(38 * a), Math.round(18 * a)).data]);
+      });
+      seen[name] = await read();
+      // An edit redraws the page. Undo must bring back the same pixels.
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.waitForFunction(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+      const again = await read();
+      for (const [i, pixels] of again.entries())
+        assert(pixels.join() === seen[name][i].join(), [engine, name, "layer", i, "after undo"].join(" "));
+      if (name !== "mix") return;
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
+    }, { persistent: true });
+  }
+  const [photo, aurora, swirl, twin, bent, last] = seen.mix.map(pixels => pixels.join());
+  console.log(engine, "mixed shaders and images", gpu, seen.mix.map(pixels => pixels.slice(0, 4)));
+  assert.deepEqual([seen.mix[0].slice(0, 4), seen.mix[0].slice(-4)], [[0, 255, 0, 255], [0, 0, 255, 255]]);
+  assert(last === photo, engine + " last photo");
+  assert(twin === aurora, engine + " twin Aurora");
+  assert.equal(aurora !== photo, gpu, engine + " Aurora");
+  assert.equal(swirl !== photo && swirl !== aurora, gpu, engine + " Swirl");
+  assert.equal(bent !== photo, gpu, engine + " bent photo");
+  for (const name of ["apart", saved]) for (const [i, pixels] of seen.mix.entries())
+    assert(pixels.join() === seen[name][i].join(), [engine, "layer", i, "differs in", name].join(" "));
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15218,6 +15263,7 @@ async function paintOverlap(browser, engine) {
   await paintStaleFrame(browser, engine);
   await paintAurora(browser, engine);
   await paintShared(browser, engine);
+  await paintMix(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

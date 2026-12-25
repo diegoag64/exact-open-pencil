@@ -263,4 +263,6 @@
 
 [Drain pending tiles before sampling overlap](../evidence/0205.md#drain-pending-tiles-before-sampling-overlap) checks the reference scene before the pixel comparisons.
 
-Next in step 1, check simultaneous shader and image use on one page.
+[Use one image for shaders and photos on the same page](../evidence/0205.md#use-one-image-for-shaders-and-photos-on-the-same-page) checks six layers against separate images, through an edit, undo and a saved copy.
+
+Next in step 1, check a layer with both a shader fill and a shader effect.

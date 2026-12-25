@@ -878,6 +878,34 @@ const twinCard = shared.createNode("RECTANGLE", shared.addPage("Twin").id, {
 shared.updateNode(twinCard.id, { pluginData: withShaderPaints(twinCard, twinCard.fills, [twin.shader]) });
 await Bun.write(path + "-shared.fig", (await figFormat.writeDocument(shared)).data);
 
+// One page draws two Auroras, a Swirl and a distorted photo between two plain
+// photos. In "mix" every shader starts from the photo's own bytes, so the FIG
+// stores one image. In "apart" each starts from its own. Both must look alike.
+for (const name of ["mix", "apart"]) {
+  const scene = new SceneGraph(), scenePage = scene.getPages()[0].id;
+  scene.images.set(posterHash, posterBytes);
+  let place = 0;
+  const add = (label, fills, effects = []) => scene.createNode("RECTANGLE", scenePage,
+    { name: label, x: 60 * place++, width: 40, height: 20, fills, effects });
+  const poster = image => {
+    const pixels = posterPixels.slice();
+    if (name === "apart") pixels[0] = place;
+    scene.images.set(image, encodeImage(ck, { width: 40, height: 20, pixels }));
+  };
+  add("Photo", [imageFill(posterHash)]);
+  for (const type of ["Aurora", "Swirl", "Aurora"]) {
+    const { paint, shader } = createShaderPaint({ components: [{ type }] });
+    poster(shader.image);
+    const card = add(type, [paint]);
+    scene.updateNode(card.id, { pluginData: withShaderPaints(card, [paint], [shader]) });
+  }
+  const { effect, shader } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+  const bent = add("Bent photo", [imageFill(posterHash)], [effect]);
+  scene.updateNode(bent.id, { pluginData: withShaderPaints(bent, bent.fills, [shader], [effect]) });
+  add("Last photo", [imageFill(posterHash)]);
+  await Bun.write(path + "-" + name + ".fig", (await figFormat.writeDocument(scene)).data);
+}
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],
