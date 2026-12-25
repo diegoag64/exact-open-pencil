@@ -527,7 +527,7 @@ final class Board: NSView, NSTextFieldDelegate {
     override func accessibilityPerformIncrement() -> Bool { adjust?(5) ?? false }
     override func accessibilityPerformDecrement() -> Bool { adjust?(-5) ?? false }
     override func keyDown(with event: NSEvent) {
-      if let board = superview as? Board, board.traverseDividers(event, from: self) { return }
+      if let board = superview as? Board, board.traverseStops(event, from: self) { return }
       guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else {
         super.keyDown(with: event)
         return
@@ -2256,14 +2256,18 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   // Exact traverses the workspace as one view. Keep its internal Tab stops local.
-  private func traverseDividers(_ event: NSEvent, from view: NSView) -> Bool {
+  // Exact moves between its own views only. From the canvas, Tab visits the
+  // buttons of the font notice, then the dividers, then the toolbar.
+  var noticeStops: (() -> [NSView])?
+  func traverseStops(_ event: NSEvent, from view: NSView) -> Bool {
+    let stops: [NSView] = (noticeStops?() ?? []) + handles.prefix(dividers.count).map { $0 }
     guard event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
-          let window, window.firstResponder === view, !dividers.isEmpty else { return false }
+          let window, window.firstResponder === view, !stops.isEmpty else { return false }
     let backwards = event.modifierFlags.contains(.shift)
     if view === self && backwards { return false }
-    let next = (handles.firstIndex(where: { $0 === view }) ?? -1) + (backwards ? -1 : 1)
+    let next = (stops.firstIndex(where: { $0 === view }) ?? -1) + (backwards ? -1 : 1)
     if next < 0 { window.makeFirstResponder(self) }
-    else if next < dividers.count { window.makeFirstResponder(handles[next]) }
+    else if next < stops.count { window.makeFirstResponder(stops[next]) }
     else { focusToolbar?(active) }
     return true
   }
@@ -2369,7 +2373,7 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     if event.keyCode == 48 && selectionKey(event) { return }
-    if traverseDividers(event, from: self) { return }
+    if traverseStops(event, from: self) { return }
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
@@ -3226,6 +3230,7 @@ final class Board: NSView, NSTextFieldDelegate {
     state = nil
     paneNames = nil
     fontsChanged = nil
+    noticeStops = nil
     formatEditor = nil
     documentStatus = nil
     tourStatus = nil

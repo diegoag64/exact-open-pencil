@@ -3773,8 +3773,26 @@ extension Board {
       print("font notice after", notice.isHidden, frame.minY, window.firstResponder === self, state?.revision ?? -1)
       return
     }
+    // Tab goes from the canvas through the buttons, and Return presses one.
+    func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) {
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+    }
     let closed = notice.frame.height
-    try await press("font-status-toggle")
+    window.makeFirstResponder(self)
+    for id in ["font-status-select", "font-status-retry", "font-status-toggle"] {
+      key(48, "\t")
+      guard window.firstResponder === button(id) else { throw Failure("Tab did not reach " + id) }
+    }
+    key(48, "\t", [.shift])
+    guard window.firstResponder === button("font-status-retry") else { throw Failure("Shift Tab in the notice") }
+    key(48, "\t")
+    key(36, "\r")
+    try await settle()
+    workspace.layoutSubtreeIfNeeded()
+    guard let strip = workspace.hitTest(workspace.convert(CGPoint(x: 300, y: 10), to: workspace.superview)),
+          strip.isDescendant(of: notice), workspace.registeredDraggedTypes.contains(.fileURL) else { throw Failure("Drop on the notice") }
     print("font notice", String(data: try JSONEncoder().encode(texts()), encoding: .utf8)!)
     guard frame.minY == notice.frame.height, frame.minY > closed, texts().count > 1,
           button("font-status-toggle").isAccessibilityExpanded() else { throw Failure("Notice list") }
@@ -3791,6 +3809,17 @@ extension Board {
     try await settle()
     workspace.layoutSubtreeIfNeeded()
     guard !notice.isHidden, texts().count > 1, state?.dirty == false else { throw Failure("Notice after return") }
+    // Then the split divider, and the toolbar after the last stop.
+    split(down: false)
+    try await settle()
+    workspace.layoutSubtreeIfNeeded()
+    window.makeFirstResponder(self)
+    for _ in 0..<4 { key(48, "\t") }
+    guard window.firstResponder === handles[0] else { throw Failure("Tab did not reach the divider") }
+    key(48, "\t")
+    try await Task.sleep(nanoseconds: 300_000_000)
+    guard let next = window.firstResponder as? NSView, !next.isDescendant(of: workspace) else { throw Failure("Tab did not leave") }
+    window.makeFirstResponder(self)
     toggleUI()
     workspace.layoutSubtreeIfNeeded()
     guard !notice.isHidden, frame.minY > 0 else { throw Failure("Notice without panels") }

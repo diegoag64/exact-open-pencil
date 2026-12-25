@@ -27,9 +27,25 @@ final class WorkspaceView: NSView {
     notice.select = { [weak board] in board?.selectFontLayers() }
     notice.retry = { [weak board] in board?.retryFonts() }
     notice.toggle = { [weak board] in board?.toggleFonts() }
+    board.noticeStops = { [weak notice] in
+      guard let notice, !notice.isHidden else { return [] }
+      return notice.buttons
+    }
+    for button in notice.buttons {
+      button.traverse = { [weak board, weak button] event in
+        guard let board, let button else { return false }
+        return board.traverseStops(event, from: button)
+      }
+    }
+    // A design dropped on the notice opens like one dropped on the canvas.
+    registerForDraggedTypes([.fileURL])
     board.fontsChanged = { [weak self] in self?.refresh() }
   }
   required init?(coder: NSCoder) { nil }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { board.draggingEntered(sender) }
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { board.draggingUpdated(sender) }
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { board.performDragOperation(sender) }
 
   override var isFlipped: Bool { true }
   // Exact focuses the view it was given.
@@ -64,10 +80,21 @@ final class WorkspaceView: NSView {
   }
 }
 
+private final class NoticeButton: NSButton {
+  var traverse: ((NSEvent) -> Bool)?
+  override var acceptsFirstResponder: Bool { true }
+  override func keyDown(with event: NSEvent) {
+    if traverse?(event) == true { return }
+    let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+    if plain, !event.isARepeat, [36, 76].contains(event.keyCode) { performClick(nil) }
+    else { super.keyDown(with: event) }
+  }
+}
+
 private final class FontNotice: NSView {
   var select, retry, toggle: (() -> Void)?
   private let headline = NSTextField(wrappingLabelWithString: "")
-  private let buttons = (0..<3).map { _ in NSButton(title: "", target: nil, action: nil) }
+  let buttons = (0..<3).map { _ in NoticeButton(title: "", target: nil, action: nil) }
   private let scroll = NSScrollView()
   private let list = FlippedView()
   private var rows = [(face: NSTextField, layers: NSTextField)]()
