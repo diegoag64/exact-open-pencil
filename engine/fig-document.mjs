@@ -891,8 +891,9 @@ async function prepareReplacement(renderer, { id, start, end, text }) {
 
 // A draft replaces the full selection. It owns no revision, undo entry,
 // saved glyph cache or page bitmap. The host discards it on cancellation.
-async function draftLabel(node, text) {
-  if (typeof text !== "string" || !text.isWellFormed()) throw Error("Invalid text draft");
+async function draftLabel(node, { text, start = text?.length, end = start }) {
+  if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) || !Number.isInteger(end) ||
+      start < 0 || end < start || end > text.length) throw Error("Invalid text draft");
   return withHeadlessExport(async (renderer, kit) => {
     const id = node.id;
     const prepared = await prepareReplacement(renderer, { id, start: 0, end: node.text.length, text });
@@ -902,12 +903,15 @@ async function draftLabel(node, text) {
     editor.setRenderer(renderer);
     try {
       editor.start(label);
-      const caret = editor.getCaretRect();
-      if (!bounds) return { caret, images: [] };
+      editor.state.selectionAnchor = start;
+      editor.state.cursor = end;
+      const caret = start === end ? editor.getCaretRect() : null;
+      const rects = editor.getSelectionRects();
+      if (!bounds) return { caret, rects, images: [] };
       const data = withTextInkMeasurer(text => renderer.measureTextInk(text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
-      return { caret, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+      return { caret, rects, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
     } finally {
       editor.stop();
     }
@@ -1106,7 +1110,7 @@ export async function dispatch(message, rasterizer) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
         !editableLabel(node, current.page)) throw Error("Invalid text selection");
-    if (message.op === "draftText") return draftLabel(node, message.text);
+    if (message.op === "draftText") return draftLabel(node, message);
     return withHeadlessExport(async (renderer, kit) => {
       const editor = new TextEditor(kit);
       editor.setRenderer(renderer);

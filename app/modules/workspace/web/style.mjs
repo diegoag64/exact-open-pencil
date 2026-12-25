@@ -1,5 +1,6 @@
 export const style = `
 * { box-sizing:border-box }
+.label-input { position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; pointer-events:none; font-size:16px }
 :host {
   --panel:light-dark(#ffffff,#2a2a2a);
   --surface:light-dark(#1f2328,#f0f0f0);

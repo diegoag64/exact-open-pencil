@@ -285,7 +285,7 @@ function paintTiles(pane, ctx, snapshot, rows, images, moving, selection, wide, 
 
 // Collect overlay placements alongside the bitmaps so a later sibling
 // cannot cover the outline of an earlier selection.
-function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide) {
+function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, draft) {
   const layers = color && wide ? [] : null;
   // The pane camera is a positive uniform scale and translation.
   // Cull the exported ink, including overflow, independently of overlays.
@@ -299,7 +299,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide) 
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
-    const raster = images.get(row.id);
+    const raster = draft?.ready && draft.id === row.id ? draft.raster : images.get(row.id);
     if (raster) {
       const { bitmap, dx, dy } = raster;
       const u = x + dx, v = y + dy;
@@ -838,7 +838,7 @@ class Workspace {
     // WebKit can target the shadow host itself for a canvas clipboard command.
     this.host.oncopy = this.host.oncut = this.host.onpaste = event => {
       const selection = this.textSelection;
-      if (!selection || root.activeElement !== selection.canvas || !event.clipboardData || event.defaultPrevented) return;
+      if (!selection || selection.changed || root.activeElement !== selection.input || !event.clipboardData || event.defaultPrevented) return;
       let text = "";
       if (event.type === "paste") {
         text = event.clipboardData.getData("text/plain");
@@ -848,8 +848,10 @@ class Workspace {
         event.clipboardData.setData("text/plain", selection.text);
       }
       event.preventDefault();
-      if (event.type !== "copy")
+      if (event.type !== "copy") {
         this.apply({ kind: "replaceText", id: this.state.textTarget, start: 0, end: selection.text.length, text });
+        selection.canvas.focus({ preventScroll: true });
+      }
     };
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
@@ -974,7 +976,7 @@ class Workspace {
     this.refreshShelf();
     this.beforeUnload = (event) => {
       const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
-      if (working || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      if (working || this.textSelection?.changed || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -1212,14 +1214,94 @@ class Workspace {
     return [failure.earlier && this.failureText(failure.earlier), this.documentErrors[failure.kind], failure.message]
       .filter(Boolean).join(" ");
   }
-  clearTextSelection() {
-    this.selectingText = null;
-    if (!this.textSelection) return;
-    this.textSelection = null;
+  startLabelInput(canvas, id, result) {
+    const input = document.createElement("textarea");
+    input.className = "label-input";
+    input.tabIndex = -1;
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", this.selected().name);
+    const selection = this.textSelection = { canvas, id, input, ...result };
+    // Keep the original selection outside the textarea. The first input
+    // replaces it, and subsequent native edits belong to the same draft.
+    input.oninput = () => {
+      selection.changed = true;
+      this.previewLabel(selection);
+    };
+    input.onselectionchange = () => {
+      if (selection.changed) this.previewLabel(selection);
+    };
+    input.onkeydown = e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.finishLabelInput();
+        canvas.focus({ preventScroll: true });
+      } else if (!selection.changed && ["Backspace", "Delete"].includes(e.key)) {
+        e.preventDefault();
+        input.oninput();
+      }
+    };
+    input.onblur = () => this.finishLabelInput();
+    this.host.shadowRoot.append(input);
+    input.focus({ preventScroll: true });
     this.paint();
+  }
+  async previewLabel(selection) {
+    const { input, id } = selection;
+    selection.next = { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
+      text: input.value, start: input.selectionStart, end: input.selectionEnd };
+    if (selection.drawing) return;
+    selection.drawing = true;
+    const worker = this.worker;
+    try {
+      while (this.textSelection === selection && selection.next) {
+        const request = selection.next;
+        selection.next = null;
+        try {
+          // Only one response handler owns the worker. A commit can follow
+          // the reply immediately, without waiting for bitmap decoding.
+          const reply = this.ask(worker, request);
+          worker.draftReply = reply.catch(() => {});
+          let result;
+          try { result = await reply; } finally { delete worker.draftReply; }
+          if (this.textSelection !== selection || selection.next) continue;
+          const raster = (await this.decode(result, true)).get(id);
+          if (this.textSelection !== selection || selection.next) {
+            raster?.bitmap.close();
+            continue;
+          }
+          selection.raster?.bitmap.close();
+          Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
+          this.paint();
+        } catch (error) {
+          if (this.textSelection === selection && !selection.next) this.notice(error.message, true);
+        }
+      }
+    } finally {
+      selection.drawing = false;
+    }
+  }
+  finishLabelInput() {
+    const selection = this.textSelection;
+    this.clearTextSelection();
+    if (selection?.changed && selection.input.value !== selection.text)
+      return this.apply({ kind: "replaceText", id: selection.id, start: 0, end: selection.text.length, text: selection.input.value });
+  }
+  clearTextSelection(repaint = true) {
+    this.selectingText = null;
+    const selection = this.textSelection;
+    if (!selection) return;
+    this.textSelection = null;
+    selection.input.onblur = null;
+    selection.input.remove();
+    selection.raster?.bitmap.close();
+    if (repaint) this.paint();
   }
   async run(action, editing = false, navigating = false) {
     if (this.busy || this.closed) return;
+    if (this.textSelection?.changed) return this.finishLabelInput();
     this.clearTextSelection();
     let followUp, failure;
     this.busy = true;
@@ -1576,6 +1658,9 @@ class Workspace {
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
     }
+    if (this.textSelection && ["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
+        "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name))
+      this.finishLabelInput();
     // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
     if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign"].includes(name) &&
         this.fields.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
@@ -1687,7 +1772,7 @@ class Workspace {
       if (!available) return this.activeCanvas().focus();
       const id = this.active;
       return void this.apply(null, { op: name, revision: this.state.revision }).then(() => {
-        if (!this.closed && this.active === id) this.activeCanvas().focus();
+        if (!this.closed && this.active === id && !this.textSelection) this.activeCanvas().focus();
       });
     }
     if (name === "retryFonts") {
@@ -1714,7 +1799,7 @@ class Workspace {
       const id = this.active;
       return void this.apply(null, { op: name, revision: this.state.revision,
         size: { width: canvas.clientWidth, height: canvas.clientHeight } }).then(() => {
-        if (!this.closed && this.active === id) this.activeCanvas().focus();
+        if (!this.closed && this.active === id && !this.textSelection) this.activeCanvas().focus();
       });
     }
     if (["splitRight", "splitDown", "focusPane", "closePane", "zoomPane"].includes(name)) {
@@ -1781,7 +1866,7 @@ class Workspace {
   // Draw the open page again if fonts arrived since. A busy document does so
   // when it is done, and another tab when it is shown.
   redrawFonts() {
-    if (!this.state || this.state.tour || this.busy || this.drag || this.resizing || this.closed ||
+    if (!this.state || this.state.tour || this.busy || this.drag || this.resizing || this.closed || this.textSelection ||
         this.worker.fontArrivals === this.fontArrivals) return;
     this.redrawing = true;
     this.apply(null, { op: "fonts", revision: this.state.revision }).finally(() => { this.redrawing = false; });
@@ -1889,6 +1974,7 @@ class Workspace {
     port.close();
   }
   ask(worker, message) {
+    if (worker.draftReply) return worker.draftReply.then(() => this.ask(worker, message));
     // A save shows no new pictures, so fonts that arrived since the last request wait.
     if (!["save", "ack"].includes(message.op))
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
@@ -1964,7 +2050,7 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      this.selectingText = this.textSelection = null;
+      this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
       this.closeFileMenu();
@@ -1987,7 +2073,7 @@ class Workspace {
       this.images = tab.images;
       if (tab.saved !== undefined) this.host.dataset.saved = tab.saved;
       this.update(tab.state);
-      if (!focusTab) requestAnimationFrame(() => { if (!this.closed && this.active === id) this.activeCanvas().focus(); });
+      if (!focusTab) requestAnimationFrame(() => { if (!this.closed && this.active === id && !this.textSelection) this.activeCanvas().focus(); });
     } else {
       this.panes.forEach(releaseTiles);
       this.panes.forEach(resetMinimap);
@@ -2666,7 +2752,8 @@ class Workspace {
     let outlines = [];
     if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
-      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide);
+      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide,
+        this.textSelection?.canvas === canvas ? this.textSelection : null);
     }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
@@ -2693,6 +2780,8 @@ class Workspace {
       ctx.translate(row.x, row.y);
       ctx.transform(...this.textSelection.axes);
       ctx.fillStyle = selectionColor;
+      const caret = this.textSelection.caret;
+      if (caret) ctx.fillRect(caret.x, caret.y0, 1.5 / displayScale, caret.y1 - caret.y0);
       ctx.globalAlpha = 0.3;
       for (const r of this.textSelection.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
@@ -3402,8 +3491,7 @@ class Workspace {
           const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
           if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
               this.state.textTarget !== id) return;
-          this.textSelection = { canvas: c, ...result };
-          this.paint();
+          this.startLabelInput(c, id, result);
         } finally {
           this.selectingText = null;
         }
@@ -3512,7 +3600,7 @@ class Workspace {
       }
     };
     c.onpointerdown = (e) => {
-      this.clearTextSelection();
+      this.finishLabelInput();
       this.clearHover();
       if (this.fling) this.cancelWheel();
       // Let contextmenu switch pane and selection in a single worker request.
@@ -3860,7 +3948,7 @@ class Workspace {
       if (e.code === "Space") this.releaseHand();
     };
     c.onblur = e => {
-      if (this.textSelection?.canvas === c || this.selectingText === c) this.clearTextSelection();
+      if (e.relatedTarget !== this.textSelection?.input && this.selectingText === c) this.clearTextSelection();
       if (this.zoomKey?.canvas === c) this.releaseZoom();
       if (this.hand === c) this.releaseHand();
       // A preceding zoom reply can transfer focus during the next press.
@@ -4027,6 +4115,7 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
+    this.clearTextSelection(false);
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("keydown", this.refreshHover);

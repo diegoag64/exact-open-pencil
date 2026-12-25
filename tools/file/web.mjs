@@ -14777,6 +14777,52 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function typeLabel(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 100, y: f + 170 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const contents = () => tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id)[1].text;
+    });
+    const wait = (revision, dirty) => tab.locator(`[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.type("New");
+    await tab.keyboard.press("Enter");
+    await tab.keyboard.insertText("A\u0301 😀");
+    const text = "New\nA\u0301 😀";
+    assert.equal(await input.inputValue(), text);
+    await wait(0, false);
+    assert.equal(await contents(), "Turn 0");
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const { data } = ctx.getImageData(e + 30, f + 94, 28, 140);
+      return data.some((v, i) => i % 4 === 0 && v < 80);
+    }, await canvas.elementHandle());
+    await canvas.screenshot({ path: capture + "/" + engine + "-typing.png" });
+    await tab.keyboard.press("Escape");
+    await wait(1, true);
+    assert.equal(await contents(), text);
+    await tab.getByTestId("undo").click();
+    await wait(2, false);
+    assert.equal(await contents(), "Turn 0");
+    await tab.getByTestId("redo").click();
+    await wait(3, true);
+    assert.equal(await contents(), text);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.keyboard.type("Fast");
+    await input.evaluate(el => el.blur());
+    await wait(4, true);
+    assert.equal(await contents(), "Fast");
+    console.log(engine, "typed and committed on Escape and blur");
+  });
+}
+
 async function selectLabelText(browser, engine) {
   for (const [fixture, x, y, expected] of [
     ["loose", 550, 70, "Happy glyphs\nHappy again"], ["turned", 100, 170, "Turn 0"],
@@ -14807,13 +14853,13 @@ async function selectLabelText(browser, engine) {
     await canvas.dblclick({ position });
     await selected.waitFor();
     assert.equal(await copy(), expected);
-    await canvas.press("Escape");
+    await tab.keyboard.press("Escape");
     await canvas.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
     await canvas.dblclick({ position });
     await selected.waitFor();
     assert.equal(await copy(), expected);
-    await canvas.press("Escape");
+    await tab.keyboard.press("Escape");
     // Cancel before the worker can return the geometry.
     await canvas.evaluate(c => {
       for (const key of ["Enter", "Escape"])
@@ -14829,13 +14875,13 @@ async function selectLabelText(browser, engine) {
     console.log(engine, fixture, "text selection", added);
     assert(added > 1000);
     await canvas.screenshot({ path: capture + "/" + engine + "-" + fixture + "-selected.png" });
-    await canvas.press("Escape");
+    await tab.keyboard.press("Escape");
     await selected.waitFor();
     assert.equal(await copy(), null);
     assert.equal(await blue(), initial);
     await canvas.press("Enter");
     await selected.waitFor();
-    await canvas.evaluate(c => c.blur());
+    await canvas.evaluate(c => c.getRootNode().activeElement.blur());
     assert.equal(await copy(), null);
     assert.equal(await blue(), initial);
     if (fixture === "turned") {
@@ -14907,7 +14953,7 @@ async function mirroredLabel(browser, engine) {
       root.getSelection?.()?.removeAllRanges();
       window.addEventListener("copy", e => {
         e.stopImmediatePropagation();
-        window.copyRoute = e.isTrusted && e.composedPath().includes(root.host) && root.activeElement === c;
+        window.copyRoute = e.isTrusted && e.composedPath().includes(root.host) && root.activeElement?.matches("textarea.label-input");
       }, { capture: true, once: true });
     });
     await tab.keyboard.press("ControlOrMeta+c");
@@ -17050,6 +17096,7 @@ async function paintOverlap(browser, engine) {
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
+  await typeLabel(browser, engine);
   await selectLabelText(browser, engine);
   await labelClipboard(browser, engine);
   await mirroredLabel(browser, engine);
