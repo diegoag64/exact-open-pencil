@@ -2266,7 +2266,8 @@ class Workspace {
         // A decode failure follows a committed edit. Only restore the
         // draft if the worker refused it before the projection changed.
         if (draft && !this.closed && this.state === before && this.state.textTarget === draft.id)
-          this.startLabelInput(draft.canvas, draft.id, { text: draft.text, axes: draft.axes, rects: [] }, intent.text);
+          this.startLabelInput(draft.canvas, draft.id, { text: draft.text, axes: draft.axes, rects: [],
+            direction: draft.direction, plain: draft.plain }, intent.text);
         throw error;
       } finally {
         if (clearingGuide) this.clearingGuide = null;
