@@ -180,14 +180,18 @@ test("card labels can be selected but cannot become top-level edits", () => {
   equal(send(a, select(label.id)).selection, [label.id]);
   equal(b.snapshot().selection, []);
   equal(send(b, select(label.id)).selection, [label.id]);
-  for (const id of [other.id, deep.id, internal.id]) reject(a, select(id), "unknown-layer");
-  for (const edit of [move(label.id, 10), pick(label.id, 0.5), { kind: "delete", id: label.id }])
-    reject(a, edit, "unknown-layer");
-  equal(a.beginDrag(label.id), null);
+  reject(a, select(internal.id), "unknown-layer");
+  for (const id of [label.id, other.id, deep.id]) {
+    equal(send(a, select(id)).selection, [id]);
+    equal(b.snapshot().selection, [label.id]);
+    for (const edit of [move(id, 10), pick(id, 0.5), { kind: "delete", id }])
+      reject(a, edit, "unknown-layer");
+    equal(a.beginDrag(id), null);
+  }
   equal(send(a, select(label.id, card.id)).selection, [card.id]);
   equal(a.snapshot().revision, 0);
   send(b, { kind: "page", id: away.id });
-  reject(b, select(label.id), "unknown-layer");
+  for (const id of [label.id, other.id, deep.id]) reject(b, select(id), "unknown-layer");
   session.close();
 });
 

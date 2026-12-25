@@ -14821,12 +14821,13 @@ async function paintMissingFonts(browser, engine) {
     assert.equal(await toggle.getAttribute("aria-label"), "Hide font issues");
     assert.deepEqual(await rows.allTextContents(), lines(want));
     await tab.screenshot({ path: capture + "/" + engine + "-font-issues.png" });
-    // Text this version cannot select stands for the frame around it.
+    // Include hidden labels and text inside closed frames.
     await select.click();
     await tab.locator('[data-selection*=","][aria-busy="false"]').waitFor();
     const picked = await tab.locator("[data-selection]").getAttribute("data-selection");
     const names = await tab.workers()[0].evaluate(ids => ids.map(id => self.viewportTestGraph().getNode(id).name), picked.split(","));
-    assert.deepEqual(names.sort(), ["Board", "Other"]);
+    assert.deepEqual(names.sort(), want.flatMap(issue => issue.layers).sort());
+    await tab.screenshot({ path: capture + "/" + engine + "-font-selected.png" });
     await tab.locator(idle).waitFor();
     const canvas = tab.locator("canvas[tabindex]:visible");
     assert(await canvas.evaluate(c => c.matches(":focus")));

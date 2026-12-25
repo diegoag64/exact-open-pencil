@@ -3854,7 +3854,7 @@ extension Board {
     if trial.hasSuffix("list") { return }
     try await press("font-status-select")
     let names = state?.selection.compactMap { state?.rows.layer($0)?.name }.sorted() ?? []
-    guard names == ["Board", "Other"], window.firstResponder === self else { throw Failure("Notice selection \(names)") }
+    guard names == ["Gone", "Hand", "Mono", "Mono too"], window.firstResponder === self else { throw Failure("Notice selection \(names)") }
     changePage(next: true)
     try await settle()
     workspace.layoutSubtreeIfNeeded()

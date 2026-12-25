@@ -883,8 +883,8 @@ async function render(rows) {
   return { images, clearedImages };
 }
 
-// Frame navigation can select a frame in a section that stays closed. List it
-// on the section for the outline and inspector, apart from the rows used for hits.
+// Frame navigation and the font notice can select layers inside closed
+// containers. Expose their outlines without changing the pointer hit tree.
 function pickRows(rows, ids) {
   const known = new Set();
   const walk = row => {
@@ -898,7 +898,11 @@ function pickRows(rows, ids) {
     const owner = rows.find(row => graph.isDescendant(id, row.id));
     if (!n || !owner) continue;
     const [a, c, x, b, d, y] = getWorldMatrix(n, graph);
-    const row = { id, name: n.name, nested: true, frame: true, locked: n.locked, x, y, width: n.width, height: n.height };
+    const row = { id, name: n.name, nested: true, locked: n.locked, x, y, width: n.width, height: n.height };
+    if (n.type === "TEXT") {
+      row.textBox = true;
+      row.hidden = !n.visible;
+    } else row.frame = true;
     const at = panelPosition(n, graph);
     row.panel = { x: panelNumber(at.x), y: panelNumber(at.y), dx: n.x - at.x, dy: n.y - at.y };
     if (a !== 1 || b !== 0 || c !== 0 || d !== 1) {
