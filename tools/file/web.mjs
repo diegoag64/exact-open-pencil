@@ -15286,6 +15286,64 @@ async function labelLinkRedraw(browser, engine) {
   }, { install });
 }
 
+async function holdLinkDraft(tab) {
+  await tab.evaluate(() => {
+    delete window.releaseLink;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(message, ...args) {
+      if (message.op !== "draftText") return post.call(this, message, ...args);
+      Worker.prototype.postMessage = post;
+      window.releaseLink = () => post.call(this, message, ...args);
+    };
+  });
+}
+
+async function labelNodeLink(browser, engine) {
+  await withPaintFixture(browser, engine, "node-link", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const field = tab.locator('[data-property="text-link"]');
+    const check = async linked => {
+      const links = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [target, node] = graph.getChildren(graph.getPages()[0].id);
+        return node.styleRuns.filter(r => r.style.hyperlink).map(r =>
+          [r.start, r.length, r.style.hyperlink.type, r.style.hyperlink.value === target.id]);
+      });
+      assert.deepEqual(links, linked ? [[1, 2, "NODE", true]] : []);
+    };
+    await check(true);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
+      await tab.keyboard.press(key);
+    for (const key of ["Enter", "ControlOrMeta+s"]) {
+      await holdLinkDraft(tab);
+      await tab.keyboard.press("ControlOrMeta+k");
+      await tab.waitForFunction(() => !!window.releaseLink);
+      await tab.keyboard.insertText("fast.invalid");
+      await tab.keyboard.press(key);
+      await tab.evaluate(() => window.releaseLink());
+      await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+      await check(true);
+      await input.waitFor();
+    }
+    await tab.keyboard.press("ControlOrMeta+k");
+    await tab.waitForFunction(el => el.disabled && el.value === "Destination", await field.elementHandle());
+    await tab.getByRole("button", { name: "Remove link" }).click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await check(false);
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    await check(true);
+    console.log(engine, "layer link protected before layout on Enter and Save, shown by name, removed and restored");
+  }, { persistent: true });
+}
+
 async function labelRangeLink(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -15312,6 +15370,8 @@ async function labelRangeLink(browser, engine) {
     await field.fill("bad link");
     await press("Enter");
     assert.equal(await field.getAttribute("aria-invalid"), "true");
+    // A window blur can leave the field as its shadow root's active element.
+    await field.evaluate(el => el.dispatchEvent(new FocusEvent("blur")));
     await field.fill("range.invalid");
     await press("Enter");
     const url = "https://range.invalid", partial = ["", url, url, url, "", "", ""];
@@ -15319,6 +15379,10 @@ async function labelRangeLink(browser, engine) {
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 4]);
     await press("ControlOrMeta+k");
     await tab.waitForFunction(el => el.value === "https://range.invalid", await field.elementHandle());
+    const remove = tab.getByRole("button", { name: "Remove link" });
+    await remove.focus();
+    await remove.evaluate(el => el.dispatchEvent(new FocusEvent("blur")));
+    await tab.locator('[data-property="text-link"]').focus();
     await field.fill("cancel.invalid");
     await press("Escape");
     await input.waitFor();
@@ -15334,14 +15398,7 @@ async function labelRangeLink(browser, engine) {
     await check(4, Array(7).fill(""));
     await canvas.dblclick({ position });
     await input.waitFor();
-    await tab.evaluate(() => {
-      const post = Worker.prototype.postMessage;
-      Worker.prototype.postMessage = function(message, ...args) {
-        if (message.op !== "draftText") return post.call(this, message, ...args);
-        Worker.prototype.postMessage = post;
-        window.releaseLink = () => post.call(this, message, ...args);
-      };
-    });
+    await holdLinkDraft(tab);
     await press("ArrowLeft", "Shift+ArrowRight", "ControlOrMeta+k");
     await tab.waitForFunction(() => !!window.releaseLink);
     await tab.keyboard.insertText("fast.invalid");
@@ -15366,7 +15423,15 @@ async function labelRangeLink(browser, engine) {
     await check(9, Array(8).fill(""));
     await tab.getByTestId("undo").click();
     await check(10, Array(7).fill(""));
-    console.log(engine, "Mod+K across runs, invalid, restore focus, cancel, caret, pending Save, remove and undo typing");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await press("ArrowLeft", "Shift+ArrowRight", "ControlOrMeta+k");
+    await field.fill("open.invalid");
+    const picker = tab.waitForEvent("filechooser");
+    await press("ControlOrMeta+o");
+    await (await picker).setFiles([]);
+    await check(11, ["https://open.invalid", "", "", "", "", "", ""]);
+    console.log(engine, "Mod+K across runs, window blur, focus, caret, Save, remove, undo typing and Open");
   }, { persistent: true });
 }
 
@@ -19323,6 +19388,7 @@ async function paintOverlap(browser, engine) {
   await labelLinkField(browser, engine);
   await labelLinkRedraw(browser, engine);
   await labelRangeLink(browser, engine);
+  await labelNodeLink(browser, engine);
   await labelFormatKeys(browser, engine);
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);

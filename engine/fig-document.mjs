@@ -599,6 +599,10 @@ async function projection(index = chapter, prepared) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
       state.textLink = textLinkAt(node, 0);
+      // A keyboard commit can beat the draft's first layout reply.
+      for (const { start, length, style } of node.styleRuns) {
+        if (style.hyperlink?.type === "NODE") (state.layerLinks ??= []).push({ start, end: start + length });
+      }
       const paragraphs = node.textParagraphs;
       if (paragraphs.some(style => style.listType !== "NONE")) state.listParagraphs = paragraphs;
     }

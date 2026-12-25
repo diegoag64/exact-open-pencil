@@ -1034,7 +1034,8 @@ class Workspace {
       else if (!e.repeat) this.commitLink();
     };
     this.linkInput.onblur = e => {
-      if (this.textSelection?.linking && e.relatedTarget === this.unlink) return;
+      // Switching windows to copy a URL leaves DOM focus in this control.
+      if (root.activeElement === this.linkInput || (this.textSelection?.linking && e.relatedTarget === this.unlink)) return;
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
       else if (!this.textSelection) this.commitLink();
     };
@@ -1046,7 +1047,8 @@ class Workspace {
       e.stopPropagation();
       this.endRangeLink({ cancel: true });
     };
-    this.unlink.onblur = () => {
+    this.unlink.onblur = e => {
+      if (root.activeElement === this.unlink || e.relatedTarget === this.linkInput) return;
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
     this.fields = [...root.querySelectorAll('[type="number"]')];
@@ -1996,6 +1998,13 @@ class Workspace {
           available = 0;
         }
         if (this.closed || value !== label.text) break;
+        // Check the committed range after preceding typing, even if the
+        // inspector hasn't received the draft's target yet. Layer links
+        // can only be removed, never replaced by typing a URL.
+        if (toggle === "link" && input !== "") {
+          const offset = start === end ? 0 : start;
+          if (this.state.layerLinks?.some(span => span.start <= offset && offset < span.end)) continue;
+        }
         // A reserved Tab can resolve to a plain paragraph after a caret
         // move or list removal. Hand it back to canvas navigation.
         if ((toggle === "indent" || toggle === "outdent") && !touchesList(this.state.listParagraphs, value, start, end)) {
@@ -2446,11 +2455,20 @@ class Workspace {
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
     }
-    if (name === "saveCopy" && this.textSelection?.linking) {
+    const endsText = ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
+      "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name);
+    if ((name === "saveCopy" || endsText) && this.textSelection?.linking) {
       this.endRangeLink();
       if (this.textSelection?.linking) return;
+      if (endsText && this.textSelection?.formats) {
+        this.finishLabelInput();
+        // The picker needs the original key gesture. Only its file waits.
+        if (name === "choose") return this.file.click();
+        this.afterEdit ??= [name, args];
+        return;
+      }
     }
-    if (name === "saveCopy" && this.textSelection?.formats) {
+    if ((name === "saveCopy" || name === "openSelected") && this.textSelection?.formats) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -2463,9 +2481,7 @@ class Workspace {
       point.command ??= [name, args];
       return;
     }
-    if (this.textSelection && ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
-        "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name))
-      this.finishLabelInput();
+    if (this.textSelection && endsText) this.finishLabelInput();
     // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
     if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign"].includes(name) &&
         this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();

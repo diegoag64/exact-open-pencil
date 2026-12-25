@@ -1308,6 +1308,18 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   await Bun.write(path + suffix + ".fig", (await figFormat.writeDocument(graph)).data);
 }
 
+// A layer destination is read-only in the Link field, even before layout.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  const target = graph.createNode("RECTANGLE", page, { name: "Destination", width: 500, height: 160, fills: [ink(1, 1, 1)] });
+  graph.createNode("TEXT", page, { name: "Linked", text: "AB test", x: 10, y: 10,
+    width: 460, height: 80, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
+    fontWeight: 400, fills: [ink(0, 0, 0)], styleRuns: [
+      { start: 1, length: 2, style: { hyperlink: { type: "NODE", value: target.id } } },
+    ] });
+  await Bun.write(path + "-node-link.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // A replacement can keep the first letter while changing its neighbours.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;
