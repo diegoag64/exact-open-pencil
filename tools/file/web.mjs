@@ -10608,6 +10608,23 @@ async function selectLayers(browser, engine) {
     await field.focus();
     await tab.keyboard.press("ControlOrMeta+a");
     await picked(["Plain"], "text field");
+    // Selecting leaves the view where hiding the panels pinned it.
+    await single.focus();
+    await tab.keyboard.press("Control+Backslash");
+    await tab.locator(".shell.collapsed").waitFor();
+    const camera = () => single.evaluate(c => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      done([a, e, f, c.width]);
+    }))));
+    const still = await camera();
+    for (const keys of ["Control+a", "Control+Shift+A"]) {
+      await tab.keyboard.press(keys);
+      await idle();
+      assert.deepEqual(await camera(), still, engine + " view after " + keys);
+    }
+    await tab.keyboard.press("Control+Backslash");
+    await layer("Plain").click();
+    await picked(["Plain"], "Plain again");
     // Only the active view changes.
     await single.focus();
     await tab.keyboard.press("Control+Shift+Backslash");

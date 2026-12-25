@@ -942,7 +942,7 @@ final class Board: NSView, NSTextFieldDelegate {
         let result: Snapshot = try await engine.request(message)
         guard !self.closed else { return }
         if splitting || op == "closePane" { self.anchors.removeAll() }
-        else if op != "focusPane" { self.anchors.removeValue(forKey: index) }
+        else if !["focusPane", "selectAll", "selectInverse"].contains(op) { self.anchors.removeValue(forKey: index) }
         try self.show(result)
         self.window?.makeFirstResponder(self)
       }

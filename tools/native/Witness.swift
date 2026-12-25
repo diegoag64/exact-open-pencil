@@ -2936,6 +2936,21 @@ extension Board {
           try expect(["Plain"], "Field")
           guard editor.selectedRange.length > 0 else { throw Failure("Field text not selected") }
           window.makeFirstResponder(self)
+          // Hiding the panels pins the drawing in place. Selecting must not move it.
+          toggleUI()
+          try await settle()
+          layoutSubtreeIfNeeded()
+          let origin = singlePane.origin, scale = singlePane.scale
+          guard !anchors.isEmpty else { throw Failure("Panels did not pin the view") }
+          for op in ["selectAll", "selectInverse"] {
+            selectLayers(op)
+            try await settle()
+            layoutSubtreeIfNeeded()
+            guard singlePane.origin == origin, singlePane.scale == scale else { throw Failure("\(op) moved the view") }
+          }
+          toggleUI()
+          apply(["kind": "select", "ids": [plain.id]])
+          try await settle()
           split(down: false)
           try await settle()
           selectAll(nil)
