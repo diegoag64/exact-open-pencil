@@ -15027,6 +15027,22 @@ async function labelCheckBoxes(browser, engine) {
       else await tab.waitForFunction(el => el.value === "Pay\nShip\nNotes!", await input.elementHandle());
       await check(22, original + "!", [false, false]);
     }
+    for (const [same, revision] of [[true, 26], [false, 30]]) {
+      await canvas.press("Enter");
+      await input.waitFor();
+      await tab.keyboard.press("ArrowRight");
+      await tab.keyboard.type("Y");
+      await holdPoint();
+      if (same) await canvas.dblclick({ position: first });
+      else {
+        await canvas.click({ position: first });
+        await canvas.click({ position: second });
+      }
+      await tab.waitForFunction(() => !!window.releaseBox);
+      await tab.keyboard.press("ControlOrMeta+z");
+      await tab.evaluate(() => window.releaseBox());
+      await check(revision, original + (same ? "!Y" : "!YY"), [same, false]);
+    }
     console.log(engine, "tick and clear while editing, preserve range and undo separately from typing");
   });
 }

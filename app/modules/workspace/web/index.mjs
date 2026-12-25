@@ -1362,8 +1362,9 @@ class Workspace {
         return true;
       }
       if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
-      const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle);
-      if (last < 0 && point.check && !point.edits.length) {
+      const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.undoPress);
+      if (point.edits[last]?.undoPress) return false;
+      if (point.edits[last]?.click?.check || (last < 0 && point.check)) {
         // Defer native Undo until we know whether the press was a tick.
         point.edits.push({ undoPress: true });
         return true;
@@ -1423,7 +1424,7 @@ class Workspace {
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
       if (inputType === "historyUndo") {
-        if (selection.point?.check && !selection.point.edits.length && undoQueued(false)) return event.preventDefault();
+        if (selection.point && undoQueued(false)) return event.preventDefault();
         if (undoSaved(event)) return;
         const rich = selection.rich;
         if (rich) {
@@ -1437,7 +1438,7 @@ class Workspace {
         return;
       }
       if (inputType === "historyUndo" || inputType === "historyRedo") {
-        if (undoQueued(inputType === "historyRedo")) event.preventDefault();
+        if (inputType === "historyRedo" && undoQueued(true)) event.preventDefault();
         return;
       }
       if ((["insertText", "insertFromPaste"].includes(inputType) && data) ||
