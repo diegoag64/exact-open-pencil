@@ -13564,6 +13564,22 @@ async function withPaintFixture(browser, engine, fixture, check, { disableGPU = 
     tab.setDefaultTimeout(8000);
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
+    // WebKit can draw a decoded picture as blank for a moment. Wait up to two
+    // seconds, so a picture that stays blank still fails.
+    await tab.addInitScript(() => {
+      window.drawable = async image => {
+        await image.decode();
+        const c = document.createElement("canvas");
+        c.width = image.naturalWidth;
+        c.height = image.naturalHeight;
+        const ctx = c.getContext("2d");
+        for (let tries = 0; tries < 40; tries++) {
+          ctx.drawImage(image, 0, 0);
+          if (ctx.getImageData(0, 0, c.width, c.height).data.some(value => value)) return;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+      };
+    });
     if (disableGPU) await tab.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
     await tab.goto(origin);
     await tab.getByTestId("welcome-skip").click();
@@ -13666,7 +13682,7 @@ async function paintRoots(browser, engine) {
     const cover = tab.getByTestId("tabbar-preview").locator("img");
     // Outside stroke expands 100 × 80 to 120 × 100. At 4.5× its left edge is x=130.
     const pixels = await cover.evaluate(async image => {
-      await image.decode();
+      await window.drawable(image);
       const c = document.createElement("canvas");
       c.width = image.naturalWidth;
       c.height = image.naturalHeight;
@@ -13697,7 +13713,7 @@ async function paintRoots(browser, engine) {
       await tab.getByTestId(/^tab-/).first().hover();
       const cover = tab.getByTestId("tabbar-preview").locator("img");
       check("cover", await cover.evaluate(async (image, points) => {
-        await image.decode();
+        await window.drawable(image);
         const c = document.createElement("canvas");
         c.width = image.naturalWidth;
         c.height = image.naturalHeight;
@@ -13730,7 +13746,7 @@ async function paintRoots(browser, engine) {
     const cover = tab.getByTestId("tabbar-preview").locator("img");
     const reference = JSON.parse(await readFile(capture + "/overlap-muted.json", "utf8"));
     const pixels = await cover.evaluate(async image => {
-      await image.decode();
+      await window.drawable(image);
       const c = document.createElement("canvas");
       c.width = image.naturalWidth;
       c.height = image.naturalHeight;
@@ -13817,7 +13833,7 @@ async function paintRoots(browser, engine) {
     await tab.getByTestId(/^tab-/).first().hover();
     const cover = tab.getByTestId("tabbar-preview").locator("img");
     const samples = await cover.evaluate(async image => {
-      await image.decode();
+      await window.drawable(image);
       const c = document.createElement("canvas");
       c.width = image.naturalWidth;
       c.height = image.naturalHeight;
@@ -13917,7 +13933,7 @@ async function paintRoots(browser, engine) {
       await tab.getByTestId(/^tab-/).first().hover();
       const thumbnail = tab.getByTestId("tabbar-preview").locator("img");
       const preview = await thumbnail.evaluate(async (image, width) => {
-        await image.decode();
+        await window.drawable(image);
         const canvas = document.createElement("canvas");
         canvas.width = image.naturalWidth;
         canvas.height = image.naturalHeight;
