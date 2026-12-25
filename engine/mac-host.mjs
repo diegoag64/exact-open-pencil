@@ -3,12 +3,12 @@ import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
 import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
-import { dispatch, UnsupportedPage } from "./fig-document.mjs";
-import { useInstalledFonts } from "./installed-fonts.mjs";
+import { dispatch, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
+import { loadInstalledFont } from "./installed-fonts.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
 setFigCanvasCompressor(buildFigCanvas);
-useInstalledFonts();
+useInstalledFonts(loadInstalledFont);
 
 function encode(data) {
   const bytes = new Uint8Array(data);

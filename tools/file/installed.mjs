@@ -4,7 +4,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
 import { renderNodesToPixels, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
-import { fontManager, headReader, loadInstalledFace, readInstalledFaces } from "@open-pencil/core/text";
+import { fontManager, headReader, loadInstalledFace, prepareGraphFonts, readInstalledFaces } from "@open-pencil/core/text";
 
 const path = process.env.PAINT;
 fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: false, fontshare: false });
@@ -12,11 +12,14 @@ fontManager.setFallbackUserAgent("Mac");
 const graph = new SceneGraph(), page = graph.getPages()[0].id, white = { r: 1, g: 1, b: 1, a: 1 };
 const ink = color => [{ type: "SOLID", color, opacity: 1, visible: true }];
 const board = graph.createNode("FRAME", page, { name: "Installed", width: 850, height: 340, fills: ink(white) });
-for (const [i, [name, fontFamily, fontWeight, italic, text]] of [
+// Text loaded earlier can bring in a fallback, so these two get their own file.
+const alone = { undrawable: ["Undrawable", "PingFang SC", 400, false, "Hi 你好世界"],
+  missing: ["Missing", "Nope Sans", 400, false, "Hi 안녕하세요"] }[process.env.CASE];
+for (const [i, [name, fontFamily, fontWeight, italic, text]] of (alone ? [alone] : [
   ["Georgia", "Georgia", 400, false, "Quick Georgia"], ["Bold italic", "Georgia", 700, true, "Quick Bold Italic"],
   ["Collection", "Helvetica Neue", 700, false, "Quick Helvetica"], ["Chinese", "Inter", 400, false, "Hi 你好世界"],
   ["Japanese", "Inter", 400, false, "Hi こんにちは"], ["Korean", "Inter", 400, false, "Hi 안녕하세요"],
-  ["Arabic", "Inter", 400, false, "Hi مرحبا"]].entries())
+  ["Arabic", "Inter", 400, false, "Hi مرحبا"]]).entries())
   graph.createNode("TEXT", board.id, { name, text, x: 10, y: 48 * i, width: 600, height: 48, fontFamily, fontWeight, italic,
     fontSize: 36, fills: ink({ r: 0, g: 0, b: 0, a: 1 }) });
 const file = (await figFormat.writeDocument(graph)).data;
@@ -25,6 +28,8 @@ async function draw() {
   const { graph } = await figFormat.readDocument({ name: "installed.fig", data: file });
   const page = graph.getPages()[0].id, ids = [graph.getChildren(page)[0].id];
   return withHeadlessExport(async (renderer, ck) => {
+    // OpenPencil's desktop app asks for fallbacks this way.
+    await prepareGraphFonts(graph, ids, { treatUnknownCoverageAsMissing: true });
     await renderer.prepareForExport(graph, page, ids);
     const { width, height, data } = renderNodesToPixels(ck, renderer, graph, page, ids, { scale: 1, trimTransparent: false });
     if (width !== 850 || height !== 340) throw Error("Unexpected size of the installed fonts reference");

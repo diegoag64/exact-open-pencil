@@ -41,6 +41,15 @@ fontManager.setOnlineFontProviders({
   fontshare: false,
 });
 
+// A host with installed fonts finds a fallback for Chinese, Japanese, Korean and
+// Arabic text whose own font did not load. Core alone leaves that text blank.
+let installedFonts = false;
+export function useInstalledFonts(load) {
+  installedFonts = true;
+  fontManager.setFallbackUserAgent(navigator.userAgent);
+  fontManager.setHostFontLoader(load);
+}
+
 async function fonts() {
   for (const [family, file] of [
     ["Inter", "InterVariable.ttf"],
@@ -807,6 +816,7 @@ async function render(rows) {
     await withHeadlessExport(async (renderer, ck) => {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();
+      if (installedFonts) await prepareGraphFonts(graph, ids, { treatUnknownCoverageAsMissing: true });
       await renderer.prepareForExport(graph, node.parentId, ids);
       withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
         const bounds = exportBounds(graph, ids);

@@ -911,9 +911,14 @@ def verify_p3_frame(product, work, name, count):
 
 def verify_installed(product, work):
     """Compare text in installed fonts with Core, line by line."""
+    for case, lines in (("lines", 7), ("undrawable", 1), ("missing", 1)):
+        verify_installed_case(product, work, case, lines)
+
+
+def verify_installed_case(product, work, case, lines):
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/installed.mjs").read_text()], cwd=SOURCE,
-                   check=True, env={**os.environ, "PAINT": str(work / "overlap")})
-    target = work / "installed"
+                   check=True, env={**os.environ, "PAINT": str(work / "overlap"), "CASE": case})
+    target = work / ("installed-" + case)
     target.mkdir()
     (target / "welcome.done").touch()
     (work / "overlap-installed.fig").rename(target / "gold-preview.fig")
@@ -937,14 +942,14 @@ def verify_installed(product, work):
         return total / scale ** 2
 
     want, plain = ((work / f"overlap-{name}.rgba").read_bytes() for name in ("installed", "installed-plain"))
-    for line in range(7):
+    for line in range(lines):
         wrong = apart = 0
         for y in range(line * 48, (line + 1) * 48):
             for x in range(600):
                 at = (y * 850 + x) * 4
                 wrong += abs(shown(x, y) - want[at])
                 apart += abs(plain[at] - want[at])
-        print("installed font line", line, round(wrong), round(apart), flush=True)
+        print("installed font", case, line, round(wrong), round(apart), flush=True)
         # Drawing at the display's scale only softens edges.
         assert wrong < apart / 4, (line, wrong, apart)
 

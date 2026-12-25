@@ -1,9 +1,10 @@
-import { fontManager, headReader, loadInstalledFace, readInstalledFaces } from "@open-pencil/core/text";
+import { headReader, loadInstalledFace, readInstalledFaces } from "@open-pencil/core/text";
 import { normalizeFontFamily } from "@open-pencil/scene-graph/font-style";
 
 // The Mac host lists font files and reads their bytes. Core reads the names and
-// picks the face, as in OpenPencil's desktop app.
-const faces = new Map();
+// picks the face, as in OpenPencil's desktop app. A failed read is tried again
+// the next time a font is needed.
+const known = new Map();
 let every;
 
 async function list(family) {
@@ -18,35 +19,46 @@ async function read(file, from, length) {
   return bytes;
 }
 
-async function facesOf(files) {
-  const read = await Promise.all(files.map(file => {
-    if (!faces.has(file.path)) faces.set(file.path, readInstalledFaces(reader(file), face => ({ file, face })));
-    return faces.get(file.path);
-  }));
-  return read.flat();
+function facesOf(file) {
+  if (known.has(file.path)) return known.get(file.path);
+  let failed = false;
+  const reader = headReader({
+    size: file.size,
+    async read(from, length) {
+      // A malformed font can ask for bytes past its end.
+      if (from + length > file.size) return null;
+      return read(file, from, length).catch(() => { failed = true; return null; });
+    },
+  });
+  const found = readInstalledFaces(reader, face => ({ file, face })).then(faces => {
+    if (failed) known.delete(file.path);
+    return { faces, failed };
+  });
+  known.set(file.path, found);
+  return found;
 }
 
-function reader(file) {
-  return headReader({
-    size: file.size,
-    // A malformed font can ask for bytes past its end.
-    read: async (from, length) => from + length > file.size ? null : read(file, from, length),
-  });
+async function filesFaces(files) {
+  const read = await Promise.all(files.map(facesOf));
+  return { faces: read.flatMap(({ faces }) => faces), failed: read.some(({ failed }) => failed) };
+}
+
+function everyFace() {
+  every ??= list().then(filesFaces).then(({ faces, failed }) => {
+    if (failed) every = undefined;
+    return faces;
+  }, error => { every = undefined; throw error; });
+  return every;
 }
 
 async function data({ file, face }) {
   return { data: await read(file, 0, file.size), index: face.index };
 }
 
-async function load(family, style = "Regular") {
+export async function loadInstalledFont(family, style = "Regular") {
   const names = [...new Set([family, normalizeFontFamily(family)])];
-  const files = (await Promise.all(names.map(list))).flat();
+  const { faces } = await filesFaces((await Promise.all(names.map(list))).flat());
   // A font can name itself apart from the family macOS lists it under.
-  return await loadInstalledFace(await facesOf(files), family, style, data) ??
-    loadInstalledFace(await (every ??= list().then(facesOf)), family, style, data);
-}
-
-export function useInstalledFonts() {
-  fontManager.setFallbackUserAgent(navigator.userAgent);
-  fontManager.setHostFontLoader(load);
+  return await loadInstalledFace(faces, family, style, data) ??
+    loadInstalledFace(await everyFace(), family, style, data);
 }
