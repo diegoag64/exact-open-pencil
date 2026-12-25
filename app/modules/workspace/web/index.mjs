@@ -1037,7 +1037,8 @@ class Workspace {
       // Switching windows to copy a URL leaves DOM focus in this control.
       if (root.activeElement === this.linkInput || (this.textSelection?.linking && e.relatedTarget === this.unlink)) return;
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
-      else if (!this.textSelection) this.commitLink();
+      // Enter consumes the draft synchronously, even if its reply is pending.
+      else if (!this.textSelection && this.linkDraft) this.commitLink();
     };
     this.unlink.onpointerdown = e => e.preventDefault();
     this.unlink.onclick = () => this.commitLink(true);

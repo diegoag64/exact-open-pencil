@@ -15493,6 +15493,21 @@ async function labelLinkField(browser, engine) {
     await canvas.click({ position });
     await tab.waitForFunction(el => el.value === "https://layer.invalid", await field.elementHandle());
     await check(7, "https://layer.invalid");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      window.linkWrites = 0;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle === "link") window.linkWrites++;
+        return post.call(this, message, ...args);
+      };
+    });
+    await field.fill("once.invalid");
+    await field.evaluate(el => {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      el.blur();
+    });
+    await check(8, "https://once.invalid");
+    assert.equal(await tab.evaluate(() => window.linkWrites), 1);
     console.log(engine, "whole-label link field, invalid, revert, normalize, remove, undo, save and switch");
   }, { persistent: true });
 }
