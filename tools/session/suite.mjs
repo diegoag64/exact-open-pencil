@@ -275,6 +275,30 @@ test("ordered text edits keep independent styles and paragraphs in one history s
   session.close();
 });
 
+test("retyping remembers emptied styles and records style-only changes", () => {
+  const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
+  const style = { fontFamily: "Inter", fontWeight: 700, boundVariables: { fontSize: "VariableID:1:1" } };
+  const label = graph.createNode("TEXT", page, { text: "One Two", textAutoResize: "NONE",
+    styleRuns: [{ start: 4, length: 3, style }] });
+  const session = bindDocument("retype", graph), writer = session.attach("writer");
+  const edit = (text, ...changes) => send(writer, { kind: "editText", id: label.id, text, changes });
+  edit("A", { start: 0, end: 4, text: "" }, { start: 0, end: 3, text: "" }, { start: 0, end: 0, text: "A" });
+  const check = (text, start, length) => equal([label.text, label.styleRuns], [text, [{ start, length, style }]]);
+  check("A", 0, 1);
+  send(writer, undo);
+  check("One Two", 4, 3);
+  send(writer, redo);
+  check("A", 0, 1);
+  send(writer, undo);
+  edit("One Two", { start: 4, end: 5, text: "" }, { start: 4, end: 4, text: "T" });
+  check("One Two", 5, 2);
+  equal(send(writer, undo).dirty, false);
+  check("One Two", 4, 3);
+  send(writer, redo);
+  check("One Two", 5, 2);
+  session.close();
+});
+
 test("card labels can be selected but cannot become top-level edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -983,6 +1007,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 26) throw Error("incomplete session suite");
+if (passed.length !== 27) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

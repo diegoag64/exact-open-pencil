@@ -2,6 +2,9 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
+import { getStyleAt, insertRunsWithStyle } from "@open-pencil/core/text";
+import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
+import { textSnapshotChanged } from "../node_modules/@open-pencil/core/dist/editor/text/session.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const uuid = () => crypto.randomUUID();
@@ -26,6 +29,20 @@ export function changedText(value, changes) {
     value = value.slice(0, start) + text + value.slice(end);
   }
   return value;
+}
+
+// As in Vue's text-edit/editing.ts, keep the first deleted character's
+// overrides only while typing in this editing session.
+export function editedContent(node, changes) {
+  let content = node, emptied = {};
+  for (const { start, end, text } of changes) {
+    if (content.text.slice(start, end) === text) continue;
+    const next = replacedText(content, [{ start, end }], text, { keepCase: false });
+    if (!next.text.length) emptied = getStyleAt(content.styleRuns, 0);
+    if (!content.text.length) next.styleRuns = insertRunsWithStyle([], 0, text.length, emptied);
+    content = next;
+  }
+  return content !== node && textSnapshotChanged(node, content) ? content : null;
 }
 
 export function editableLabel(node, page) {
@@ -256,7 +273,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
-    if (kind === "editText" && graph.getNode(id).text === intent.text) return metadata(view);
+    const content = kind === "editText" && editedContent(graph.getNode(id), intent.changes);
+    if (content === null) return metadata(view);
     if (kind === "replaceText" || kind === "editText") {
       if (textBudget === measureText) return measureText;
       if (textBudget === false) return refuse("text-too-large");
@@ -320,8 +338,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "replaceText": {
         const replace = ({ start, end, text }) => editor.replaceTextMatches(
           [{ field: "text", nodeId: id, text: graph.getNode(id).text, start, end }], text, { keepCase: false });
-        if (kind === "editText") history.runBatch("Edit text", () => intent.changes.forEach(replace));
-        else replace(intent);
+        if (kind === "replaceText") replace(intent);
+        else history.runBatch("Edit text", () => {
+          // Let Core follow a changed string (including text bindings) once.
+          // Restore the projected runs and paragraphs in the same undo step.
+          const node = graph.getNode(id);
+          if (content.text !== node.text) replace({ start: 0, end: node.text.length, text: content.text });
+          if (node.text === content.text && textSnapshotChanged(node, content))
+            editor.updateNodeWithUndo(id, { styleRuns: content.styleRuns, textParagraphs: content.textParagraphs });
+        });
         break;
       }
       case "move":
