@@ -15311,10 +15311,22 @@ async function replaceLabel(browser, engine, preview = false) {
           a.data.every((v, i) => v === b.data[i]);
         if (preview) {
           const draft = text => ask({ op: "draftText", id, text });
+          const point = (distance, args = {}) => ask({ op: "draftPoint", id, text,
+            x: 588 + (distance - 80) * Math.cos(Math.PI / 6) + 7.5,
+            y: 170 + (distance - 80) / 2 - 15 * Math.cos(Math.PI / 6), ...args });
+          const text = "A\u0301 😀";
+          if (await point(0) !== "Invalid text selection") throw Error("Point without selection");
           if (await draft("X") !== "Invalid text selection") throw Error("Draft without selection");
           await ask({ intent: { kind: "select", ids: [id] } });
           const empty = await draft("");
-          const text = "A\u0301 😀";
+          if (await point(0, { revision: 1 }) !== "Revision changed" ||
+              await point(0, { text: "\ud800" }) !== "Invalid text draft" ||
+              await point(0, { x: NaN }) !== "Invalid text point" ||
+              await point(0, { text: "中\n".repeat(600) }) !== "text-too-large")
+            throw Error("Invalid draft point accepted");
+          const distances = [0, 9, 18, 27, 36, 45, 54, 63, 150];
+          const points = [];
+          for (const distance of distances) points.push(await point(distance));
           const first = await draft("A");
           const final = await draft(text);
           const tooBig = await draft("中\n".repeat(600));
@@ -15323,6 +15335,11 @@ async function replaceLabel(browser, engine, preview = false) {
           const before = await ask({ op: "ack", written: true });
           const selected = await ask({ op: "selectText", id });
           const edited = await ask({ intent: { kind: "replaceText", id, start: 0, end: selected.text.length, text } });
+          for (const [i, distance] of distances.entries()) {
+            const committed = await point(distance, { op: "textPoint" });
+            if (!points[i].top || !points[i].bottom || JSON.stringify(points[i]) !== JSON.stringify(committed))
+              throw Error("Draft caret differs from committed text at " + distance);
+          }
           const undone = await ask({ intent: { kind: "undo" } });
           worker.terminate();
           start();
@@ -15335,6 +15352,7 @@ async function replaceLabel(browser, engine, preview = false) {
           if (!same(overflow.images[0], committed.images.find(i => i.id === shadow)))
             throw Error("Clipped draft for translucent label with shadow");
           return {
+            offsets: [...new Set(points.map(p => p.offset))],
             empty: empty.images.length, carets: [empty, first, final].every(r => r.caret?.y1 > r.caret?.y0),
             tooBig, invalid, original: selected.text,
             history: [before.revision, before.dirty, !!before.undo, !!before.redo, edited.revision, undone.dirty],
@@ -15377,7 +15395,7 @@ async function replaceLabel(browser, engine, preview = false) {
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
-        empty: 0, carets: true, tooBig: "text-too-large", invalid: "Invalid text draft", original: "Turn 3",
+        offsets: [0, 2, 3, 5], empty: 0, carets: true, tooBig: "text-too-large", invalid: "Invalid text draft", original: "Turn 3",
         history: [0, false, false, false, 1, false], images: [false, true, true, true],
       });
       return;

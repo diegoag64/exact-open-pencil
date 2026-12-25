@@ -1038,7 +1038,7 @@ function selectAdjacentFrame(page, selection, step) {
 
 // Measure against the live paragraph used during editing. Saved glyphs can
 // have different metrics when their original font is unavailable.
-async function textPoint({ id, x, y }, page) {
+async function textPoint({ id, x, y, op, text }, page) {
   const node = graph.getNode(id);
   if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
@@ -1046,10 +1046,17 @@ async function textPoint({ id, x, y }, page) {
   const local = geometry.toLocal(node, { x, y });
   if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
   return withHeadlessExport(async (renderer, kit) => {
+    let label = node;
+    if (op === "draftPoint") {
+      if (typeof text !== "string" || !text.isWellFormed()) throw Error("Invalid text draft");
+      const prepared = await prepareReplacement(renderer, { id, start: 0, end: node.text.length, text });
+      if (!prepared) throw Error("text-too-large");
+      label = prepared.label;
+    }
     const editor = new TextEditor(kit);
     editor.setRenderer(renderer);
     try {
-      editor.start(node);
+      editor.start(label);
       editor.setCursorAt(local.x, local.y);
       const caret = editor.getCaretRect();
       // Core can resolve an ellipsis to a valid offset beyond the visible line.
@@ -1106,10 +1113,11 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "selectText" || message.op === "draftText") {
+  if (["selectText", "draftText", "draftPoint"].includes(message.op)) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
         !editableLabel(node, current.page)) throw Error("Invalid text selection");
+    if (message.op === "draftPoint") return textPoint(message, current.page);
     if (message.op === "draftText") return draftLabel(node, message);
     return withHeadlessExport(async (renderer, kit) => {
       const editor = new TextEditor(kit);
