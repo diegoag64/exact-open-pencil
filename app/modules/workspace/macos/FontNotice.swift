@@ -86,7 +86,7 @@ private final class NoticeButton: NSButton {
   override func keyDown(with event: NSEvent) {
     if traverse?(event) == true { return }
     let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
-    if plain, !event.isARepeat, [36, 76].contains(event.keyCode) { performClick(nil) }
+    if plain, !event.isARepeat, [36, 49, 76].contains(event.keyCode) { performClick(nil) }
     else { super.keyDown(with: event) }
   }
 }

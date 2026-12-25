@@ -3788,7 +3788,11 @@ extension Board {
     key(48, "\t", [.shift])
     guard window.firstResponder === button("font-status-retry") else { throw Failure("Shift Tab in the notice") }
     key(48, "\t")
-    key(36, "\r")
+    for (code, text) in [(36, "\r"), (49, " "), (36, "\r")] {
+      let open = button("font-status-toggle").isAccessibilityExpanded()
+      key(UInt16(code), text)
+      guard button("font-status-toggle").isAccessibilityExpanded() != open else { throw Failure("Notice key \(code)") }
+    }
     try await settle()
     workspace.layoutSubtreeIfNeeded()
     guard let strip = workspace.hitTest(workspace.convert(CGPoint(x: 300, y: 10), to: workspace.superview)),
