@@ -14159,6 +14159,54 @@ async function paintLayered(browser, engine) {
   }
 }
 
+// Each visible effect on a layer distorts what the one before it drew.
+async function paintStacked(browser, engine) {
+  let name = "stacked", first;
+  for (let round = 0; round < 3; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const layers = async count => [await tab.locator(".layers button").allInnerTexts(),
+        ...await canvas.evaluate((c, count) => {
+          const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+          return Array.from({ length: count }, (_, i) => String(ctx.getImageData(
+            Math.round(e + (60 * i + 1) * a), Math.round(f + a), Math.round(38 * a), Math.round(18 * a)).data));
+        }, count)];
+      const seen = [await layers(5)];
+      for (const [key, page, count] of [["PageDown", "Kept", 1], ["PageDown", "Shared", 1],
+        ["PageUp", "Kept", 1], ["PageUp", "Page 1", 5]]) {
+        await canvas.press(key);
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+        // The writer keeps one effect per picture, so a saved Shared layer loses one.
+        if (page === "Shared" && round) continue;
+        if (count === 1) assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
+          [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " " + page + " " + round);
+        seen.push(await layers(count));
+      }
+      const [names, once, twice, partly] = seen[0];
+      console.log(engine, "stacked effects", round, gpu, once !== twice, once === partly, JSON.stringify(seen.map(page => page[0])));
+      assert.deepEqual(names.map(text => text.trim()), ["Once", "Twice", "One hidden", "Two waves", "Copy"]);
+      assert(once === partly, engine + " drew a hidden effect");
+      assert.equal(once !== twice, gpu, engine + " second wave");
+      first ??= seen;
+      const kept = first.filter(page => !round || page[0][0].trim() !== "Shared");
+      assert.equal(seen.length, kept.length);
+      for (const [i, page] of seen.entries()) for (const [j, value] of page.entries())
+        assert(String(value) === String(kept[i][j]), engine + " saved page " + i + " item " + j + " round " + round);
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-stacked-" + round;
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15371,6 +15419,7 @@ async function paintOverlap(browser, engine) {
   await paintMix(browser, engine);
   await paintTwins(browser, engine);
   await paintLayered(browser, engine);
+  await paintStacked(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

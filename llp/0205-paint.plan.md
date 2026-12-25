@@ -269,4 +269,6 @@
 
 [Distort a layer's own shader fill](../evidence/0205.md#distort-a-layers-own-shader-fill) checks a shader fill and effect on one layer through a saved copy.
 
-Next in step 1, draw more than one shader effect on a layer.
+[Draw several shader effects on one layer](../evidence/0205.md#draw-several-shader-effects-on-one-layer) checks the order, hidden effects and repeated saves.
+
+Next in step 1, draw shader effects on layers that also have a shadow or a stroke.

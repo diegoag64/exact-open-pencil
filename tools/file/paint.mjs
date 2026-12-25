@@ -965,6 +965,40 @@ const vagueCard = layered.createNode("RECTANGLE", vaguePage.id, { name: "Photo",
 layered.updateNode(vagueCard.id, { pluginData: withShaderPaints(vagueCard, vagueCard.fills, [vague.shader], [vague.effect]) });
 await Bun.write(path + "-layered.fig", (await figFormat.writeDocument(layered)).data);
 
+// The same photo through one wave, two waves, and one of two waves.
+const stacked = new SceneGraph(), waveOnly = { components: [{ type: "WaveDistortion" }] };
+stacked.images.set(posterHash, posterBytes);
+const stackCard = (page, name, x, effects, more = {}) => {
+  const card = stacked.createNode("RECTANGLE", page, { name, x, width: 40, height: 20,
+    fills: [imageFill(posterHash)], effects: effects.map(item => item.effect), ...more });
+  stacked.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills,
+    effects.map(item => item.shader), card.effects) });
+};
+const waveOf = (preset = waveOnly) => createShaderEffect(preset);
+const hidden = waveOf();
+hidden.effect.visible = false;
+const stackedPage = stacked.getPages()[0].id;
+stackCard(stackedPage, "Once", 0, [waveOf()]);
+stackCard(stackedPage, "Twice", 60, [waveOf(), waveOf()]);
+stackCard(stackedPage, "One hidden", 120, [waveOf(), hidden]);
+// The port cannot draw the first effect here, so the saved frame must stay.
+const twirl = waveOf({ components: [{ type: "Twirl" }] }), over = waveOf();
+stacked.images.set(over.shader.image, posterBytes);
+stackCard(stacked.addPage("Kept").id, "Kept", 0, [twirl, over], { fills: [ink(1, 0, 0)] });
+// These two effects share a picture, so after import both read as waves.
+const pair = [waveOf({ components: [{ type: "Twirl" }] }), waveOf()];
+for (const { shader } of pair) stacked.images.set(shader.image, posterBytes);
+stackCard(stacked.addPage("Shared").id, "Shared", 0, pair, { fills: [ink(1, 0, 0)] });
+// The first effect of one layer has the same picture as another layer's frame.
+// Core draws saved frames again on every page but the first, so use that one.
+const older = waveOf(), other = waveOf();
+other.shader.frame = { width: 40, height: 20, preset: stillContentKey(waveOnly) };
+const olderBytes = encodeImage(ck, twoColourImage(32));
+for (const { shader } of [older, other]) stacked.images.set(shader.image, olderBytes);
+stackCard(stackedPage, "Two waves", 180, [older, waveOf()], { fills: [ink(1, 0, 0)] });
+stackCard(stackedPage, "Copy", 240, [other], { fills: [ink(1, 0, 0)], opacity: 0.5 });
+await Bun.write(path + "-stacked.fig", (await figFormat.writeDocument(stacked)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],

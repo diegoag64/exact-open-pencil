@@ -30,9 +30,9 @@ function pageRasterizer(effectInput) {
   return {
     effectInput,
     render(preset, { width, height }, input) {
-      const type = preset.components[0]?.type;
-      if ((input ? !effectInput || type !== "WaveDistortion" : !procedural.has(type)) ||
-          JSON.stringify(preset) !== JSON.stringify({ components: [{ type }] }) ||
+      const type = preset.components[0]?.type, count = preset.components.length;
+      if ((input ? !effectInput || type !== "WaveDistortion" || count > 8 : !procedural.has(type) || count > 1) ||
+          JSON.stringify(preset) !== JSON.stringify({ components: Array(count).fill({ type }) }) ||
           ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 2048)) return null;
       deadline ??= performance.now() + 5000;
       const remaining = deadline - performance.now();
@@ -47,7 +47,7 @@ function pageRasterizer(effectInput) {
         };
         const timer = setTimeout(() => finish(null), remaining);
         port1.onmessage = event => finish(event.data);
-        self.postMessage({ procedural: { type, width, height, input } }, [port2]);
+        self.postMessage({ procedural: { type, count, width, height, input } }, [port2]);
       });
     },
   };

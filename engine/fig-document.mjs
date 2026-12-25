@@ -7,7 +7,7 @@ import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/s
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData } from "@open-pencil/scene-graph/plugin-data";
-import { readShaderPaints, shaderEffectChain, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { readShaderPaints, shaderEffectChain, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
 import { createDocumentGraph } from "@open-pencil/core";
@@ -557,11 +557,16 @@ function canDrawEffects(page) {
     if (!chain) continue;
     // A fill with the effect's own image can be a photo that shared its bytes.
     const [fill] = node.fills;
+    // Effects sharing an image share one set of settings, so the file cannot
+    // tell them apart. One without settings would be left out of the picture.
+    const images = new Set(node.effects.map(effect => effect.shader?.image));
     if (node.type !== "RECTANGLE" || node.childIds.length || ++count > 16 ||
-        node.effects.length !== 1 || node.strokes.length || node.fills.length !== 1 ||
-        !(fill.type === "SOLID" || (fill.type === "IMAGE" && fill.imageHash !== chain.shader.image &&
+        images.size !== node.effects.length || node.strokes.length || node.fills.length !== 1 ||
+        node.effects.some(effect => effect.type !== "SHADER" || (effect.visible && !shaderOfEffect(node, effect))) ||
+        !(fill.type === "SOLID" || (fill.type === "IMAGE" && !images.has(fill.imageHash) &&
           graph.images.has(fill.imageHash))) ||
-        JSON.stringify(chain.preset) !== '{"components":[{"type":"WaveDistortion"}]}') return false;
+        chain.preset.components.length > 8 ||
+        chain.preset.components.some(item => JSON.stringify(item) !== '{"type":"WaveDistortion"}')) return false;
   }
   return count > 0;
 }
@@ -669,6 +674,11 @@ function separateEffectFrames() {
       if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node.type) || shared.has(node.parentId)) shared.add(node.id);
       const shader = shaderEffectChain(node)?.shader;
       const bytes = shader && graph.images.get(shader.image);
+      // The reader also looks for a layer's other effects among the stand-ins.
+      for (const effect of node.effects) {
+        const other = effect.shader?.image;
+        if (other && other !== shader?.image && graph.images.has(other)) seen.push(graph.images.get(other));
+      }
       // An update to a component reaches its instances. Leave both as they are.
       if (bytes && !shared.has(node.id)) layers.push({ node, shader, bytes });
       else if (bytes) seen.push(bytes);
