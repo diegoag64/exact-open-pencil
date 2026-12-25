@@ -15,7 +15,7 @@ import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { documentFontStatus, fontManager, withTextInkMeasurer } from "@open-pencil/core/text";
+import { documentFontStatus, fontManager, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { bindDocument, frameTypes } from "./session.mjs";
 
@@ -581,11 +581,18 @@ function drawableContents(node, texts) {
   return true;
 }
 
-// A saved frame can show a font this app does not have. Redraw text only in
-// loaded faces and in characters the bundled fonts cover.
-const bundledText = /^[\t\n\r\u0020-\u024f\u0370-\u04ff\u0600-\u06ff\u1e00-\u1eff\u2000-\u206f\u20a0-\u20bf]*$/;
-function drawableTexts(texts) {
-  return texts.every(({ text }) => bundledText.test(text)) &&
+// Attaching a renderer lays out text again. While a fallback font is pending,
+// Core records that as an edit. Leave Arabic, Chinese, Japanese and Korean
+// alone before looking for fonts, then require every other text to be ready.
+// The bundled emoji font only has widths, so emoji count as ready but are blank.
+const emoji = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3\ufe0f]/u;
+async function textsReady(texts, renderer) {
+  const loaded = [...graph.getAllNodes()].filter(node => node.type === "TEXT");
+  if (loaded.some(({ text }) => textHasFallbackScript(text))) return false;
+  await prepareGraphFonts(graph, loaded.map(({ id }) => id));
+  // A saved frame can show a font or character this app does not have.
+  return loaded.every(node => ["ready", "substituted"].includes(renderer.nodeFontReadiness(node))) &&
+    texts.every(node => !emoji.test(node.text) && renderer.nodeFontReadiness(node) === "ready") &&
     documentFontStatus(graph, texts.map(({ id }) => id)).faces.every(({ status }) => status === "available");
 }
 
@@ -759,10 +766,10 @@ async function drawPageFrames(page, rasterizer) {
     await withHeadlessExport(async (renderer, ck) => {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();
-      // Load fonts and lay out the page as rendering does, so attaching the
-      // renderer finds nothing left to move.
+      if (!await textsReady(texts, renderer)) return;
+      // Lay out the page as rendering does, so attaching the renderer finds
+      // nothing left to move.
       await renderer.prepareForExport(graph, page, graph.getNode(page).childIds);
-      if (!drawableTexts(texts)) return;
       await session.drawPageFrames(page, rasterizer, renderer, ck);
     });
   } finally {

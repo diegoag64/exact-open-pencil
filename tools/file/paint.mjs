@@ -1136,6 +1136,19 @@ for (const [name, text, more] of [["Font", "Hi", { fontFamily: "No Such Font" }]
   const board = wording.createNode("FRAME", wording.addPage(name).id, { name, width: 40, height: 20, fills: [] });
   waveOver(wordLabel(board.id, text, { ...more, width: 40, height: 20, fontSize: 12, textAutoResize: "NONE" }), true);
 }
+// Text taller than the port would lay it out pushes a photo down. A wave on the
+// same page must not move it.
+for (const [name, text] of [["Snow", "\u2603"], ["Chinese", "\u4f60\u597d\u4e16\u754c".repeat(2)]]) {
+  // Arabic or Chinese on a loaded page stops the wave, so Snow comes first.
+  if (name === "Chinese") waveOver(wordLabel(wording.createNode("FRAME", wording.addPage("Arabic").id, { name: "Arabic", width: 40, height: 20, fills: [] }).id,
+      "\u0633\u0644\u0627\u0645", { width: 40, height: 20, fontSize: 12, textAutoResize: "NONE" }), true);
+  const board = wording.createNode("FRAME", wording.addPage(name).id, { name, width: 240, height: 100, fills: [ink(1, 1, 1)] });
+  const column = wording.createNode("FRAME", board.id, { name: "Column", width: 155, height: 100, fills: [],
+    layoutMode: "VERTICAL", itemSpacing: 0, primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
+  wordLabel(column.id, text, { width: 155, height: 60, fontSize: 20, textAutoResize: "HEIGHT", fills: [ink(1, 1, 1)] });
+  wording.createNode("RECTANGLE", column.id, { name: "Photo", y: 60, width: 40, height: 20, fills: [imageFill(posterHash)] });
+  waveOver(wording.createNode("RECTANGLE", board.id, { name: "Wave", x: 180, y: 10, width: 40, height: 40, fills: [imageFill(posterHash)] }));
+}
 await Bun.write(path + "-wording.fig", (await figFormat.writeDocument(wording)).data);
 
 const atlas = new SceneGraph();

@@ -14397,11 +14397,26 @@ async function paintWording(browser, engine) {
       }
       first ??= [nodes, columns];
       assert(String([nodes, columns]) === String(first), engine + " saved wording");
-      for (const [key, page] of [["PageDown", "Font"], ["PageDown", "Symbol"], ["PageUp", "Font"], ["PageUp", "Page 1"]]) {
+      let chinese = 0;
+      for (const [key, page] of [["PageDown", "Font"], ["PageDown", "Symbol"], ["PageDown", "Snow"], ["PageDown", "Arabic"], ["PageDown", "Chinese"],
+        ["PageUp", "Arabic"], ["PageDown", "Chinese"], ["PageUp", "Arabic"], ["PageUp", "Snow"], ["PageUp", "Symbol"], ["PageUp", "Font"], ["PageUp", "Page 1"]]) {
         await canvas.press(key);
         await tab.locator("#page").filter({ hasText: page }).waitFor();
         await tab.locator('[aria-busy="false"][data-page]').waitFor();
-        if (page !== "Page 1") assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
+        if (["Chinese", "Snow"].includes(page)) {
+          const [tops, bent] = await canvas.evaluate(c => {
+            const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+            const row = y => String(ctx.getImageData(Math.round(e + 182 * a), Math.round(f + y * a), Math.round(36 * a), 1).data);
+            const bent = row(12) !== row(30);
+            const column = ctx.getImageData(Math.round(e + 35 * a), Math.round(f), 1, Math.round(100 * a)).data;
+            for (let y = 0; y < column.length / 4; y++) if (column[y * 4] < 100) return [Math.round(y / a), bent];
+          });
+          console.log(engine, "photo below text", page, key, round, tops, bent);
+          assert.equal(bent, gpu && page === "Snow", engine + " wave beside " + page);
+          // Core lays Chinese out again on a second visit, but saves the original.
+          if (page === "Snow") assert.equal(tops, 23, engine + " moved " + page);
+          else assert.equal(tops, chinese++ ? 24 : 60, engine + " moved " + page + " " + chinese);
+        } else if (page !== "Page 1") assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
           [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " " + page + " " + round);
       }
       await tab.getByTestId("insert").click();
