@@ -3810,10 +3810,21 @@ class Workspace {
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
-    c.oncopy = e => {
+    const replaceSelectedText = text => this.apply({
+      kind: "replaceText", id: this.state.textTarget, start: 0, end: this.textSelection.text.length, text,
+    });
+    c.oncopy = c.oncut = e => {
       if (!e.clipboardData || this.textSelection?.canvas !== c || !this.textSelection.text) return;
       e.clipboardData.setData("text/plain", this.textSelection.text);
       e.preventDefault();
+      if (e.type === "cut") replaceSelectedText("");
+    };
+    c.onpaste = e => {
+      if (this.textSelection?.canvas !== c) return;
+      const text = e.clipboardData?.getData("text/plain");
+      if (!text) return;
+      e.preventDefault();
+      replaceSelectedText(text);
     };
     c.onblur = e => {
       if (this.textSelection?.canvas === c || this.selectingText === c) this.clearTextSelection();

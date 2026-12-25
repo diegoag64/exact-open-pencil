@@ -14863,6 +14863,66 @@ async function selectLabelText(browser, engine) {
   });
 }
 
+async function labelClipboard(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 100, y: f + 170 };
+    });
+    await canvas.click({ position });
+    const wait = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`).waitFor();
+    await wait(0);
+    const clipboard = (type, value = "") => canvas.evaluate((c, [type, value]) => {
+      const clipboardData = new DataTransfer();
+      if (type === "paste") {
+        clipboardData.setData("text/html", "<b>Ignore this</b>");
+        if (value) clipboardData.setData("text/plain", value);
+      }
+      const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+      Object.defineProperty(event, "clipboardData", { value: clipboardData });
+      c.dispatchEvent(event);
+      return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
+    }, [type, value]);
+    const contents = () => tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id)[1].text;
+    });
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return ctx.getImageData(e + 63, f + 94, 54, 150).data.reduce((hash, byte) => Math.imul(hash ^ byte, 16777619), 0);
+    });
+    const originalImage = await pixels();
+    const pasted = "A\u0301 😀\nNext";
+    assert.equal(await clipboard("paste", pasted), null);
+    await canvas.press("Enter");
+    await wait(0);
+    assert.equal(await clipboard("paste"), null);
+    assert.equal(await clipboard("paste", pasted), pasted);
+    await wait(1);
+    assert.equal(await contents(), pasted);
+    const pastedImage = await pixels();
+    assert.notEqual(pastedImage, originalImage);
+    await canvas.screenshot({ path: capture + "/" + engine + "-pasted.png" });
+    assert.equal(await clipboard("cut"), null);
+    await canvas.press("Enter");
+    await wait(1);
+    assert.equal(await clipboard("cut"), pasted);
+    await wait(2);
+    assert.equal(await contents(), "");
+    const emptyImage = await pixels();
+    assert.notEqual(emptyImage, pastedImage);
+    for (const [revision, expected, image] of [[3, pasted, pastedImage], [4, "Turn 0", originalImage],
+                                            [5, pasted, pastedImage], [6, "", emptyImage]]) {
+      await tab.getByTestId(revision < 5 ? "undo" : "redo").click();
+      await wait(revision);
+      assert.equal(await contents(), expected);
+      assert.equal(await pixels(), image);
+      await tab.locator(`[data-dirty="${revision !== 4}"]`).waitFor();
+    }
+    console.log(engine, "plain text paste, cut and history");
+  });
+}
+
 async function replaceLabel(browser, engine) {
   const tab = await browser.newPage();
   try {
@@ -16889,6 +16949,7 @@ async function paintOverlap(browser, engine) {
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine);
   await selectLabelText(browser, engine);
+  await labelClipboard(browser, engine);
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
