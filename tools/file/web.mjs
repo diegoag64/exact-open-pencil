@@ -14698,6 +14698,85 @@ async function paintFaces(browser, engine, fixture = "faces") {
   }
 }
 
+async function snappedText(browser, engine) {
+  const ref = await readFile(capture + "/overlap-snapped.rgba");
+  await withPaintFixture(browser, engine, "snapped", async (canvas, tab) => {
+    const [left, top] = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform(), box = c.getBoundingClientRect();
+      return [box.left + e, box.top + f];
+    });
+    for (const [x, y, revision] of [[300, 50, 1], [630, 150, 2]]) {
+      await tab.mouse.move(left + x, top + y);
+      await tab.mouse.down();
+      await tab.mouse.move(left + x + 30, top + y + 22, { steps: 5 });
+      await tab.mouse.up();
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    }
+    await tab.mouse.move(left + 900, top + 360);
+    await canvas.press("Escape");
+    await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
+    const positions = await tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id).slice(1).map(n => [n.x, n.y]);
+    });
+    assert.deepEqual(positions, [[251, 43], [581, 140]]);
+    const got = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return [...ctx.getImageData(Math.round(e), Math.round(f), 850, 340).data];
+    });
+    const wrong = [0, 0];
+    for (let i = 0; i < 850 * 340; i++)
+      if (Math.abs(got[4 * i] - ref[4 * i]) > 8) wrong[i % 850 < 425 ? 0 : 1]++;
+    console.log(engine, "after drag", wrong);
+    assert.deepEqual(wrong, [0, 0]);
+  });
+}
+
+// Compare the committed image with a fresh render at the same position.
+// The host requests a replacement by reporting a missing bitmap.
+async function textRasterMoves(browser, engine) {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.goto(origin);
+    const bytes = await readFile(capture + "/overlap-loose.fig");
+    const moves = await tab.evaluate(async data => {
+      const worker = new Worker("/engine/worker.js", { type: "module" });
+      let state;
+      const ask = args => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("Text move timeout")), 15000);
+        worker.onerror = event => reject(Error(event.message));
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (data.error) return reject(Error(data.error));
+          state = data.result;
+          resolve(state);
+        };
+        worker.postMessage({ op: "apply", requestId: crypto.randomUUID(), revision: state?.revision, ...args });
+      });
+      try {
+        await ask({ op: "open", name: "Labels.fig", data: new Uint8Array(data).buffer });
+        const id = state.rows.find(row => row.name === "loose 1").id;
+        const image = () => state.images.find(i => i.id === id);
+        const results = [];
+        for (const intent of [{ kind: "move", id, x: 10.5, y: 48 }, { kind: "move", id, x: 11, y: 48 },
+                              { kind: "move", id, x: 11, y: 49.5 }, { kind: "undo" }, { kind: "redo" }]) {
+          await ask({ intent });
+          const moved = image();
+          await ask({ intent: { kind: "select", ids: [id] }, missingImages: [id] });
+          const fresh = image();
+          results.push(!!moved && moved.dx === fresh.dx && moved.dy === fresh.dy &&
+            moved.data.length === fresh.data.length && moved.data.every((v, i) => v === fresh.data[i]));
+        }
+        await ask({ intent: { kind: "move", id, x: 15, y: 55.5 } });
+        return { results, reused: !image() };
+      } finally { worker.terminate(); }
+    }, [...bytes]);
+    console.log(engine, "text moves", moves);
+    assert.deepEqual(moves, { results: [true, true, true, true, true], reused: true });
+  } finally { await tab.close(); }
+}
+
 async function paintTurnedText(browser, engine) {
   const ref = await readFile(capture + "/overlap-turned.rgba");
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
@@ -16605,6 +16684,8 @@ async function paintOverlap(browser, engine) {
   await paintFaces(browser, engine, "lists");
   await paintFaces(browser, engine, "loose");
   await paintTurnedText(browser, engine);
+  await textRasterMoves(browser, engine);
+  await snappedText(browser, engine);
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);

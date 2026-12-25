@@ -108,7 +108,7 @@ function layout(node) {
   if (!node.children) return {};
   return { id: node.id, down: node.down, children: node.children.map(layout) };
 }
-const rendered = new Set();
+const rendered = new Map();
 // A shader can replace its PNG without changing its image key. The
 // headless renderer retains decoded images between layer exports.
 const dirtyFrames = new Set();
@@ -118,8 +118,8 @@ const restoredPosters = new Set();
 // Track only cached owners, even for unresolved or chained references.
 const patternOwners = new Set();
 function rememberRaster(id) {
-  rendered.add(id);
   const node = graph.getNode(id);
+  rendered.set(id, node.type === "TEXT" ? { x: node.x, y: node.y } : null);
   if (patternSourceIds(node).length ||
       (node.childIds.length && graph.flattenTree(id).some(child => patternSourceIds(child.node).length))) {
     patternOwners.add(id);
@@ -267,8 +267,12 @@ async function open({ name, data }) {
     }
     const repaint = Object.keys(changes).some(key => rasterFields.has(key));
     if (!repaint && !("x" in changes || "y" in changes || "visible" in changes)) return;
-    // Only a child's placement and visibility are baked into the image.
-    invalidateOwner(id, repaint);
+    // Page-aligned glyph rasters can follow whole-pixel moves. A fractional
+    // move changes the antialiasing relative to the page grid, even on undo.
+    const origin = rendered.get(id);
+    const node = origin && graph.getNode(id);
+    const shifted = node && (!Number.isInteger(node.x - origin.x) || !Number.isInteger(node.y - origin.y));
+    invalidateOwner(id, repaint || !!shifted);
   }
   graph.emitter.on("node:updated", invalidate);
   graph.emitter.on("node:previewUpdated", invalidate);

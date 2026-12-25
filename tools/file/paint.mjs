@@ -1307,6 +1307,26 @@ await styledLines("lists", "Happy glyphs\nHappy again", listStyles, [0, 2000, 20
 await styledLines("loose", "Happy glyphs\nHappy again", listStyles, [0, 2000, 2000, 2000, 2000, 2000, 2000],
   { 2: 1, 3: 1, 4: 2, 5: 1, 6: 2 });
 
+// Snapping a drag from half a pixel changes the glyph raster's origin.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("RECTANGLE", page, { name: "Paper", width: 850, height: 340, fills: [ink(1, 1, 1)] });
+  for (const [x, y, rotation] of [[220.5, 20.5, 0], [550.5, 120.5, 90]])
+    graph.createNode("TEXT", page, { name: "Angle " + rotation, text: "Snap", x, y, rotation,
+      fontFamily: "Inter", fontWeight: 900, fontSize: 34, width: 160, height: 60, textAutoResize: "NONE", fills: [ink(0, 0, 0)] });
+  const file = (await figFormat.writeDocument(graph)).data;
+  await Bun.write(path + "-snapped.fig", file);
+  const { graph: saved } = await figFormat.readDocument({ name: "snapped.fig", data: file });
+  const p = saved.getPages()[0].id, ids = saved.getChildren(p).map(n => n.id);
+  saved.updateNode(ids[1], { x: 251, y: 43 });
+  saved.updateNode(ids[2], { x: 581, y: 140 });
+  const { data } = await withHeadlessExport(async (renderer, kit) => {
+    await renderer.prepareForExport(saved, p, ids);
+    return renderNodesToPixels(kit, renderer, saved, p, ids, { scale: 1, trimTransparent: false });
+  });
+  await Bun.write(path + "-snapped.rgba", data);
+}
+
 // Separate text rasters must put angled glyphs on the same pixel grid as
 // a single Core render of the page.
 {
