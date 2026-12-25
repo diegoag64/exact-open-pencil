@@ -14474,10 +14474,10 @@ async function paintEvery(browser, engine) {
       const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
       const cards = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-        return [0, 1, 2, 3, 4, 5].map(i => [...ctx.getImageData(
+        return Array.from({ length: 10 }, (_, i) => [...ctx.getImageData(
           Math.round(e + (60 * i + 1) * a), Math.round(f + a), Math.round(38 * a), Math.round(18 * a)).data]);
       });
-      const [plain, invert, gray, twirl, invertFirst, duotoneFirst] = cards;
+      const [plain, invert, gray, twirl, invertFirst, duotoneFirst, flip, tint, dark, twirlMoved] = cards;
       const ends = pixels => [pixels.slice(0, 3), pixels.slice(-4, -1)];
       console.log(engine, "every", round, gpu, JSON.stringify(cards.map(ends)));
       const near = (got, want) => got.flat().every((value, i) => Math.abs(value - want.flat()[i]) <= 6);
@@ -14487,6 +14487,11 @@ async function paintEvery(browser, engine) {
         assert(ends(gray).every(([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 3), engine + " grayscale");
         assert(String(twirl) !== String(plain), engine + " twirl");
         assert(String(invertFirst) !== String(duotoneFirst), engine + " effect order");
+        assert(near(ends(flip), [[0, 0, 255], [0, 255, 0]]), engine + " flip setting");
+        // The pinned library turns a setting's #ff0000 into this in every browser.
+        assert(near(ends(tint), [[234, 51, 35], [234, 51, 35]]), engine + " tint settings");
+        assert(near(ends(dark), [[0, 0, 0], [0, 0, 0]]), engine + " brightness setting");
+        assert(String(twirlMoved) !== String(twirl), engine + " twirl center");
       } else for (const pixels of cards) assert(String(pixels) === String(plain), engine + " fallback");
       first ??= cards;
       assert(String(cards) === String(first), engine + " saved filters");

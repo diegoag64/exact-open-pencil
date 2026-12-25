@@ -24,17 +24,19 @@ const procedural = new Set([
   "Aurora", "Swirl", "Marble", "Plasma", "Voronoi", "Stripes", "Checkerboard", "ColorWheel",
 ]);
 
-// Request only built-in defaults and Core-rendered layer pixels. Imported properties,
-// textures and URLs never reach the browser renderer. Keep saved frames on
+// Request only built-in defaults, settings listed in layer-effects.mjs and
+// Core-rendered layer pixels. Imported textures and URLs never reach the
+// browser renderer. Keep saved frames on
 // unsupported hosts and bound the time spent preparing a page.
 function pageRasterizer(effectInput) {
   let deadline;
   return {
     effectInput,
     render(preset, { width, height }, input) {
-      const types = preset.components.map(({ type }) => type);
-      if ((input ? !effectInput || !drawableEffects(preset) : types.length !== 1 || !procedural.has(types[0])) ||
-          JSON.stringify(preset) !== JSON.stringify({ components: types.map(type => ({ type })) }) ||
+      const { components, ...rest } = preset, { type } = components[0];
+      if ((input ? !effectInput || !drawableEffects(preset) :
+            !procedural.has(type) || JSON.stringify(components) !== JSON.stringify([{ type }])) ||
+          Object.keys(rest).length ||
           ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 2048)) return null;
       deadline ??= performance.now() + 5000;
       const remaining = deadline - performance.now();
@@ -49,7 +51,7 @@ function pageRasterizer(effectInput) {
         };
         const timer = setTimeout(() => finish(null), remaining);
         port1.onmessage = event => finish(event.data);
-        self.postMessage({ procedural: { types, width, height, input } }, [port2]);
+        self.postMessage({ procedural: { components, width, height, input } }, [port2]);
       });
     },
   };

@@ -281,4 +281,6 @@
 
 [Draw 69 layer effects with default settings](../evidence/0205.md#draw-69-layer-effects-with-default-settings) checks known colors, order and that every listed effect draws.
 
-Next in step 1, draw effects with custom settings that hold only numbers, colors and choices.
+[Draw layer effects with changed settings](../evidence/0205.md#draw-layer-effects-with-changed-settings) checks known colors, refused settings and the list against the pinned library.
+
+Next in step 2, draw more shader fills and their settings.

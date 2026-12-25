@@ -7,6 +7,7 @@ import { LABEL_FONT_SIZE, SIZE_FONT_SIZE } from "@open-pencil/core/constants";
 import { DEFAULT_ACCENT, accentBaseColor, deriveAccentPalette } from "./src/app/shell/accent/palette.ts";
 import { SkiaRenderer } from "@open-pencil/core/canvas";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
+import { loadShaderCatalog } from "@open-pencil/core/shaders";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
@@ -1169,8 +1170,8 @@ retry.createNode("TEXT", retry.createNode("FRAME", retry.addPage("Bold").id, { n
   name: "Bold", text: "Bold", fontFamily: "Inter", fontWeight: 700, fontSize: 20, width: 60, height: 24, fills: [ink(0, 0, 0)] });
 await Bun.write(path + "-retry.fig", (await figFormat.writeDocument(retry)).data);
 
-// Effects with known results, two effects in both orders, custom settings the
-// port must not draw, then one small card for every effect it does draw.
+// Effects with known results, two effects in both orders, changed settings, a
+// setting the port must not draw, then one small card for every effect it draws.
 const everyGraph = new SceneGraph();
 everyGraph.images.set(posterHash, posterBytes);
 function filterCard(page, x, y, components, saved) {
@@ -1181,10 +1182,39 @@ function filterCard(page, x, y, components, saved) {
   if (saved) everyGraph.images.set(effects.at(-1).shader.image, posterBytes);
   everyGraph.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, effects.map(item => item.shader), card.effects) });
 }
-for (const [i, types] of [[], ["Invert"], ["Grayscale"], ["Twirl"], ["Invert", "Duotone"], ["Duotone", "Invert"]].entries())
-  filterCard(everyGraph.getPages()[0].id, 60 * i, 0, types.map(type => ({ type })));
+const red = { color: "#ff0000", amount: 1, preserveLuminosity: false };
+for (const [i, components] of [[], [{ type: "Invert" }], [{ type: "Grayscale" }], [{ type: "Twirl" }],
+  [{ type: "Invert" }, { type: "Duotone" }], [{ type: "Duotone" }, { type: "Invert" }],
+  [{ type: "Flip", props: { flipX: true } }], [{ type: "Tint", props: red }],
+  [{ type: "BrightnessContrast", props: { brightness: -1 } }],
+  [{ type: "Twirl", props: { center: { x: 0.2, y: 0.9 } } }]].entries())
+  filterCard(everyGraph.getPages()[0].id, 60 * i, 0, components);
 filterCard(everyGraph.addPage("Settings").id, 0, 0, [{ type: "Grayscale", props: { opacity: 0.5 } }], true);
-const every = (await Bun.file(process.env.EFFECTS).text()).match(/`([^`]+)`/)[1].trim().split(/\s+/);
+const { layerEffects, drawableEffects } = await import(process.env.EFFECTS);
+const every = Object.keys(layerEffects);
+// The settings table must match the pinned library, apart from what it leaves out.
+const leftOut = ["DisplacementMap.source", "Form3D.shape3d", "ObjectTracker.fontFamily", "ObjectTracker.fontWeight"];
+const effectCatalog = new Map((await loadShaderCatalog()).map(item => [item.name, item]));
+for (const type of every) {
+  const rules = effectCatalog.get(type).props.filter(({ key }) => !leftOut.includes(type + "." + key)).map(prop => [prop.key,
+    type + "." + prop.key === "ObjectTracker.labelMode" ? ["none"] : prop.kind === "range" ? [prop.min, prop.max] :
+    prop.kind === "select" ? prop.options.map(({ value }) => value) :
+    { checkbox: "switch", color: "color", position: "point" }[prop.kind]]);
+  if (!Bun.deepEquals(Object.fromEntries(rules), layerEffects[type], true)) throw Error("Settings of " + type + " differ from the library");
+}
+for (const [allowed, component] of [
+  [true, { type: "Flip", props: {} }], [true, { type: "Tint", props: red }],
+  [true, { type: "Tint", props: { color: "#12c45680" } }], [true, { type: "Twirl", props: { center: { x: -1, y: 2 } } }],
+  [false, { type: "Ascii" }], [false, { type: "constructor" }], [false, { type: "Invert", id: "a" }],
+  [false, { type: "Invert", children: [] }], [false, { type: "Invert", props: { maskSource: "a" } }],
+  [false, { type: "Invert", props: { toString: 1 } }], [false, { type: "Tint", props: { color: "url(https://example.com)" } }],
+  [false, { type: "Tint", props: { color: "red" } }], [false, { type: "Tint", props: { amount: "1" } }],
+  [false, { type: "Tint", props: { amount: 1.1 } }], [false, { type: "Tint", props: { amount: null } }],
+  [false, { type: "Twirl", props: { center: { x: 0 } } }], [false, { type: "Twirl", props: { center: { x: 0, y: 99 } } }],
+  [false, { type: "Twirl", props: { center: { x: 0, y: 0, url: "a" } } }], [false, { type: "Twirl", props: { edges: "other" } }],
+  [false, { type: "DisplacementMap", props: { source: "https://example.com/a.png" } }],
+  [false, { type: "ObjectTracker", props: { labelMode: "dimensions" } }],
+]) if (drawableEffects({ components: [component] }) !== allowed) throw Error("Wrong answer for " + JSON.stringify(component));
 for (let i = 0; i < every.length; i += 16) {
   const page = everyGraph.addPage("Every " + (i / 16 + 1)).id;
   every.slice(i, i + 16).forEach((type, n) => filterCard(page, 60 * (n % 4), 30 * Math.floor(n / 4), [{ type }]));
