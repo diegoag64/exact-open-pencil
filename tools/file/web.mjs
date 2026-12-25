@@ -14982,6 +14982,16 @@ async function labelIndentKeys(browser, engine) {
     }
     await tab.keyboard.press("Tab");
     await input.waitFor({ state: "hidden" });
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await delay("draftMove");
+    await tab.keyboard.press("End");
+    await tab.waitForFunction(() => !!window.resumeTab);
+    await tab.keyboard.press("Shift+Tab");
+    await tab.keyboard.press("ControlOrMeta+Shift+8");
+    await tab.evaluate(() => window.resumeTab());
+    await check(6, [2, 1, 1]);
     console.log(engine, "indent selection, outdent caret, indent typed line, leave plain paragraph");
   });
 }

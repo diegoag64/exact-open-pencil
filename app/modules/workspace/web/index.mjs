@@ -1871,6 +1871,9 @@ class Workspace {
         // A reserved Tab can resolve to a plain paragraph after a caret
         // move or list removal. Hand it back to canvas navigation.
         if ((toggle === "indent" || toggle === "outdent") && !touchesList(this.state.listParagraphs, value, start, end)) {
+          // Let the current caret replay deliver any keys after Tab before
+          // deciding whether the field can relinquish focus.
+          await Promise.resolve();
           if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) {
             label.finish = true;
             label.traverse = new KeyboardEvent("keydown", { key: "Tab", shiftKey: toggle === "outdent" });
