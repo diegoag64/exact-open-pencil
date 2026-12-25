@@ -1274,6 +1274,12 @@ const twoGraph = new SceneGraph(), twoBoard = twoGraph.createNode("FRAME", twoGr
 for (const [i, fontFamily] of ["Roboto Mono", "Noto Sans SC"].entries())
   twoGraph.createNode("TEXT", twoBoard.id, { name: fontFamily, text: i ? "世" : "Quick", y: 60 * i, fontFamily, fontWeight: 400, fontSize: 36, width: 200, height: 60, fills: [ink(0, 0, 0)] });
 await Bun.write(path + "-font-two.fig", (await figFormat.writeDocument(twoGraph)).data);
+// One of them on each page.
+const laterGraph = new SceneGraph();
+for (const [page, fontFamily, text] of [[laterGraph.getPages()[0], "Roboto Mono", "Quick"], [laterGraph.addPage("Later"), "Noto Sans SC", "世"]])
+  laterGraph.createNode("TEXT", laterGraph.createNode("FRAME", page.id, { name: page.name, width: 200, height: 60, fills: [ink(1, 1, 1)] }).id,
+    { name: fontFamily, text, fontFamily, fontWeight: 400, fontSize: 36, width: 200, height: 60, fills: [ink(0, 0, 0)] });
+await Bun.write(path + "-font-later.fig", (await figFormat.writeDocument(laterGraph)).data);
 await Bun.write(path + "-font-pair.fig", (await figFormat.writeDocument(pairGraph)).data);
 const issueFile = (await figFormat.writeDocument(issueGraph)).data;
 await Bun.write(path + "-font-issues.fig", issueFile);

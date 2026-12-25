@@ -6,12 +6,18 @@ export function keepFonts() {
   let store;
   try { store = createIndexedDBFontStore(); } catch { return false; }
   const changes = new BroadcastChannel("pencil.fonts");
-  fontManager.setWebFontStore({
+  const kept = {
     ...store,
     async setItemRaw(key, bytes) {
       await store.setItemRaw(key, bytes);
       changes.postMessage("kept");
     },
-  });
+  };
+  fontManager.setWebFontStore(kept);
+  // Clearing them also removes the provider's list, which Core remembers and
+  // would not store again. Set the store again so the next download does.
+  changes.onmessage = ({ data }) => {
+    if (data === "cleared") fontManager.setWebFontStore(kept);
+  };
   return true;
 }

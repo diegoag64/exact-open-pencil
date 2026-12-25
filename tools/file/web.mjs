@@ -15157,6 +15157,28 @@ async function paintOnline(browser, engine) {
     await open(tab, capture + "/overlap-online.fig");
     assert.equal(await wrong(tab, off), 0, engine + " drew a font it never downloaded");
     assert.equal(asked.length, 0, engine + " asked after it was turned off");
+    // A font that an open file downloads after the others were cleared also
+    // draws on the next visit.
+    await tab.close();
+    await other.getByTestId("settings-online-fonts").click();
+    const page = async (window, name) => {
+      await window.locator("canvas[tabindex]:visible").press("PageDown");
+      await window.locator("#page").filter({ hasText: name }).waitFor();
+      await window.locator('[aria-busy="false"][data-page]').waitFor();
+    };
+    const later = await start(), notice = window => window.getByTestId("font-status-banner");
+    await open(later, capture + "/overlap-font-later.fig");
+    await forget();
+    await page(later, "Later");
+    await notice(later).waitFor({ state: "hidden" });
+    await later.waitForTimeout(500);
+    await later.close();
+    answer = "offline";
+    const next = await start();
+    await open(next, capture + "/overlap-font-later.fig");
+    await notice(next).waitFor();
+    await page(next, "Later");
+    await notice(next).waitFor({ state: "hidden" });
   } finally {
     await profile.close();
   }
