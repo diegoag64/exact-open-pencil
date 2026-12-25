@@ -1310,8 +1310,9 @@ class Workspace {
         this.clearTextSelection();
         return canvas.onkeydown(e);
       }
-      const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
-      const left = e.key === "ArrowLeft", extend = e.shiftKey;
+      const deleting = (e.key === "Backspace" || e.key === "Delete") && (e.altKey || e.metaKey || e.ctrlKey);
+      const horizontal = deleting || e.key === "ArrowLeft" || e.key === "ArrowRight";
+      const left = e.key === "ArrowLeft" || e.key === "Backspace", extend = deleting || e.shiftKey;
       const motion = horizontal ? (e.metaKey || e.ctrlKey ? (left ? "start" : "end")
         : e.altKey ? (left ? "wordLeft" : "wordRight") : null)
         : ({ ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end" })[e.key];
@@ -1323,12 +1324,14 @@ class Workspace {
           input.select();
           selection.changed = true;
         }
-        if (selection.point) {
-          selection.point.edits.push(motion ? { motion, extend } : { left, extend });
-          return;
-        }
-        if (motion) selection.point = { motion, extend, edits: [] };
+        const pending = selection.point;
+        if (pending) pending.edits.push(motion ? { motion, extend } : { left, extend });
+        else if (motion) selection.point = { motion, extend, edits: [] };
         else this.moveLabelCaret(selection, left, extend);
+        if (deleting) selection.point.edits.push({
+          inputType: left ? "deleteContentBackward" : "deleteContentForward", needsMotion: true,
+        });
+        if (pending) return;
         this.previewLabel(selection);
         return;
       }
@@ -1502,6 +1505,8 @@ class Workspace {
           this.paint();
         } catch (error) {
           if (point && selection.point === point) {
+            // Never delete the previous selection when measurement failed.
+            if (point.motion && point.edits[0]?.needsMotion) point.edits.shift();
             this.replayLabelEdits(selection, point);
             if (!selection.point && selection.finish && !this.retainingLabel) return this.finishLabelInput();
           }

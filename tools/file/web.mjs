@@ -15053,6 +15053,52 @@ async function labelDeletion(browser, engine) {
   });
 }
 
+async function labelDeleteToBoundary(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 105, y: f + 138 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    const check = async (key, start, expected) => {
+      await input.fill("One 2\nABC");
+      await input.evaluate((el, offset) => el.setSelectionRange(offset, offset), start);
+      await tab.keyboard.press(key);
+      await tab.waitForFunction(({ el, expected }) => el.value === expected, { el: await input.elementHandle(), expected });
+    };
+    await check("Alt+Delete", 0, "2\nABC");
+    await check("Alt+Backspace", 4, "2\nABC");
+    await check("ControlOrMeta+Delete", 1, "O\nABC");
+    await check("ControlOrMeta+Backspace", 8, "One 2\nC");
+    await input.fill("Turn 0");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftPoint") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releasePoint = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position });
+    await tab.waitForFunction(() => !!window.releasePoint);
+    await tab.keyboard.press("Alt+Backspace");
+    await tab.keyboard.press("Escape");
+    await tab.evaluate(() => window.releasePoint());
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    assert.equal(await text(), "n 0");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "Turn 0");
+    console.log(engine, "delete to line and word boundaries, delayed click and undo");
+  });
+}
+
 async function labelLines(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -17742,6 +17788,7 @@ async function paintOverlap(browser, engine) {
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
   await labelDeletion(browser, engine);
+  await labelDeleteToBoundary(browser, engine);
   await labelLines(browser, engine);
   await labelArrows(browser, engine);
   await composeLabel(browser, engine);
