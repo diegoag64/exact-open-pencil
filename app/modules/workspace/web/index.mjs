@@ -36,6 +36,14 @@ function smoothOutline(node) {
   return new Path2D(parts.join(""));
 }
 
+function beginLabelRange(label) {
+  if (label.changed) return;
+  label.startedFromText = label.changed = true;
+  if (!label.plain) label.rich = { value: label.text, steps: [], redo: [] };
+  label.input.value = label.text;
+  label.input.select();
+}
+
 // The caret after native input identifies which occurrence changed even
 // when adjacent letters are identical. Expand a partial cluster to the
 // original grapheme boundaries required by the session.
@@ -1426,13 +1434,7 @@ class Workspace {
         : ({ ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end" })[e.key];
       if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.changed || !selection.text.includes("\r"))) {
         e.preventDefault();
-        if (!selection.changed) {
-          selection.startedFromText = true;
-          if (!selection.plain) selection.rich = { value: selection.text, steps: [], redo: [] };
-          input.value = selection.text;
-          input.select();
-          selection.changed = true;
-        }
+        beginLabelRange(selection);
         const pending = selection.point;
         if (pending) pending.edits.push(motion ? { motion, extend } : { left, extend });
         else if (motion) selection.point = { motion, extend, edits: [] };
@@ -1477,7 +1479,7 @@ class Workspace {
   }
   placeLabelCaret(canvas, pane, event, word = false) {
     const selection = this.textSelection;
-    if (selection?.canvas !== canvas || selection.preedit || (!selection.plain && !selection.changed) ||
+    if (selection?.canvas !== canvas || selection.preedit || (!selection.changed && selection.text.includes("\r")) ||
         selection.input.hasAttribute("aria-invalid") || event.button || this.hand || this.zoomKey ||
         (!word && !event.isPrimary) || this.busy || pane.scale < minZoom) return false;
     const row = this.selected();
@@ -1486,11 +1488,7 @@ class Workspace {
     if (!(local.x >= 0 && local.x <= row.width && local.y >= 0 && local.y <= row.height)) return false;
     event.preventDefault();
     const { input } = selection;
-    if (!selection.changed) {
-      selection.startedFromText = selection.changed = true;
-      input.value = selection.text;
-      input.select();
-    }
+    beginLabelRange(selection);
     const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
     if (selection.point?.edits.length) {
       selection.point.edits.push({ click: { x, y, word, shift: event.shiftKey } });
@@ -3941,11 +3939,11 @@ class Workspace {
       if (!this.closed && !this.busy && this.host.shadowRoot.activeElement === c &&
           index === (this.state?.activePane ?? 0) && this.state?.textTarget === hit.id) selectLabel();
     };
-    let nestedPress, styledPress;
+    let nestedPress, wholeLabelPress;
     c.onmousedown = e => {
-      if (styledPress && !e.button) {
-        const press = styledPress;
-        styledPress = null;
+      if (wholeLabelPress && !e.button) {
+        const press = wholeLabelPress;
+        wholeLabelPress = null;
         if (e.detail >= 3) return e.preventDefault();
         this.finishLabelInput();
         this.clearHover();
@@ -4038,7 +4036,7 @@ class Workspace {
       }
     };
     c.onpointerdown = (e) => {
-      styledPress = null;
+      wholeLabelPress = null;
       // Another press on the opening label must not cancel its full
       // selection while either the layer or text request is outstanding.
       if (!e.button && this.selectingText === c &&
@@ -4047,13 +4045,13 @@ class Workspace {
         return;
       }
       if (this.placeLabelCaret(c, pane, e)) return;
-      // MouseDown carries the click count. Keep an unchanged rich label
-      // focused until then so a third press can preserve its full selection.
+      // A textarea normalizes CR to LF. Keep whole-label editing for these
+      // labels and wait for the mouse click count before dismissing them.
       const label = this.textSelection;
-      if (e.pointerType === "mouse" && !e.button && label?.canvas === c && !label.plain && !label.changed &&
+      if (e.pointerType === "mouse" && !e.button && label?.canvas === c && label.text.includes("\r") && !label.changed &&
           !label.preedit && !this.hand && !this.zoomKey && !guideTarget(e) &&
           this.canvasHit(index, e, false, true, true)?.id === label.id) {
-        styledPress = e;
+        wholeLabelPress = e;
         return;
       }
       this.finishLabelInput();

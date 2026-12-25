@@ -14906,6 +14906,49 @@ async function styledLabelKeys(browser, engine) {
   });
 }
 
+async function styledLabelPointer(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const { x, y } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 10, y: f + 30 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const range = async (start, end) => tab.waitForFunction(({ el, start, end }) =>
+      el.selectionStart === start && el.selectionEnd === end, { el: await input.elementHandle(), start, end });
+    await canvas.dblclick({ position: { x: x + 30, y } });
+    await input.waitFor();
+    await canvas.click({ position: { x: x + 44, y }, modifiers: ["Shift"] });
+    await range(0, 2);
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="0"] canvas:focus').waitFor();
+    await canvas.press("Enter");
+    await input.waitFor();
+    const box = await canvas.boundingBox();
+    await tab.mouse.move(box.x + x + 44, box.y + y);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + x + 1, box.y + y, { steps: 4 });
+    await tab.mouse.up();
+    await range(0, 2);
+    assert.equal(await input.evaluate(el => el.selectionDirection), "backward");
+    await tab.keyboard.insertText("AX");
+    await canvas.dblclick({ position: { x: x + 78, y } });
+    await range(3, 7);
+    await tab.keyboard.insertText("end");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const node = graph.getChildren(graph.getPages()[0].id)[1];
+      return [node.x, node.text, node.styleRuns.map(r => [r.start, r.length, r.style.fontWeight === 700, !!r.style.italic])];
+    });
+    assert.deepEqual(await content(), [10, "AX end", [[0, 2, true, false], [3, 3, false, true]]]);
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await content(), [10, "AB test", [[0, 1, true, false], [3, 4, false, true]]]);
+    console.log(engine, "styled Shift-click, backward drag and word replacement without moving the layer");
+  });
+}
+
 async function labelTripleClick(browser, engine) {
   await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -14934,12 +14977,11 @@ async function labelTripleClick(browser, engine) {
     await tab.getByTestId("undo").click();
     await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.deepEqual(await content(), original);
-    await canvas.press("Enter");
-    await input.waitFor();
+    // With the editor closed, Shift-click and drag still act on layers.
     await canvas.click({ position, modifiers: ["Shift"] });
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
-    await canvas.dblclick({ position });
-    await input.waitFor();
+    await canvas.click({ position });
+    await tab.locator('[data-revision="2"]:not([data-selection=""])[aria-busy="false"]').waitFor();
     const box = await canvas.boundingBox();
     await tab.mouse.move(box.x + position.x, box.y + position.y);
     await tab.mouse.down();
@@ -18068,6 +18110,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
   await styledLabelKeys(browser, engine);
+  await styledLabelPointer(browser, engine);
   await labelTripleClick(browser, engine);
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
