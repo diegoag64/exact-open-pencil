@@ -28,3 +28,5 @@ Reproduce the [schema case](../evidence/README.md#heavy-source-checks-and-one-co
 ## Proof
 
 [Six-file results and reproduction](../evidence/0200/README.md) cover first-page renames, lazy population, raw retained records, schema extension and failure controls. The port keeps the pinned Core reader, writer and dependency closure. The browser and macOS hosts share the archive adapter. UI page navigation remains in 0201 and persistent recovery in 0202.
+
+[Layer hyperlinks](../evidence/0206.md#keep-a-removed-layer-link-out-of-the-saved-fig) checks removal across a retained archive patch while preserving unrelated fields.

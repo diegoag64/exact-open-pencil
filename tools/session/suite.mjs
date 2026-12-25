@@ -335,7 +335,8 @@ test("add and remove a text link on whole graphemes with independent history", (
   const web = "https://example.org/page", mail = "mailto:me@example.org";
   const partial = [null, web, web, web, web, null];
   send(writer, select(node.id));
-  for (const bad of [null, 7, "not a link", "javascript:void(0)"]) reject(writer, link(1, 4, bad), "invalid");
+  for (const bad of [null, 7, "not a link", "javascript:void(0)", "https://example.org/\0x", "tel:1\ud800"])
+    reject(writer, link(1, 4, bad), "invalid");
   reject(writer, link(2, 4, web), "invalid");
   equal(send(writer, link(1, 4, " example.org/page ")).revision, 1);
   equal(urls(), partial);

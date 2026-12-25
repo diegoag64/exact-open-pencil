@@ -148,3 +148,46 @@ checkInstance(copy, customName);
 copy.close();
 opened.close();
 console.log("Passed metadata extensions and edited component through lazy load, save and reopen");
+
+// Imported layer links are expanded onto characters. The old layer field
+// must not supply the link again on characters where it was removed.
+{
+  const source = new SceneGraph();
+  const labels = ["Entire", "Partial", "Untouched"].map(name => source.createNode("TEXT", source.getPages()[0].id, {
+    name, text: "AB test", textAutoResize: "NONE", fontFamily: "Inter",
+  }));
+  const original = parseFigBuffer((await figFormat.writeDocument(source)).data.slice().buffer);
+  const url = "https://example.invalid/old";
+  for (const record of original.nodeChanges.filter(r => r.type === "TEXT")) {
+    record.hyperlink = { url };
+    record.futureValue = "retained";
+  }
+  const before = writeFigArchive({
+    schemaDeflated: deflateSync(encodeBinarySchema(schema)),
+    kiwiData: codec.encodeMessage({ type: "NODE_CHANGES", sessionID: 0, ackID: 0, nodeChanges: original.nodeChanges }),
+    thumbnailPNG: original.thumbnailPNG, metaJSON: original.metaJSON, compress: deflateSync,
+  });
+  const opened = await openArchive(before);
+  const doc = bindDocument("layer-links", opened.graph);
+  const view = doc.attach("writer");
+  const links = archive => labels.map(({ id }) => archive.graph.getNode(id).styleRuns
+    .filter(r => r.style.hyperlink).map(r => [r.start, r.length, r.style.hyperlink.value]));
+  const full = [[0, 7, url]];
+  assert.deepEqual(links(opened), [full, full, full]);
+  for (const [i, end] of [0, 3].entries()) {
+    const intent = { kind: "formatText", toggle: "link", id: labels[i].id, start: 0, end, input: "" };
+    assert.equal(view.apply(view.request(intent)).revision, i + 1);
+  }
+  const expected = [[], [[3, 4, url]], full];
+  assert.deepEqual(links(opened), expected);
+  const saved = (await opened.save()).data;
+  const restored = await openArchive(saved);
+  assert.deepEqual(links(restored), expected);
+  const raw = parseFigBuffer(saved.slice().buffer).nodeChanges.filter(r => r.type === "TEXT");
+  assert.deepEqual(raw.map(r => r.futureValue), ["retained", "retained", "retained"]);
+  assert.deepEqual(raw.map(r => r.hyperlink?.url), [undefined, undefined, url]);
+  restored.close();
+  doc.close();
+  opened.close();
+  console.log("whole and partial layer link removal passed");
+}

@@ -10,6 +10,8 @@ import {
 // imported kept masters from instances derived from an edited component.
 import { readZipCentralDirectory, isZipEntryInPlace } from "../node_modules/@open-pencil/fig/src/zip/directory.ts";
 import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/owner.js";
+import { guidToString } from "@open-pencil/kiwi/fig/guid";
+import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
 import { readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
@@ -204,6 +206,27 @@ async function saveDocument(graph, original, metadata, background) {
   return { ...result, data: await readStreamBytes(zipStream(files)) };
 }
 
+// Core imports a layer hyperlink onto every character but exports links
+// only in textData. When rewriting those runs, retire the old fallback
+// or a removed link will cover the gaps again on the next import.
+function preserveLinkRemovals(graph) {
+  const archive = figArchive(graph);
+  if (!archive) return;
+  registerFigArchive(graph, {
+    ...archive,
+    patch(patch, input) {
+      const before = archiveBaseline(graph)?.before;
+      for (const field of patch.fields ?? []) {
+        if (!field.set.textData) continue;
+        const original = before?.get(guidToString(field.guid));
+        if (original?.type === "TEXT" && original.styleRuns.some(run => run.style.hyperlink))
+          field.unset.push("hyperlink");
+      }
+      return archive.patch(patch, input);
+    },
+  });
+}
+
 export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   signal?.throwIfAborted();
   if (!Number.isSafeInteger(budget) || budget <= 0) throw RangeError("Invalid FIG budget");
@@ -215,6 +238,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
+  preserveLinkRemovals(graph);
   const background = previewBackground(graph);
   return {
     graph,

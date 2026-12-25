@@ -287,8 +287,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
           if (toggle === "link")
-            return typeof intent.input === "string" && linkFromInput(intent.input) !== undefined &&
-              textRange(node.text, start, end) ? null : "invalid";
+            // The FIG writer cannot encode embedded NULs. Check that the
+            // target survives UTF-8 encoding before adding it to history.
+            return typeof intent.input === "string" && intent.input.isWellFormed() && !intent.input.includes("\0") &&
+              linkFromInput(intent.input) !== undefined && textRange(node.text, start, end) ? null : "invalid";
           if (toggle === "check") return start === end && validOffsets(node.text, start, end) ? null : "invalid";
           return ["bold", "italic", "underline"].includes(toggle) && textRange(node.text, start, end) ? null : "invalid";
         }
