@@ -14313,6 +14313,56 @@ async function paintOutlines(browser, engine) {
   }
 }
 
+// An effect on a frame or group distorts everything inside it.
+async function paintBoxes(browser, engine) {
+  let name = "boxes", first;
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+      const nodes = (await tab.locator(".inspector").innerText()).match(/(\d+) nodes/)[1];
+      const boxes = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [10, 90, 170].map(x => [10, 80].map(y => [...ctx.getImageData(
+          Math.round(e + (x - 5) * a), Math.round(f + (y - 5) * a), Math.round(70 * a), Math.round(50 * a)).data]));
+      });
+      const white = (pixels, i) => pixels[i] > 250 && pixels[i + 1] > 250 && pixels[i + 2] > 250;
+      const compare = boxes.map(([bent, plain]) => {
+        let outside = 0, moved = 0;
+        for (let i = 0; i < plain.length; i += 4) {
+          const change = Math.max(...[0, 1, 2].map(n => Math.abs(bent[i + n] - plain[i + n])));
+          if (white(plain, i) && Math.min(bent[i], bent[i + 1], bent[i + 2]) < 230) outside++;
+          else if (change > 200) moved++;
+        }
+        return { outside, moved };
+      });
+      console.log(engine, "distorted boxes", round, gpu, nodes, JSON.stringify(compare));
+      for (const [i, { outside, moved }] of compare.entries()) {
+        assert.equal(outside, 0, engine + " drew outside box " + i);
+        assert.equal(moved > 0, gpu, engine + " box " + i);
+      }
+      first ??= [nodes, boxes];
+      assert(String([nodes, boxes]) === String(first), engine + " saved boxes");
+      for (const [key, page] of [["PageDown", "Missing"], ["PageDown", "Nested"], ["PageUp", "Missing"], ["PageUp", "Page 1"]]) {
+        await canvas.press(key);
+        await tab.locator("#page").filter({ hasText: page }).waitFor();
+        await tab.locator('[aria-busy="false"][data-page]').waitFor();
+        if (page !== "Page 1") assert.deepEqual((await shaderSamples(canvas)).slice(0, 2),
+          [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " " + page + " " + round);
+      }
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-boxes-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintWavePages(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
@@ -15529,6 +15579,7 @@ async function paintOverlap(browser, engine) {
   await paintAround(browser, engine);
   await paintHiddenPhoto(browser, engine);
   await paintOutlines(browser, engine);
+  await paintBoxes(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintShader(browser, engine);

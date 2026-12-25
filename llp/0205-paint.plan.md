@@ -275,4 +275,6 @@
 
 [Distort ellipses, polygons, stars and vectors](../evidence/0205.md#distort-ellipses-polygons-stars-and-vectors) checks that the wave stays inside each outline.
 
-Next in step 1, draw shader effects on groups and frames, which take in their children.
+[Distort frames and groups with their contents](../evidence/0205.md#distort-frames-and-groups-with-their-contents) checks outlines, nesting and contents that cannot be drawn.
+
+Next in step 1, draw shader effects on pages with text or auto layout.

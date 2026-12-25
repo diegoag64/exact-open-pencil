@@ -546,6 +546,34 @@ async function projection(index = chapter, prepared) {
 }
 
 const effectShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "VECTOR"]);
+const effectGroups = new Set(["FRAME", "GROUP"]);
+
+// A visible paint that cannot be drawn would leave a hole in the new frame.
+// A vector's regions can replace its fill with their own.
+function regionPaints(node) {
+  return node.vectorNetwork?.regions.flatMap(region => region.fills ?? []) ?? [];
+}
+
+function drawablePaints(node) {
+  return [...node.fills, ...node.strokes, ...regionPaints(node)].every(paint => !paint.visible ||
+    paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
+    (paint.type === "IMAGE" && graph.images.has(paint.imageHash)));
+}
+
+// The effect draws everything inside a frame or group in one picture. Only
+// layers on the page can be edited, so that picture stays current.
+function drawableContents(node) {
+  const queue = [...node.childIds];
+  for (let i = 0; i < queue.length; i++) {
+    const child = graph.getNode(queue[i]);
+    if (i >= 256 || !child) return false;
+    if (!child.visible) continue;
+    if (!(effectShapes.has(child.type) ? !child.childIds.length : effectGroups.has(child.type)) ||
+        child.effects.some(effect => effect.visible && effect.type === "SHADER") || !drawablePaints(child)) return false;
+    queue.push(...child.childIds);
+  }
+  return true;
+}
 
 // Core draws effect inputs before calling the rasterizer. Bound that work
 // up front and avoid attaching a first canvas where it could reflow text
@@ -562,17 +590,12 @@ function canDrawEffects(page) {
     const shaders = node.effects.filter(effect => effect.type === "SHADER");
     const images = new Set(shaders.map(effect => effect.shader?.image));
     const own = [...node.fills, ...node.strokes], paints = own.filter(paint => paint.visible);
-    // A vector's regions can replace its fill with their own.
-    const regions = node.vectorNetwork?.regions.flatMap(region => region.fills ?? []) ?? [];
     // A paint with an effect's image can be a photo that shared its bytes. A
     // new frame would replace it, even while hidden.
-    if ([...own, ...regions].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
-    // A visible paint that cannot be drawn would leave a hole in the new frame.
-    const drawn = paint => paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
-      (paint.type === "IMAGE" && graph.images.has(paint.imageHash));
-    if (!effectShapes.has(node.type) || node.childIds.length || ++count > 16 ||
-        images.size !== shaders.length || !paints.length || paints.length > 8 ||
-        ![...paints, ...regions.filter(paint => paint.visible)].every(drawn) ||
+    if ([...own, ...regionPaints(node)].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
+    if (!(effectShapes.has(node.type) ? !node.childIds.length && paints.length : effectGroups.has(node.type)) ||
+        ++count > 16 || images.size !== shaders.length || paints.length > 8 ||
+        !drawablePaints(node) || !drawableContents(node) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
         chain.preset.components.length > 8 ||
         chain.preset.components.some(item => JSON.stringify(item) !== '{"type":"WaveDistortion"}')) return false;

@@ -1073,6 +1073,41 @@ const tornCard = outlines.createNode("VECTOR", outlines.createNode("FRAME", outl
 outlines.updateNode(tornCard.id, { pluginData: withShaderPaints(tornCard, tornCard.fills, [torn.shader], tornCard.effects) });
 await Bun.write(path + "-outlines.fig", (await figFormat.writeDocument(outlines)).data);
 
+// Each distorted frame or group sits above a plain copy.
+const boxes = new SceneGraph(), boxesPage = boxes.getPages()[0].id;
+boxes.images.set(posterHash, posterBytes);
+const boxBoard = boxes.createNode("FRAME", boxesPage, { name: "Boxes", width: 240, height: 140, fills: [ink(1, 1, 1)] });
+function box(parent, type, name, place, fill, inside = () => {}) {
+  const { effect, shader } = waveOf();
+  const node = boxes.createNode(type, parent, { name, width: 60, height: 40, ...place,
+    ...(type === "FRAME" ? { fills: fill ? [fill] : [], clipsContent: true } : {}), effects: place.bent === false ? [] : [effect] });
+  inside(node.id);
+  if (place.bent !== false) boxes.updateNode(node.id, { pluginData: withShaderPaints(node, node.fills, [shader], node.effects) });
+  return { node, shader };
+}
+const photoBar = id => {
+  boxes.createNode("RECTANGLE", id, { name: "Photo", x: 10, y: 5, width: 40, height: 20, fills: [imageFill(posterHash)] });
+  boxes.createNode("ELLIPSE", id, { name: "Dot", x: 40, y: 20, width: 20, height: 20, fills: [ink(1, 0, 0)] });
+};
+for (const bent of [true, false]) {
+  const y = bent ? 10 : 80, tail = bent ? " bent" : "";
+  box(boxBoard.id, "FRAME", "Card" + tail, { x: 10, y, bent, cornerRadius: 12, topLeftRadius: 12, topRightRadius: 12,
+    bottomLeftRadius: 12, bottomRightRadius: 12 }, ink(1, 1, 0), photoBar);
+  box(boxBoard.id, "GROUP", "Group" + tail, { x: 90, y, bent }, null, photoBar);
+  box(boxBoard.id, "FRAME", "Deep" + tail, { x: 170, y, bent }, null, id =>
+    photoBar(boxes.createNode("FRAME", id, { name: "Inner", width: 60, height: 40, fills: [ink(0, 1, 1)] }).id));
+}
+// Each of these pages has something inside that cannot be drawn.
+for (const [name, fill] of [["Missing", imageFill("f".repeat(40))], ["Nested", ink(1, 0, 0)]]) {
+  const board = boxes.createNode("FRAME", boxes.addPage(name).id, { name, width: 40, height: 20, fills: [] });
+  const { shader } = box(board.id, "FRAME", name, { width: 40, height: 20 }, ink(1, 0, 0), id => {
+    if (name === "Nested") box(id, "FRAME", "Inside", { width: 20, height: 20 }, fill);
+    else boxes.createNode("RECTANGLE", id, { name: "Inside", width: 20, height: 20, fills: [fill] });
+  });
+  boxes.images.set(shader.image, posterBytes);
+}
+await Bun.write(path + "-boxes.fig", (await figFormat.writeDocument(boxes)).data);
+
 const atlas = new SceneGraph();
 const field = atlas.createNode("FRAME", atlas.getPages()[0].id, {
   width: 848, height: 460, fills: [ink(0.06, 0.08, 0.12)],
