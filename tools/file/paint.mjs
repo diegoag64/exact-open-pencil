@@ -997,6 +997,14 @@ const olderBytes = encodeImage(ck, twoColourImage(32));
 for (const { shader } of [older, other]) stacked.images.set(shader.image, olderBytes);
 stackCard(stackedPage, "Two waves", 180, [older, waveOf()], { fills: [ink(1, 0, 0)] });
 stackCard(stackedPage, "Copy", 240, [other], { fills: [ink(1, 0, 0)], opacity: 0.5 });
+// Reading two equal frames leaves one stand-in behind as a layer. The first
+// effects of the stacked copies have its picture too.
+const leftPage = stacked.addPage("Left over").id, leftBytes = encodeImage(ck, twoColourImage(16));
+for (const [i, opacity] of [0.8, 1, 0.6, 0.4].entries()) {
+  const base = waveOf();
+  stacked.images.set(base.shader.image, leftBytes);
+  stackCard(leftPage, "Copy " + i, 60 * i, i < 2 ? [base] : [base, waveOf()], { fills: [ink(1, 0, 0)], opacity });
+}
 await Bun.write(path + "-stacked.fig", (await figFormat.writeDocument(stacked)).data);
 
 const atlas = new SceneGraph();

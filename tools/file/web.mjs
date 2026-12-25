@@ -14173,7 +14173,7 @@ async function paintStacked(browser, engine) {
         }, count)];
       const seen = [await layers(5)];
       for (const [key, page, count] of [["PageDown", "Kept", 1], ["PageDown", "Shared", 1],
-        ["PageUp", "Kept", 1], ["PageUp", "Page 1", 5]]) {
+        ["PageDown", "Left over", 4], ["PageUp", "Shared", 1], ["PageUp", "Kept", 1], ["PageUp", "Page 1", 5]]) {
         await canvas.press(key);
         await tab.locator("#page").filter({ hasText: page }).waitFor();
         await tab.locator('[aria-busy="false"][data-page]').waitFor();

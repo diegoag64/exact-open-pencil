@@ -668,26 +668,27 @@ function sameImage(a, b) {
 // and mix up the layers' opacity, so give the repeats their own bytes.
 function separateEffectFrames() {
   for (const page of graph.getPages(true)) {
-    const seen = [], shared = new Set(), layers = [], copies = new Map();
+    const seen = [], shared = new Set(), layers = [], unshown = [], copies = new Map();
     const match = bytes => seen.find(other => sameImage(other, bytes));
     for (const { node } of graph.flattenTree(page.id)) {
       if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node.type) || shared.has(node.parentId)) shared.add(node.id);
-      const shader = shaderEffectChain(node)?.shader;
-      const bytes = shader && graph.images.get(shader.image);
-      // The reader also looks for a layer's other effects among the stand-ins.
-      for (const effect of node.effects) {
-        const other = effect.shader?.image;
-        if (other && other !== shader?.image && graph.images.has(other)) seen.push(graph.images.get(other));
+      const frame = shaderEffectChain(node)?.shader.image;
+      for (const image of new Set(node.effects.map(effect => effect.shader?.image))) {
+        const bytes = graph.images.get(image);
+        const shader = bytes && readShaderPaints(node).find(item => item.image === image);
+        if (!shader) continue;
+        // An update to a component reaches its instances. Leave both as they are.
+        if (shared.has(node.id)) seen.push(bytes);
+        else (image === frame ? layers : unshown).push({ node, shader, bytes });
       }
-      // An update to a component reaches its instances. Leave both as they are.
-      if (bytes && !shared.has(node.id)) layers.push({ node, shader, bytes });
-      else if (bytes) seen.push(bytes);
       // Stand-ins left by an earlier save are ordinary layers now, but the
       // reader would still match them.
       if (readPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shaderFrame) !== undefined)
         seen.push(...node.fills.map(fill => graph.images.get(fill.imageHash)).filter(Boolean));
     }
-    for (const { node, shader, bytes } of layers) {
+    // The reader looks for all of a layer's effects among the stand-ins, so a
+    // picture that isn't the layer's frame must not match one either.
+    for (const { node, shader, bytes } of [...unshown, ...layers]) {
       const first = match(bytes);
       let next = bytes;
       // Count up so redrawing the same frames yields the same files.
@@ -697,7 +698,7 @@ function separateEffectFrames() {
       }
       if (!next) continue;
       seen.push(next);
-      if (next !== bytes) moveShaderFrame(node, shader, next);
+      if (next !== bytes) moveShaderFrame(graph.getNode(node.id), shader, next);
     }
   }
 }
