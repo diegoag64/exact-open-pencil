@@ -14814,6 +14814,42 @@ async function labelDrag(browser, engine) {
   });
 }
 
+async function labelListKeys(browser, engine) {
+  await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 120, y: f + 305 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const check = async (revision, types) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const node = graph.getChildren(graph.getPages()[0].id).find(row => row.name === "loose 6");
+        return [node.text, node.textParagraphs.map(p => p.listType)];
+      }), ["Happy glyphs\nHappy again", types]);
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ControlOrMeta+Shift+8");
+    await check(1, ["UNORDERED", "UNORDERED"]);
+    await tab.keyboard.press("ControlOrMeta+Shift+8");
+    await check(2, []);
+    await tab.keyboard.press("ArrowLeft");
+    for (let i = 0; i < 13; i++) await tab.keyboard.press("Shift+ArrowRight");
+    await tab.keyboard.press("ControlOrMeta+Shift+7");
+    await check(3, ["ORDERED"]);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 13]);
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.press("ControlOrMeta+Shift+7");
+    await check(4, ["ORDERED", "ORDERED"]);
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("undo").click();
+    await check(5, ["ORDERED"]);
+    console.log(engine, "list shortcuts on mixed paragraphs, newline boundary, caret and undo");
+  });
+}
+
 async function labelFormatKeys(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -16382,6 +16418,15 @@ async function replaceLabel(browser, engine, preview = false) {
         start();
         const again = await ask({ op: "open", name: "Rich.fig", data: richCopy.data });
         if (!same(draft.images[0], again.images.find(i => i.id === mixed))) throw Error("Saved list styles changed");
+        const bullets = await ask({ intent: { kind: "formatText", id: mixed, start: 0, end: 11, toggle: "bullets" } });
+        const listed = bullets.images.find(i => i.id === mixed);
+        if (same(draft.images[0], listed)) throw Error("Bullet shortcut did not repaint");
+        const listCopy = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const listAgain = await ask({ op: "open", name: "Bullets.fig", data: listCopy.data });
+        if (!same(listed, listAgain.images.find(i => i.id === mixed))) throw Error("Reopened bullets changed");
         worker.terminate();
         start();
         const initial = await ask({ op: "open", name: "Runs.fig", data: new Uint8Array(runs).buffer });
@@ -18431,6 +18476,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
   await labelFormatKeys(browser, engine);
+  await labelListKeys(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
   await labelTripleClick(browser, engine);

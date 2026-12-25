@@ -324,6 +324,32 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("list shortcuts toggle only the paragraphs touched by a selection or caret", () => {
+  const graph = new SceneGraph(ids());
+  const first = { listType: "ORDERED", indentation: 3, paragraphSpacing: 8 };
+  const second = { listType: "CHECKLIST", indentation: 1, checked: true };
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A\nB\nC", textAutoResize: "NONE", textParagraphs: [first, second]
+  });
+  const doc = bindDocument("lists", graph), writer = doc.attach("writer");
+  const toggle = (start, end, toggle) => send(writer, { kind: "formatText", id: node.id, start, end, toggle });
+  toggle(0, 2, "numbers");
+  equal(node.textParagraphs, [{ ...first, listType: "NONE", indentation: 0 }, second]);
+  equal(send(writer, undo).dirty, false);
+  toggle(2, 2, "bullets");
+  equal(node.textParagraphs, [first, { listType: "UNORDERED", indentation: 1 }]);
+  toggle(0, 5, "numbers");
+  const ordered = { listType: "ORDERED", indentation: 1 };
+  equal(node.textParagraphs, [first, ordered, ordered]);
+  toggle(0, 5, "numbers");
+  equal(node.textParagraphs, [{ ...first, listType: "NONE", indentation: 0 }]);
+  send(writer, undo);
+  equal(node.textParagraphs, [first, ordered, ordered]);
+  send(writer, redo);
+  equal(node.text, "A\nB\nC");
+  doc.close();
+});
+
 test("text formatting toggles selected graphemes or the label default", () => {
   const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
   const link = { type: "URL", value: "https://example.invalid/" };
@@ -1087,6 +1113,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 30) throw Error("incomplete session suite");
+if (passed.length !== 31) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -1463,8 +1463,9 @@ class Workspace {
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
-      const toggle = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey &&
-        ({ KeyB: "bold", KeyI: "italic", KeyU: "underline" })[e.code];
+      const toggle = (e.ctrlKey || e.metaKey) && !e.altKey && (e.shiftKey
+        ? { Digit7: "numbers", Digit8: "bullets" }
+        : { KeyB: "bold", KeyI: "italic", KeyU: "underline" })[e.code];
       if (toggle) {
         e.preventDefault();
         if (!e.repeat) this.formatLabel(selection, toggle);

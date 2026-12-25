@@ -5,7 +5,7 @@ import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
-import { appendStyleRun, characterOverrides } from "@open-pencil/scene-graph/text";
+import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, withListType } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const uuid = () => crypto.randomUUID();
@@ -27,6 +27,22 @@ function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle }) {
+  if (toggle === "numbers" || toggle === "bullets") {
+    const { text, textParagraphs } = node;
+    const type = toggle === "numbers" ? "ORDERED" : "UNORDERED";
+    // As in Vue text-edit/paragraphs.ts, a selected newline belongs to
+    // the preceding paragraph. A caret just after it belongs to the next.
+    const first = paragraphIndexAt(text, start);
+    const last = end > start ? paragraphIndexAt(text, end - 1) : first;
+    let target = "NONE";
+    for (let i = first; i <= last; i++) {
+      if (paragraphStyleAt(textParagraphs, i).listType !== type) {
+        target = type;
+        break;
+      }
+    }
+    return { textParagraphs: paragraphStylesInRange(textParagraphs, text, start, end, style => withListType(style, target)) };
+  }
   const offers = (weight, italic) => fontManager.offersFace(node.fontFamily, weight, italic);
   if (start === end) {
     if (toggle === "underline") return { textDecoration: node.textDecoration === "UNDERLINE" ? "NONE" : "UNDERLINE" };
@@ -240,7 +256,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "replaceText": {
         const node = graph.getNode(id);
         if (!editableLabel(node, page)) return "unknown-layer";
-        if (kind === "formatText") return ["bold", "italic", "underline"].includes(intent.toggle) &&
+        if (kind === "formatText") return ["bold", "italic", "underline", "numbers", "bullets"].includes(intent.toggle) &&
           textRange(node.text, intent.start, intent.end) ? null : "invalid";
         const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
         if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";
