@@ -4199,7 +4199,7 @@ class Workspace {
         }
       }, false, true);
     };
-    let choosingLayer;
+    let choosingLayer, pressedBox;
     c.onclick = e => {
       const selection = this.textSelection;
       if (e.detail >= 3 && selection?.canvas === c && selection.press && (selection.press.box || selection.point?.check)) {
@@ -4214,6 +4214,7 @@ class Workspace {
       this.previewLabel(selection);
     };
     c.ondblclick = async e => {
+      if (pressedBox) return;
       if (this.textSelection?.canvas === c) {
         this.placeLabelCaret(c, pane, e, true);
         return;
@@ -4329,13 +4330,15 @@ class Workspace {
       }
     };
     const pressCheckbox = tick => {
-      if (this.tickingCanvas === c) return this.pendingEdits.push({ tick });
+      // Focusing the canvas may have just submitted an inspector move.
+      if (this.editing) return this.pendingEdits.push({ tick });
       if (this.busy) return;
       this.tickingCanvas = c;
       return this.apply(tick).finally(() => { this.tickingCanvas = null; });
     };
     c.onpointerdown = (e) => {
       wholeLabelPress = null;
+      pressedBox = false;
       // Another press on the opening label must not cancel its full
       // selection while either the layer or text request is outstanding.
       if (!e.button && this.selectingText === c &&
@@ -4420,6 +4423,7 @@ class Workspace {
           index === (this.state.activePane ?? 0) && !this.state.tour) {
         const tick = this.canvasCheckbox(pane, e, target);
         if (tick) {
+          pressedBox = true;
           e.preventDefault();
           c.focus({ preventScroll: true });
           // Keep the worker free until a touch is known to be a tap.

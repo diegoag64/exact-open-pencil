@@ -14876,6 +14876,20 @@ async function canvasCheckBoxes(browser, engine) {
       await canvas.click({ position, modifiers: [modifier] });
       await tab.locator(`[data-revision="${engine === "chromium" ? 7 : 6}"][aria-busy="false"]`).waitFor();
     }
+    const label = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].id;
+    });
+    const rev = engine === "chromium" ? 7 : 6;
+    await canvas.click({ position: { x: position.x + 72, y: position.y } });
+    await check(rev, engine === "chromium", label);
+    await canvas.dblclick({ position, delay: 120 });
+    await check(rev + 2, engine === "chromium", label);
+    assert.equal(await tab.locator("textarea.label-input").count(), 0);
+    const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+    await x.fill(String(Number(await x.inputValue()) + 2));
+    await canvas.click({ position });
+    await check(rev + 4, engine !== "chromium", label);
     console.log(engine, fixture, "toggle on the canvas without changing selection");
   });
 }
