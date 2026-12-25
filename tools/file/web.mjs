@@ -14899,6 +14899,33 @@ async function labelCheckBoxes(browser, engine) {
     await check(8, original + "?", [true, true]);
     await tab.getByTestId("undo").click();
     await check(9, original, [true, true]);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await canvas.click({ position: first });
+    await check(10, original, [false, true]);
+    const holdPoint = async () => tab.evaluate(() => {
+      window.releaseBox = null;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftPoint") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseBox = () => post.call(this, message, ...args);
+      };
+    });
+    await holdPoint();
+    await canvas.click({ position: second });
+    await tab.waitForFunction(() => !!window.releaseBox);
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseBox());
+    await check(12, original, [false, true]);
+    await canvas.press("Enter");
+    await input.waitFor();
+    await holdPoint();
+    await canvas.dblclick({ position: first });
+    await tab.waitForFunction(() => !!window.releaseBox);
+    await tab.evaluate(() => window.releaseBox());
+    await check(14, original, [false, true]);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, original.length]);
     console.log(engine, "tick and clear while editing, preserve range and undo separately from typing");
   });
 }

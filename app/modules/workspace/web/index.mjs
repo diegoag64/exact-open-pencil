@@ -1696,6 +1696,10 @@ class Workspace {
     }
     // Let the reply handler finish any blur first. Commands then see the
     // replayed buffer or join the ordinary committed-edit queue.
+    if (point.command?.[0] === "undo" && selection.formats && this.active === point.tab) {
+      selection.formats.push({ history: "undo" });
+      return;
+    }
     if (point.command) queueMicrotask(() => {
       if (!this.closed && this.active === point.tab) this.command(...point.command);
     });
@@ -1735,6 +1739,9 @@ class Workspace {
             if (input.value === request.text && result.checkAt !== undefined) {
               // A box press edits its own paragraph without moving the
               // active selection. It precedes any keys typed during layout.
+              // The browser sends dblclick after the second press. Core
+              // consumes a box before interpreting the click count.
+              if (point.edits[0]?.click?.word) point.edits.shift();
               point.edits.unshift({ toggle: "check", checkAt: result.checkAt });
               delete selection.drag;
             } else if (input.value === request.text && selection.changed) {
