@@ -1237,6 +1237,22 @@ class Workspace {
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
       this.paint();
     };
+    const undoQueued = (redo) => {
+      const point = selection.point;
+      if (!point) return false;
+      if (redo && point.redo?.length) {
+        point.edits.push(...point.redo.pop());
+        return true;
+      }
+      if (redo) return false;
+      const last = point.edits.findLastIndex(edit => edit.inputType);
+      if (last < 0) return false;
+      let first = last;
+      const type = point.edits[last].inputType;
+      while (first && point.edits[first - 1].inputType === type) first--;
+      (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
+      return true;
+    };
     // The worker may still be shaping the paragraph when typing starts.
     // Keep that input with its click instead of overwriting the old range.
     input.onbeforeinput = event => {
@@ -1257,9 +1273,14 @@ class Workspace {
         }
         return;
       }
+      if (inputType === "historyUndo" || inputType === "historyRedo") {
+        if (undoQueued(inputType === "historyRedo")) event.preventDefault();
+        return;
+      }
       if ((["insertText", "insertFromPaste"].includes(inputType) && data) ||
           ["insertLineBreak", "deleteContentBackward", "deleteContentForward"].includes(inputType)) {
         event.preventDefault();
+        delete selection.point.redo;
         selection.point.edits.push({ inputType, data });
       }
     };
@@ -1281,14 +1302,20 @@ class Workspace {
       selection.preedit = { value: input.value, changed: selection.changed, invalid: input.hasAttribute("aria-invalid"),
         start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
     });
-    input.addEventListener("compositionend", e => {
+    selection.endComposition = (data) => {
       const prior = selection.preedit;
       if (!prior || this.textSelection !== selection) return;
       delete selection.preedit;
       // WebKit can end with empty event data while retaining the final
       // syllable. Cancellation actually removes the composing range.
       const withoutRange = prior.value.slice(0, prior.start) + prior.value.slice(prior.end);
-      if (e.data || (input.value !== prior.value && input.value !== withoutRange && input.value)) {
+      const committed = data || (input.value !== prior.value && input.value !== withoutRange && input.value);
+      if (selection.point && committed) {
+        // The IME edits the old range until Core supplies the new one.
+        // Restore the pre-composition buffer and insert at the measured caret.
+        const composed = data || input.value.slice(prior.start, input.value.length - (prior.value.length - prior.end));
+        if (composed) selection.point.edits.push({ inputType: "insertText", data: composed });
+      } else if (committed) {
         // The native textarea already includes the composed characters.
         // A trailing input event reports this same value again.
         input.oninput();
@@ -1300,12 +1327,17 @@ class Workspace {
       if (prior.invalid) input.setAttribute("aria-invalid", "true");
       else if (prior.changed) return this.previewLabel(selection);
       showOriginal();
-    });
+    };
+    input.addEventListener("compositionend", e => selection.endComposition(e.data));
     input.onselectionchange = () => {
       if (selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyZ" && undoQueued(e.shiftKey)) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Tab" && !selection.changed && !this.busy && !e.ctrlKey && !e.metaKey && !e.altKey) {
         this.clearTextSelection();
         return canvas.onkeydown(e);
@@ -1455,7 +1487,7 @@ class Workspace {
     const { input, id } = selection;
     selection.next = { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
       text: input.value, start: input.selectionStart, end: input.selectionEnd };
-    if (selection.drawing) return;
+    if (selection.drawing || (selection.preedit && selection.point)) return;
     selection.drawing = true;
     const worker = this.worker;
     try {
@@ -1479,7 +1511,8 @@ class Workspace {
           try { result = await reply; } finally { delete worker.draftReply; }
           if (point) {
             if (this.textSelection !== selection || selection.point !== point) continue;
-            if (input.value === request.text && !selection.preedit && selection.changed) {
+            if (selection.preedit) return;
+            if (input.value === request.text && selection.changed) {
               const cursor = result.offset, anchor = result.anchor ?? point.anchor ?? cursor;
               if (point.move) {
                 selection.point = { ...point, motion: null, word: false, ...point.move, move: null, anchor };
@@ -1488,6 +1521,9 @@ class Workspace {
               }
               input.setSelectionRange(Math.min(anchor, cursor), Math.max(anchor, cursor),
                 cursor < anchor ? "backward" : "forward");
+            } else if (point.motion && point.edits[0]?.needsMotion) {
+              // A native history action may have already replaced this draft.
+              point.edits.shift();
             }
             this.replayLabelEdits(selection, point);
             if (!selection.point && selection.finish && !this.retainingLabel) return this.finishLabelInput();
@@ -1505,6 +1541,7 @@ class Workspace {
           this.paint();
         } catch (error) {
           if (point && selection.point === point) {
+            if (selection.preedit) return;
             // Never delete the previous selection when measurement failed.
             if (point.motion && point.edits[0]?.needsMotion) point.edits.shift();
             this.replayLabelEdits(selection, point);
@@ -1519,6 +1556,7 @@ class Workspace {
   }
   finishLabelInput() {
     const selection = this.textSelection;
+    if (selection?.point && selection.preedit) selection.endComposition();
     if (selection && (this.retainingLabel || selection.point?.edits.length)) {
       selection.finish = true;
       return;

@@ -15099,6 +15099,87 @@ async function labelDeleteToBoundary(browser, engine) {
   });
 }
 
+async function labelPendingInput(browser, engine) {
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 105, y: f + 138 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const hold = async (key = "Home") => {
+      await tab.evaluate(() => {
+        window.releaseMove = null;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.op !== "draftMove") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.releaseMove = () => post.call(this, message, ...args);
+        };
+      });
+      await tab.keyboard.press(key);
+      await tab.waitForFunction(() => !!window.releaseMove);
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.type("Z");
+    await hold("Alt+Backspace");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseMove());
+    await tab.waitForFunction(el => el.selectionStart === 5 && el.selectionEnd === 7, await input.elementHandle());
+    assert.equal(await input.inputValue(), "Turn 0Z");
+    await input.selectText();
+    await tab.keyboard.type("ABC");
+    await hold();
+    await tab.keyboard.type("x");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseMove());
+    await tab.waitForFunction(el => el.selectionStart === 0 && el.selectionEnd === 0, await input.elementHandle());
+    assert.equal(await input.inputValue(), "ABC");
+    await input.selectText();
+    await hold();
+    await input.evaluate(el => {
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      el.value = "한";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: "한" }));
+      el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" }));
+    });
+    await tab.evaluate(() => window.releaseMove());
+    await tab.waitForFunction(el => el.value === "한ABC", await input.elementHandle());
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    const text = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    });
+    assert.equal(text, "한ABC");
+    if (engine === "chromium") {
+      const client = await tab.context().newCDPSession(tab);
+      try {
+        for (const early of [true, false]) {
+          await canvas.press("Enter");
+          await input.waitFor();
+          await input.fill("ABC");
+          await input.selectText();
+          await hold();
+          await client.send("Input.imeSetComposition", { text: "ㅎ", selectionStart: 1, selectionEnd: 1 });
+          if (early) {
+            await tab.evaluate(() => window.releaseMove());
+            // Wait for the worker to process the request before ending preedit.
+            await tab.workers()[0].evaluate(() => self.viewportTestGraph().getPages().length);
+          }
+          await client.send("Input.insertText", { text: "한" });
+          if (!early) await tab.evaluate(() => window.releaseMove());
+          await tab.waitForFunction(el => el.value === "한ABC", await input.elementHandle());
+          await tab.keyboard.press("Escape");
+          await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+        }
+      } finally { await client.detach(); }
+    }
+    console.log(engine, "undo and composition behind pending line navigation");
+  });
+}
+
 async function labelLines(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -17789,6 +17870,7 @@ async function paintOverlap(browser, engine) {
   await labelClicks(browser, engine);
   await labelDeletion(browser, engine);
   await labelDeleteToBoundary(browser, engine);
+  await labelPendingInput(browser, engine);
   await labelLines(browser, engine);
   await labelArrows(browser, engine);
   await composeLabel(browser, engine);
