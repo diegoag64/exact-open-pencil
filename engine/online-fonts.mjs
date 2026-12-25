@@ -52,6 +52,9 @@ export function allowOnlineFonts(value) {
   if (value === allowed) return false;
   allowed = value;
   if (!value) for (const stop of active) stop.abort();
+  // Core keeps a provider whose list it could not read. Setting the download
+  // again makes it start over.
+  else fontManager.setWebFontFetch(download);
   fontManager.setOnlineFontProviders({ google: false, fontsource: value, bunny: false, fontshare: false });
   return true;
 }

@@ -4753,7 +4753,7 @@ async function settingsTraversal(browser, engine) {
     await tab.goto(origin);
     await byId("welcome-skip").click();
     await byId("settings-open").click();
-    const order = ["settings-language", "settings-theme", "settings-motion", "settings-zoom-speed", "settings-scale",
+    const order = ["settings-language", "settings-theme", "settings-motion", "settings-online-fonts", "settings-zoom-speed", "settings-scale",
       "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit", "apply-limit", "reset-limit", "app-settings-done"];
     for (const id of order) {
       assert(await byId(id).evaluate(el => el.matches(":focus")), engine + " " + id);
@@ -4793,10 +4793,12 @@ async function mirrorSettings(browser, engine) {
     assert.equal(await byId("custom-limit").evaluate(el => getComputedStyle(el).direction), "ltr");
     if (!on && !(await byId("mirror-error").count())) {
       const hint = byId("settings").getByText("أدخل عددًا صحيحًا من 1 إلى 1000.", { exact: true });
+      // The dialog's body scrolls. The hint must fit once reached.
       assert(await hint.evaluate(el => {
+        el.scrollIntoView({ block: "nearest" });
         const box = el.getBoundingClientRect();
         const scroller = el.closest("#settings-body").parentElement.getBoundingClientRect();
-        return box.bottom <= scroller.bottom + 1;
+        return box.top >= scroller.top - 1 && box.bottom <= scroller.bottom + 1;
       }), engine + " clipped Arabic range hint");
     }
     assert.equal(await mirror.getAttribute("aria-pressed"), String(on));
@@ -14696,13 +14698,14 @@ async function paintOnline(browser, engine) {
     asked.length = 0;
     tab = await start();
     await open(tab, capture + "/overlap-many-fonts.fig");
-    const dark = await tab.locator("canvas[tabindex]:visible").evaluate((c, count) => {
+    const drawn = page => page.locator("canvas[tabindex]:visible").evaluate((c, count) => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
       return Array.from({ length: count }, (_, i) => {
         const { data } = ctx.getImageData(Math.round(e + 100 * i * a), Math.round(f), Math.floor(90 * a), Math.floor(60 * a));
         return data.reduce((sum, value, at) => sum + (at % 4 === 0 && value < 128), 0);
       });
     }, split.length + 1);
+    const dark = await drawn(tab);
     const urls = asked.map(({ url }) => url);
     console.log(engine, "one font per layer", dark, urls.length);
     assert(dark.every(count => count > 20), engine + " drew a layer without its font");
@@ -14724,10 +14727,27 @@ async function paintOnline(browser, engine) {
     await tab.waitForTimeout(500);
     assert.equal(asked.length, sent, engine + " kept downloading after it was turned off");
     assert.equal(await tab.getByTestId("settings-online-fonts").getAttribute("aria-pressed"), "false");
+    // They were turned off before the list of fonts arrived. The open page
+    // still gets its fonts when they are turned on again.
+    answer = "files";
+    const counts = async (page, enough) => {
+      let last;
+      for (let tries = 0; tries < 50; tries++) {
+        last = await drawn(page);
+        if (last.every((count, i) => enough(count, i))) return;
+        await page.waitForTimeout(100);
+      }
+      assert.fail(engine + " drew " + last);
+    };
+    await other.getByTestId("settings-online-fonts").click();
+    await counts(tab, (count, i) => count === dark[i]);
+    await other.getByTestId("settings-online-fonts").click();
+    await tab.locator('[data-testid="settings-online-fonts"][aria-pressed="false"]').waitFor({ state: "attached" });
+    asked.length = 0;
     await tab.getByTestId("tabbar-new").click();
     await open(tab, capture + "/overlap-online.fig");
     assert.equal(await wrong(tab, off), 0, engine + " drew a downloaded font after it was turned off");
-    assert.equal(asked.length, sent, engine + " asked again in another window");
+    assert.equal(asked.length, 0, engine + " asked again in another window");
   } finally {
     await profile.close();
   }
