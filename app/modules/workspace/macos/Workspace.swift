@@ -107,6 +107,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
+    if let labels = module.forProperty("onlineFontLabels")?.forProperty(code), labels.isString {
+      try? emitOnlineFontLabels(labels.toString())
+    }
     if let labels = module.forProperty("zoomSpeedLabels")?.call(withArguments: [code]), labels.isString {
       try? emitZoomSpeedLabels(labels.toString())
     }
@@ -150,6 +153,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.recentViewChanged = { [weak self] value in try? self?.emitRecentView(value) }
     board.zoomSpeedChanged = { [weak self] value in try? self?.emitZoomSpeed(value) }
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
+    board.onlineFontsChanged = { [weak self] value in try? self?.emitOnlineFonts(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusToolbar = { [weak self] id in try? self?.emitToolbarFocus(id) }
@@ -188,6 +192,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setRecentView(let value) = command { board.setRecentView(value); return }
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
+    if case .setOnlineFonts(let value) = command { board.setOnlineFonts(value); return }
     if case .setMirror(let value) = command { board.setMirror(value); return }
     if case .setLanguage(let value) = command { localize([], value, persist: true); return }
     if case .finishWelcome = command { board.finishWelcome(); return }

@@ -565,8 +565,77 @@ private struct FontFile: Encodable {
   }
 }
 
-// Only packaged resources and the font files macOS lists are addressable. No other
-// user paths or network bridge.
+// Downloads fonts for the engine page while the setting is on. Only Fontsource
+// can be asked, over HTTPS, without cookies, credentials or a stored cache.
+@MainActor enum OnlineFonts {
+  static var allowed = false
+  nonisolated static let hosts = ["api.fontsource.org", "cdn.jsdelivr.net"]
+  nonisolated static let largest = 8 * 1024 * 1024
+
+  nonisolated static func accepts(_ url: URL?) -> Bool {
+    guard let url, let host = url.host else { return false }
+    return url.scheme == "https" && hosts.contains(host) && url.port == nil && url.user == nil
+  }
+
+  typealias Answer = (status: Int, type: String, data: Data)
+
+  // One download. Its callbacks arrive in order, away from the main thread.
+  private final class Download: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let finish: CheckedContinuation<Answer, Error>
+    private var data = Data()
+    private var refusal: Failure?
+    init(_ finish: CheckedContinuation<Answer, Error>) { self.finish = finish }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+      completionHandler(OnlineFonts.accepts(request.url) ? request : nil)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+      let fits = response.expectedContentLength <= Int64(largest)
+      if !fits { refusal = Failure("Font too large") }
+      completionHandler(fits ? .allow : .cancel)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+      guard refusal == nil else { return }
+      data.append(chunk)
+      if data.count > largest {
+        refusal = Failure("Font too large")
+        dataTask.cancel()
+      }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+      if let error = refusal ?? error { return finish.resume(throwing: error) }
+      guard let response = task.response as? HTTPURLResponse else { return finish.resume(throwing: Failure("Bad font")) }
+      finish.resume(returning: (response.statusCode, response.mimeType ?? "application/octet-stream", data))
+    }
+  }
+
+  private static let session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    config.httpShouldSetCookies = false
+    config.timeoutIntervalForResource = 15
+    // Do not name the app, the Mac or its languages.
+    config.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0", "Accept-Language": "en"]
+    return URLSession(configuration: config)
+  }()
+
+  static func load(_ url: URL) async throws -> Answer {
+    let task = session.dataTask(with: URLRequest(url: url))
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { finish in
+        task.delegate = Download(finish)
+        task.resume()
+      }
+    } onCancel: { task.cancel() }
+  }
+}
+
+// Only packaged resources, the font files macOS lists and, while allowed, online
+// fonts are addressable. No other user paths or network bridge.
 private final class Assets: NSObject, WKURLSchemeHandler {
   static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm",
                       "InterVariable.ttf", "InterVariable-Italic.ttf", "Inter-SemiBold.ttf", "CaveatVariable.woff2",
@@ -604,8 +673,30 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     }
   }
 
-  private func answer(_ task: WKURLSchemeTask, _ url: URL, _ type: String, _ data: Data) {
-    task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+  private var downloads = [ObjectIdentifier: Task<Void, Never>]()
+  private func download(_ url: URL, _ task: WKURLSchemeTask) {
+    let wanted = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+      .first { $0.name == "url" }?.value.flatMap(URL.init(string:))
+    guard OnlineFonts.allowed, let wanted, OnlineFonts.accepts(wanted) else {
+      return answer(task, url, "text/plain", Data(), status: 403)
+    }
+    let id = ObjectIdentifier(task)
+    downloads[id] = Task { @MainActor [weak self] in
+      let result: Result<OnlineFonts.Answer, Error>
+      do { result = .success(try await OnlineFonts.load(wanted)) } catch { result = .failure(error) }
+      guard let self, downloads.removeValue(forKey: id) != nil else { return }
+      switch result {
+      case .success(let found): answer(task, url, found.type, found.data, status: found.status)
+      case .failure(let error): task.didFailWithError(error)
+      }
+    }
+  }
+  func stopDownloads() {
+    for download in downloads.values { download.cancel() }
+  }
+
+  private func answer(_ task: WKURLSchemeTask, _ url: URL, _ type: String, _ data: Data, status: Int = 200) {
+    task.didReceive(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
       headerFields: ["Content-Type": type, "Content-Length": String(data.count)])!)
     task.didReceive(data)
     task.didFinish()
@@ -615,6 +706,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     do {
       guard let url = task.request.url, url.host == "local" else { throw Failure("Bad origin") }
       if url.path == "/fonts" || url.path == "/font" { return font(url, task) }
+      if url.path == "/online" { return download(url, task) }
       let type: String
       let data: Data
       if url.path == "/index.html" {
@@ -637,17 +729,21 @@ private final class Assets: NSObject, WKURLSchemeHandler {
       answer(task, url, type, data)
     } catch { task.didFailWithError(error) }
   }
-  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { reading.remove(ObjectIdentifier(task)) }
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+    reading.remove(ObjectIdentifier(task))
+    downloads.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+  }
 }
 
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
   private let web: WKWebView
+  private let assets = Assets()
   private var ready: CheckedContinuation<Void, Error>?
 
   override init() {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
-    config.setURLSchemeHandler(Assets(), forURLScheme: "pencil")
+    config.setURLSchemeHandler(assets, forURLScheme: "pencil")
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     web.navigationDelegate = self
@@ -681,9 +777,17 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     ready = nil
     web.navigationDelegate = nil
     web.stopLoading()
+    assets.stopDownloads()
+  }
+  // Ends the downloads of a request under way. It then draws what it has.
+  func stopOnlineFonts() {
+    assets.stopDownloads()
+    web.evaluateJavaScript("dispatchEvent(new Event('stoponlinefonts'))", completionHandler: nil)
   }
 
-  func request<T: Decodable>(_ message: [String: Any]) async throws -> T {
+  func request<T: Decodable>(_ request: [String: Any]) async throws -> T {
+    var message = request
+    message["onlineFonts"] = OnlineFonts.allowed
     let result = try await web.callAsyncJavaScript("""
       try { await window.loaded; return await window.exchange(message) }
       catch (error) { return { failure: String(error) } }

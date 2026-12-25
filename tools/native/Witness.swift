@@ -14,6 +14,7 @@ private final class TestRecents {
   private var motion: URL { marker.deletingLastPathComponent().appendingPathComponent("motion.txt") }
   private var mirror: URL { marker.deletingLastPathComponent().appendingPathComponent("mirror.txt") }
   private var minimap: URL { marker.deletingLastPathComponent().appendingPathComponent("minimap.txt") }
+  private var online: URL { marker.deletingLastPathComponent().appendingPathComponent("online.txt") }
   private var pixelSnap: URL { marker.deletingLastPathComponent().appendingPathComponent("pixel-snap.txt") }
   private var preference: URL { marker.deletingLastPathComponent().appendingPathComponent("limit.txt") }
   func string(forKey key: String) -> String? {
@@ -22,12 +23,13 @@ private final class TestRecents {
     if key == "open-pencil:home-files-view" { return try? String(contentsOf: homeView, encoding: .utf8) }
     if key == "open-pencil:theme" { return try? String(contentsOf: theme, encoding: .utf8) }
     if key == "pencil.zoomSpeed" { return try? String(contentsOf: speed, encoding: .utf8) }
+    if key == "pencil.onlineFonts" { return try? String(contentsOf: online, encoding: .utf8) }
     if key == "pencil.animations" { return try? String(contentsOf: motion, encoding: .utf8) }
     if key == "pencil.mirrorInterface" { return try? String(contentsOf: mirror, encoding: .utf8) }
     if key == "open-pencil-locale" { return (try? String(contentsOf: language, encoding: .utf8)) ?? ProcessInfo.processInfo.environment["WITNESS_LOCALE"] }
     return try? String(contentsOf: preference, encoding: .utf8)
   }
-  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.zoomSpeed" ? speed : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
+  func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.onlineFonts" ? online : key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.zoomSpeed" ? speed : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
   func stringArray(forKey key: String) -> [String]? {
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
@@ -41,6 +43,12 @@ private final class TestRecents {
     return paths
   }
   func set(_ value: [String], forKey key: String) { paths = value }
+}
+
+// Online fonts come from a server on this Mac, or from nowhere.
+func testOnline(_ url: URL) -> URL {
+  let base = ProcessInfo.processInfo.environment["WITNESS_FONTS"] ?? "http://127.0.0.1:9"
+  return URL(string: base + "/" + url.host! + url.path + (url.query.map { "?" + $0 } ?? ""))!
 }
 
 @MainActor private var requests: [String] = []
@@ -516,8 +524,9 @@ extension Board {
           try await testGroupSize(hidden: trial == "hidden-size")
           return
         }
-        if trial == "paint-roots" || trial == "paint-modes" {
-          let modes = trial == "paint-modes"
+        if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "paint-roots" || trial == "paint-modes" || trial.hasPrefix("online-fonts") {
+          let modes = trial != "paint-roots"
           let patch = project(CGRect(x: 0, y: 0, width: modes ? 850 : 150, height: modes ? 340 : 100))
           guard scale == 1, bounds.contains(patch), let rep = bitmapImageRepForCachingDisplay(in: bounds)
             else { throw Failure("Blend capture") }
@@ -3737,6 +3746,30 @@ extension Board {
     try await settle()
     guard try sample() == blank, state?.revision == 0, state?.undo == nil else { throw Failure("Stale group size") }
     print(hidden ? "hidden size passed" : "group size passed")
+  }
+
+  private func testOnlineFonts() async throws {
+    func issues() -> [String] { fontIssues.map(\.family) }
+    if trial.hasSuffix("kept") {
+      guard OnlineFonts.allowed, issues().isEmpty else { throw Failure("Online fonts were not kept") }
+      return
+    }
+    guard !OnlineFonts.allowed, issues() == ["Roboto Mono"] else { throw Failure("Online fonts before \(issues())") }
+    setOnlineFonts("on")
+    if trial.hasSuffix("stop") {
+      // The first answer takes a second. Turning them off ends the wait.
+      try await Task.sleep(nanoseconds: 400_000_000)
+      guard busy else { throw Failure("No download to stop") }
+      setOnlineFonts("off")
+      let began = Date()
+      try await settle()
+      print("online fonts stopped", Date().timeIntervalSince(began) < 0.4, issues(), state?.dirty ?? true)
+      return
+    }
+    try await settle()
+    superview?.layoutSubtreeIfNeeded()
+    guard issues().isEmpty, frame.minY == 0, state?.revision == 0, state?.dirty == false else { throw Failure("Online fonts \(issues())") }
+    print("online fonts passed")
   }
 
   private func testFontNotice() async throws {

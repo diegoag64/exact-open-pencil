@@ -4,7 +4,13 @@ import { fontManager } from "@open-pencil/core/text";
 const hosts = ["api.fontsource.org", "cdn.jsdelivr.net"];
 const largest = 8 * 1024 * 1024;
 // Core replaces the global one with this module's while it asks a provider.
-const request = self.fetch.bind(self);
+const fetchHere = self.fetch.bind(self);
+let request = fetchHere;
+// The Mac page may not open connections. Its app downloads for it, and checks
+// the setting and the address again.
+export function downloadThroughHost() {
+  request = (url, { signal }) => fetchHere("online?url=" + encodeURIComponent(url), { signal });
+}
 let allowed = false, deadline = 0;
 const active = new Set();
 

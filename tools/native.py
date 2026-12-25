@@ -51,6 +51,11 @@ window.exchange = async message => {
                          .replace("active = UUID().uuidString",
                                   'active = trial.hasPrefix("search-close-") ? "probeDoc" : UUID().uuidString')
                          .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+        engine = module / "Engine.swift"
+        address = "URLRequest(url: url)"
+        if engine.read_text().count(address) != 1:
+            raise RuntimeError("Expected one font download to replace in the test engine")
+        engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))"))
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
@@ -924,6 +929,11 @@ def verify_installed_case(product, work, case, lines):
     (work / "overlap-installed.fig").rename(target / "gold-preview.fig")
     result = launch(product, target, "paint-modes", "wait:8000", "light")
     assert "paint roots passed" in result, result
+    compare_lines(target, work, ("installed", "installed-plain"), range(lines))
+
+
+def compare_lines(target, work, references, lines):
+    """Each line looks far more like the first reference than the second."""
     subprocess.run(["sips", "--matchTo", "/System/Library/ColorSync/Profiles/sRGB Profile.icc",
                     "-s", "format", "bmp", target / "direct.png", "--out", target / "direct.bmp"],
                    stdout=subprocess.DEVNULL, check=True)
@@ -941,17 +951,70 @@ def verify_installed_case(product, work, case, lines):
             total += sum(data[at:at + scale * size:size])
         return total / scale ** 2
 
-    want, plain = ((work / f"overlap-{name}.rgba").read_bytes() for name in ("installed", "installed-plain"))
-    for line in range(lines):
+    want, plain = ((work / f"overlap-{name}.rgba").read_bytes() for name in references)
+    for line in lines:
         wrong = apart = 0
         for y in range(line * 48, (line + 1) * 48):
             for x in range(600):
                 at = (y * 850 + x) * 4
                 wrong += abs(shown(x, y) - want[at])
                 apart += abs(plain[at] - want[at])
-        print("installed font", case, line, round(wrong), round(apart), flush=True)
+        print(target.name, line, round(wrong), round(apart), flush=True)
         # Drawing at the display's scale only softens edges.
         assert wrong < apart / 4, (line, wrong, apart)
+
+
+def verify_online_fonts(product, work):
+    """Download a missing font from a stand-in for Fontsource on this Mac."""
+    script = """
+const { fontsource } = await import(process.env.STAND_IN);
+const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
+  const url = new URL(request.url);
+  console.log(JSON.stringify({ path: url.pathname, headers: Object.fromEntries(request.headers) }));
+  await Bun.sleep(Number(process.env.DELAY));
+  const file = await fontsource("https:/" + url.pathname + url.search, "tests/fixtures/fonts");
+  return file ? new Response(file.body, { headers: { "Content-Type": file.type, "Set-Cookie": "seen=1" } }) : new Response(null, { status: 404 });
+} });
+console.log(server.port);
+"""
+    for trial, delay in [("online-fonts", 0), ("online-fonts-kept", 0), ("online-fonts-stop", 1000)]:
+        target = work / trial
+        target.mkdir()
+        (target / "welcome.done").touch()
+        if trial.endswith("kept"):
+            (target / "online.txt").write_text("on")
+        shutil.copy(work / "overlap-online.fig", target / "gold-preview.fig")
+        server = subprocess.Popen([runtime(), "-e", script], cwd=SOURCE, stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "STAND_IN": str(ROOT / "tools/file/fontsource.mjs"), "DELAY": str(delay)})
+        try:
+            os.environ["WITNESS_FONTS"] = "http://127.0.0.1:" + server.stdout.readline().strip()
+            result = launch(product, target, trial, "wait:6000", "light")
+        finally:
+            del os.environ["WITNESS_FONTS"]
+            server.terminate()
+            asked = [json.loads(line) for line in server.stdout]
+        print(trial, [request["path"] for request in asked], flush=True)
+        assert "failure" not in result, result
+        for request in asked:
+            assert not {"cookie", "referer", "authorization"} & set(request["headers"]), request
+            assert request["headers"]["user-agent"] == "Mozilla/5.0", request
+        if trial.endswith("stop"):
+            assert "online fonts stopped true [\"Roboto Mono\"] false" in result, result
+            assert len(asked) == 1, asked
+            assert (target / "online.txt").read_text() == "off"
+        else:
+            assert asked and len({request["path"] for request in asked}) == len(asked), asked
+            compare_lines(target, work, ("online", "online-off"), [0])
+    target = work / "online-setting"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    (target / "language.txt").write_text("en")
+    for expected in ("on", "off"):
+        trial = "welcome-online-" + expected
+        launch(product, target, trial, "press:settings-open;wait:700;press:settings-online-fonts;wait:500", "light")
+        report = json.loads((target / (trial + ".json")).read_text())
+        assert (target / "online.txt").read_text() == expected
+        assert ("✓  Online fonts" in report["texts"]) == (expected == "on"), report["texts"]
 
 
 def verify_font_notice(product, work):
@@ -993,6 +1056,7 @@ def verify_paint(product, work):
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_installed(product, work)
     verify_font_notice(product, work)
+    verify_online_fonts(product, work)
     # Text in Inter's italics and a stand-in, at points upright Inter gets wrong.
     verify_p3_frame(product, work, "faces", 10)
     verify_p3_frame(product, work, "wide", 10)

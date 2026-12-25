@@ -89,6 +89,21 @@ final class Board: NSView, NSTextFieldDelegate {
     recentStore.set(value, forKey: motionKey)
     motionChanged?(value)
   }
+  // Off until asked for. The engine reads the choice with every request.
+  var onlineFontsChanged: ((String) -> Void)?
+  private let onlineFontsKey = "pencil.onlineFonts"
+  func setOnlineFonts(_ value: String) {
+    guard value == "on" || value == "off" else { return }
+    recentStore.set(value, forKey: onlineFontsKey)
+    onlineFontsChanged?(value)
+    let on = value == "on"
+    guard OnlineFonts.allowed != on else { return }
+    OnlineFonts.allowed = on
+    // Draw the open page again with the fonts it lacked. A busy document, or
+    // another tab, does so with its next change.
+    if on { paneCommand("fonts", index: state?.activePane ?? 0) }
+    else { for engine in tabs.values.map(\.engine) + [engine, pending].compactMap({ $0 }) { engine.stopOnlineFonts() } }
+  }
   var mirrorChanged: ((String) -> Void)?
   private let mirrorKey = "pencil.mirrorInterface"
   private var mirrorInterface = true
@@ -202,6 +217,8 @@ final class Board: NSView, NSTextFieldDelegate {
       zoomSpeed = Double(speed) ?? 1
       zoomSpeedChanged?(speed)
       motionChanged?(recentStore.string(forKey: motionKey) == "off" ? "off" : "system")
+      OnlineFonts.allowed = recentStore.string(forKey: onlineFontsKey) == "on"
+      onlineFontsChanged?(OnlineFonts.allowed ? "on" : "off")
       mirrorInterface = recentStore.string(forKey: mirrorKey) != "off"
       mirrorChanged?(mirrorInterface ? "on" : "off")
       localize?(Locale.preferredLanguages, recentStore.string(forKey: languageKey) ?? "")

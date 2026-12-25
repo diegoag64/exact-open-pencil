@@ -158,17 +158,14 @@ def bundle(work, engine, fixed, entry, output):
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
     (work / "node_modules").symlink_to(SOURCE / "node_modules")
-    # Only the web host can download fonts so far.
-    online = ["--alias:unifont=" + str(ROOT / "tools/session/offline.mjs")]
-    if entry == "fig-worker.mjs":
-        online = ["--alias:node:%s=%s" % (name, ROOT / "tools/file/node-stub.mjs") for name in ("path", "url", "process")]
-        unifont = (SOURCE / "packages/core/node_modules/unifont").resolve()
-        for package in ("unifont", "css-tree", "fnv1a-64", "std-env", "source-map-js"):
-            folder = unifont.parent / package
-            if package == "source-map-js":
-                folder = (unifont.parent / "css-tree").resolve().parent / package
-            licence = next(folder / name for name in ("LICENSE", "LICENCE") if (folder / name).exists())
-            shutil.copyfile(licence, engine / (package + "-LICENSE.txt"))
+    online = ["--alias:node:%s=%s" % (name, ROOT / "tools/file/node-stub.mjs") for name in ("path", "url", "process")]
+    unifont = (SOURCE / "packages/core/node_modules/unifont").resolve()
+    for package in ("unifont", "css-tree", "fnv1a-64", "std-env", "source-map-js"):
+        folder = unifont.parent / package
+        if package == "source-map-js":
+            folder = (unifont.parent / "css-tree").resolve().parent / package
+        licence = next(folder / name for name in ("LICENSE", "LICENCE") if (folder / name).exists())
+        shutil.copyfile(licence, engine / (package + "-LICENSE.txt"))
     subprocess.run([
         work / "node_modules/.bin/esbuild", "engine/" + entry, "--bundle",
         "--loader:.fig=binary", "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
