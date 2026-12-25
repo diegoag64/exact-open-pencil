@@ -339,7 +339,8 @@ await Bun.write(path + "-mask.json", JSON.stringify(stages));
 
 // The child extends beyond both sides of its frame. Check the same
 // transformed gradient before and after switching clipping off and on.
-import { renderNodesToPixels, exportBounds } from "@open-pencil/core/io/formats/raster";
+import { renderNodesToPixels, exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
+import { fontManager } from "@open-pencil/core/text";
 const gradients = new SceneGraph();
 const gradientPage = gradients.getPages()[0];
 const gradientFrame = gradients.createNode("FRAME", gradientPage.id, {
@@ -1169,6 +1170,43 @@ retry.updateNode(retryCard.id, { pluginData: withShaderPaints(retryCard, retryCa
 retry.createNode("TEXT", retry.createNode("FRAME", retry.addPage("Bold").id, { name: "Bold", width: 100, height: 40, fills: [ink(1, 1, 1)] }).id, {
   name: "Bold", text: "Bold", fontFamily: "Inter", fontWeight: 700, fontSize: 20, width: 60, height: 24, fills: [ink(0, 0, 0)] });
 await Bun.write(path + "-retry.fig", (await figFormat.writeDocument(retry)).data);
+
+// Text in the other bundled faces: Inter's italics, also in place of a missing
+// font, and the stand-in for Figma Hand. Core's own render is the reference.
+fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: false, fontshare: false });
+async function facesPage(upright) {
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  const board = graph.createNode("FRAME", page, { name: "Faces", width: 850, height: 340, fills: [ink(1, 1, 1)] });
+  for (const [i, [name, fontFamily, fontWeight, italic]] of [["Regular", "Inter", 400, false], ["Bold", "Inter", 700, false],
+    ["Italic", "Inter", 400, true], ["Bold Italic", "Inter", 700, true], ["Hand", "Figma Hand", 400, false],
+    ["Missing", "Nope Sans", 400, true], ["Mixed", "Inter", 400, false]].entries())
+    graph.createNode("TEXT", board.id, { name, text: "Quick " + name, x: 10, y: 48 * i, width: 600, height: 48,
+      fontFamily: upright ? "Inter" : fontFamily, fontWeight, italic: !upright && italic, fontSize: 36, fills: [ink(0, 0, 0)],
+      ...(name === "Mixed" ? { styleRuns: [{ start: 0, length: 5, style: { italic: !upright, fontWeight: 700 } }] } : {}) });
+  // Reopen it, since saved outlines of a missing font draw with other edges.
+  const file = (await figFormat.writeDocument(graph)).data;
+  const { graph: saved } = await figFormat.readDocument({ name: "faces.fig", data: file });
+  const savedPage = saved.getPages()[0].id, ids = [saved.getChildren(savedPage)[0].id];
+  const pixels = await withHeadlessExport(async (renderer, ck) => {
+    await renderer.prepareForExport(saved, savedPage, ids);
+    return renderNodesToPixels(ck, renderer, saved, savedPage, ids, { scale: 1, trimTransparent: false });
+  });
+  if (pixels.width !== 850 || pixels.height !== 340) throw Error("Unexpected size of the faces reference");
+  return { file, data: pixels.data };
+}
+const faces = await facesPage(false), upright = await facesPage(true);
+await Bun.write(path + "-faces.fig", faces.file);
+await Bun.write(path + "-faces.rgba", faces.data);
+// Two solid points on each line that upright Inter would draw in the other color.
+const solid = (data, x, y, dark) => [-1, 0].every(dy => [-1, 0].every(dx =>
+  dark ? data[((y + dy) * 850 + x + dx) * 4] < 5 : data[((y + dy) * 850 + x + dx) * 4] > 250));
+const facesPoints = [2, 3, 4, 5, 6].flatMap(line => [true, false].map(dark => {
+  for (let y = line * 48 + 1; y < line * 48 + 47; y++) for (let x = 1; x < 600; x++)
+    if (solid(faces.data, x, y, dark) && solid(upright.data, x, y, !dark))
+      return { x, y, rgba: dark ? [0, 0, 0, 255] : [255, 255, 255, 255] };
+  throw Error("No sample on faces line " + line);
+}));
+await Bun.write(path + "-faces.json", JSON.stringify(facesPoints));
 
 // Effects with known results, two effects in both orders, changed settings, a
 // setting the port must not draw, then one small card for every effect it draws.

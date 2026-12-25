@@ -915,6 +915,8 @@ def verify_paint(product, work):
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "PAINT": str(work / "overlap"),
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
+    # Text in Inter's italics and a stand-in, at points upright Inter gets wrong.
+    verify_p3_frame(product, work, "faces", 10)
     verify_p3_frame(product, work, "wide", 10)
     verify_p3_frame(product, work, "muted", 15)
     (work / "overlap-p3-strips.json").rename(work / "overlap-p3-layers.json")

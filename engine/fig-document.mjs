@@ -22,6 +22,13 @@ import { bindDocument, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
+// Core loads its other bundled fonts when text first needs them, but finds no
+// window in a worker and looks for them on disk.
+fontManager.fetchBundledFont = async url => {
+  const response = await fetch(asset(url.replace(/^\//, "")));
+  if (!response.ok) throw Error("Cannot load " + url);
+  return response.arrayBuffer();
+};
 fontManager.setOnlineFontProviders({
   google: false,
   fontsource: false,

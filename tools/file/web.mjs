@@ -19,6 +19,7 @@ const server = createServer(async (req, res) => {
       ".js": "text/javascript",
       ".wasm": "application/wasm",
       ".ttf": "font/ttf",
+      ".woff2": "font/woff2",
     }[extname(file)];
     res.writeHead(200, { "Content-Type": mime }).end(bytes);
   } catch {
@@ -14538,6 +14539,44 @@ async function paintFillKinds(browser, engine) {
   }
 }
 
+async function paintFaces(browser, engine) {
+  const want = await readFile(capture + "/overlap-faces.rgba");
+  let name = "faces";
+  for (let round = 0; round < 2; round++) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const got = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected unit scale");
+        return [...ctx.getImageData(Math.round(e), Math.round(f), 850, 340).data];
+      });
+      const lines = Array.from({ length: 7 }, (_, line) => {
+        let wrong = 0, dark = 0;
+        for (let i = line * 48 * 850 * 4; i < (line + 1) * 48 * 850 * 4; i += 4) {
+          if (Math.abs(got[i] - want[i]) > 8) wrong++;
+          if (want[i] < 128) dark++;
+        }
+        return [wrong, dark];
+      });
+      console.log(engine, "bundled faces", round, JSON.stringify(lines));
+      for (const [line, [wrong, dark]] of lines.entries()) {
+        assert(dark > 200, engine + " reference line " + line);
+        assert.equal(wrong, 0, engine + " face on line " + line + " round " + round);
+      }
+      await canvas.screenshot({ path: capture + "/" + engine + "-faces.png" });
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-faces-saved";
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true });
+  }
+}
+
 async function paintEvery(browser, engine) {
   let name = "every", first;
   for (let round = 0; round < 2; round++) {
@@ -15825,6 +15864,7 @@ async function paintOverlap(browser, engine) {
   await paintBoxes(browser, engine);
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
+  await paintFaces(browser, engine);
   await paintEvery(browser, engine);
   await paintFillKinds(browser, engine);
   await paintWavePages(browser, engine);

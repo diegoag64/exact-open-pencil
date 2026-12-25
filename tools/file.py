@@ -122,6 +122,27 @@ def build(work, dist, fixed):
     publication_digest(dist)
 
 
+def font_decoder(work):
+    # The WOFF2 decoder writes one wrapper as source text and evaluates it. The
+    # Mac page forbids that, and the decoder then never finishes. Use a closure.
+    source = (SOURCE / "packages/core/node_modules/woff2-encoder/dist/decompress.js").read_text()
+    start, end = "var d=`\n        return function ${AB(A)}(", "(Function,m).apply(null,h)}(A,"
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise ValueError("WOFF2 decoder changed. Check its generated wrapper.")
+    closure = """return function(...a) {
+        if (a.length !== G - 2) P(`function ${A} called with ${a.length} arguments, expected ${G - 2}`);
+        var kept = l ? [] : null, types = I.slice(2);
+        var wired = a.map((value, i) => types[i].toWireType(kept, value));
+        var result = g(B, ...wired);
+        if (l) AQ(kept);
+        else types.forEach((type, i) => type.destructorFunction !== null && type.destructorFunction(wired[i]));
+        if (b) return I[0].fromWireType(result);
+    }}(A,"""
+    decoder = work / "woff2.mjs"
+    decoder.write_text(source[:source.index(start)] + closure + source[source.index(end) + len(end):])
+    return decoder
+
+
 def bundle(work, engine, fixed, entry, output):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
@@ -140,6 +161,7 @@ def bundle(work, engine, fixed, entry, output):
     subprocess.run([
         work / "node_modules/.bin/esbuild", "engine/" + entry, "--bundle",
         "--loader:.fig=binary", "--format=esm", "--platform=browser", "--external:module", "--external:node:*",
+        "--alias:woff2-encoder/decompress=" + str(font_decoder(work)),
         "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
         "--external:undici", "--alias:unifont=" + str(ROOT / "tools/session/offline.mjs"),
@@ -148,8 +170,11 @@ def bundle(work, engine, fixed, entry, output):
     ], cwd=work, check=True)
     for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
                   "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
+                  "core/assets/InterVariable-Italic.ttf", "core/assets/CaveatVariable.woff2",
+                  "core/assets/Inter-OFL.txt", "core/assets/Caveat-OFL.txt", "core/assets/OpenPencilEmojiMetrics-OFL.txt",
                   "core/assets/OpenPencilEmojiMetrics-Regular.ttf", "core/assets/NotoNaskhArabic-Regular.ttf"]:
         shutil.copy(SOURCE / "packages" / asset, engine)
+    shutil.copyfile(SOURCE / "packages/core/node_modules/woff2-encoder/LICENSE", engine / "woff2-encoder-LICENSE.txt")
 
 
 def publication_digest(dist):
