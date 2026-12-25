@@ -12,6 +12,7 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
+import { nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
@@ -976,7 +977,8 @@ class Workspace {
     this.refreshShelf();
     this.beforeUnload = (event) => {
       const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
-      if (working || this.textSelection?.changed || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      const label = this.textSelection;
+      if (working || (label?.changed && label.input.value !== label.text) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -1263,6 +1265,26 @@ class Workspace {
     };
     input.onkeydown = e => {
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
+      if (!e.altKey && !e.ctrlKey && !e.metaKey && !input.hasAttribute("aria-invalid") &&
+          (e.key === "ArrowLeft" || e.key === "ArrowRight") && (selection.plain || selection.changed)) {
+        e.preventDefault();
+        if (!selection.changed) {
+          input.value = selection.text;
+          input.select();
+          selection.changed = true;
+        }
+        const left = e.key === "ArrowLeft";
+        const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
+        const reverse = selectionDirection === "backward";
+        const cursor = reverse ? start : end;
+        const forward = left === (resolveTextDirection(selection.direction ?? "AUTO", value) === "RTL");
+        const next = !e.shiftKey && start !== end ? (left ? start : end)
+          : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
+        const anchor = e.shiftKey ? (reverse ? end : start) : next;
+        input.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
+        this.previewLabel(selection);
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

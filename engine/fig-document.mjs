@@ -1118,7 +1118,11 @@ export async function dispatch(message, rasterizer) {
         editor.start(node);
         editor.selectAll();
         const [a, c, tx, b, d, ty] = getNodeLocalMatrix(node, { x: 0, y: 0 });
-        return { text: node.text, rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };
+        // Replacing the whole buffer after a partial edit must not flatten
+        // existing style runs, paragraph overrides or CRLF offsets.
+        const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
+        return { text: node.text, plain, direction: node.textDirection,
+          rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };
       } finally {
         editor.stop();
       }

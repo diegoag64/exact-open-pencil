@@ -14777,6 +14777,46 @@ async function textRasterMoves(browser, engine) {
   } finally { await tab.close(); }
 }
 
+async function labelArrows(browser, engine) {
+  await withPaintFixture(browser, engine, "mixed-text", async (canvas, tab) => {
+    const input = tab.locator("textarea.label-input:focus");
+    const step = async (key, start, end = start) => {
+      await tab.keyboard.press(key);
+      assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [start, end], key);
+    };
+    for (const [i, end, left] of [[0, 7, 2], [2, 9, 1], [3, 9, 1], [1, 4, 1]]) {
+      const position = await canvas.evaluate((c, i) => {
+        const { e, f } = c.getContext("2d").getTransform();
+        return { x: e + 110, y: f + 35 + i * 70 };
+      }, i);
+      await canvas.dblclick({ position });
+      await input.waitFor();
+      await step("ArrowLeft", 0);
+      await step(i >= 2 ? "ArrowLeft" : "ArrowRight", left);
+      if (i === 1) {
+        await step("Shift+ArrowRight", 1, 3);
+        await step("ArrowRight", 3);
+        await step("Shift+ArrowLeft", 1, 3);
+        await tab.keyboard.type("Z");
+      } else {
+        for (let j = left + 1; j <= end; j++) await step(i >= 2 ? "ArrowLeft" : "ArrowRight", j);
+        assert(await tab.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))));
+      }
+      await tab.keyboard.press("Escape");
+      await tab.locator(`[data-revision="${i === 1 ? 1 : 0}"][aria-busy="false"]`).waitFor();
+    }
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[2].text;
+    });
+    assert.equal(await text(), "AZB");
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await text(), "A😀B");
+    console.log(engine, "grapheme arrows, RTL digits, Shift replacement and undo");
+  });
+}
+
 async function composeLabel(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -17224,6 +17264,7 @@ async function paintOverlap(browser, engine) {
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
+  await labelArrows(browser, engine);
   await composeLabel(browser, engine);
   await typeLabel(browser, engine);
   await selectLabelText(browser, engine);
