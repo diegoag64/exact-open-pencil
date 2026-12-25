@@ -505,7 +505,9 @@ component App:
       scrollIntoView(target, block="nearest", inline="nearest")
   action historyChanged(value: string):
     historyState = value
-    if startingTour && value == "tour":
+    // Home's tour button can be clicked before Welcome opens. The demo link keeps
+    // Welcome over its tour.
+    if value == "tour" && (startingTour || (welcomeMode != "" && welcomeMode != "demo")):
       dismissWelcome()
   action activateTab(id: string):
     drawing-view.activate(target="board", key=id, focusTab=false)

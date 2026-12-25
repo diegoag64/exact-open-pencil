@@ -386,3 +386,5 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 [Zoom to selection and frames](../evidence/0201.md#zoom-to-selection-and-frames) covers the three commands and their keys on both hosts.
 
 [Select all and select inverse](../evidence/0201.md#select-all-and-select-inverse) covers both commands and their keys on both hosts.
+
+[Close Welcome for an early tour](../evidence/0201.md#close-welcome-for-an-early-tour) covers a tour requested on the web before Welcome opens.

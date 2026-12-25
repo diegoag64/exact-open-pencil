@@ -907,9 +907,50 @@ async function tourBehindOpen(browser, engine) {
   }
 }
 
+// Home's tour button works before Welcome opens. Welcome closes for that tour.
+async function earlyTour(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const byId = id => tab.getByTestId(id);
+  tab.setDefaultTimeout(6000);
+  tab.on("pageerror", error => errors.push(error.message));
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+      await byId("home-tour").click();
+      await route.continue();
+    }, { times: 1 });
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await tab.route("**/engine/worker.js", async route => {
+      await held;
+      await route.continue();
+    }, { times: 1 });
+    await tab.goto(origin);
+    await byId("welcome").waitFor();
+    release();
+    await byId("tour-next").waitFor();
+    await byId("welcome").waitFor({ state: "hidden" });
+    await byId("tour-next").click();
+    await tab.getByText("2 · Slots").first().waitFor();
+    assert.equal(await byId(/^tab-/).count(), 1, engine + " early tour tabs");
+    // Welcome counts as seen, as after its own tour button.
+    await tab.reload();
+    await tab.locator('[data-testid="file-search"]:focus').waitFor();
+    assert.equal(await byId("welcome").isVisible(), false, engine + " Welcome after reload");
+    // The demo link still introduces its tour with Welcome.
+    await tab.evaluate(() => localStorage.removeItem("pencil.welcome.v1"));
+    await tab.goto(origin + "/demo/");
+    await byId("tour-next").waitFor();
+    assert(await byId("welcome").isVisible(), engine + " demo Welcome");
+  } finally {
+    await tab.close();
+  }
+}
+
 async function startupRaces(browser, engine) {
   await earlyClicks(browser, engine);
   await tourBehindOpen(browser, engine);
+  await earlyTour(browser, engine);
   const tab = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   const byId = id => tab.getByTestId(id);
   tab.setDefaultTimeout(6000);
