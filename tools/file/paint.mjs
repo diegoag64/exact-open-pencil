@@ -1437,6 +1437,8 @@ await styledLines("loose", "Happy glyphs\nHappy again", listStyles, [0, 2000, 20
   await Bun.write(path + "-turned.fig", file);
   await Bun.write(path + "-turned.rgba", data);
   await Bun.write(path + "-turned.json", JSON.stringify(points));
+  graph.updateNode(graph.getChildren(page)[1].id, { rotation: 0, flipX: true, text: "Hi" });
+  await Bun.write(path + "-mirrored-label.fig", (await figFormat.writeDocument(graph)).data);
 }
 
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each

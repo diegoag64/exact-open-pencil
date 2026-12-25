@@ -14788,13 +14788,13 @@ async function selectLabelText(browser, engine) {
     await canvas.click({ position });
     const selected = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"][data-selection]:not([data-selection=""])');
     await selected.waitFor();
-    const copy = () => canvas.evaluate(c => {
+    const copy = () => canvas.evaluate((c, host) => {
       const clipboardData = new DataTransfer();
       const event = new Event("copy", { bubbles: true, cancelable: true, composed: true });
       Object.defineProperty(event, "clipboardData", { value: clipboardData });
-      c.dispatchEvent(event);
+      (host ? c.getRootNode().host : c).dispatchEvent(event);
       return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
-    });
+    }, fixture === "turned");
     const blue = () => canvas.evaluate((c, turned) => {
       const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
       const { data } = ctx.getImageData(e + (turned ? 64 : 10), f + (turned ? 91 : 48),
@@ -14863,6 +14863,50 @@ async function selectLabelText(browser, engine) {
   });
 }
 
+async function mirroredLabel(browser, engine) {
+  await withPaintFixture(browser, engine, "mirrored-label", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 150, y: f + 160 };
+    });
+    await canvas.click({ position });
+    const selected = tab.locator('[data-revision="0"][aria-busy="false"][data-selection]:not([data-selection=""])');
+    await selected.waitFor();
+    await canvas.press("Enter");
+    await selected.waitFor();
+    const halves = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return [15, 95].map(x => {
+        const { data } = ctx.getImageData(e + x, f + 144, 70, 50);
+        let ink = 0, blue = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] < 80) ink++;
+          if (data[i+2] - data[i] > 50) blue++;
+        }
+        return [ink, blue];
+      });
+    });
+    console.log(engine, "mirrored ink and selection", halves);
+    assert.deepEqual(halves[0], [0, 0]);
+    assert(halves[1][0] > 100 && halves[1][1] > 500);
+    // Observe the trusted route only. Stop propagation before any handler
+    // can set clipboard data and leave no native selection to copy.
+    await canvas.evaluate(c => {
+      getSelection().removeAllRanges();
+      const root = c.getRootNode();
+      root.getSelection?.()?.removeAllRanges();
+      window.addEventListener("copy", e => {
+        e.stopImmediatePropagation();
+        window.copyRoute = e.isTrusted && e.composedPath().includes(root.host) && root.activeElement === c;
+      }, { capture: true, once: true });
+    });
+    await tab.keyboard.press("ControlOrMeta+c");
+    await tab.waitForFunction(() => window.copyRoute !== undefined);
+    assert(await tab.evaluate(() => window.copyRoute));
+    await canvas.screenshot({ path: capture + "/" + engine + "-mirror-selected.png" });
+  });
+}
+
 async function labelClipboard(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -14880,7 +14924,7 @@ async function labelClipboard(browser, engine) {
       }
       const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
       Object.defineProperty(event, "clipboardData", { value: clipboardData });
-      c.dispatchEvent(event);
+      c.getRootNode().host.dispatchEvent(event);
       return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
     }, [type, value]);
     const contents = () => tab.workers()[0].evaluate(() => {
@@ -16950,6 +16994,7 @@ async function paintOverlap(browser, engine) {
   await replaceLabel(browser, engine);
   await selectLabelText(browser, engine);
   await labelClipboard(browser, engine);
+  await mirroredLabel(browser, engine);
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);

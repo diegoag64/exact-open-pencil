@@ -835,6 +835,22 @@ class Workspace {
       this.setDrawer("");
       event.stopPropagation();
     });
+    // WebKit can target the shadow host itself for a canvas clipboard command.
+    this.host.oncopy = this.host.oncut = this.host.onpaste = event => {
+      const selection = this.textSelection;
+      if (!selection || root.activeElement !== selection.canvas || !event.clipboardData || event.defaultPrevented) return;
+      let text = "";
+      if (event.type === "paste") {
+        text = event.clipboardData.getData("text/plain");
+        if (!text) return;
+      } else {
+        if (!selection.text) return;
+        event.clipboardData.setData("text/plain", selection.text);
+      }
+      event.preventDefault();
+      if (event.type !== "copy")
+        this.apply({ kind: "replaceText", id: this.state.textTarget, start: 0, end: selection.text.length, text });
+    };
     this.file = this.find('[type="file"]');
     this.fields = [...root.querySelectorAll('[type="number"]')];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
@@ -2675,7 +2691,7 @@ class Workspace {
       const row = this.selected();
       ctx.save();
       ctx.translate(row.x, row.y);
-      if (row.axes) ctx.transform(...row.axes);
+      ctx.transform(...this.textSelection.axes);
       ctx.fillStyle = selectionColor;
       ctx.globalAlpha = 0.3;
       for (const r of this.textSelection.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
@@ -3809,22 +3825,6 @@ class Workspace {
       if (e.key === "Alt") zoomAlt(false);
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
-    };
-    const replaceSelectedText = text => this.apply({
-      kind: "replaceText", id: this.state.textTarget, start: 0, end: this.textSelection.text.length, text,
-    });
-    c.oncopy = c.oncut = e => {
-      if (!e.clipboardData || this.textSelection?.canvas !== c || !this.textSelection.text) return;
-      e.clipboardData.setData("text/plain", this.textSelection.text);
-      e.preventDefault();
-      if (e.type === "cut") replaceSelectedText("");
-    };
-    c.onpaste = e => {
-      if (this.textSelection?.canvas !== c) return;
-      const text = e.clipboardData?.getData("text/plain");
-      if (!text) return;
-      e.preventDefault();
-      replaceSelectedText(text);
     };
     c.onblur = e => {
       if (this.textSelection?.canvas === c || this.selectingText === c) this.clearTextSelection();

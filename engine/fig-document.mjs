@@ -1079,7 +1079,8 @@ export async function dispatch(message, rasterizer) {
       try {
         editor.start(node);
         editor.selectAll();
-        return { text: node.text, rects: editor.getSelectionRects() };
+        const [a, c, tx, b, d, ty] = getNodeLocalMatrix(node, { x: 0, y: 0 });
+        return { text: node.text, rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };
       } finally {
         editor.stop();
       }
