@@ -1251,6 +1251,31 @@ async function caretPoints(graph, page, labels, name, positions) {
   });
   if (new Set(points.map(p => p.offset)).size < 3) throw Error("Expected distinct caret offsets");
   await Bun.write(path + "-" + name + "-carets.json", JSON.stringify(points));
+  return points;
+}
+
+// Sweep the same local line across combining marks, emoji and RTL digits.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("RECTANGLE", page, { name: "Paper", width: 500, height: 240, fills: [ink(1, 1, 1)] });
+  const samples = ["A\u0301 test", "A😀B", "مرحبا 123"];
+  for (const [i, text] of samples.entries()) graph.createNode("TEXT", page, {
+    name: "Sample " + i, text, x: 10, y: 10 + i * 70, width: 460, height: 60, textAutoResize: "NONE",
+    fontFamily: "Inter", fontSize: 32, fontWeight: 400, textDirection: "AUTO", fills: [ink(0, 0, 0)] });
+  const file = (await figFormat.writeDocument(graph)).data;
+  const { graph: saved } = await figFormat.readDocument({ name: "mixed-text.fig", data: file });
+  const p = saved.getPages()[0].id, labels = saved.getChildren(p).slice(1);
+  await Bun.write(path + "-mixed-text.fig", file);
+  const points = await caretPoints(saved, p, labels, "mixed-text", Array.from({ length: 116 }, (_, i) => [i * 4, 20]));
+  // A combining sequence and a surrogate pair each have no interior stop.
+  // Digits advance left to right before the surrounding Arabic runs back.
+  const expected = [[0, 2, 3, 4, 5, 6, 7], [0, 1, 3, 4], [6, 7, 8, 9, 6, 5, 4, 3, 2, 1, 0]];
+  for (const [i, label] of labels.entries()) {
+    const offsets = points.filter(point => point.id === label.id).map(point => point.offset);
+    const stops = offsets.filter((offset, index) => offset !== offsets[index - 1]);
+    if (label.text !== samples[i] || JSON.stringify(stops) !== JSON.stringify(expected[i]))
+      throw Error("Unexpected Core caret stops for " + label.name + ": " + stops);
+  }
 }
 
 // Identical text in all seven rows. The first row is the control. On Mac
