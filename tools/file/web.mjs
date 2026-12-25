@@ -14868,7 +14868,7 @@ async function paintSystemFonts(browser, engine) {
         if (status.state !== "granted") status.state = system.answers.shift();
         return status.state !== "granted" ? [] : system.listed.flatMap(key => families[key].map(family => ({
           family, fullName: family, style: key === "chinese" ? "Medium" : "Regular", postscriptName: family.replaceAll(" ", ""),
-          async blob() { system.reads++; return new Blob([Uint8Array.from(atob(files[key]), c => c.charCodeAt(0))]); },
+          async blob() { system.reads++; await new Promise(resolve => setTimeout(resolve, system.wait)); return new Blob([Uint8Array.from(atob(files[key]), c => c.charCodeAt(0))]); },
         })));
       };
     }, { state, answers, listed, files, families });
@@ -14955,7 +14955,12 @@ async function paintSystemFonts(browser, engine) {
     await allowIn(tab).click();
     await allowIn(tab).filter({ hasText: "Enabled" }).waitFor();
     await tab.getByTestId("app-settings-done").click();
+    // A save asked for before the fonts are drawn follows them.
+    await tab.evaluate(() => { testFonts.wait = 500; });
     await tab.locator('button[data-testid^="tab-"]').first().click();
+    await tab.locator('[data-revision="0"][aria-busy="true"]').waitFor();
+    await tab.keyboard.press("ControlOrMeta+S");
+    await tab.locator('[data-saved="0"][aria-busy="false"]').waitFor();
     // The canvas grows back over a frame.
     await tab.waitForFunction(() => {
       const find = root => root.querySelector("canvas[tabindex]") ?? [...root.querySelectorAll("*")].map(el => el.shadowRoot && find(el.shadowRoot)).find(Boolean);

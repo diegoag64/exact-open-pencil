@@ -18,8 +18,7 @@ self.onmessage = ({ data }) => {
     async (module) => {
       waiting.delete(data);
       try {
-        // The reply to a save shows no new pictures.
-        if ((data.fontList ?? 0) !== fontList && !["save", "ack"].includes(data.op)) {
+        if ((data.fontList ?? 0) !== fontList) {
           fontList = data.fontList ?? 0;
           module.useBrowserFonts(fontList);
         }

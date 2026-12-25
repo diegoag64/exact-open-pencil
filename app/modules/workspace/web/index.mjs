@@ -1790,9 +1790,11 @@ class Workspace {
     port.close();
   }
   ask(worker, message) {
-    message.onlineFonts = this.onlineFonts === true;
-    message.fontList = this.fontList;
-    if (!["save", "ack"].includes(message.op)) worker.fontArrivals = this.fontArrivals;
+    // A save shows no new pictures, so fonts that arrived since the last request wait.
+    if (!["save", "ack"].includes(message.op))
+      Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
+    message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
+    message.fontList = worker.fontList;
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data, ports }) => {
         if (data.procedural) {
@@ -2004,7 +2006,8 @@ class Workspace {
           await this.applyOnce({ kind: "move", id, x: row.x, y: row.y, [axis]: value });
         }
       }
-    }, !request);
+    // Nobody asked for the redraw after fonts arrive. Keep commands given meanwhile.
+    }, !request || (request.op === "fonts" && !request.retry));
   }
   async applyOnce(intent, request, { keepGuide = false, visibility = this.tabs.get(this.active)?.guideVisibility ?? 0 } = {}) {
     const guideVisibility = visibility;
