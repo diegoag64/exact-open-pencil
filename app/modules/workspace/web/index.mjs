@@ -1502,6 +1502,9 @@ class Workspace {
     try {
       while (this.textSelection === selection && selection.next && !this.retainingLabel) {
         const point = selection.point;
+        // A previous raster may have finished mid-composition. Measure the
+        // restored buffer once compositionend has queued the final text.
+        if (point && selection.preedit) return;
         const request = selection.next;
         if (point?.motion) {
           const reverse = input.selectionDirection === "backward";

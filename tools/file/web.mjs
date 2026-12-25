@@ -15203,6 +15203,35 @@ async function labelPendingInput(browser, engine) {
       return graph.getChildren(graph.getPages()[0].id)[1].text;
     });
     assert.equal(text, "한ABC");
+    // The earlier draft can finish while Home is still queued behind it.
+    await canvas.press("Enter");
+    await input.waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op === "draftText" && message.text === "ABC") {
+          Worker.prototype.postMessage = post;
+          window.releaseDraft = async () => {
+            post.call(this, message, ...args);
+            await this.draftReply;
+          };
+        } else post.call(this, message, ...args);
+      };
+    });
+    await input.fill("ABC");
+    await tab.waitForFunction(() => !!window.releaseDraft);
+    await tab.keyboard.press("Home");
+    await input.evaluate(async el => {
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      el.value = "ABCㅎ";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: "ㅎ" }));
+      await window.releaseDraft();
+      el.value = "ABC한";
+      el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" }));
+    });
+    await tab.waitForFunction(el => el.value === "한ABC", await input.elementHandle());
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     if (engine === "chromium") {
       const client = await tab.context().newCDPSession(tab);
       try {
