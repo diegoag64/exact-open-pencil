@@ -427,7 +427,35 @@ struct Layer: Decodable {
   var worldBox: CGRect { localBox.applying(transform(at: box.origin)) }
 }
 
+struct Checklist: Decodable {
+  struct Box: Decodable {
+    let start: Int
+    let x, y, size, pad: CGFloat
+  }
+  let boxes: [Box]
+  let hanging: CGFloat
+  let axes: [CGFloat]
+
+  func paragraph(at point: CGPoint, in row: Layer, outside: Bool) -> Int? {
+    guard row.hidden != true, row.locked != true, axes.count == 6 else { return nil }
+    let transform = CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3],
+                                      tx: row.x + axes[4], ty: row.y + axes[5])
+    let local = point.applying(transform.inverted())
+    if outside && (local.x >= 0 || local.x < -hanging || local.y < 0 || local.y > row.height) { return nil }
+    // Core gives actual ink priority over padding from an adjacent line.
+    for padded in [false, true] {
+      for box in boxes {
+        let room = padded ? box.pad : 0
+        if local.x >= box.x - room && local.x <= box.x + box.size + room &&
+           local.y >= box.y - room && local.y <= box.y + box.size + room { return box.start }
+      }
+    }
+    return nil
+  }
+}
+
 struct Raster: Decodable {
+  let checks: Checklist?
   let id: String
   let dx, dy: CGFloat
   let data: Data

@@ -32,6 +32,8 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testChecklist")
+    return JSON.stringify(self.viewportTestGraph().getNode(message.id).textParagraphs.map(p => !!p.checked));
   if (message.op !== "testGridFill") return gridExchange(message);
   const graph = self.viewportTestGraph();
   const color = { r: 0.5, g: 0.5, b: 0.8, a: 1 };
@@ -1181,12 +1183,23 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_checklists(product, work):
+    for name in ("tasks", "hanging-tasks"):
+        target = work / name
+        target.mkdir()
+        (target / "welcome.done").touch()
+        shutil.copy(work / f"overlap-{name}.fig", target / "gold-preview.fig")
+        result = launch(product, target, "check-" + name, "wait:5500", "light")
+        assert "checklist clicks passed" in result, result
+
+
 def verify_paint(product, work):
     work.mkdir(exist_ok=True)
     (work / "welcome.done").touch()
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "PAINT": str(work / "overlap"),
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
+    verify_checklists(product, work)
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)

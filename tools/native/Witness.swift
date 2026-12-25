@@ -525,6 +525,51 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "check-tasks" || trial == "check-hanging-tasks" {
+          guard let window, let engine, let rows = state?.rows, rows.count == 2 else { throw Failure("Checklist layers") }
+          let id = rows[1].id
+          @MainActor func click(_ x: CGFloat, _ y: CGFloat, count: Int = 1) {
+            let point = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+              modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+            mouseDown(with: event)
+            release(event)
+          }
+          @MainActor func check(_ revision: Int, _ expected: [Bool], _ selection: [String]) async throws {
+            try await settle()
+            let boxes: [Bool] = try await engine.request(["op": "testChecklist", "id": id])
+            guard state?.revision == revision, Array(boxes.prefix(2)) == expected, state?.selection == selection else {
+              throw Failure("Checklist revision \(revision) got \(state?.revision ?? -1) \(boxes) \(state?.selection ?? [])")
+            }
+          }
+          let x: CGFloat = trial == "check-tasks" ? 44 : 56
+          click(x, 30)
+          try await check(1, [true, true], [])
+          click(20, 155)
+          let paper = [rows[0].id]
+          try await check(1, [true, true], paper)
+          click(x, 70)
+          try await check(2, [true, false], paper)
+          history("undo")
+          try await check(3, [true, true], paper)
+          click(x, 30)
+          click(x, 30, count: 2)
+          try await check(5, [true, true], paper)
+          history("undo")
+          try await check(6, [false, true], paper)
+          click(x + 72, 30)
+          try await check(6, [false, true], [id])
+          guard window.makeFirstResponder(xField), let editor = xField.currentEditor() else { throw Failure("Checklist X") }
+          editor.selectAll(nil)
+          editor.insertText(String(Int(rows[1].x) + 2))
+          click(x, 30)
+          click(x, 30, count: 2)
+          try await check(9, [false, true], [id])
+          guard state?.selected?.x == rows[1].x + 2 else { throw Failure("Checklist move") }
+          print("checklist clicks passed")
+          return
+        }
         if trial == "paint-roots" || trial == "paint-modes" || trial.hasPrefix("online-fonts") {
           let modes = trial != "paint-roots"
           let patch = project(CGRect(x: 0, y: 0, width: modes ? 850 : 150, height: modes ? 340 : 100))

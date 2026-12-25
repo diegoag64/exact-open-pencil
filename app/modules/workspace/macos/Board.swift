@@ -323,6 +323,7 @@ final class Board: NSView, NSTextFieldDelegate {
     let anchors: [Int: PanelAnchor]
     let ratios: [String: CGFloat]
     let pictures: [String: (NSImage, CGPoint)]
+    let checks: [String: Checklist]
   }
   private var tabs = [String: Document]()
   private var order = [String]()
@@ -376,6 +377,13 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   private(set) var busy = false
   private(set) var closed = false
+  private var checks = [String: Checklist]()
+  private final class ChecklistPresses {
+    var targets = [(String, Int)]()
+  }
+  // Only the deferred inspector command or the running edit owns a batch.
+  // Dropping either on failure also discards the presses that depended on it.
+  private weak var ticks: ChecklistPresses?
   private var pictures = [String: (NSImage, CGPoint)]()
   private var editingPosition = false
   private var applyingHistory = false
@@ -1715,9 +1723,14 @@ final class Board: NSView, NSTextFieldDelegate {
   }
   private func show(_ next: Snapshot, replacing: Bool = false, consumePicker: Bool = false) throws {
     var cache = replacing ? [:] : pictures
-    for id in next.clearedImages { cache.removeValue(forKey: id) }
+    var markers = replacing ? [:] : checks
+    for id in next.clearedImages {
+      cache.removeValue(forKey: id)
+      markers.removeValue(forKey: id)
+    }
     for raster in next.images {
       guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
+      markers[raster.id] = raster.checks
       cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
     }
     if replacing {
@@ -1740,6 +1753,7 @@ final class Board: NSView, NSTextFieldDelegate {
         if clipped { anchors.removeValue(forKey: index) }
       }
     }
+    checks = markers
     pictures = cache
     if replacing || state?.revision != next.revision || state?.page != next.page ||
        state?.activePane != next.activePane || state?.selection != next.selection {
@@ -1829,7 +1843,7 @@ final class Board: NSView, NSTextFieldDelegate {
 
   private func park() {
     if let state, let engine {
-      tabs[active] = Document(engine: engine, filename: filename, state: state, anchors: anchors, ratios: ratios, pictures: pictures)
+      tabs[active] = Document(engine: engine, filename: filename, state: state, anchors: anchors, ratios: ratios, pictures: pictures, checks: checks)
     }
   }
 
@@ -1869,6 +1883,7 @@ final class Board: NSView, NSTextFieldDelegate {
     ratios = tab?.ratios ?? [:]
     selectedGuide = nil
     state = tab?.state
+    checks = tab?.checks ?? [:]
     pictures = tab?.pictures ?? [:]
     filename = tab?.filename ?? ""
     if pickers.contains(id) { picker?(id, focusTab) } else { selected?(id, focusTab) }
@@ -2677,12 +2692,42 @@ final class Board: NSView, NSTextFieldDelegate {
     canvasPress(event, secondary: event.modifierFlags.contains(.control))
   }
 
+  private func checklistHit(_ point: CGPoint, target: Layer?, rows: [Layer]) -> (String, Int)? {
+    if let row = target, let start = checks[row.id]?.paragraph(at: point, in: row, outside: false) {
+      return (row.id, start)
+    }
+    for row in rows where row.id != target?.id {
+      if let markers = checks[row.id], markers.hanging > 0,
+         let start = markers.paragraph(at: point, in: row, outside: true) { return (row.id, start) }
+    }
+    return nil
+  }
+
+  private func tick(_ hit: (String, Int)) {
+    if let ticks { ticks.targets.append(hit); return }
+    let batch = ChecklistPresses()
+    batch.targets.append(hit)
+    ticks = batch
+    afterInspector { [weak self] in
+      guard let self, self.window?.makeFirstResponder(self) == true else { return }
+      self.run { [self] in
+        var index = 0
+        while index < batch.targets.count, !self.closed {
+          let (id, start) = batch.targets[index]
+          try await self.submit(["kind": "formatText", "id": id, "toggle": "check", "start": start, "end": start])
+          index += 1
+        }
+        self.ticks = nil
+      }
+    }
+  }
+
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
     guard panDrag == nil else { return }
     clearHover()
     guard !secondary || (start == nil && resizing == nil) else { return }
     guard let state, !state.tour else { return }
-    if busy && !editingPosition && !sendingWheel {
+    if busy && !editingPosition && !sendingWheel && ticks == nil {
       // Queue only a selection. Replaying a full press after mouse-up
       // could arm a drag if the second click straddled a layer edge.
       if let frame = nestedPress, !secondary, event.clickCount >= 2, afterEdit == nil || queuedDrill != nil,
@@ -2804,6 +2849,13 @@ final class Board: NSView, NSTextFieldDelegate {
     if !secondary && !sendingWheel && (xField.currentEditor() != nil || yField.currentEditor() != nil) {
       guard window?.makeFirstResponder(self) == true else { return }
     }
+    if !checks.isEmpty, !secondary, start == nil, index == (state.activePane ?? 0),
+       event.modifierFlags.isDisjoint(with: [.shift, .option, .command, .control]),
+       let marker = checklistHit(world, target: hit, rows: state.rows) {
+      tick(marker)
+      return
+    }
+    if ticks != nil { return }
     let finishingEdit = editingPosition
     if secondary || sendingWheel || finishingEdit {
       // Select what was visible at press time, without starting a drag
@@ -3243,6 +3295,8 @@ final class Board: NSView, NSTextFieldDelegate {
     pending?.close()
     engine?.close()
     engine = nil
+    checks.removeAll()
+    ticks = nil
     pictures.removeAll()
     state = nil
     paneNames = nil
