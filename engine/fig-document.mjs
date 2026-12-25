@@ -648,14 +648,21 @@ function distinctImage(bytes, copy) {
   });
 }
 
+// Copies differ only near one end, so compare from both.
+function sameImage(a, b) {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0, j = a.length - 1; i <= j; i++, j--) if (a[i] !== b[i] || a[j] !== b[j]) return false;
+  return true;
+}
+
 // FIG writes a stand-in layer for each effect frame. Its reader matches them
 // by picture within a page. A repeated picture would leave a stand-in behind
 // and mix up the layers' opacity, so give the repeats their own bytes.
 function separateEffectFrames() {
   for (const page of graph.getPages(true)) {
-    const seen = [], shared = new Set(), layers = [];
-    const taken = bytes => seen.some(other => other === bytes ||
-      (other.length === bytes.length && other.every((byte, i) => byte === bytes[i])));
+    const seen = [], shared = new Set(), layers = [], copies = new Map();
+    const match = bytes => seen.find(other => sameImage(other, bytes));
     for (const { node } of graph.flattenTree(page.id)) {
       if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node.type) || shared.has(node.parentId)) shared.add(node.id);
       const shader = shaderEffectChain(node)?.shader;
@@ -669,9 +676,13 @@ function separateEffectFrames() {
         seen.push(...node.fills.map(fill => graph.images.get(fill.imageHash)).filter(Boolean));
     }
     for (const { node, shader, bytes } of layers) {
+      const first = match(bytes);
       let next = bytes;
       // Count up so redrawing the same frames yields the same files.
-      for (let copy = 1; next && taken(next); copy++) next = distinctImage(bytes, copy);
+      for (let copy = (copies.get(first) ?? 0) + 1; next && match(next); copy++) {
+        next = distinctImage(bytes, copy);
+        copies.set(first, copy);
+      }
       if (!next) continue;
       seen.push(next);
       if (next !== bytes) moveShaderFrame(node, shader, next);
