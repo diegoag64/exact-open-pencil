@@ -584,9 +584,13 @@ extension Board {
           try await settle()
           guard state?.revision == 0, linkField.textColor == .systemRed else { throw Failure("Invalid link") }
           try type("example.invalid", into: linkField)
-          window.makeFirstResponder(self)
+          guard let editor = linkField.currentEditor() as? NSTextView else { throw Failure("Link editor") }
+          editor.insertNewline(nil)
           try await check(1, "https://example.invalid")
+          guard window.makeFirstResponder(linkField) else { throw Failure("Focus before Remove") }
           unlink.performClick(nil)
+          try await check(2, "")
+          window.makeFirstResponder(self)
           try await check(2, "")
           history("undo")
           try await check(3, "https://example.invalid")
@@ -596,6 +600,29 @@ extension Board {
           guard state?.textTarget == rows[2].id, linkField.stringValue.isEmpty else { throw Failure("Link switch") }
           apply(["kind": "select", "ids": [id]])
           try await check(4, "mailto:test@example.invalid")
+          // Change fields synchronously so the worker cannot reply in between.
+          try type("19", into: yField)
+          try type("one.invalid", into: linkField)
+          window.makeFirstResponder(self)
+          try await check(6, "https://one.invalid")
+          guard state?.selected?.y == 19 else { throw Failure("Dropped Y before link") }
+          try type("two.invalid", into: linkField)
+          try type("21", into: xField)
+          window.makeFirstResponder(self)
+          try await check(8, "https://two.invalid")
+          guard state?.selected?.x == 21, state?.selected?.y == 19 else { throw Failure("Dropped X after link") }
+          history("undo")
+          try await check(9, "https://two.invalid")
+          guard state?.selected?.x == 10 else { throw Failure("Expected X undo first") }
+          history("undo")
+          try await check(10, "https://one.invalid")
+          try type("unsent.invalid", into: linkField)
+          unlink.performClick(nil)
+          try await check(11, "")
+          window.makeFirstResponder(self)
+          try await check(11, "")
+          history("undo")
+          try await check(12, "https://one.invalid")
           print("link inspector passed")
           return
         }

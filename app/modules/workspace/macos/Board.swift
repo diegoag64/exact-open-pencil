@@ -392,9 +392,15 @@ final class Board: NSView, NSTextFieldDelegate {
   // Dropping either on failure also discards the presses that depended on it.
   private weak var ticks: ChecklistPresses?
   private var pictures = [String: (NSImage, CGPoint)]()
-  private var editingPosition = false
+  private var editingInspector = false
   private var applyingHistory = false
+  private enum InspectorEdit {
+    case position(CGPoint)
+    case link(String)
+  }
+  private var inspectorEdits = [InspectorEdit]()
   private var pendingPosition: CGPoint?
+  private var pendingLink: String?
   private var afterEdit: (() -> Void)?
   private struct ToolZoom {
     let index: Int
@@ -1878,7 +1884,7 @@ final class Board: NSView, NSTextFieldDelegate {
     guard !closed, !busy, start == nil else { return }
     clearSelectedText()
     busy = true
-    if !editingPosition { inspect() }
+    if !editingInspector { inspect() }
     if !sendingWheel { showNotice(operationLabels["working"] ?? "Working…", key: "working") }
     Task { @MainActor in
       var followUp: (() -> Void)?
@@ -1898,8 +1904,10 @@ final class Board: NSView, NSTextFieldDelegate {
       activatingMap = nil
       nestedPress = nil
       queuedDrill = nil
+      inspectorEdits.removeAll()
       pendingPosition = nil
-      editingPosition = false
+      pendingLink = nil
+      editingInspector = false
       applyingHistory = false
       afterEdit = nil
       if !closed {
@@ -2138,7 +2146,7 @@ final class Board: NSView, NSTextFieldDelegate {
     if inspectorFocused {
       window?.makeFirstResponder(self)
     }
-    if editingPosition || sendingWheel {
+    if editingInspector || sendingWheel {
       if afterEdit == nil { afterEdit = command }
     } else if !busy && !closed {
       command()
@@ -2277,20 +2285,48 @@ final class Board: NSView, NSTextFieldDelegate {
     return true
   }
   @objc private func editLink(_ sender: NSControl) {
-    guard !busy, !closed, let state, let id = state.textTarget else { return }
+    guard !closed, start == nil, !busy || editingInspector, let state, let id = state.textTarget else { return }
     let removing = sender === unlink
+    if removing, linkField.currentEditor() != nil {
+      // A button press need not end field editing. Discard even an
+      // unsent draft so a later blur cannot put back the removed link.
+      linkField.abortEditing()
+      window?.makeFirstResponder(self)
+    }
     let input = removing ? "" : linkField.stringValue
-    guard removing || (state.textLink?.type != "NODE" && input != (state.textLink?.value ?? "")) else { return }
+    guard removing || (state.textLink?.type != "NODE" && input != (pendingLink ?? state.textLink?.value ?? "")) else { return }
     guard removing || validLink?(input) == true else {
       linkField.textColor = .systemRed
       publishHistory(state)
       return
     }
-    // Use the inspector's existing command queue so a click or Save
-    // that ends editing sees the link in the new revision.
-    editingPosition = true
+    pendingLink = input
+    queueInspector(.link(input), id: id)
+  }
+
+  // A Tab can submit both a position and a link before the first edit
+  // returns. Keep their Undo order, then run the command that ended editing.
+  private func queueInspector(_ edit: InspectorEdit, id: String) {
+    inspectorEdits.append(edit)
+    guard !editingInspector else { return }
+    editingInspector = true
     run { [self] in
-      try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
+      while !closed, state?.selected?.id == id, !inspectorEdits.isEmpty {
+        switch inspectorEdits.removeFirst() {
+        case .position(let point):
+          if point != state?.selected?.box.origin {
+            try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
+          }
+        case .link(let input):
+          try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
+          // Return can leave the shared field editor active. Normalize
+          // its text only if the user has not started the next draft.
+          if pendingLink == input, let editor = linkField.currentEditor(), editor.string == input {
+            editor.string = state?.textLink?.value ?? ""
+            editor.selectAll(nil)
+          }
+        }
+      }
     }
   }
   @objc private func position(_ field: NSTextField) {
@@ -2306,19 +2342,9 @@ final class Board: NSView, NSTextFieldDelegate {
     } else {
       point.y = CGFloat(number) == row.panel?.y ? row.y : number + (row.panel?.dy ?? 0)
     }
-    if editingPosition {
-      pendingPosition = point
-      return
-    }
-    guard !busy, point != row.box.origin else { return }
+    guard !busy || editingInspector, point != (pendingPosition ?? row.box.origin) else { return }
     pendingPosition = point
-    editingPosition = true
-    run { [self] in
-      while !closed, let target = pendingPosition, target != state?.selected?.box.origin {
-        try await submit(["kind": "move", "id": row.id, "x": target.x, "y": target.y])
-        if pendingPosition == target { break }
-      }
-    }
+    queueInspector(.position(point), id: row.id)
   }
   // AppKit sends plain keys to keyDown and command chords to performKeyEquivalent.
   var canvasAids: ((String) -> Void)?
@@ -2860,7 +2886,7 @@ final class Board: NSView, NSTextFieldDelegate {
     clearHover()
     guard !secondary || (start == nil && resizing == nil) else { return }
     guard let state, !state.tour else { return }
-    if busy && !editingPosition && !sendingWheel && ticks == nil {
+    if busy && !editingInspector && !sendingWheel && ticks == nil {
       // Queue only a selection. Replaying a full press after mouse-up
       // could arm a drag if the second click straddled a layer edge.
       if let frame = nestedPress, !secondary, event.clickCount >= 2, afterEdit == nil || queuedDrill != nil,
@@ -2979,7 +3005,7 @@ final class Board: NSView, NSTextFieldDelegate {
       nestedPress?.index == index ? nestedPress.map { [$0.id] } : nil
     let hit = state.layerHit(in: index, at: world, scale: pane.scale, secondary: secondary,
                              deep: !secondary && event.modifierFlags.contains(.command), pendingSelection: pending)
-    if !secondary && !sendingWheel && (inspectorFocused) {
+    if !secondary && !sendingWheel && inspectorFocused {
       guard window?.makeFirstResponder(self) == true else { return }
     }
     if !checks.isEmpty, !secondary, start == nil, index == (state.activePane ?? 0),
@@ -2989,7 +3015,7 @@ final class Board: NSView, NSTextFieldDelegate {
       return
     }
     if ticks != nil { return }
-    let finishingEdit = editingPosition
+    let finishingEdit = editingInspector
     if secondary || sendingWheel || finishingEdit {
       // Select what was visible at press time, without starting a drag
       // after the button may already have been released.
