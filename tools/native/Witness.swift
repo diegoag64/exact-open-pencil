@@ -2891,6 +2891,60 @@ extension Board {
           return
         }
         guard let window else { return }
+        if trial == "select-menu" {
+          // The script presses Select all, then Select inverse.
+          for _ in 0..<800 where state?.selection.count != 4 || busy { try await Task.sleep(nanoseconds: 10_000_000) }
+          guard state?.selection.count == 4 else { throw Failure("Select all did nothing") }
+          for _ in 0..<800 where state?.selection.isEmpty != true || busy { try await Task.sleep(nanoseconds: 10_000_000) }
+          guard state?.selection.isEmpty == true, window.firstResponder === self else { throw Failure("Select inverse did nothing") }
+          print("select menu passed")
+          return
+        }
+        if trial == "select-layers" {
+          window.makeFirstResponder(self)
+          func expect(_ names: [String], _ label: String) throws {
+            let picked = state?.rows.filter { state?.selection.contains($0.id) == true }.map(\.name).sorted() ?? []
+            guard picked == names, state?.selection.count == names.count, state?.revision == 0, state?.dirty == false else {
+              throw Failure("\(label): \(picked)")
+            }
+          }
+          let all = ["Card", "Hidden", "Locked", "Plain"]
+          guard shortcut("a", code: 0) else { throw Failure("Cmd+A ignored") }
+          try await settle()
+          try expect(all, "Cmd+A")
+          guard shortcut("A", code: 0, flags: [.command, .shift]) else { throw Failure("Cmd+Shift+A ignored") }
+          try await settle()
+          try expect([], "Inverse of everything")
+          guard let plain = state?.rows.first(where: { $0.name == "Plain" }) else { throw Failure("No Plain layer") }
+          apply(["kind": "select", "ids": [plain.id]])
+          try await settle()
+          // Q sits at this position on a French keyboard. Russian types its own letter.
+          _ = shortcut("q", code: 0)
+          try await settle()
+          try expect(["Plain"], "French Q")
+          guard shortcut("ф", code: 0, flags: [.command, .shift]) else { throw Failure("Russian key ignored") }
+          try await settle()
+          try expect(["Card", "Hidden", "Locked"], "Russian inverse")
+          apply(["kind": "select", "ids": [plain.id]])
+          try await settle()
+          // A text field keeps its own Select All.
+          window.makeFirstResponder(xField)
+          guard let editor = xField.currentEditor() else { throw Failure("No field editor") }
+          editor.selectedRange = NSRange(location: 0, length: 0)
+          if !shortcut("a", code: 0) { NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: editor, from: nil) }
+          try await settle()
+          try expect(["Plain"], "Field")
+          guard editor.selectedRange.length > 0 else { throw Failure("Field text not selected") }
+          window.makeFirstResponder(self)
+          split(down: false)
+          try await settle()
+          selectAll(nil)
+          try await settle()
+          try expect(all, "Right view")
+          guard state?.paneSelections?.first == [plain.id] else { throw Failure("Left view changed") }
+          print("select layers passed")
+          return
+        }
         if trial == "frame-menu" {
           // The script presses Next frame, then Zoom to selection.
           for _ in 0..<800 where state?.selected?.name != "Left" || busy { try await Task.sleep(nanoseconds: 10_000_000) }

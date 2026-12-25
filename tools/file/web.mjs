@@ -1932,6 +1932,8 @@ async function editMenu(browser, engine) {
     assert.equal(await menu.getAttribute("aria-label"), "Edit");
     assert(await byId("edit-undo").isDisabled());
     assert(await byId("edit-redo").isDisabled());
+    assert(await byId("edit-select-all").isDisabled());
+    assert(await byId("edit-select-inverse").isDisabled());
     await tab.keyboard.press("Escape");
     await focused("edit-menu");
     for (const n of [1, 2]) {
@@ -1940,15 +1942,19 @@ async function editMenu(browser, engine) {
     }
     await opener.press("Enter");
     await focused("edit-undo");
-    await tab.keyboard.press("ArrowDown");
-    await focused("edit-undo");
+    for (const id of ["edit-select-all", "edit-select-inverse", "edit-undo"]) {
+      await tab.keyboard.press("ArrowDown");
+      await focused(id);
+    }
     await tab.keyboard.press("Enter");
     await menu.waitFor({ state: "hidden" });
     await ready(3);
     await opener.press("Enter");
     await focused("edit-undo");
-    await tab.keyboard.press("ArrowUp");
-    await focused("edit-redo");
+    for (const id of ["edit-select-inverse", "edit-select-all", "edit-redo"]) {
+      await tab.keyboard.press("ArrowUp");
+      await focused(id);
+    }
     await tab.screenshot({ path: capture + "/" + engine + "-edit-menu.png" });
     await tab.keyboard.press("Enter");
     await ready(4);
@@ -5380,9 +5386,11 @@ async function localizedFiles(browser, engine) {
     assert.deepEqual((await palette.getByRole("option").allTextContents()).slice(0, 8),
       ["Nouveau designCmd + N", "Nouvel ongletCmd + T", "Ouvrir…Cmd + O", "Enregistrer une copieCmd + S",
        "Fermer l’ongletCmd + W", "Onglet précédentCtrl + Shift + Tab", "Onglet suivantCtrl + Tab", "Paramètres…Cmd + ,"]);
-    for (const heading of ["Fichier", "Édition", "Affichage"])
+    for (const heading of ["Fichier", "Édition"])
       assert(await palette.getByText(heading, { exact: true }).isVisible());
     await palette.screenshot({ path: capture + "/" + engine + "-files-fr.png" });
+    await search.fill("zoom");
+    await palette.getByText("Affichage", { exact: true }).waitFor();
     await search.fill("raccourcis");
     await palette.getByText("Aide", { exact: true }).waitFor();
     await search.press("Escape");
@@ -10525,6 +10533,106 @@ async function frameZoom(browser, engine, scene = "frame-tour") {
   }
 }
 
+async function selectLayers(browser, engine) {
+  const expected = JSON.parse(await readFile(capture + "/geometry.fig.select-all.json"));
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1400, height: 900 } });
+  tab.setDefaultTimeout(7000);
+  const byId = id => tab.getByTestId(id);
+  const idle = () => tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+  const canvas = tab.locator("canvas:focus");
+  const layer = name => tab.locator(".layers button").getByText(name, { exact: true });
+  const picked = async (names, label) => {
+    await idle();
+    const wanted = names.join();
+    await tab.waitForFunction(names => [...document.querySelectorAll("*")].some(host => host.shadowRoot?.querySelector(".layers") &&
+      [...host.shadowRoot.querySelectorAll('.layers [aria-pressed="true"]')].map(b => b.textContent).sort().join() === names), wanted)
+      .catch(async () => assert.fail(engine + " " + label + ": " +
+        await tab.locator('.layers [aria-pressed="true"]').allTextContents() + " not " + wanted));
+  };
+  const key = (key, code, more) => canvas.evaluate((c, init) =>
+    !c.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, composed: true, ...init })),
+    { key, code, metaKey: true, ...more });
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await byId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await byId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.select-all.fig");
+    await idle();
+    const single = tab.locator("canvas[tabindex]:visible");
+    await single.focus();
+    await tab.keyboard.press("Control+a");
+    await picked(expected.all, "Ctrl+A");
+    await tab.screenshot({ path: capture + "/" + engine + "-select-all.png" });
+    await tab.keyboard.press("Meta+Shift+A");
+    await picked(expected.none, "inverse of everything");
+    await layer("Card").click();
+    await picked(["Card"], "one layer");
+    await byId("edit-menu").click();
+    await byId("edit-select-inverse").click();
+    await picked(expected.card, "menu inverse");
+    await canvas.waitFor();
+    // Meta reaches a layer inside the frame. Its frame is still not selected.
+    await tab.keyboard.press("Escape");
+    await picked([], "cleared");
+    const at = await single.evaluate(c => {
+      const m = c.getContext("2d").getTransform(), ratio = c.width / c.clientWidth;
+      return { x: (m.a * 100 + m.e) / ratio, y: (m.d * 100 + m.f) / ratio };
+    });
+    const { x, y } = await single.boundingBox();
+    await tab.keyboard.down("Meta");
+    await tab.mouse.click(x + at.x, y + at.y);
+    await tab.keyboard.up("Meta");
+    await idle();
+    assert.equal((await tab.locator(".inspector #name").innerText()).trim(), "Inside");
+    await byId("commands").click();
+    await byId("command-search").fill("inverse");
+    await byId("command-search").press("Enter");
+    await picked(expected.nested, "inverse of a nested layer");
+    await canvas.waitFor();
+    // Another script types its own letter. A remapped Latin layout keeps its letters.
+    await tab.keyboard.press("Escape");
+    await picked([], "cleared again");
+    assert.equal(await key("q", "KeyA"), false, engine + " AZERTY Q");
+    await picked([], "AZERTY Q");
+    assert.equal(await key("a", "KeyA", { repeat: true }), true, engine + " held key");
+    await picked([], "held key");
+    assert.equal(await key("ф", "KeyA"), true, engine + " Cyrillic");
+    await picked(expected.all, "Cyrillic");
+    await layer("Plain").click();
+    await picked(["Plain"], "Plain");
+    // A text field keeps its own Select All.
+    const field = tab.getByRole("spinbutton").first();
+    await field.focus();
+    await tab.keyboard.press("ControlOrMeta+a");
+    await picked(["Plain"], "text field");
+    // Only the active view changes.
+    await single.focus();
+    await tab.keyboard.press("Control+Shift+Backslash");
+    await tab.getByLabel("Right view", { exact: true }).waitFor();
+    await idle();
+    await tab.keyboard.press("Control+a");
+    await picked(expected.all, "right view");
+    await tab.getByLabel("Left view", { exact: true }).focus();
+    await picked(["Plain"], "left view");
+    // An empty page has nothing to select.
+    await byId("home").click();
+    await byId("home-new-design").click();
+    await idle();
+    await tab.locator("canvas[tabindex]:visible").focus();
+    await tab.keyboard.press("Control+a");
+    await tab.keyboard.press("Control+Shift+A");
+    await picked([], "empty page");
+    await byId("edit-menu").click();
+    assert(await byId("edit-select-all").isDisabled());
+    assert(await byId("edit-select-inverse").isDisabled());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function pixelGrid(browser, engine) {
   for (const deviceScaleFactor of [1, 2]) {
     const tab = await browser.newPage({ locale: "en", deviceScaleFactor, viewport: { width: 1200, height: 800 } });
@@ -15331,6 +15439,7 @@ async function localeSearch(browser, engine) {
   await fileShortcuts(browser, engine);
   await canvasAids(browser, engine);
   await frameZoom(browser, engine);
+  await selectLayers(browser, engine);
   await launchHistory(browser, engine);
   await closedDocuments(browser, engine);
   if (process.env.PENCIL_LARGE_FIG === "1") await closedDocuments(browser, engine, true);
@@ -15589,13 +15698,13 @@ async function shortPalette() {
   await page.setViewportSize({ width: 1800, height: 440 });
   await click("commands");
   await search.press("ArrowUp");
-  await checkSelection("zoom-fit");
+  await checkSelection("select-inverse");
   await search.press("Escape");
   await click("commands");
   await page.screenshot({ path: capture + "/short-palette.png" });
   await checkSelection("new-design");
   await search.press("ArrowUp");
-  await checkSelection("zoom-fit");
+  await checkSelection("select-inverse");
   await search.press("o");
   await checkSelection("open");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
@@ -15819,6 +15928,7 @@ const commandHints = [
   ["New design", "Cmd + N"], ["New tab", "Cmd + T"], ["Open…", "Cmd + O"], ["Save Copy", "Cmd + S"], ["Close tab", "Cmd + W"],
   ["Select previous tab", "Ctrl + Shift + Tab"], ["Select next tab", "Ctrl + Tab"], ["Settings…", "Cmd + ,"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
+  ["Select all", "Cmd + A"], ["Select inverse", "Cmd + Shift + A"],
   ["Zoom to 100%", "Cmd + 0"], ["Zoom to fit", "Shift + 1"],
   ["Zoom to selection", "Shift + 2"], ["Zoom in", "Cmd + ="], ["Zoom out", "Cmd + −"],
   ["Zoom to previous frame", "Shift + N"], ["Zoom to next frame", "N"],
@@ -15883,9 +15993,9 @@ async function checkRanking(tab, engine) {
   const options = tab.getByTestId("palette").getByRole("option");
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
-    ["new", [0, 1]], ["  ZoOm ", [13, 14, 10, 11, 12, 15, 16]], ["zoom ot", [14, 10, 11, 12, 15, 16]], ["zoomout", [14]],
-    ["zoon", []], ["splti", [23, 24]], ["hotkys", [25]], ["help", [25]],
-    ["o", [2, 3, 4, 8, 9, 13, 14, 17, 19, 21, 24, 25]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["new", [0, 1]], ["  ZoOm ", [15, 16, 12, 13, 14, 17, 18]], ["zoom ot", [16, 12, 13, 14, 17, 18]], ["zoomout", [16]],
+    ["zoon", []], ["splti", [25, 26]], ["hotkys", [27]], ["help", [27]], ["select", [5, 6, 10, 11, 14]],
+    ["o", [2, 3, 4, 8, 9, 15, 16, 19, 21, 23, 26, 27]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -15992,7 +16102,7 @@ async function commandPalette() {
   assert(await search.evaluate(el => el === document.activeElement));
   assert.equal(await options.count(), 12);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), [13, 14, 10, 11, 12, 15, 16].map(i => commandHints[i].join("")));
+  assert.deepEqual(await options.allTextContents(), [15, 16, 12, 13, 14, 17, 18].map(i => commandHints[i].join("")));
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-in");
   await search.press("ArrowUp");
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-next-frame");
@@ -16017,6 +16127,7 @@ async function commandPalette() {
   await idle(0);
   assert(await focusedPane("Bottom"));
   await click("commands");
+  await search.fill("100");
   await click("palette-zoom-100");
   await idle(0);
   const zoom = side => page.getByLabel("Zoom " + side + " view", { exact: true }).evaluate(el => el.selectedOptions[0].text);

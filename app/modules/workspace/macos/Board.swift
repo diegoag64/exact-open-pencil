@@ -873,6 +873,17 @@ final class Board: NSView, NSTextFieldDelegate {
     paneCommand("zoomPane", index: state?.activePane ?? 0, zoom: level)
   }
 
+  // Also the app menu's own Select All while the canvas has focus.
+  override func selectAll(_ sender: Any?) { selectLayers("selectAll") }
+  func selectLayers(_ op: String) {
+    guard state?.tour == false else { return }
+    if state?.rows.isEmpty != false {
+      window?.makeFirstResponder(self)
+      return
+    }
+    paneCommand(op, index: state?.activePane ?? 0)
+  }
+
   func frameCommand(_ op: String) {
     if op == "zoomSelection", state?.selection.isEmpty != false {
       window?.makeFirstResponder(self)
@@ -1734,6 +1745,7 @@ final class Board: NSView, NSTextFieldDelegate {
   }
 
   private func present(_ next: Snapshot) {
+    hasLayers?(!next.tour && !next.rows.isEmpty)
     hasSelection?(!next.tour && !next.selection.isEmpty)
     canSplit?(!next.tour && (next.paneSelections?.count ?? 1) < 4)
     publishCanvasAids()
@@ -2166,6 +2178,7 @@ final class Board: NSView, NSTextFieldDelegate {
   // AppKit sends plain keys to keyDown and command chords to performKeyEquivalent.
   var canvasAids: ((String) -> Void)?
   var hasSelection: ((Bool) -> Void)?
+  var hasLayers: ((Bool) -> Void)?
   private func publishCanvasAids() {
     canvasAids?([("rulers", hiddenRulers), ("guides", hiddenGuides), ("pixel-grid", hiddenGrids)]
       .filter { !$0.1.contains(active) }.map(\.0).joined(separator: "|"))
@@ -2209,6 +2222,9 @@ final class Board: NSView, NSTextFieldDelegate {
       zoomActive(to: event.keyCode == 29 ? 1 : nil)
     } else if flags == [.command] || flags == [.shift], event.keyCode == 19 {
       frameCommand("zoomSelection")
+    } else if flags == [.command] || flags == [.command, .shift],
+              typesOther(event, comma: false) ? event.keyCode == 0 : key?.lowercased() == "a" {
+      if !event.isARepeat { selectLayers(flags == [.command] ? "selectAll" : "selectInverse") }
     } else if flags.isEmpty || flags == [.shift], event.keyCode == 45 {
       frameCommand(flags.isEmpty ? "nextFrame" : "previousFrame")
     } else if (flags == [.command] || flags == [.command, .shift] || flags == [.shift]),
@@ -2361,16 +2377,19 @@ final class Board: NSView, NSTextFieldDelegate {
     }
   }
   var runShortcut: ((String) -> Void)?
+  // Other scripts type their own letters, so use the key's position. An accented
+  // Latin letter is its own key. Comma has no letter to compare.
+  private func typesOther(_ event: NSEvent, comma: Bool) -> Bool {
+    guard let key = event.charactersIgnoringModifiers?.unicodeScalars.first?.value, key > 0x7F else { return false }
+    return (comma && event.keyCode == 43) || !(key < 0x250 || (0x1E00...0x1EFF).contains(key))
+  }
   // Exact matches shortcuts by character. The board gets the rest here, whatever
   // has focus. Declining Cmd+W would let the menu bar close the window.
   private func fileCommand(_ event: NSEvent) -> String? {
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     // AppKit types Shift+Tab as a back-tab.
     if event.keyCode == 48, flags == [.control, .shift] { return "previous-tab" }
-    // Other scripts type their own letters, so use the key's position. An accented
-    // Latin letter is its own key. Comma has no letter to compare.
-    guard flags == .command, let key = event.charactersIgnoringModifiers?.unicodeScalars.first?.value, key > 0x7F,
-          event.keyCode == 43 || !(key < 0x250 || (0x1E00...0x1EFF).contains(key)) else { return nil }
+    guard flags == .command, typesOther(event, comma: true) else { return nil }
     return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {

@@ -384,3 +384,5 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 
 [Zoom to selection and frames](../evidence/0201.md#zoom-to-selection-and-frames) covers the three commands and their keys on both hosts.
+
+[Select all and select inverse](../evidence/0201.md#select-all-and-select-inverse) covers both commands and their keys on both hosts.

@@ -20,6 +20,10 @@ module:
     command zoom100() once
     command zoomFit() once
     event hasSelection(value: bool)
+    event hasLayers(value: bool)
+    command selectAll() once
+    command selectInverse() once
+    event selectLabels(value: string)
     command zoomSelection() once
     command previousFrame() once
     command nextFrame() once

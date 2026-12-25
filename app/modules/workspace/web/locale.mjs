@@ -940,18 +940,18 @@ export const settingsLabels = {
 };
 
 export const editLabels = {
-  "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo" },
-  "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة" },
-  "de": { rectangle: "Rechteck", undo: "Rückgängig", redo: "Wiederholen" },
-  "es": { rectangle: "Rectángulo", undo: "Deshacer", redo: "Rehacer" },
-  "fr": { rectangle: "Rectangle", undo: "Annuler", redo: "Rétablir" },
-  "it": { rectangle: "Rettangolo", undo: "Annulla", redo: "Ripeti" },
-  "ja": { rectangle: "長方形", undo: "元に戻す", redo: "やり直し" },
-  "ko": { rectangle: "사각형", undo: "실행 취소", redo: "다시 실행" },
-  "pl": { rectangle: "Prostokąt", undo: "Cofnij", redo: "Ponów" },
-  "pt-BR": { rectangle: "Retângulo", undo: "Desfazer", redo: "Refazer" },
-  "ru": { rectangle: "Прямоугольник", undo: "Отменить", redo: "Повторить" },
-  "zh-CN": { rectangle: "矩形", undo: "撤销", redo: "重做" },
+  "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo", selectAll: "Select all", selectInverse: "Select inverse" },
+  "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة", selectAll: "تحديد الكل", selectInverse: "عكس التحديد" },
+  "de": { rectangle: "Rechteck", undo: "Rückgängig", redo: "Wiederholen", selectAll: "Alles auswählen", selectInverse: "Auswahl umkehren" },
+  "es": { rectangle: "Rectángulo", undo: "Deshacer", redo: "Rehacer", selectAll: "Seleccionar todo", selectInverse: "Invertir selección" },
+  "fr": { rectangle: "Rectangle", undo: "Annuler", redo: "Rétablir", selectAll: "Tout sélectionner", selectInverse: "Inverser la sélection" },
+  "it": { rectangle: "Rettangolo", undo: "Annulla", redo: "Ripeti", selectAll: "Seleziona tutto", selectInverse: "Inverti selezione" },
+  "ja": { rectangle: "長方形", undo: "元に戻す", redo: "やり直し", selectAll: "すべて選択", selectInverse: "選択範囲を反転" },
+  "ko": { rectangle: "사각형", undo: "실행 취소", redo: "다시 실행", selectAll: "모두 선택", selectInverse: "선택 반전" },
+  "pl": { rectangle: "Prostokąt", undo: "Cofnij", redo: "Ponów", selectAll: "Zaznacz wszystko", selectInverse: "Odwróć zaznaczenie" },
+  "pt-BR": { rectangle: "Retângulo", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
+  "ru": { rectangle: "Прямоугольник", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
+  "zh-CN": { rectangle: "矩形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
 };
 
 export const homeActions = {

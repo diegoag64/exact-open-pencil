@@ -616,6 +616,17 @@ component App:
     EditorCommand(id="undo", group="Edit", label=undoLabel, keys="Cmd + Z", enabled=editorAvailable && (historyState == "undo" || historyState == "both")),
     EditorCommand(id="redo", group="Edit", label=redoLabel, keys="Cmd + Shift + Z", enabled=editorAvailable && (historyState == "redo" || historyState == "both"))
   ]
+  // The toolbar shows Undo and Redo only.
+  state selectLabels = ""
+  action setSelectLabels(value: string):
+    selectLabels = value
+  state pageHasLayers = false
+  action setPageHasLayers(value: bool):
+    pageHasLayers = value
+  derive editItems = editCommands.concat([
+    EditorCommand(id="select-all", group="Edit", label=part(selectLabels, 0), keys="Cmd + A", enabled=editorAvailable && pageHasLayers),
+    EditorCommand(id="select-inverse", group="Edit", label=part(selectLabels, 1), keys="Cmd + Shift + A", enabled=editorAvailable && pageHasLayers)
+  ].filter(item => item.label != ""))
   state minimapLabel = ""
   state minimapShown = true
   action setMinimapLabel(value: string):
@@ -668,14 +679,14 @@ component App:
     EditorCommand(id="split-down", group="View", label=part(viewLabels, 6), keys="", enabled=editorAvailable && splitEnabled)
   ].filter(item => item.label != "")
   derive viewCommands = viewportCommands.concat(panelCommands)
-  derive commands = fileCommands.concat(editCommands).concat(viewCommands)
+  derive commands = fileCommands.concat(editItems).concat(viewCommands)
   derive enabledFiles = fileCommands.filter(item => item.enabled).map(item => item.id)
-  derive enabledEdits = editCommands.filter(item => item.enabled).map(item => item.id)
+  derive enabledEdits = editItems.filter(item => item.enabled).map(item => item.id)
   derive viewItems = viewportCommands.concat(themeCommands).concat(panelCommands)
   derive enabledViews = viewItems.filter(item => item.enabled).map(item => item.id)
   derive menus = [
     CommandMenu(id="file", title=part(fileLabels, 0), items=fileCommands, enabled=enabledFiles),
-    CommandMenu(id="edit", title=part(fileLabels, 1), items=editCommands, enabled=enabledEdits),
+    CommandMenu(id="edit", title=part(fileLabels, 1), items=editItems, enabled=enabledEdits),
     CommandMenu(id="view", title=viewTitle, items=viewItems, enabled=enabledViews),
     CommandMenu(id="help", title=part(fileLabels, 2), items=helpCommands, enabled=enabledHelp)
   ]
@@ -755,6 +766,10 @@ component App:
         drawing-view.undo(target="board", fromPalette=fromPalette)
       elif id == "redo":
         drawing-view.redo(target="board", fromPalette=fromPalette)
+      elif id == "select-all":
+        drawing-view.selectAll(target="board")
+      elif id == "select-inverse":
+        drawing-view.selectInverse(target="board")
       elif id == "view-minimap":
         drawing-view.toggleMinimap(target="board")
       elif id == "view-rulers" || id == "view-guides" || id == "view-pixel-grid":
@@ -823,7 +838,7 @@ component App:
       rankedCommands = ids
       showEmptyResults = ids == ""
       scrollIntoView("palette-list", block="start")
-  derive editShortcuts = editCommands.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label=redoLabel, keys="Cmd + Y")])
+  derive editShortcuts = editItems.map(item => Shortcut(label=item.label, keys=item.keys)).concat([Shortcut(label=redoLabel, keys="Cmd + Y")])
   derive viewShortcuts = viewCommands.filter(item => item.keys != "" && (item.id != "toggle-ui" || toggleAvailable)).map(item => Shortcut(label=item.label, keys=item.keys))
   derive canvasShortcuts = editShortcuts.concat(viewShortcuts)
   derive paletteShortcuts = [
@@ -1265,4 +1280,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(tabindex=0, style=[Card], id=`actions-${part(entry, 0)}`, width=44, height=44, padding-left=0, padding-right=0, justify-content="center", aria-haspopup="menu", popovertarget="recent-actions", press=aimActions(part(entry, 0)), keydown=guardActivationRepeat, aria-label=`${recentActions.split("{name}").join(part(entry, 1))} (${recentDetail(entry, recentLocation)})`, testId=`file-actions-${index}`):
                     text("⋯", font-size=20, color="muted")
-      drawing-view(canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, hasLayers=setPageHasLayers, selectLabels=setSelectLabels, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

@@ -82,7 +82,8 @@ for (const code of AVAILABLE_LOCALES) {
     menu.zoomIn, menu.zoomOut, menu.splitRight, menu.splitDown, commands.previousPage, commands.nextPage,
     commands.zoomToSelection, commands.zoomToPreviousFrame, commands.zoomToNextFrame]);
   assert(!viewLabels[code].includes("\n"));
-  assert.deepEqual(editLabels[code], { rectangle: tools.rectangle, undo: commands.undo, redo: commands.redo });
+  assert.deepEqual(editLabels[code], { rectangle: tools.rectangle, undo: commands.undo, redo: commands.redo,
+    selectAll: commands.selectAll, selectInverse: commands.selectInverse });
   assert.equal(homeIntro[code].home, messages.home);
   assert.equal(homeIntro[code].newTab, messages.newTab);
   assert(homeIntro[code].title.trim() && homeIntro[code].hint.includes("FIG"));

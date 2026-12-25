@@ -50,6 +50,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let views = module.forProperty("viewLabels")?.forProperty(code), views.isString,
           let edits = module.forProperty("editLabels")?.forProperty(code)?.toDictionary() as? [String: String],
           let rectangle = edits["rectangle"], let undo = edits["undo"], let redo = edits["redo"],
+          let selectAll = edits["selectAll"], let selectInverse = edits["selectInverse"],
           let actions = module.forProperty("homeActions")?.forProperty(code)?.toDictionary() as? [String: String],
           let newDesign = actions["newDesign"], let open = actions["open"], let close = actions["close"],
           let settings = actions["settings"], let tour = actions["tour"],
@@ -110,6 +111,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitRectangleLabel(rectangle)
     try? emitUndoLabel(undo)
     try? emitRedoLabel(redo)
+    try? emitSelectLabels("\(selectAll)|\(selectInverse)")
     try? emitCloseTabLabel(close)
     try? emitHomeOpenLabel(open)
     try? emitHomeSettingsLabel(settings)
@@ -144,6 +146,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.localize = { [weak self] languages, saved in
       self?.localize(languages, saved, persist: false)
     }
+    board.hasLayers = { [weak self] value in try? self?.emitHasLayers(value) }
     board.hasSelection = { [weak self] value in try? self?.emitHasSelection(value) }
     board.canvasAids = { [weak self] value in try? self?.emitCanvasAids(value) }
     board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
@@ -226,6 +229,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .zoom100: board.zoomActive(to: 1)
       case .previousPage, .nextPage: break
       case .zoomFit: board.zoomActive(to: nil)
+      case .selectAll: board.selectLayers("selectAll")
+      case .selectInverse: board.selectLayers("selectInverse")
       case .zoomSelection: board.frameCommand("zoomSelection")
       case .previousFrame: board.frameCommand("previousFrame")
       case .nextFrame: board.frameCommand("nextFrame")

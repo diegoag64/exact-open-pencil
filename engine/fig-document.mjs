@@ -794,6 +794,14 @@ export async function dispatch(message, rasterizer) {
     view = panes[index];
     return projection();
   }
+  if (message.op === "selectAll" || message.op === "selectInverse") {
+    // Both commands take every top-level layer, including hidden and locked ones.
+    const ids = graph.getChildren(current.page).filter(node => !node.internalOnly &&
+      (message.op === "selectAll" || !current.selection.includes(node.id))).map(node => node.id);
+    const result = view.apply(view.request({ kind: "select", ids }));
+    if (result.reason) throw Error(result.reason);
+    return projection();
+  }
   if (["zoomSelection", "nextFrame", "previousFrame"].includes(message.op)) {
     const { width, height } = message.size ?? {};
     if (!(width > 0 && height > 0 && Number.isFinite(width + height))) throw Error("Invalid canvas size");

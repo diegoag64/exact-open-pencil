@@ -691,3 +691,27 @@ const outerTour = tourSection(coverTour, coverPage, "Outer", 900, 0, 500, 400);
 const innerTour = tourSection(coverTour, outerTour, "Inner", 40, 40, 400, 300);
 tourFrame(coverTour, innerTour, "Deep", 30, 50, 120, 90);
 await writeTour("frame-cover", coverTour, ["Cover", "One", "Two", "Deep"]);
+
+// Hidden and locked layers count as page layers for Select All and Select Inverse.
+const picks = new SceneGraph(), pickPage = picks.getPages()[0].id;
+const pickCard = tourFrame(picks, pickPage, "Card", 0, 0, 200, 200).id;
+const pickBox = (parent, name, x, y, more) => picks.createNode("RECTANGLE", parent,
+  { name, x, y, width: 80, height: 80, fills: [solid(0.2, 0.3, 0.6)], ...more }).id;
+const pickInside = pickBox(pickCard, "Inside", 60, 60);
+pickBox(pickPage, "Hidden", 240, 0, { visible: false });
+pickBox(pickPage, "Locked", 360, 0, { locked: true });
+pickBox(pickPage, "Plain", 480, 0);
+{
+  const editor = createEditor({ graph: picks, getViewportSize: () => tourSize });
+  const pick = (from, op) => {
+    editor.select(from);
+    editor[op]();
+    return [...editor.state.selectedIds].map(id => picks.getNode(id).name).sort();
+  };
+  const all = pick([], "selectAll");
+  const expected = { all, card: pick([pickCard], "selectInverse"), nested: pick([pickInside], "selectInverse"),
+    none: pick(picks.getChildren(pickPage).map(node => node.id), "selectInverse") };
+  if (all.length !== 4 || expected.none.length) throw Error("Reference selection changed");
+  await Bun.write(process.env.GEOMETRY + ".select-all.json", JSON.stringify(expected));
+  await Bun.write(process.env.GEOMETRY + ".select-all.fig", (await figFormat.writeDocument(picks)).data);
+}

@@ -104,7 +104,7 @@ def verify_palette_history(product, folder):
 def verify_palette_focus(product, folder):
     palette = launch(product, folder, "palette", "wait:2500;press:commands;wait:400;type:command-search:split;"
                      "wait:300;key:\uf701:125;wait:150;key:\r:36;wait:650;press:commands;wait:400;"
-                     "press:palette-zoom-100;wait:1500")
+                     "type:command-search:100;wait:300;press:palette-zoom-100;wait:1500")
     assert "palette-roundtrip true" in palette
     floor = launch(product, folder, "palette-floor",
                    "wait:2500;press:commands;wait:400;type:command-search:zoom out;wait:300;"
@@ -167,6 +167,25 @@ def verify_frame_zoom(product, folder):
     assert "frame menu passed" in result, result
     labels = json.loads((work / "frame-menu.json").read_text())["texts"]
     assert {"Zoom to selection", "Zoom to previous frame", "Zoom to next frame"} <= set(labels), labels
+
+
+def verify_select_layers(product, folder):
+    work = folder / "select-layers"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    geometry = work / "geometry.fig"
+    subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    (work / "geometry.fig.select-all.fig").rename(work / "gold-preview.fig")
+    result = launch(product, work, "select-layers", "wait:7000", "light")
+    assert "select layers passed" in result, result
+    result = launch(product, work, "select-menu", "wait:2500;press:edit-menu;wait:400;press:edit-select-all;wait:1500;"
+                    "press:edit-menu;wait:400;press:edit-select-inverse;wait:1500;press:edit-menu;wait:400", "light")
+    assert "select menu passed" in result, result
+    report = json.loads((work / "select-menu.json").read_text())
+    assert {"Select all", "Select inverse"} <= set(report["texts"]), report["texts"]
+    assert report["focused_test_id"] == "edit-select-all", report["focused_test_id"]
 
 
 def verify_history_focus(product, folder):
@@ -382,7 +401,7 @@ def verify_palette_hints(product, folder):
         "File", "New design", "Cmd + N", "New tab", "Cmd + T", "Open…", "Cmd + O", "Save Copy", "Cmd + S", "Close tab", "Cmd + W",
         "Select previous tab", "Ctrl + Shift + Tab", "Select next tab", "Ctrl + Tab", "Settings…", "Cmd + ,",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
-        "View", "Zoom to 100%", "Cmd + 0", "Zoom to fit", "Shift + 1",
+        "Select all", "Cmd + A", "Select inverse", "Cmd + Shift + A",
     ]
 
 
@@ -605,7 +624,7 @@ def verify_menu_keys(product, folder):
     back = "key:\uf702:123;wait:450;"
     start = "wait:2600;press:file-menu;wait:500;"
     for name, script, focus in [
-        ("empty", start + forward, "edit-actions"),
+        ("empty", start + forward, "edit-select-all"),
         ("view", start + forward * 2, "zoom-100"),
         ("help", start + forward * 4, "help-shortcuts"),
         ("edit", "wait:2600;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
@@ -780,7 +799,7 @@ def verify_workspace_scenario(product, folder):
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
     # Move from File to Edit after discarding the dirty split document.
-    # The restored clean document has no enabled item to take focus.
+    # The restored clean document has no history, so focus skips to Select all.
     script = ("wait:4800;press:undo;wait:1000;press:close;wait:550;press:close-cancel;"
               "wait:500;press:close;wait:550;press:close-discard;wait:900;"
               "press:file-menu;wait:500;key:\uf703:124;wait:450")
@@ -788,7 +807,7 @@ def verify_workspace_scenario(product, folder):
     assert "workspace scenario passed" in result, result
     report = json.loads((work / "workspace-scenario.json").read_text())
     assert report["dialogs_presented"] == 4 and report["dialogs_open"] == 1, report
-    assert report["focused_test_id"] == "edit-actions", report["focused_test_id"]
+    assert report["focused_test_id"] == "edit-select-all", report["focused_test_id"]
 
 
 def verify_minimap_marker(folder):
@@ -2094,6 +2113,7 @@ def verify(product, folder, bun):
     verify_theme_command(product, folder)
     verify_palette_ranking(product, folder)
     verify_frame_zoom(product, folder)
+    verify_select_layers(product, folder)
     verify_palette_empty(product, folder)
     verify_palette_files(product, folder)
     verify_palette_open(product, folder)

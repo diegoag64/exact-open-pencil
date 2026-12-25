@@ -568,6 +568,9 @@ const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
 const fileKeys = {
   KeyN: "new-design", KeyT: "new-tab", KeyO: "open", KeyS: "save-copy", KeyW: "close-tab", Comma: "settings",
 };
+function typesLatin({ key, code }) {
+  return key.length !== 1 || key <= "~" || (code !== "Comma" && /\p{Script=Latin}/u.test(key));
+}
 const recentKey = "pencil.recent";
 const minZoom = 0.02;
 const recentViewKey = "open-pencil:home-files-view";
@@ -859,8 +862,7 @@ class Workspace {
     this.fileKeys = event => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey === event.ctrlKey) return;
       // An accented Latin letter is its own key. Comma has no letter to compare.
-      const latin = event.key.length !== 1 || event.key <= "~" ||
-        (event.code !== "Comma" && /\p{Script=Latin}/u.test(event.key));
+      const latin = typesLatin(event);
       const save = latin ? event.key.toLowerCase() === "s" : event.code === "KeyS";
       // Behind a dialog the browser would still offer to save the web page.
       if (save) event.preventDefault();
@@ -1328,6 +1330,7 @@ class Workspace {
     }
     this.events.emit("undoLabel", editLabels[code].undo);
     this.events.emit("redoLabel", editLabels[code].redo);
+    this.events.emit("selectLabels", editLabels[code].selectAll + "|" + editLabels[code].selectInverse);
     this.events.emit("closeTabLabel", homeActions[code].close);
     this.events.emit("homeOpenLabel", homeActions[code].open);
     this.events.emit("homeSettingsLabel", homeActions[code].settings);
@@ -1532,7 +1535,7 @@ class Workspace {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
     }
-    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "toggleMinimap", "focusPane", "closePane", "zoomPane", "zoomSelection", "previousFrame", "nextFrame", "previousPage", "nextPage"].includes(name)) {
+    if (this.editing && ["contextSelect", "openSelected", "saveCopy", "activate", "closeTab", "closeInactive", "newTab", "newDesign", "tour", "splitRight", "splitDown", "toggleUI", "toggleMinimap", "focusPane", "closePane", "zoomPane", "selectAll", "selectInverse", "zoomSelection", "previousFrame", "nextFrame", "previousPage", "nextPage"].includes(name)) {
       this.afterEdit ??= [name, args];
       return;
     }
@@ -1614,7 +1617,7 @@ class Workspace {
         if (!this.closed && this.active === id) this.activeCanvas().focus();
       });
     }
-    if (["zoomSelection", "previousFrame", "nextFrame"].includes(name)) {
+    if (["selectAll", "selectInverse", "zoomSelection", "previousFrame", "nextFrame"].includes(name)) {
       const canvas = this.activeCanvas();
       if (name === "zoomSelection" && !this.state.selection.length) return canvas.focus();
       const id = this.active;
@@ -2100,6 +2103,7 @@ class Workspace {
       button.setAttribute("aria-disabled", String(value !== "both" && value !== button.dataset.action));
     this.events.emit("webHistory", value);
     this.events.emit("hasSelection", this.state.selection.length > 0);
+    this.events.emit("hasLayers", this.state.rows.length > 0);
   }
   updateSelectionName(row = this.selected()) {
     this.find("#name").textContent = this.state?.selection.length > 1
@@ -3676,6 +3680,9 @@ class Workspace {
       if (mod !== e.shiftKey && ["Digit0", "Digit1", "Digit2"].includes(e.code)) {
         e.preventDefault();
         this.command({ Digit0: "zoom100", Digit1: "zoomFit", Digit2: "zoomSelection" }[e.code]);
+      } else if (mod && (typesLatin(e) ? key === "a" : e.code === "KeyA")) {
+        e.preventDefault();
+        if (!e.repeat) this.command(e.shiftKey ? "selectInverse" : "selectAll");
       } else if (!mod && e.code === "KeyN") {
         e.preventDefault();
         this.command(e.shiftKey ? "previousFrame" : "nextFrame");
