@@ -2340,7 +2340,10 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
-    const point = this.textSelection?.point;
+    // A Save can arrive while the outgoing replacement still owns the
+    // worker. Replay it after typing at the destination, as for a click.
+    const point = this.textSelection?.point ?? (name === "saveCopy" && this.switchingLabel?.canvas === this.selectingText
+      ? this.switchingLabel : null);
     if ((point?.check || point?.edits.length) && name !== "choose") {
       point.tab = this.active;
       point.command ??= [name, args];
@@ -4194,7 +4197,6 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
     };
-    let switchingLabel;
     const selectLabel = (id = this.state.textTarget, point) => {
       return this.run(async () => {
         this.selectingText = c;
@@ -4233,6 +4235,12 @@ class Workspace {
     };
     c.ondblclick = async e => {
       if (pressedBox) return;
+      const destination = this.switchingLabel;
+      if (destination?.canvas === c && this.selectingText === c &&
+          this.canvasHit(index, e, false, true, true)?.id === destination.id) {
+        destination.word = true;
+        return;
+      }
       if (this.textSelection?.canvas === c) {
         this.placeLabelCaret(c, pane, e, true);
         return;
@@ -4359,8 +4367,9 @@ class Workspace {
       pressedBox = false;
       // Another press on the opening label must not cancel its full
       // selection while either the layer or text request is outstanding.
+      const destination = this.switchingLabel?.canvas === c ? this.switchingLabel : null;
       if (!e.button && this.selectingText === c &&
-          this.canvasHit(index, e, false, true)?.id === (choosingLayer?.id ?? this.state.textTarget)) {
+          this.canvasHit(index, e, false, true, !!destination)?.id === (destination?.id ?? choosingLayer?.id ?? this.state.textTarget)) {
         e.preventDefault();
         return;
       }
@@ -4393,7 +4402,8 @@ class Workspace {
         if (hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();
-          const point = switchingLabel = { x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale,
+          const point = this.switchingLabel = { id: hit.id, canvas: c,
+            x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale,
             anchor: null, edits: [] };
           const tab = this.active, page = this.state.page;
           const commit = this.finishLabelInput();
@@ -4403,8 +4413,8 @@ class Workspace {
                 this.selectingText !== c || this.host.shadowRoot.activeElement !== c || this.busy) return;
             return selectLabel(hit.id, point);
           }).finally(() => {
-            if (switchingLabel === point) {
-              switchingLabel = null;
+            if (this.switchingLabel === point) {
+              this.switchingLabel = null;
               if (this.selectingText === c) this.selectingText = null;
             }
           });
@@ -4822,7 +4832,8 @@ class Workspace {
     c.onkeydown = (e) => {
       // The outgoing label may still be committing. Replay ordinary keys
       // at the new caret just as for a delayed press within one label.
-      if (switchingLabel && this.selectingText === c && !e.isComposing && !switchingLabel.finish) {
+      const switchingLabel = this.switchingLabel;
+      if (switchingLabel?.canvas === c && this.selectingText === c && !e.isComposing && !switchingLabel.finish) {
         if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyZ") {
           e.preventDefault();
           undoQueued(switchingLabel, e.shiftKey);

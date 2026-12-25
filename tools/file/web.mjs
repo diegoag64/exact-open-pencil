@@ -15598,19 +15598,25 @@ async function switchLabelAtPoint(browser, engine) {
     const holdSwitch = async text => {
       await canvas.dblclick({ position: { x: x + 30, y } });
       await input.waitFor();
-      await tab.keyboard.type(text);
-      await tab.evaluate(() => {
+      if (text) await tab.keyboard.type(text);
+      await tab.evaluate(kind => {
         delete window.resumeSwitch;
         const post = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function(message, ...args) {
-          if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
+          if (message.intent?.kind !== kind) return post.call(this, message, ...args);
           Worker.prototype.postMessage = post;
           window.resumeSwitch = () => post.call(this, message, ...args);
         };
-      });
-      await canvas.click({ position: { x: x + 1, y: y + 90 } });
+      }, text ? "replaceText" : "select");
+      if (!text) await canvas.dblclick({ position: { x: x + 65, y: y + 90 } });
+      else await canvas.click({ position: { x: x + 1, y: y + 90 } });
       await tab.waitForFunction(() => !!window.resumeSwitch);
     };
+    await holdSwitch();
+    await tab.evaluate(() => window.resumeSwitch());
+    await input.waitFor();
+    await tab.waitForFunction(el => el.value.slice(el.selectionStart, el.selectionEnd) === "Step", await input.elementHandle());
+    await tab.keyboard.press("Escape");
     await holdSwitch("First");
     await tab.keyboard.type("Go");
     await tab.keyboard.press("Meta+z");
@@ -15634,8 +15640,14 @@ async function switchLabelAtPoint(browser, engine) {
     await tab.evaluate(() => window.resumeSwitch());
     await check(10, ["Third", "Go 1️⃣ Step"]);
     await tab.locator("textarea.label-input").waitFor({ state: "detached" });
-    console.log(engine, "switch edit target on a single click and undo both labels independently");
-  });
+    await holdSwitch("Fourth");
+    await tab.keyboard.type("G");
+    await tab.keyboard.press("ControlOrMeta+s");
+    await tab.evaluate(() => window.resumeSwitch());
+    await check(12, ["Fourth", "GGo 1️⃣ Step"]);
+    await tab.locator('[data-revision="12"][data-dirty="false"][aria-busy="false"]').waitFor();
+    console.log(engine, "switch at clicked caret, double-click word, Undo and Save during switch");
+  }, { persistent: true });
 }
 
 async function styledLabelPointer(browser, engine) {
