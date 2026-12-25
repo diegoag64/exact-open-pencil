@@ -1214,6 +1214,44 @@ const facesPoints = [2, 3, 4, 5, 6].flatMap(line => [true, false].map(dark => {
 }));
 await Bun.write(path + "-faces.json", JSON.stringify(facesPoints));
 
+// Compare attached and detached optical size, numeric weight and a styled range.
+const axis = (axis, value) => ({ fontVariations: [{ axis, value }] });
+const small = { ...axis("opsz", 14), opticalSizeFromFontSize: false };
+const axisStyles = [{}, axis("opsz", 14), small, { ...axis("opsz", 32), opticalSizeFromFontSize: false },
+  axis("wght", 850), { styleRuns: [{ start: 0, length: 5, style: small }] },
+  { styleRuns: [{ start: 6, length: 6, style: axis("wght", 850) }] }];
+const variable = new SceneGraph();
+const axisBoard = variable.createNode("FRAME", variable.getPages()[0].id, {
+  name: "Axes", width: 850, height: 340, fills: [ink(1, 1, 1)] });
+for (const [i, style] of axisStyles.entries()) variable.createNode("TEXT", axisBoard.id, {
+  name: "Axis " + i, text: "Quick pencil 0123456789", fontFamily: "Inter", fontSize: 36,
+  x: 10, y: i * 48, width: 600, height: 48, fills: [ink(0, 0, 0)], ...style });
+const axesFile = (await figFormat.writeDocument(variable)).data;
+const { graph: axesGraph } = await figFormat.readDocument({ name: "axes.fig", data: axesFile });
+const axesPage = axesGraph.getPages()[0].id, axesFrame = axesGraph.getChildren(axesPage)[0].id;
+
+const axesPixels = await withHeadlessExport(async (renderer, kit) => {
+  await renderer.prepareForExport(axesGraph, axesPage, [axesFrame]);
+  return renderNodesToPixels(kit, renderer, axesGraph, axesPage, [axesFrame], { scale: 1, trimTransparent: false });
+});
+const lineSize = 850 * 48 * 4;
+for (let i = 1; i < 7; i++) {
+  let differences = 0;
+  for (let x = 0; x < lineSize; x += 4)
+    if (Math.abs(axesPixels.data[x] - axesPixels.data[i * lineSize + x]) > 8) differences++;
+  if (i === 1 || i === 3 ? differences !== 0 : differences < 1000)
+    throw Error("Expected Inter optical size and weight to distinguish line " + i);
+}
+await Bun.write(path + "-axes.fig", axesFile);
+await Bun.write(path + "-axes.rgba", axesPixels.data);
+const axesPoints = [2, 4, 5, 6].flatMap(line => [true, false].map(dark => {
+  for (let y = 1; y < 47; y++) for (let x = 1; x < 600; x++)
+    if (solid(axesPixels.data, x, y + line * 48, dark) && solid(axesPixels.data, x, y, !dark))
+      return { x, y: y + line * 48, rgba: dark ? [0, 0, 0, 255] : [255, 255, 255, 255] };
+  throw Error("No sample on axes line " + line);
+}));
+await Bun.write(path + "-axes.json", JSON.stringify(axesPoints));
+
 // Emoji in text, first laid out and then drawn from saved glyphs. Core draws each
 // from a canvas, which here gives a flat color to show where it lands.
 const emojiGraph = new SceneGraph(), emojiBoard = emojiGraph.createNode("FRAME", emojiGraph.getPages()[0].id,

@@ -14629,16 +14629,17 @@ async function paintFillKinds(browser, engine) {
   }
 }
 
-async function paintFaces(browser, engine) {
-  const want = await readFile(capture + "/overlap-faces.rgba");
-  let name = "faces";
+async function paintFaces(browser, engine, fixture = "faces") {
+  const want = await readFile(capture + "/overlap-" + fixture + ".rgba");
+  let name = fixture;
   for (let round = 0; round < 2; round++) {
     fontRequests.length = 0;
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       // Styles that share a file ask for it once, and every file is there.
-      assert.deepEqual([...fontRequests].sort(), ["CaveatVariable.woff2 200", "Inter-SemiBold.ttf 200",
-        "InterVariable-Italic.ttf 200", "InterVariable.ttf 200", "NotoNaskhArabic-Regular.ttf 200",
-        "OpenPencilEmojiMetrics-Regular.ttf 200"], engine + " font files round " + round);
+      assert.deepEqual([...fontRequests].sort(), [
+        ...fixture === "faces" ? ["CaveatVariable.woff2 200", "InterVariable-Italic.ttf 200"] : [], "Inter-SemiBold.ttf 200",
+        "InterVariable.ttf 200", "NotoNaskhArabic-Regular.ttf 200",
+        "OpenPencilEmojiMetrics-Regular.ttf 200"].sort(), engine + " font files round " + round);
       const got = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         if (a !== 1) throw Error("Expected unit scale");
@@ -14652,12 +14653,12 @@ async function paintFaces(browser, engine) {
         }
         return [wrong, dark];
       });
-      console.log(engine, "bundled faces", round, JSON.stringify(lines));
+      console.log(engine, fixture, round, JSON.stringify(lines));
       for (const [line, [wrong, dark]] of lines.entries()) {
         assert(dark > 200, engine + " reference line " + line);
         assert.equal(wrong, 0, engine + " face on line " + line + " round " + round);
       }
-      await canvas.screenshot({ path: capture + "/" + engine + "-faces.png" });
+      await canvas.screenshot({ path: capture + "/" + engine + "-" + fixture + ".png" });
       await tab.getByTestId("insert").click();
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       await tab.getByTestId("undo").click();
@@ -14666,7 +14667,7 @@ async function paintFaces(browser, engine) {
       await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
       const pending = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
-      name = engine + "-faces-saved";
+      name = engine + "-" + fixture + "-saved";
       await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
     }, { persistent: true });
   }
@@ -16526,6 +16527,7 @@ async function paintOverlap(browser, engine) {
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
   await paintFaces(browser, engine);
+  await paintFaces(browser, engine, "axes");
   await paintEmoji(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
