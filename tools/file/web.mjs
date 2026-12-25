@@ -14840,6 +14840,42 @@ async function canvasCheckBoxes(browser, engine) {
     await check(2, false, rectangle);
     await tab.getByTestId("undo").click();
     await check(3, true, rectangle);
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle !== "check") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeTick = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position });
+    await tab.waitForFunction(() => !!window.resumeTick);
+    await canvas.click({ position });
+    await tab.evaluate(() => window.resumeTick());
+    await check(5, true, rectangle);
+    await tab.getByTestId("undo").click();
+    await check(6, false, rectangle);
+    if (engine === "chromium") {
+      const session = await tab.context().newCDPSession(tab);
+      const box = await canvas.boundingBox();
+      const first = { x: box.x + position.x, y: box.y + position.y, id: 1 };
+      const touch = (type, touchPoints = []) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await touch("touchStart", [first]);
+      await touch("touchCancel");
+      await check(6, false, rectangle);
+      await touch("touchStart", [first]);
+      await touch("touchStart", [first, { ...first, x: first.x + 120, id: 2 }]);
+      await touch("touchCancel");
+      await check(6, false, rectangle);
+      await touch("touchStart", [first]);
+      await touch("touchEnd");
+      await check(7, true, rectangle);
+      await session.detach();
+    }
+    for (const modifier of ["Alt", "Meta", "Control", "Shift"]) {
+      await canvas.click({ position, modifiers: [modifier] });
+      await tab.locator(`[data-revision="${engine === "chromium" ? 7 : 6}"][aria-busy="false"]`).waitFor();
+    }
     console.log(engine, fixture, "toggle on the canvas without changing selection");
   });
 }

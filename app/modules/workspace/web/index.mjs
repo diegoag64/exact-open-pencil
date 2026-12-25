@@ -2846,7 +2846,11 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick } = this.pendingEdits.shift();
+        if (tick) {
+          await this.applyOnce(tick);
+          continue;
+        }
         if (guide) {
           // A real history step may have reassigned the guide index.
           // An empty Undo leaves it valid for the following deletion.
@@ -4302,6 +4306,12 @@ class Workspace {
         });
       }
     };
+    const pressCheckbox = tick => {
+      if (this.tickingCanvas === c) return this.pendingEdits.push({ tick });
+      if (this.busy) return;
+      this.tickingCanvas = c;
+      return this.apply(tick).finally(() => { this.tickingCanvas = null; });
+    };
     c.onpointerdown = (e) => {
       wholeLabelPress = null;
       // Another press on the opening label must not cancel its full
@@ -4383,13 +4393,22 @@ class Workspace {
         this.paint();
       }
       const target = this.canvasHit(index, e, false, true);
-      if (!this.busy && !e.shiftKey && e.button === 0 && !this.textSelection &&
+      if ((!this.busy || this.tickingCanvas === c) && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
+          e.button === 0 && !this.textSelection &&
           index === (this.state.activePane ?? 0) && !this.state.tour) {
         const tick = this.canvasCheckbox(pane, e, target);
         if (tick) {
           e.preventDefault();
           c.focus({ preventScroll: true });
-          return this.apply(tick);
+          // Keep the worker free until a touch is known to be a tap.
+          // Pinch and pointer cancellation both discard this capture.
+          if (e.pointerType === "touch") {
+            c.setPointerCapture(e.pointerId);
+            this.drag = { canvas: c, pointer: e.pointerId, touch: true, tick,
+              startX: e.clientX, startY: e.clientY, tab: this.active, page: this.state.page };
+            return;
+          }
+          return pressCheckbox(tick);
         }
       }
       const scope = target?.parts;
@@ -4559,6 +4578,11 @@ class Workspace {
         return this.paintPane(pane, index);
       }
       if (this.drag.zoomTool) return this.drag.zoomTool.update(this.drag.point(e), e.altKey);
+      if (this.drag.tick) {
+        if (isPastPointerDragThreshold(this.drag.startX, this.drag.startY, e.clientX, e.clientY))
+          this.drag.dragStarted = true;
+        return;
+      }
       if (this.drag.tap) return;
       if (this.drag.pan) {
         this.drag.pan.left = e.clientX - this.drag.startX;
@@ -4598,6 +4622,14 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.tick) {
+        c.onpointermove(e);
+        const { dragStarted, tick, page, tab } = this.drag;
+        this.drag = null;
+        if (!dragStarted && this.active === tab && this.state.page === page && index === (this.state.activePane ?? 0))
+          return pressCheckbox(tick);
+        return;
+      }
       if (this.drag.guideAxis) {
         c.onpointermove(e);
         const drag = this.drag;
