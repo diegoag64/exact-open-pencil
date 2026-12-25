@@ -1987,13 +1987,13 @@ def verify_limit_tabs(product, folder):
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
     # Native popup buttons may be skipped when Full Keyboard Access is off.
-    order = ["limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
-    for steps in range(1, 9):
+    order = ["settings-online-fonts", "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
+    for steps in range(1, 10):
         name = "welcome-limit-tabs-" + str(steps)
         launch(product, work, name, "press:settings-open;wait:550;" + "tab;wait:100;" * steps + "wait:200")
         focus = json.loads((work / (name + ".json")).read_text())["focused_test_id"]
         if steps == 1 and focus == "settings-theme":
-            order = ["settings-theme", "settings-motion", "settings-zoom-speed", *order]
+            order = ["settings-theme", "settings-motion", order[0], "settings-zoom-speed", *order[1:]]
         assert focus == order[steps - 1], (steps, focus)
         if steps == len(order):
             break
