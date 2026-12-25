@@ -16031,7 +16031,8 @@ async function replaceLabel(browser, engine, preview = false) {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
-    const result = await tab.evaluate(async ({ data, preview }) => {
+    const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
+    const result = await tab.evaluate(async ({ data, preview, runs }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -16154,6 +16155,29 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(draft.images[0], again.images.find(i => i.id === mixed))) throw Error("Saved list styles changed");
         worker.terminate();
         start();
+        const initial = await ask({ op: "open", name: "Runs.fig", data: new Uint8Array(runs).buffer });
+        const target = initial.rows.find(row => row.name === "Runs").id;
+        const pixels = state => state.images.find(i => i.id === target);
+        const format = (toggle, start, end) => ask({ intent: { kind: "formatText", id: target, toggle, start, end } });
+        const invalidFormat = await format("other", 0, 1);
+        if (invalidFormat !== "invalid") throw Error("Unexpected format response " + invalidFormat);
+        const bold = await format("bold", 0, 2);
+        const italic = await format("italic", 1, 2);
+        const underline = await format("underline", 3, 3);
+        if (underline.revision !== 3 || same(pixels(initial), pixels(bold)) || same(pixels(bold), pixels(italic)) ||
+            same(pixels(italic), pixels(underline))) throw Error("Formatting did not repaint");
+        if (!same(pixels(italic), pixels(await ask({ intent: { kind: "undo" } }))) ||
+            !same(pixels(underline), pixels(await ask({ intent: { kind: "redo" } })))) throw Error("Format history mismatch");
+        const formatted = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const loaded = await ask({ op: "open", name: "Styled.fig", data: formatted.data });
+        if (!same(pixels(underline), pixels(loaded))) throw Error("Reopened formatting changed");
+        await ask({ intent: { kind: "select", ids: [target] } });
+        if ((await ask({ op: "selectText", id: target })).text !== "AB test") throw Error("Formatting changed text");
+        worker.terminate();
+        start();
         await ask({ op: "open", name: "Labels.fig", data: new Uint8Array(data).buffer });
         const intent = { kind: "replaceText", id, start: 0, end: 5, text: "Updated" };
         for (const line of ["Line", "مرحبا", "中"]) {
@@ -16180,7 +16204,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview });
+    }, { data: [...bytes], preview, runs });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {

@@ -23,7 +23,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, editedContent, editableLabel, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, editedContent, editableLabel, formattedContent, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -156,7 +156,7 @@ const compositeModes = new Set([
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const rasterFields = new Set([
-  "text", "styleRuns", "textParagraphs", "derivedTextGlyphs", "derivedTextHeight",
+  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "derivedTextGlyphs", "derivedTextHeight",
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "layoutMode", "itemReverseZIndex", "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
@@ -863,12 +863,13 @@ function alignedInk(ink) {
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
 // selection before the session changes history or the original archive.
-async function prepareReplacement(renderer, { id, start, end, text, kind, changes }) {
+async function prepareReplacement(renderer, { id, start, end, text, kind, changes, toggle }) {
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
   const original = preview.getNode(id);
   const ordered = kind === "editText";
   if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
-  const changed = editedContent(original, ordered ? changes : [{ start, end, text }]);
+  const changed = kind === "formatText" ? formattedContent(original, { start, end, toggle })
+    : editedContent(original, ordered ? changes : [{ start, end, text }]);
   if (changed) preview.updateNode(id, changed);
   const label = preview.getNode(id);
   await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
@@ -1260,7 +1261,7 @@ export async function dispatch(message, rasterizer) {
   }
   let { intent } = message;
   if (
-    !["editText", "replaceText", "create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1279,7 +1280,7 @@ export async function dispatch(message, rasterizer) {
     intent = { kind: "batch", items };
   }
   const request = view.request(intent, message.requestId, message.revision);
-  const result = intent.kind === "replaceText" || intent.kind === "editText"
+  const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
     ? await view.applyText(request, edit => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit))))
     : view.apply(request);
   if (result.reason) throw Error(result.reason);
