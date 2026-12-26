@@ -447,12 +447,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private enum TypographyValue {
     case choice(String)
     case flag(Bool)
+    case color(DecorationColor)
     case fixed(Double)
     case automatic
     var input: Any {
       switch self {
       case .choice(let value): return value
       case .flag(let value): return value
+      case .color(let c): return ["r": c.r, "g": c.g, "b": c.b, "a": c.a]
       case .fixed(let value): return value
       case .automatic: return NSNull()
       }
@@ -607,6 +609,37 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let colorLabel = NSTextField(labelWithString: "")
   private let colorValue = NSTextField(labelWithString: "")
   private let colorSwatch = NSView()
+  private let colorHex = StyleField()
+  var parseDecorationHex: ((String, CGFloat) -> DecorationColor?)?
+  private var changedHex = false
+  private var queuedHex: DecorationColor?
+  private var shownColor: DecorationColor? {
+    if let style = (styleRange ?? selectedText)?.caseStyle { return style.decorationColor }
+    return queuedHex ?? state?.decorationColor
+  }
+  private func finishHex(_ text: String, resume: Bool) {
+    let range = styleRange
+    let current = shownColor
+    let next = changedHex ? current.flatMap { parseDecorationHex?(text, $0.a) } : nil
+    changedHex = false
+    styleRange = nil
+    if resume {
+      colorHex.abortEditing()
+      window?.makeFirstResponder(self)
+    }
+    if let range { selectedText = range }
+    if let next, next != current, let id = state?.textTarget, !closed, !busy || editingInspector, start == nil {
+      if range != nil, let engine {
+        requestLabelSelection(id, engine: engine, edit: .format("decorationColor", nil, value: .color(next)))
+      } else if range == nil, selectedText == nil {
+        queuedHex = next
+        applyTypography("decorationColor", .color(next), id: id)
+      }
+    }
+    if range != nil && !resume { clearSelectedText() }
+    inspectTypography()
+    needsDisplay = true
+  }
   private let colorToggle = DecorationButton()
   private var colorLabels = ["Decoration color", "Text color", "Add decoration color", "Remove decoration color"]
   private var pendingColor: Bool?
@@ -625,7 +658,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // AppKit normally resigns the board before mouseDown. Take the
   // selection first, then let the shared field editor receive focus.
-  private final class LengthField: NSTextField {
+  private final class StyleField: NSTextField {
     var keepsSelection = false
     var beginRange: (() -> Void)?
     // A routed mouse press normally installs the editor before mouseDown.
@@ -637,14 +670,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var scrub: ((Double) -> Void)?
     private var drag: (start: CGFloat, last: CGFloat, distance: CGFloat?)?
     override func resetCursorRects() {
-      if isEnabled && currentEditor() == nil { addCursorRect(bounds, cursor: .resizeLeftRight) }
+      if scrub != nil && isEnabled && currentEditor() == nil { addCursorRect(bounds, cursor: .resizeLeftRight) }
       else { super.resetCursorRects() }
     }
     override func mouseDown(with event: NSEvent) {
       guard isEnabled else { return }
       if currentEditor() != nil { super.mouseDown(with: event); return }
       selectText(nil)
-      if currentEditor() != nil {
+      if scrub != nil, currentEditor() != nil {
         let x = event.locationInWindow.x
         drag = (x, x, nil)
       }
@@ -686,10 +719,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private var rangeField: Int?
-  private var lengthRange: LabelSelection? {
-    didSet { if lengthRange == nil { rangeField = nil } }
+  private var styleRange: LabelSelection? {
+    didSet { if styleRange == nil { rangeField = nil } }
   }
-  private let lengthFields = [LengthField(), LengthField()]
+  private let lengthFields = [StyleField(), StyleField()]
   var evaluateLength: ((String, Double, Double, Int, NSEvent.ModifierFlags) -> Double?)?
   private var changedLength: NSTextField? {
     didSet { if changedLength == nil { clearLengthPreview() } }
@@ -717,7 +750,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             let engine = self.engine, let state = self.state, let id = state.textTarget {
         self.nextLength = nil
         let generation = self.lengthGeneration
-        let range = self.lengthRange
+        let range = self.styleRange
         let preview: [String: Any] = ["toggle": self.lengthKeys[next.index], "input": next.value, "layer": range == nil]
         var request: [String: Any] = ["op": "draftText", "id": id, "revision": state.revision,
           "visit": state.visit, "start": range?.start ?? 0, "end": range?.end ?? 0, "lengthPreview": preview]
@@ -769,22 +802,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private func lengthNumber(_ i: Int, _ text: String, direction: Int = 0, modifiers: NSEvent.ModifierFlags = []) -> Double? {
-    guard let metrics = lengthRange?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else { return nil }
+    guard let metrics = styleRange?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else { return nil }
     let fixed = inspectedLength(i)
     let auto = i == 0 ? metrics.thickness : metrics.offset
     return evaluateLength?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000,
                            direction, modifiers)
   }
   private func inspectedLength(_ i: Int) -> Double? {
-    if let style = lengthRange?.caseStyle { return i == 0 ? style.textDecorationThickness : style.textUnderlineOffset }
+    if let style = styleRange?.caseStyle { return i == 0 ? style.textDecorationThickness : style.textUnderlineOffset }
     return layerLength(i)
   }
   private func finishRangeLength(_ i: Int, text: String, resume: Bool) {
-    guard let range = lengthRange else { return }
+    guard let range = styleRange else { return }
     let value = changedLength === lengthFields[i] ? lengthNumber(i, text) : nil
     let previous = inspectedLength(i)
     changedLength = nil
-    lengthRange = nil
+    styleRange = nil
     if resume {
       lengthFields[i].abortEditing()
       window?.makeFirstResponder(self)
@@ -797,9 +830,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsDisplay = true
   }
   func controlTextDidEndEditing(_ notification: Notification) {
+    if notification.object as? NSTextField === colorHex { return finishHex(colorHex.stringValue, resume: false) }
     guard let field = notification.object as? NSTextField,
           let i = lengthFields.firstIndex(where: { $0 === field }) else { return }
-    if lengthRange != nil { return finishRangeLength(i, text: field.stringValue, resume: false) }
+    if styleRange != nil { return finishRangeLength(i, text: field.stringValue, resume: false) }
     defer { changedLength = nil; inspectTypography() }
     guard changedLength === field, !closed, !busy || editingInspector, start == nil,
           selectedText == nil, let id = state?.textTarget, let value = lengthNumber(i, field.stringValue),
@@ -841,7 +875,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       // draft so a later blur cannot overwrite this explicit choice.
       if lengthFields[i].currentEditor() != nil {
         changedLength = nil
-        if lengthRange != nil { finishRangeLength(i, text: "", resume: true) }
+        if styleRange != nil { finishRangeLength(i, text: "", resume: true) }
         else { lengthFields[i].abortEditing() }
       }
       guard let metrics = selectedText?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else {
@@ -870,10 +904,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func inspectTypography() {
-    let style = (lengthRange ?? selectedText)?.caseStyle
-    caseMenu.keepsSelection = selectedText != nil || measuringLabel || lengthRange != nil
+    let style = (styleRange ?? selectedText)?.caseStyle
+    caseMenu.keepsSelection = selectedText != nil || measuringLabel || styleRange != nil
     let editable = (!busy || editingInspector) && state?.textTarget != nil && markedInput == nil
-    caseMenu.isEnabled = editable && lengthRange == nil
+    caseMenu.isEnabled = editable && styleRange == nil
     for (i, button) in decorationButtons.enumerated() {
       button.keepsSelection = caseMenu.keepsSelection
       button.isEnabled = caseMenu.isEnabled
@@ -887,7 +921,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for (i, menu) in lengthModes.enumerated() {
       let field = lengthFields[i]
       field.keepsSelection = selectedText != nil
-      field.isEnabled = editable && !measuringLabel && (rangeField == nil || rangeField == i)
+      field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == i)
       if field.currentEditor() == nil {
         field.stringValue = lengths[i].map { String($0) } ?? ""
       }
@@ -901,17 +935,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorToggle.isEnabled = caseMenu.isEnabled && !measuringLabel
     if !measuringLabel {
       // An explicit empty range paint overrides the layer's custom color.
-      let color = style == nil ? state?.decorationColor : style?.decorationColor
+      let color = shownColor
       let custom = pendingColor ?? (color != nil)
       colorToggle.title = custom ? "−" : "+"
       colorToggle.toolTip = colorLabels[custom ? 3 : 2]
       colorToggle.setAccessibilityLabel(colorToggle.toolTip)
+      colorHex.keepsSelection = selectedText != nil
+      colorHex.isEnabled = editable && (styleRange == nil || rangeField == nil) && pendingColor == nil
+      colorHex.setAccessibilityLabel(colorLabels[0])
       colorLabel.stringValue = colorLabels[0]
       colorLabel.toolTip = colorLabels[0]
       if let color, custom {
-        colorValue.stringValue = [color.r, color.g, color.b].map {
+        let hex = [color.r, color.g, color.b].map {
           String(format: "%02X", Int((max(0, min(1, $0)) * 255).rounded()))
         }.joined()
+        if colorHex.currentEditor() == nil { colorHex.stringValue = hex }
         colorSwatch.layer?.backgroundColor = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a).cgColor
       } else {
         colorValue.stringValue = custom ? "…" : colorLabels[1]
@@ -969,7 +1007,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var validLink: ((String) -> Bool)?
   private var inspectorFocused: Bool {
     xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
-      lengthFields.contains { $0.currentEditor() != nil }
+      colorHex.currentEditor() != nil || lengthFields.contains { $0.currentEditor() != nil }
   }
   func configureLinks(_ labels: [String], validate: @escaping (String) -> Bool) {
     validLink = validate
@@ -1386,7 +1424,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].beginRange = { [weak self] in
         guard let self, let range = self.selectedText else { return }
         self.rangeField = i
-        self.lengthRange = range
+        self.styleRange = range
         self.clearSelectedText()
       }
       let cell = LengthCell(textCell: "")
@@ -1407,6 +1445,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].baseWritingDirection = .leftToRight
       addSubview(lengthFields[i])
     }
+    colorHex.beginRange = { [weak self] in
+      guard let self, let range = self.selectedText else { return }
+      self.styleRange = range
+      self.clearSelectedText()
+    }
+    colorHex.delegate = self
+    colorHex.baseWritingDirection = .leftToRight
+    colorHex.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    addSubview(colorHex)
     colorSwatch.wantsLayer = true
     colorSwatch.layer?.cornerRadius = 3
     colorToggle.target = self
@@ -1476,6 +1523,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     lengthModes[0].nextKeyView = lengthFields[1]
     lengthFields[1].nextKeyView = lengthModes[1]
     lengthModes[1].nextKeyView = skipInk
+    skipInk.nextKeyView = colorHex
+    colorHex.nextKeyView = colorToggle
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
@@ -1770,7 +1819,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // As in the browser, keep the whole-label control out of reach
     // during a text selection. Mod+K opens it for the measured range.
     let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false &&
-      (rangeLink != nil || (selectedText == nil && !measuringLabel && lengthRange == nil))
+      (rangeLink != nil || (selectedText == nil && !measuringLabel && styleRange == nil))
     let showCase = !panelsHidden && state?.tour == false && rangeLink == nil && state?.textCase != nil
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
@@ -1778,6 +1827,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let showColor = showCase && decorationButtons.contains { $0.state == .on }
     for view in [colorLabel, colorValue, colorToggle] as [NSView] { view.isHidden = !showColor }
     colorSwatch.isHidden = !showColor || colorSwatch.layer?.backgroundColor == nil
+    colorHex.isHidden = colorSwatch.isHidden
+    colorValue.isHidden = !showColor || !colorHex.isHidden
     let showUnderline = showCase && decorationButtons[0].state == .on
     for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
     for label in lengthLabels { label.isHidden = !showUnderline }
@@ -1847,6 +1898,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       colorSwatch.frame = CGRect(x: left + (rtl ? 152 : 0), y: colorTop + shift + 24, width: 18, height: 18)
       colorValue.frame = CGRect(x: left + (rtl ? 34 : (colorSwatch.isHidden ? 0 : 24)), y: colorTop + shift + 23,
                                 width: colorSwatch.isHidden ? 136 : 112, height: 22)
+      colorHex.frame = colorValue.frame
       colorToggle.frame = CGRect(x: left + (rtl ? 0 : 142), y: colorTop + shift + 19, width: 28, height: 28)
       let noticeTop: CGFloat = showColor ? colorTop + 50 : (showCase ? 244 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
@@ -2203,7 +2255,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
-      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? rangeLink?.selection ?? lengthRange ?? selectedText,
+      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? rangeLink?.selection ?? styleRange ?? selectedText,
          selectedText.axes.count == 6, let context = NSGraphicsContext.current?.cgContext {
         let axes = selectedText.axes
         context.saveGState()
@@ -2419,6 +2471,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
+    if field === colorHex {
+      changedHex = true
+      if let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText(), editor.string.utf16.count > 6 {
+        editor.string = String(decoding: editor.string.utf16.prefix(6), as: UTF16.self)
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+      }
+      return
+    }
     if let i = lengthFields.firstIndex(where: { $0 === field }) {
       changedLength = field
       let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2479,9 +2539,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       afterInspector { [weak self] in self?.run(onSuccess: onSuccess, action) }
       return
     }
-    if lengthRange != nil {
-      lengthRange = nil
+    if styleRange != nil {
+      styleRange = nil
       changedLength = nil
+      changedHex = false
+      colorHex.abortEditing()
       for field in lengthFields { field.abortEditing() }
     }
     if rangeLink != nil {
@@ -2527,6 +2589,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       pendingPosition = nil
       pendingLengths.removeAll()
       pendingColor = nil
+      queuedHex = nil
       pendingLink = nil
       editingInspector = false
       applyingHistory = false
@@ -2922,8 +2985,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return true
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if control === colorHex {
+      switch selector {
+      case #selector(NSResponder.cancelOperation(_:)): changedHex = false
+      case #selector(NSResponder.insertNewline(_:)): break
+      case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+        if styleRange == nil { return false }
+      default: return false
+      }
+      finishHex(textView.string, resume: true)
+      return true
+    }
     if let i = lengthFields.firstIndex(where: { $0 === control }) {
-      if lengthRange != nil {
+      if styleRange != nil {
         switch selector {
         case #selector(NSResponder.cancelOperation(_:)):
           changedLength = nil

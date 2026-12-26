@@ -518,7 +518,7 @@ struct PaneCamera: Decodable {
   let x, y, zoom: CGFloat
 }
 
-struct DecorationColor: Decodable { let r, g, b, a: CGFloat }
+struct DecorationColor: Decodable, Equatable { let r, g, b, a: CGFloat }
 
 struct PagePaint: Decodable {
   let r, g, b: CGFloat

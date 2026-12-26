@@ -25,7 +25,7 @@ def package(work, out, test):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",
                     "--outfile=" + str(assets / "locale.js")], check=True, cwd=module.parent / "web",
-                   input=b'export * from "./locale.mjs"; export { linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
+                   input=b'export * from "./locale.mjs"; export { parseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
     web.palette_notices(assets)
     if test:
         # Mutate the fixture through the test engine only. A subsequent
@@ -1389,6 +1389,7 @@ def verify_case_inspector(product, work):
     assert "native length previews passed" in result, result
     assert "native length drags passed" in result, result
     assert "native decoration colors passed" in result, result
+    assert "native decoration hex passed" in result, result
 
 
 def verify_link_inspector(product, work):

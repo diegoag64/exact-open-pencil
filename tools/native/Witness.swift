@@ -1644,7 +1644,7 @@ extension Board {
             }
             guard lengthPicture?.id == id, let preview = picture(id)?.0.tiffRepresentation, preview != original,
                   pictures[id]?.0.tiffRepresentation == original, state?.revision == 33,
-                  (lengthRange != nil) == range else { throw Failure("Length draft pixels range=\(range)") }
+                  (styleRange != nil) == range else { throw Failure("Length draft pixels range=\(range)") }
             editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
             guard lengthPicture == nil, picture(id)?.0.tiffRepresentation == original,
                   state?.revision == 33 else { throw Failure("Cancel thickness draft") }
@@ -1717,7 +1717,7 @@ extension Board {
           colorToggle.performClick(nil)
           try await checkRange(39, 2, "TITLE")
           guard selectedText?.caseStyle?.decorationColor?.a == 1, state?.decorationColor == nil,
-                colorValue.stringValue == "000000", !colorSwatch.isHidden else { throw Failure("Range color") }
+                colorHex.stringValue == "000000", !colorSwatch.isHidden else { throw Failure("Range color") }
           clearSelectedText()
           try await check(39, "TITLE", 3)
           colorToggle.performClick(nil)
@@ -1740,6 +1740,34 @@ extension Board {
           try await check(44, "TITLE", 3)
           guard state?.decorationColor == nil else { throw Failure("Undo color") }
           print("native decoration colors passed")
+          @MainActor func enterHex(_ text: String, cancel: Bool = false) throws {
+            colorHex.selectText(nil)
+            guard !colorHex.isHidden, colorHex.isEnabled, !colorHex.frame.intersects(colorToggle.frame),
+                  let editor = colorHex.currentEditor() as? NSTextView else { throw Failure("Color editor") }
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            editor.doCommand(by: cancel ? #selector(NSResponder.cancelOperation(_:)) : #selector(NSResponder.insertNewline(_:)))
+          }
+          colorToggle.performClick(nil)
+          try await check(45, "TITLE", 3)
+          try enterHex("ff0000")
+          try await check(46, "TITLE", 3)
+          guard colorHex.stringValue == "FF0000", state?.decorationColor?.r == 1 else { throw Failure("Layer red") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(46, 2, "TITLE")
+          try enterHex("0f0", cancel: true)
+          try await checkRange(46, 2, "TITLE")
+          guard colorHex.stringValue == "FF0000" else { throw Failure("Cancel color") }
+          try enterHex("00f")
+          try await checkRange(47, 2, "TITLE")
+          guard colorHex.stringValue == "0000FF", selectedText?.caseStyle?.decorationColor?.b == 1,
+                state?.decorationColor?.b == 0 else { throw Failure("Range blue") }
+          clearSelectedText()
+          history("undo")
+          try await check(48, "TITLE", 3)
+          guard colorHex.stringValue == "FF0000" else { throw Failure("Undo blue") }
+          print("native decoration hex passed")
           return
         }
         if trial == "small-caps-menu" {
