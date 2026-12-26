@@ -22427,7 +22427,7 @@ async function paintLegacyImages(browser, engine) {
   }
 }
 
-async function moveSticky(browser, engine, fixture, expected, point = [60, 60]) {
+async function moveSticky(browser, engine, fixture, expected, point = [60, 60], targetIndex = 0) {
   await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
     const { x, y, a, pixels } = await canvas.evaluate((c, [px, py]) => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
@@ -22447,17 +22447,21 @@ async function moveSticky(browser, engine, fixture, expected, point = [60, 60]) 
     await tab.mouse.move(x + 30 * a, y + 20 * a, { steps: 5 });
     await tab.mouse.up();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
-    const target = fixture === "hidden-sticky" ? "RECTANGLE" : "STICKY";
-    assert.equal(before[0][0], target);
-    if (fixture === "hidden-sticky") assert.equal(before[1][0], "STICKY");
+    const target = fixture === "hidden-sticky" || (fixture === "stroked-sticky" && targetIndex === 0)
+      ? "RECTANGLE" : "STICKY";
+    assert.equal(before[targetIndex][0], target);
+    if (target === "RECTANGLE") assert.equal(before[1][0], "STICKY");
     const moved = await state();
     // Pixel snapping rounds the outer corner of the rotated 240 square.
     const edge = fixture === "rotated-sticky" ? 120 - 120 * Math.SQRT2 : 0;
     const adjust = Math.round(edge) - edge;
-    assert.ok(Math.abs(moved[0][1] - (30 + adjust)) < 1e-6, fixture);
-    assert.ok(Math.abs(moved[0][2] - (20 + adjust)) < 1e-6, fixture);
-    assert.deepEqual(moved[0][3], before[0][3]);
-    assert.deepEqual(moved.slice(1), before.slice(1));
+    assert.ok(Math.abs(moved[targetIndex][1] - (before[targetIndex][1] + 30 + adjust)) < 1e-6, fixture);
+    assert.ok(Math.abs(moved[targetIndex][2] - (before[targetIndex][2] + 20 + adjust)) < 1e-6, fixture);
+    assert.deepEqual(moved[targetIndex][3], before[targetIndex][3]);
+    if (targetIndex === 0) assert.deepEqual(moved.slice(1), before.slice(1));
+    else assert.deepEqual(moved[0], before[0]);
+    if (fixture === "stroked-sticky" && target === "RECTANGLE")
+      await tab.screenshot({ path: capture + "/" + engine + "-stroked-sticky-drag.png" });
     console.log(engine, fixture, moved.map(row => row.slice(0, 3)));
     await tab.getByTestId("undo").click();
     await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
@@ -23699,6 +23703,8 @@ async function paintOverlap(browser, engine) {
   await moveSticky(browser, engine, "plain-sticky", noteBlue);
   await moveSticky(browser, engine, "hidden-sticky", [[255, 0, 0, 255], [255, 0, 0, 255]]);
   await moveSticky(browser, engine, "unfilled-sticky", [[0, 0, 0, 0], [0, 0, 0, 0]]);
+  await moveSticky(browser, engine, "stroked-sticky", [[0, 0, 255, 255], noteBlue[0]], [22, 100]);
+  await moveSticky(browser, engine, "stroked-sticky", [[0, 0, 255, 255], noteBlue[0]], [32, 100], 1);
   await moveSticky(browser, engine, "tall-sticky", noteBlue, [150, 400]);
   await moveSticky(browser, engine, "rotated-sticky", noteBlue, [265, 120]);
   await moveSticky(browser, engine, "standin-sticky", [[0, 255, 0, 255], [0, 0, 255, 255]]);

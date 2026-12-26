@@ -2,6 +2,7 @@ import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
 import { getPageColor, setPageBackgrounds } from "@open-pencil/core/figma-api";
 import { encodeImage, imageFill, stripesImage, twoColourImage } from "./packages/core/tests/helpers/images.ts";
 import { LABEL_FONT_SIZE, SIZE_FONT_SIZE } from "@open-pencil/core/constants";
+import { deflateSync } from "fflate";
 // Run inside the pinned checkout. The reference draws both layers together,
 // independently of the port's per-layer worker images.
 import { DEFAULT_ACCENT, accentBaseColor, deriveAccentPalette } from "./src/app/shell/accent/palette.ts";
@@ -9,7 +10,9 @@ import { SkiaRenderer } from "@open-pencil/core/canvas";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { loadShaderCatalog } from "@open-pencil/core/shaders";
 import { encodeVectorNetworkBlob } from "@open-pencil/fig/node-change";
+import { parseFigBuffer, writeFigArchive } from "@open-pencil/fig";
 import { figFormat } from "@open-pencil/core/io";
+import { getCompiledSchema, initCodec } from "@open-pencil/kiwi/fig/codec";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createSticky } from "@open-pencil/scene-graph/generated";
 import { percentLength, pixelLength } from "@open-pencil/scene-graph/text";
@@ -1067,6 +1070,34 @@ for (const kind of ["hidden", "tall", "rotated", "unfilled"]) {
     { visible: kind !== "hidden", rotation: kind === "rotated" ? 45 : 0 });
   if (kind === "unfilled") doc.updateNode(sticky.id, { fills: [] });
   await Bun.write(path + "-" + kind + "-sticky.fig", (await figFormat.writeDocument(doc)).data);
+}
+
+{
+  const doc = new SceneGraph(), page = doc.getPages()[0].id;
+  doc.createNode("RECTANGLE", page, { name: "Behind", width: 320, height: 300, fills: [ink(1, 0, 0)] });
+  createSticky(doc, page, { text: "Note" }, { x: 35, y: 30 });
+  const saved = await figFormat.writeDocument(doc);
+  const parsed = parseFigBuffer(saved.data.slice().buffer);
+  const note = parsed.nodeChanges.find(record => record.type === "STICKY");
+  Object.assign(note, { strokeWeight: 24, strokeAlign: "OUTSIDE", strokePaints: [ink(0, 0, 1)] });
+  await initCodec();
+  const data = writeFigArchive({
+    schemaDeflated: parsed.figSchemaDeflated, thumbnailPNG: parsed.thumbnailPNG, metaJSON: parsed.metaJSON,
+    figKiwiVersion: parsed.figKiwiVersion, kind: parsed.kind, compress: deflateSync,
+    kiwiData: getCompiledSchema().encodeMessage({
+      type: "NODE_CHANGES", sessionID: 0, ackID: 0, nodeChanges: parsed.nodeChanges,
+      blobs: parsed.blobs.map(bytes => ({ bytes })),
+    }),
+  });
+  const name = "stroked-sticky.fig";
+  const { graph } = await figFormat.readDocument({ name, data });
+  if (!graph.getChildren(graph.getPages()[0].id).some(n => n.type === "STICKY" &&
+    n.strokes.some(s => s.align === "OUTSIDE" && s.weight === 24))) throw Error("Missing saved sticky stroke");
+  for (const [x, target] of [[22, "Behind"], [32, "Sticky"], [40, "Sticky"]]) {
+    const hit = graph.hitTestSelectable(x, 100, graph.getPages()[0].id, new Set(), { pad: 3.5 });
+    if (hit?.name !== target) throw Error("Reference sticky hit at " + x + ": " + hit?.name);
+  }
+  await Bun.write(path + "-" + name, data);
 }
 
 // Compare a plain alias with expressions in the default and Dim modes.
