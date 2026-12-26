@@ -473,8 +473,9 @@
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::shaders split from a hidden Shader effect stay hidden",
       "owner": "0205",
       "expected": "shaders split from a hidden Shader effect stay hidden",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#split-a-hidden-shader-effect",
+      "target": "python3 tools/file.py --paint-hidden-effects",
+      "result": "matched"
     },
     {
       "id": "paint.shader.settle-frame",

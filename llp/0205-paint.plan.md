@@ -14,6 +14,7 @@
 | `0205/shader-cancellation` | Cancelling an explicit web page draw rejects only that draw and releases its rasterizer before the queued draw starts. (Step 3) | `python3 tools/file.py --paint-cancellation` | holds |
 | `0205/shader-effect-undo` | Setting a shader preset takes one undo step; Undo redraws a restored shader or repaints the exact original effect. (Step 3) | `python3 tools/file.py --paint-effect-undo` | holds |
 | `0205/shader-split-effects` | Setting several shader presets creates one effect per preset in a single web edit; Undo and Redo restore the effect list and repaint it. (Step 3) | `python3 tools/file.py --paint-split-effects` | holds |
+| `0205/shader-hidden-effects` | Splitting a hidden shader keeps both effects hidden and the ordinary fill and shadow visible through Undo and Redo, without requesting shader frames. (Step 3) | `python3 tools/file.py --paint-hidden-effects` | holds |
 
 ## Implementation
 
@@ -24,7 +25,7 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The next shader check is `paint.shader.hidden-effects`: verify that splitting a hidden effect keeps it hidden on the web workspace canvas. The session check already covers the visibility flags.
+The next shader check is `paint.shader.settle-frame`: call `settleShaderFrames` while an edit's shader frame is drawing and verify it waits for the stored frame. The page preparation check waits through a different path.
 
 The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stops in Chromium at the text-paint area check, before reaching the Wave probe. The same revision-13 wait times out with the original production files. To diagnose it, inspect the text-paint input and current revision after submitting the hex value in `labelPaintArea`.
 
@@ -317,6 +318,8 @@ The background `python3 tools/parity/scratch.py run python3 tools/native.py --pa
 [Undo a shader effect edit](../evidence/0205.md#undo-a-shader-effect-edit) checks the effect slot, preset, history and restored pixels.
 
 [Split and remove shader effects](../evidence/0205.md#split-and-remove-shader-effects) checks effect order, image identity, binding remapping and repaint on Undo and Redo.
+
+[Split a hidden shader effect](../evidence/0205.md#split-a-hidden-shader-effect) checks that the saved poster and split effects stay off the web canvas through Undo and Redo.
 
 [Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo, bounded image counts on repeated failures, and reopening a saved text fallback with or without a working rasterizer.
 

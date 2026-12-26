@@ -24397,6 +24397,60 @@ async function paintSplitEffects(browser, engine) {
   }, { install: installEffectEditProbe, installArg: true });
 }
 
+async function paintHiddenEffects(browser, engine) {
+  await withPaintFixture(browser, engine, "effect-hidden-split", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      const effects = card.effects.filter(effect => effect.type === "SHADER");
+      return { id: card.id, shaders: effects.map(effect => ({
+        visible: effect.visible,
+        preset: self.testShaderOfEffect(card, effect)?.preset,
+        image: effect.shader?.image,
+        hasPoster: graph.images.has(effect.shader?.image),
+      })) };
+    });
+    const originalPixels = [[255, 0, 0, 255], [0, 0, 0, 255]];
+    const presets = ["WaveDistortion", "Twirl"].map(type => ({ components: [{ type }] }));
+    const checkCanvas = async (stage, revision, dirty) => {
+      await tab.locator(`[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+      const pixels = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [[140, 120], [140, 168]].map(([x, y]) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+      });
+      assert.deepEqual(pixels, originalPixels, engine + " " + stage + " hidden effect pixels");
+      assert.deepEqual(await tab.evaluate(() => window.effectEditChains), [], engine + " " + stage + " shader requests");
+      console.log(engine, stage, "hidden effect pixels", JSON.stringify(pixels), "no shader requests");
+    };
+    await checkCanvas("imported", 0, false);
+    const initial = await read();
+    assert.equal(initial.shaders.length, 1);
+    assert.equal(initial.shaders[0].visible, false);
+    assert.deepEqual(initial.shaders[0].preset, { components: presets.flatMap(preset => preset.components) });
+    assert.equal(initial.shaders[0].hasPoster, true, engine + " saved hidden poster");
+
+    await tab.evaluate(intent => window.testSetShaderEffect(intent),
+      { kind: "setShaderEffects", id: initial.id, presets });
+    await tab.waitForFunction(() => window.effectUndoReply !== undefined);
+    assert.equal(await tab.evaluate(() => window.effectUndoReply), null, engine + " hidden effect edit");
+    await checkCanvas("split", 1, true);
+    const split = await read();
+    assert.deepEqual(split.shaders.map(({ preset, visible }) => ({ preset, visible })),
+      presets.map(preset => ({ preset, visible: false })));
+    await tab.screenshot({ path: `${capture}/${engine}-shader-hidden-effects.png` });
+
+    const undo = tab.getByTestId("undo");
+    await undo.click();
+    await checkCanvas("undo", 2, false);
+    assert.deepEqual(await read(), initial);
+    assert(await undo.isDisabled());
+    await tab.getByTestId("redo").click();
+    await checkCanvas("redo", 3, true);
+    assert.deepEqual(await read(), split);
+  }, { install: installEffectEditProbe });
+}
+
 function installEffectEditProbe(keepImportedPoster) {
   Object.defineProperty(navigator, "gpu", { value: {} });
   window.effectUndoDraws = [];
@@ -27747,8 +27801,9 @@ const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
 const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
+const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const viewportOnly = process.argv[6] === "--viewport";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly || authoringOnly || viewportOnly) {
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly || hiddenEffectsOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -27756,6 +27811,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
+        else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine);
         else if (authoringOnly) await drawRectangle(client, engine);
@@ -27764,6 +27820,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         assert.deepEqual(external, []);
         if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           splitEffectsOnly ? "Passed paint split-effects" :
+          hiddenEffectsOnly ? "Passed paint hidden-effects" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
