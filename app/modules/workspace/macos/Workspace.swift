@@ -229,6 +229,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("listLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureLists(labels)
     }
+    if let labels = module.forProperty("resizeLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureTextResize(labels)
+    }
     if let labels = module.forProperty("truncationLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureTruncation(labels)
     }

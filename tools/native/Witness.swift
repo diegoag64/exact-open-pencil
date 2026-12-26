@@ -2499,6 +2499,21 @@ extension Board {
           guard let caret = selectedText?.offset, (8..<13).contains(caret), state?.revision == 1,
                 state?.selected?.height == 96 else { throw Failure("Grow click") }
           print("native third line caret", caret)
+          guard !resizeMenu.isHidden, resizeMenu.titleOfSelectedItem == "Auto height" else { throw Failure("Resize menu") }
+          resizeMenu.selectItem(at: 0)
+          _ = resizeMenu.sendAction(resizeMenu.action, to: resizeMenu.target)
+          try await settle()
+          guard state?.revision == 2, state?.selected?.width ?? 160 < 160, selectedText?.offset == caret,
+                resizeMenu.titleOfSelectedItem == "Auto width" else { throw Failure("Auto width choice") }
+          clearSelectedText()
+          resizeMenu.selectItem(at: 2)
+          _ = resizeMenu.sendAction(resizeMenu.action, to: resizeMenu.target)
+          try await settle()
+          guard state?.revision == 3, resizeMenu.titleOfSelectedItem == "Fixed size" else { throw Failure("Fixed choice") }
+          history("undo")
+          try await settle()
+          guard state?.revision == 4, resizeMenu.titleOfSelectedItem == "Auto width" else { throw Failure("Resize Undo") }
+          print("native text resizing passed")
           return
         }
         if trial == "bound-size" {

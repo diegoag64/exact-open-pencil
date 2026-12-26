@@ -1243,6 +1243,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private let lineLimit = 2
+  private let resizeMenu = CaseMenu(frame: .zero, pullsDown: false)
+  private let resizeChoices = ["WIDTH_AND_HEIGHT", "HEIGHT", "NONE"]
+  private var resizeTitle = ""
+  func configureTextResize(_ labels: [String]) {
+    guard labels.count == 4 else { return }
+    resizeTitle = labels[0]
+    resizeMenu.setAccessibilityLabel(resizeTitle)
+    resizeMenu.removeAllItems()
+    resizeMenu.addItems(withTitles: Array(labels.dropFirst()))
+    inspectTypography()
+  }
+  @objc private func changeTextResize(_ sender: NSPopUpButton) {
+    let i = sender.indexOfSelectedItem
+    guard resizeChoices.indices.contains(i), !sender.isHidden, sender.isEnabled,
+          !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
+          let id = state?.textTarget else { inspectTypography(); return }
+    applyTypography("textAutoResize", .choice(resizeChoices[i]), id: id)
+  }
   private let truncationMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let truncationChoices = ["DISABLED", "ENDING"]
   private var truncationTitle = ""
@@ -1649,6 +1667,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
        let i = heightChoices.firstIndex(of: mode), i < heightMenu.numberOfItems {
       heightMenu.selectItem(at: i)
       heightMenu.toolTip = heightMenu.titleOfSelectedItem
+    }
+    resizeMenu.keepsSelection = caseMenu.keepsSelection
+    resizeMenu.isEnabled = caseMenu.isEnabled && state?.textAutoResize != nil
+    if let mode = state?.textAutoResize, let i = resizeChoices.firstIndex(of: mode), i < resizeMenu.numberOfItems {
+      resizeMenu.selectItem(at: i)
+      resizeMenu.toolTip = resizeTitle + " – " + (resizeMenu.titleOfSelectedItem ?? "")
     }
     truncationMenu.keepsSelection = caseMenu.keepsSelection
     truncationMenu.isEnabled = caseMenu.isEnabled
@@ -2260,6 +2284,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     heightMenu.action = #selector(changeHeightMode(_:))
     inspectorContent.addSubview(heightLabel)
     inspectorContent.addSubview(heightMenu)
+    resizeMenu.target = self
+    resizeMenu.action = #selector(changeTextResize(_:))
+    inspectorContent.addSubview(resizeMenu)
     truncationMenu.target = self
     truncationMenu.action = #selector(changeTruncation(_:))
     inspectorContent.addSubview(truncationMenu)
@@ -2440,7 +2467,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for (i, button) in alignButtons.enumerated() {
       button.nextKeyView = i + 1 < alignButtons.count ? alignButtons[i + 1] : caseMenu
     }
-    caseMenu.nextKeyView = truncationMenu
+    caseMenu.nextKeyView = resizeMenu
+    resizeMenu.nextKeyView = truncationMenu
     truncationMenu.nextKeyView = lengthFields[lineLimit]
     lengthFields[lineLimit].nextKeyView = faceButtons[0]
     faceButtons[0].nextKeyView = faceButtons[1]
@@ -2810,6 +2838,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     opticalToggle.isHidden = axisMenu.isHidden || currentAxis?.tag != "opsz"
     heightMenu.isHidden = !showCase
     heightLabel.isHidden = !showCase
+    resizeMenu.isHidden = !showCase || state?.textAutoResize == nil
     truncationMenu.isHidden = !showCase
     lengthFields[lineLimit].isHidden = !showCase || state?.textTruncation != "ENDING"
     for menu in lengthModes { menu.isHidden = !showUnderline }
@@ -2880,6 +2909,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if showCase { shift += 56 }
       caseLabel.frame = CGRect(x: left + (mirrored ? 98 : 0), y: 153 + shift, width: 74, height: 18)
       caseMenu.frame = CGRect(x: left + (mirrored ? -3 : 74), y: 150 + shift, width: 99, height: 26)
+      if !resizeMenu.isHidden {
+        resizeMenu.frame = CGRect(x: left - 3, y: 178 + shift, width: 176, height: 26)
+        shift += 28
+      }
       let limit = lengthFields[lineLimit]
       truncationMenu.frame = CGRect(x: left + (mirrored && !limit.isHidden ? 52 : -3), y: 178 + shift,
                                     width: limit.isHidden ? 176 : 121, height: 26)

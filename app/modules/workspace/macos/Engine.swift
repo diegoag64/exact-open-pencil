@@ -595,6 +595,7 @@ struct Snapshot: Decodable {
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
   let textTarget: String?
   let bold, italic: Bool?
+  let textAutoResize: String?
   let textTruncation: String?
   let maxLines: Double?
   let textDirection, leadingTrim: String?
