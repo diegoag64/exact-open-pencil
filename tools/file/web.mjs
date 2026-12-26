@@ -18385,6 +18385,66 @@ async function paintCardRedraw(browser, engine) {
   }, { install: captureWaveInputs });
 }
 
+async function paintLiveWave(browser, engine) {
+  let saved;
+  const frame = tab => tab.workers()[0].evaluate(() => {
+    const graph = self.viewportTestGraph();
+    const node = graph.getChildren(graph.getPages()[0].id).find(node => node.type === "TEXT");
+    return [node.text, [...graph.images.get(self.testShaderOfEffect(node, node.effects[0]).image)]];
+  });
+  await withPaintFixture(browser, engine, "live-wave", async (canvas, tab) => {
+    if (!await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter())))
+      return console.log(engine, "skipped live wave without adapter");
+    const worker = tab.workers()[0];
+    async function check(revision, text) {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      const state = await worker.evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [node] = graph.getChildren(graph.getPages()[0].id);
+        return [node.text, graph.images.get(self.testShaderOfEffect(node, node.effects[0]).image)?.length];
+      });
+      const count = await tab.evaluate(() => window.waveInputs.length);
+      const [left, ink] = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { e, f, a } = ctx.getTransform();
+        return [[0, 40], [40, 90]].map(([x, width]) => {
+          const pixels = ctx.getImageData(e + a * x, f, a * width, a * 50).data;
+          return pixels.filter((v, i) => !(i % 4) && v < 80 && pixels[i + 2] < 80 && pixels[i + 3] > 100).length;
+        });
+      });
+      console.log(engine, "live wave", revision, state, count, left, ink);
+      assert.equal(state[0], text);
+      assert.ok(state[1] > 0);
+      assert.equal(count, revision + 1, engine + " redraw on label change");
+      assert.ok(left > 0, engine + " missing wave glyph");
+      assert.ok(text === "I" ? ink === 0 : ink > 100, engine + " wave ink after edit");
+    }
+    await check(0, "MMMM");
+    const position = await canvas.evaluate(c => {
+      const { e, f, a } = c.getContext("2d").getTransform();
+      return { x: e + a * 10, y: f + a * 20 };
+    });
+    await canvas.dblclick({ position });
+    await tab.locator("textarea.label-input:focus").waitFor();
+    await tab.keyboard.type("I");
+    await tab.keyboard.press("Escape");
+    await check(1, "I");
+    await tab.getByTestId("undo").click();
+    await check(2, "MMMM");
+    await tab.getByTestId("redo").click();
+    await check(3, "I");
+    saved = await frame(tab);
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + engine + "-edited-wave.fig");
+  }, { install: captureWaveInputs, persistent: true });
+  if (saved) await withPaintFixture(browser, engine, engine + "-edited-wave", async (_, tab) => {
+    assert.deepEqual(await frame(tab), saved, engine + " edited wave without GPU");
+    console.log(engine, "reopened edited wave", saved[0], saved[1].length);
+  }, { disableGPU: true });
+}
+
 async function paintPendingWave(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped pending wave without GPU interface");
@@ -19759,6 +19819,7 @@ async function paintOverlap(browser, engine) {
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
+  await paintLiveWave(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);

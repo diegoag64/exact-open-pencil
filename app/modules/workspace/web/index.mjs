@@ -2832,7 +2832,8 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (["open", "previousPage", "nextPage"].includes(message.op) && navigator.gpu)
+      if (navigator.gpu && (["open", "previousPage", "nextPage"].includes(message.op) ||
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message);
     });

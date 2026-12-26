@@ -1378,9 +1378,28 @@ export async function dispatch(message, rasterizer) {
     intent = { kind: "batch", items };
   }
   const request = view.request(intent, message.requestId, message.revision);
-  const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
-    ? await view.applyText(request, (edit, style) => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit, style))))
-    : view.apply(request);
-  if (result.reason) throw Error(result.reason);
+  // History can change text without naming its layer in the request.
+  // Watch the committed graph only, never a draft or a placement edit.
+  const redraw = new Set();
+  const release = rasterizer?.effectInput && graph.emitter.on("node:updated", (id, changes) => {
+    const node = graph.getNode(id);
+    if (node?.type === "TEXT" && shaderEffectChain(node) &&
+        ["text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration"].some(key => key in changes))
+      redraw.add(node.parentId);
+  });
+  try {
+    const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
+      ? await view.applyText(request, (edit, style) => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit, style))))
+      : view.apply(request);
+    if (result.reason) throw Error(result.reason);
+  } finally {
+    if (release) release();
+  }
+  for (const page of redraw) {
+    // The edit has already committed. A renderer failure must not hide
+    // its new revision from the host.
+    try { await drawPageFrames(page, rasterizer); }
+    catch (error) { console.warn("Could not refresh text effects", error); }
+  }
   return projection();
 }

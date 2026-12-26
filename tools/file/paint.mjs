@@ -1142,6 +1142,14 @@ const waveOver = (node, saved) => {
   if (saved) wording.images.set(shader.image, posterBytes);
   wording.updateNode(node.id, { effects: [effect], pluginData: withShaderPaints(node, node.fills, [shader], [effect]) });
 };
+const liveWave = new SceneGraph(), liveEffect = waveOf();
+const liveLabel = liveWave.createNode("TEXT", liveWave.getPages()[0].id, {
+  name: "Live wave", text: "MMMM", fontFamily: "Inter", fontWeight: 400, fontSize: 32,
+  textAutoResize: "NONE", width: 160, height: 50, fills: [ink(0, 0, 0)], effects: [liveEffect.effect],
+});
+liveWave.updateNode(liveLabel.id, { pluginData: withShaderPaints(liveLabel, liveLabel.fills, [liveEffect.shader], liveLabel.effects) });
+await Bun.write(path + "-live-wave.fig", (await figFormat.writeDocument(liveWave)).data);
+
 const wordSheet = wording.createNode("FRAME", wording.getPages()[0].id, { name: "Sheet", width: 260, height: 160, fills: [ink(1, 1, 1)] });
 for (const bent of [true, false]) {
   const column = wording.createNode("FRAME", wordSheet.id, { name: bent ? "Bent" : "Plain", x: bent ? 0 : 130, width: 130, height: 160, fills: [],

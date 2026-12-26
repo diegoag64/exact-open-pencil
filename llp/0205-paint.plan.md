@@ -300,3 +300,5 @@
 [Redraw a wave after a child changes](../evidence/0205.md#redraw-a-wave-after-a-child-changes) checks placement and content on page return.
 
 [Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks page preparation and the stored reply.
+
+[Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo and the image saved for offline reopening.
