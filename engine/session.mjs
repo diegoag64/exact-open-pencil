@@ -114,6 +114,15 @@ export function validDecorationColor(input) {
   return input === null || input === "TEXT" || (!!input && typeof input === "object" && !Array.isArray(input) &&
     ["r", "g", "b", "a"].every(key => Number.isFinite(input[key]) && input[key] >= 0 && input[key] <= 1));
 }
+// FlexGapField.vue, PaddingControls.vue and GridControls.vue take no negative
+// lengths and show each field only for the flows that use it.
+const flexModes = ["HORIZONTAL", "VERTICAL"];
+const autoModes = [...flexModes, "GRID"];
+const layoutModes = ["NONE", ...autoModes];
+const layoutLengths = new Map([
+  ["itemSpacing", flexModes], ["gridColumnGap", ["GRID"]], ["gridRowGap", ["GRID"]],
+  ["paddingTop", autoModes], ["paddingRight", autoModes], ["paddingBottom", autoModes], ["paddingLeft", autoModes],
+]);
 const visibleSolid = fill => fill.visible && fill.type === "SOLID";
 
 export function decorationColor(fills) {
@@ -132,7 +141,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "setShaderEffect", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -709,6 +718,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         return modeError(graph, page, intent);
       case "variableValue":
         return variableDefinition(graph, intent).reason ?? null;
+      case "layout": {
+        if (!live(page, id)) return "unknown-layer";
+        const { type, layoutMode } = graph.getNode(id);
+        if (!frameTypes.has(type)) return "invalid";
+        if (intent.field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
+        return layoutLengths.get(intent.field)?.includes(layoutMode) &&
+          Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
+      }
       case "undo":
         return history.canUndo ? null : "empty-history";
       case "redo":
@@ -716,6 +733,17 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       default:
         return "invalid";
     }
+  }
+
+  // A layout edit targets a page child, so its subtree is everything Core lays out.
+  function resizesText(id) {
+    const pending = [graph.getNode(id)];
+    while (pending.length) {
+      const node = pending.pop();
+      if (node.type === "TEXT" && node.textAutoResize !== "NONE") return true;
+      pending.push(...graph.getChildren(node.id));
+    }
+    return false;
   }
 
   function move(intent) {
@@ -799,6 +827,11 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       (kind === "undo" && variableEntries.has(history.peekUndo())) ||
       (kind === "redo" && variableEntries.has(history.peekRedo()));
     if (lays && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (kind === "layout") {
+      if (graph.getNode(id)[intent.field] === intent.value) return metadata(view);
+      // Core would estimate the size of any auto-resizing text it lays out again.
+      if (!getTextMeasurer() && resizesText(id)) return refuse("unmeasured-text");
+    }
     sequence++;
     if (kind === "camera") {
       view.camera = { x, y, zoom: intent.zoom };
@@ -865,6 +898,21 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.select([id]);
         editor.deleteSelected();
         break;
+      case "layout": {
+        const { field, value } = intent;
+        if (field === "layoutMode") {
+          editor.setLayoutMode(id, value);
+          break;
+        }
+        const title = `Change ${field}`;
+        const change = () => editor.updateNodeWithUndo(id, { [field]: value }, title);
+        if (!graph.getNode(id).boundVariables[field]) change();
+        else history.runBatch(title, () => {
+          editor.unbindVariable(id, field);
+          change();
+        });
+        break;
+      }
       case "formatText": {
         let title = "Toggle " + intent.toggle;
         if (intent.toggle === "fontAxis") title = typeof intent.input.value === "number"
@@ -1209,7 +1257,7 @@ export function replay(doc, log, generateId) {
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "setShaderEffect"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "layout", "setShaderEffect"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
