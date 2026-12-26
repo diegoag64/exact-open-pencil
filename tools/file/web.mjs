@@ -18247,11 +18247,18 @@ async function labelPaintAlpha(browser, engine) {
     });
     await slider.click();
     await tab.waitForFunction(() => !!window.releaseAlpha);
-    await slider.press("ArrowRight");
-    assert.equal(await slider.inputValue(), "50.1");
+    for (let i = 1; i <= 8; i++) {
+      await slider.press("ArrowRight");
+      assert.equal(await slider.inputValue(), String(50 + i / 10));
+    }
     await tab.evaluate(() => window.releaseAlpha());
-    await ready(6);
-    assert.equal(await slider.inputValue(), "50.1");
+    await ready(13);
+    assert.equal(await slider.inputValue(), "50.8");
+    await tab.getByRole("textbox", { name: "Red" }).fill("255");
+    await slider.click();
+    await ready(15);
+    assert.equal(await tab.getByRole("textbox", { name: "Decoration color" }).inputValue(), "FF0000");
+    assert.equal(await slider.inputValue(), "50");
     await slider.press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
