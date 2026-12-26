@@ -17446,12 +17446,22 @@ async function labelDeletion(browser, engine) {
     const input = tab.locator("textarea.label-input:focus");
     await canvas.dblclick({ position });
     await input.waitFor();
+    const macWebKit = engine === "webkit" && await tab.evaluate(() => /Mac/.test(navigator.platform));
     await tab.keyboard.press("ArrowLeft");
     await tab.keyboard.press("ArrowRight");
     await tab.keyboard.press("Backspace");
     assert.equal(await input.inputValue(), " test");
     await tab.keyboard.press("ControlOrMeta+z");
     assert.equal(await input.inputValue(), "A\u0301 test");
+    if (macWebKit) {
+      for (const [key, offset] of [["Control+h", 2], ["Control+d", 0]]) {
+        await input.evaluate((el, offset) => el.setSelectionRange(offset, offset), offset);
+        await tab.keyboard.press(key);
+        assert.equal(await input.inputValue(), " test", key + " existing text");
+        await tab.keyboard.press("ControlOrMeta+z");
+        assert.equal(await input.inputValue(), "A\u0301 test", key + " native undo");
+      }
+    }
     if (engine === "chromium") {
       await input.selectText();
       await tab.keyboard.type("Hello");
@@ -17471,6 +17481,19 @@ async function labelDeletion(browser, engine) {
       await tab.keyboard.press("Delete");
       assert.equal(await input.inputValue(), "xy", "Delete " + cluster);
     }
+    if (macWebKit) {
+      for (const [key, cluster, backwards] of [["Control+h", "ก็", true], ["Control+h", "क्षि", true], ["Control+d", "น้ำ", false]]) {
+        await input.fill("x" + cluster + "y");
+        await input.evaluate((el, offset) => el.setSelectionRange(offset, offset), backwards ? 1 + cluster.length : 1);
+        await tab.keyboard.press(key);
+        assert.equal(await input.inputValue(), "xy", key + " " + cluster);
+      }
+      await input.evaluate(el => el.setSelectionRange(0, 0));
+      await tab.keyboard.press("Control+h");
+      await input.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+      await tab.keyboard.press("Control+d");
+      assert.equal(await input.inputValue(), "xy", "Control deletion at the buffer edges");
+    }
     await tab.keyboard.press("Escape");
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     const text = () => tab.workers()[0].evaluate(() => {
@@ -17484,6 +17507,20 @@ async function labelDeletion(browser, engine) {
     console.log(engine, "Backspace, undo and Delete across accents, joined emoji, flags and Hangul");
     await canvas.press("Enter");
     await input.waitFor();
+    if (macWebKit) {
+      await input.fill("xก็y");
+      const compositionRange = await input.evaluate(el => {
+        el.setSelectionRange(3, 3);
+        el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        const event = new KeyboardEvent("keydown", { key: "h", ctrlKey: true, isComposing: true, bubbles: true });
+        el.dispatchEvent(event);
+        const range = [el.selectionStart, el.selectionEnd];
+        el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        return range;
+      });
+      assert.deepEqual(compositionRange, [3, 3], "Control deletion must not change an IME range");
+      console.log(engine, "#35: Control+h and Control+d delete whole graphemes, preserve undo and leave IME ranges alone");
+    }
     await input.fill("xน้ำy");
     await input.evaluate(el => {
       el.setSelectionRange(1, 1);

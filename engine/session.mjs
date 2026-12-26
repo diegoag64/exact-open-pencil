@@ -594,7 +594,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   }
 
   function snapshot(view) {
-    return { ...metadata(view), rows: rows(view.page) };
+    return { ...metadata(view), rows: rows(view.page),
+      typingRecorded: typing?.view === view.token ? history.peekUndo()?.coalesceKey === typing.key : undefined };
   }
 
   function guideOwner(page, id) {

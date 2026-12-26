@@ -531,8 +531,8 @@ extension Board {
           try await settle()
           guard window.makeFirstResponder(self) else { throw Failure("Marked focus") }
           let automatic = NSRange(location: NSNotFound, length: 0)
-          @MainActor func key(_ code: UInt16) {
-            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          @MainActor func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
           }
@@ -657,6 +657,72 @@ extension Board {
           key(36)
           try await settle()
           guard selectedText?.text == "라" else { throw Failure("Wheel lost mark") }
+          var followUpFailures = [String]()
+          mark("마")
+          try await settle()
+          let beforeClick = origin.y
+          let edge = project(CGRect(x: 240, y: rectangle.box.maxY - 1, width: 0, height: 0)).origin
+          let edgePress = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(edge, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          wheelInput(at: point, dx: 0, dy: -8, flags: [])
+          guard busy, measuringLabel else { throw Failure("Wheel click was not delayed") }
+          mouseDown(with: edgePress)
+          release(edgePress)
+          try await settle()
+          if state?.selection != [rectangle.id] || abs(origin.y - beforeClick + 16) >= 0.01 ||
+             edge.y <= project(rectangle.box).maxY || start != nil {
+            followUpFailures.append("Wheel commit dropped press-time rectangle selection")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36)
+          try await settle()
+          guard selectedText?.text == "마" else { throw Failure("Wheel click lost composition") }
+          mark("바")
+          try await settle()
+          let beforeDeltas = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          guard busy, measuringLabel else { throw Failure("Wheel deltas were not delayed") }
+          wheelInput(at: point, dx: 5, dy: 0, flags: [])
+          wheelInput(at: point, dx: -2, dy: 0, flags: [])
+          try await settle()
+          if abs(origin.x - beforeDeltas - 22) >= 0.01 || sendingWheel || !wheelSteps.isEmpty {
+            followUpFailures.append("Wheel commit dropped additional deltas: \(origin.x - beforeDeltas)")
+          }
+          key(36)
+          try await settle()
+          guard selectedText?.text == "바" else { throw Failure("Accumulated wheel lost composition") }
+          if followUpFailures.isEmpty { print("native marked wheel click and accumulated deltas passed") }
+          mark("한")
+          insertText("한", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("moveLeftAndModifySelection:"))
+          try await settle()
+          if selectedText?.selectedString != "한" { followUpFailures.append("Forwarded Shift+Left lost selection") }
+          pasteLabel(" two three")
+          try await settle()
+          key(115)
+          try await settle()
+          mark("글")
+          insertText("글", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("moveWordRight:"))
+          try await settle()
+          let wordOffset = selectedText?.offset
+          doCommand(by: NSSelectorFromString("moveToBeginningOfLineAndModifySelection:"))
+          try await settle()
+          let lineRange = selectedRange()
+          key(115)
+          key(124)
+          key(124, .option)
+          try await settle()
+          if wordOffset == 1 || wordOffset != selectedText?.offset {
+            followUpFailures.append("Forwarded word movement lost: \(wordOffset ?? -1)")
+          }
+          key(123, [.command, .shift])
+          try await settle()
+          if lineRange.length == 0 || lineRange != selectedRange() { followUpFailures.append("Forwarded line selection lost") }
+          guard followUpFailures.isEmpty else { throw Failure(followUpFailures.joined(separator: "; ")) }
+          print("native forwarded marked selection, word and line movement passed")
           print("native label composition passed")
           return
         }
@@ -835,8 +901,8 @@ extension Board {
           apply(["kind": "select", "ids": [id]])
           try await settle()
           guard window.makeFirstResponder(self) else { throw Failure("Typing focus") }
-          @MainActor func press(_ code: UInt16, _ text: String) {
-            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          @MainActor func press(_ code: UInt16, _ text: String, flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
           }
@@ -874,6 +940,62 @@ extension Board {
           try await settle()
           guard hiddenGrids == grids, scale == level, selectedText?.text == "AxB test"
             else { throw Failure("Canvas intercepted dead key") }
+          guard shortcut("a", code: 0) else { throw Failure("Select all for history") }
+          try await settle()
+          press(0, "a")
+          press(11, "b")
+          press(8, "c")
+          try await settle()
+          guard selectedText?.text == "abc", !measuringLabel else { throw Failure("Idle history setup") }
+          guard shortcut() else { throw Failure("Idle Cmd+Z was not handled") }
+          press(6, "z")
+          try await settle()
+          guard selectedText?.text == "AxBz test", selectedText?.offset == 4, zoomKey == nil else {
+            throw Failure("Idle Cmd+Z dropped the caret; next z did not type")
+          }
+          guard shortcut() else { throw Failure("Undo before idle Redo was not handled") }
+          try await settle()
+          guard shortcut(flags: [.command, .shift]) else { throw Failure("Idle Cmd+Shift+Z was not handled") }
+          press(12, "q")
+          try await settle()
+          guard let redone = selectedText, redone.start == 5, redone.end == 5, redone.text == "AxBzq test" else {
+            throw Failure("Idle Redo lost the caret or the next keystroke")
+          }
+          press(53, "\u{1b}")
+          guard let engine else { throw Failure("Layer removal engine") }
+          let updated: Snapshot = try await engine.request(["op": "testDeleteLayer", "id": id])
+          try show(updated)
+          guard state?.rows.layer(id) == nil, state?.undo != nil else { throw Failure("Layer removal setup") }
+          history("undo")
+          try await settle()
+          guard state?.labelTarget == id, state?.redo != nil else { throw Failure("Undo did not restore the layer") }
+          press(36, "\r")
+          try await settle()
+          guard selectedText != nil else { throw Failure("Restored layer is not editing") }
+          guard shortcut(flags: [.command, .shift]) else { throw Failure("Redo layer removal was not handled") }
+          try await settle()
+          guard state?.rows.layer(id) == nil, state?.labelTarget == nil,
+                selectedText == nil, !requestingText else { throw Failure("Removed label kept a caret") }
+          print("native idle label Undo/Redo and layer removal passed")
+          history("undo")
+          try await settle()
+          press(36, "\r")
+          try await settle()
+          guard let before = selectedText?.text else { throw Failure("No label for coalesced history") }
+          press(123, "")
+          try await settle()
+          pasteLabel("AB")
+          press(123, "", flags: .shift)
+          press(123, "", flags: .shift)
+          press(0, "A")
+          press(11, "B")
+          history("undo")
+          press(7, "x")
+          try await settle()
+          guard selectedText?.text == "x" + before, selectedText?.offset == 1 else {
+            throw Failure("Coalesced no-op lost queued key: \(selectedText?.text ?? "no caret"), revision \(state?.revision ?? -1)")
+          }
+          print("native coalesced no-op undo and queued typing passed")
           print("native label typing passed")
           return
         }
@@ -903,6 +1025,7 @@ extension Board {
           try await check(" Step", 0, 1)
           history("undo")
           try await settle()
+          key(53)
           key(36)
           key(123)
           key(124)
@@ -966,9 +1089,20 @@ extension Board {
           try await settle()
           history("undo")
           try await settle()
+          key(53)
           key(36)
           try await settle()
           guard selectedText?.text == "AB test", state?.revision == 4, state?.dirty == false else { throw Failure("Paste Undo") }
+          @MainActor func clipboardKey(_ character: String, _ unmodified: String, _ code: UInt16) -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: character, charactersIgnoringModifiers: unmodified, isARepeat: true, keyCode: code)!
+            return performKeyEquivalent(with: event)
+          }
+          guard clipboardKey("c", "c", 8), clipboardKey("x", "x", 7), clipboardKey("v", "v", 9),
+                clipboardKey("x", "q", 7), clipboardKey("v", "j", 9),
+                !clipboardKey("q", "x", 7), !clipboardKey("j", "v", 9)
+            else { throw Failure("Clipboard key equivalents") }
           key(123)
           key(124)
           key(124)
@@ -1108,6 +1242,30 @@ extension Board {
                 state?.revision == 5, selectedText == nil else {
             throw Failure("Expected plain Tab to select the sibling")
           }
+          history("undo")
+          try await settle()
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          key(124, "")
+          try await settle()
+          let automatic = NSRange(location: NSNotFound, length: 0)
+          setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: automatic)
+          try await settle()
+          insertText("한", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("insertTab:"))
+          try await settle()
+          let indented: [Int] = try await engine.request(["op": "testIndentation", "id": id])
+          setMarkedText("글", selectedRange: NSRange(location: 1, length: 0), replacementRange: automatic)
+          try await settle()
+          insertText("글", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("insertBacktab:"))
+          try await settle()
+          let outdented: [Int] = try await engine.request(["op": "testIndentation", "id": id])
+          guard indented == [2,2,3], outdented == [2,2,2] else {
+            throw Failure("Forwarded Tab/Backtab lost indentation: \(indented), \(outdented)")
+          }
+          print("native forwarded marked Tab and Backtab passed")
           print("native label indentation passed")
           return
         }
@@ -1237,6 +1395,7 @@ extension Board {
           try await check(2, "")
           history("undo")
           try await check(3, url)
+          key(53)
           key(36)
           key(124)
           for _ in 0..<4 { key(123, .shift) }
@@ -1259,6 +1418,7 @@ extension Board {
             else { throw Failure("Collapsed link revision \(state?.revision ?? -1) links \(links)") }
           history("undo")
           try await check(6, "https://other.invalid")
+          key(53)
           key(36)
           key(124)
           for _ in 0..<4 { key(123, .shift) }
@@ -1301,6 +1461,9 @@ extension Board {
           try await check(6, [4,0,0,2,2,2,2])
           keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
           guard shortcut("u", code: 32, flags: .control) else { throw Failure("Control underline") }
           history("undo")
@@ -1333,6 +1496,17 @@ extension Board {
           try await check(15, [5,1,1,3,3,3,3])
           history("undo")
           try await check(16, [4,0,0,2,2,2,2])
+          clearSelectedText()
+          openLabel(id, in: state?.activePane ?? 0)
+          try await settle()
+          guard selectedText?.selectedString == "AB test" else { throw Failure("Missing Dvorak–QWERTY ⌘ selection") }
+          let italic = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "i", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 34)!
+          guard !copyKey(italic) else { throw Failure("Dvorak–QWERTY ⌘ Cmd+I routed to Copy instead of Italic") }
+          guard performKeyEquivalent(with: italic) else { throw Failure("Dvorak–QWERTY ⌘ Italic not handled") }
+          try await check(17, [6,2,2,2,2,2,2])
+          print("native Dvorak and Dvorak–QWERTY ⌘ Copy/Italic passed")
           print("native label formatting passed")
           return
         }

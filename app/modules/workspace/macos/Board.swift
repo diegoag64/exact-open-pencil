@@ -3720,6 +3720,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         wheelSteps.removeAll()
         pendingPan = nil
       }
+      let flushCommittedWheel = wheelCommitPending && failure == nil
+      wheelCommitPending = false
       busy = false
       steppingSibling = false
       activatingMap = nil
@@ -3741,7 +3743,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let state { publishHistory(state) }
         inspect()
         drawDecorationPreview()
-        followUp?()
+        if flushCommittedWheel { flushWheel(then: followUp) }
+        else { followUp?() }
         openDrops(after: failure)
       }
     }
@@ -4064,11 +4067,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       remember(url)
     }
   }
-  private func submit(_ intent: [String: Any], visibility: Int? = nil) async throws {
-    guard let state, let engine else { return }
-    let result: Snapshot = try await engine.request(["op": "apply", "intent": intent,
+  private struct AppliedSnapshot: Decodable {
+    let snapshot: Snapshot
+    let typingRecorded: Bool?
+    private enum CodingKeys: String, CodingKey { case typingRecorded }
+    init(from decoder: Decoder) throws {
+      snapshot = try Snapshot(from: decoder)
+      typingRecorded = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .typingRecorded)
+    }
+  }
+  @discardableResult
+  private func submit(_ intent: [String: Any], visibility: Int? = nil) async throws -> Bool? {
+    guard let state, let engine else { return nil }
+    let update: AppliedSnapshot = try await engine.request(["op": "apply", "intent": intent,
       "revision": state.revision, "visit": state.visit, "requestId": UUID().uuidString])
-    guard !closed else { return }
+    guard !closed else { return nil }
+    let result = update.snapshot
     try show(result)
     selectedGuide = nil
     if visibility == guideVisibility, !hiddenGuides.contains(active),
@@ -4081,6 +4095,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
     }
     if intent["kind"] as? String == "create" { window?.makeFirstResponder(self) }
+    return update.typingRecorded
   }
 
   private func apply(_ intent: [String: Any]) {
@@ -4114,6 +4129,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if fromPalette { window?.makeFirstResponder(self) }
     guard !busy, !closed, start == nil else { return }
     applyingHistory = true
+    if selectedText != nil, rangeLink == nil, let id = state?.labelTarget, let engine {
+      requestLabelSelection(id, engine: engine, edit: .history(kind, retainCaret: true))
+      return
+    }
     apply(["kind": kind])
   }
   private func lengthDraft(_ i: Int, _ value: Double) -> String {
@@ -4611,12 +4630,38 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case "deleteBackward:", "deleteForward:":
       requestLabelSelection(id, engine: engine, edit: .move(command == "deleteBackward:" ? "backward" : "forward", true))
       requestLabelSelection(id, engine: engine, edit: .replace(""))
-    case "moveLeft:", "moveRight:", "moveUp:", "moveDown:":
-      requestLabelSelection(id, engine: engine, edit: .move(command.dropFirst(4).dropLast().lowercased(), false))
+    case "insertTab:", "insertBacktab:":
+      let backwards = command == "insertBacktab:"
+      let text = backwards ? "\u{19}" : "\t"
+      if let window, let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: backwards ? .shift : [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: text,
+        charactersIgnoringModifiers: text, isARepeat: false, keyCode: 48), handleTab(event) { return }
+      super.doCommand(by: selector)
     case "cancelOperation:":
       discardPreview()
-    default: super.doCommand(by: selector)
+    default:
+      if let edit = forwardedMovement(command) { requestLabelSelection(id, engine: engine, edit: edit) }
+      else { super.doCommand(by: selector) }
     }
+  }
+  private func forwardedMovement(_ selector: String) -> LabelEdit? {
+    let suffix = "AndModifySelection:"
+    let extend = selector.hasSuffix(suffix)
+    let command = extend ? selector.dropLast(suffix.count) : selector.dropLast()
+    let motion: String
+    switch command {
+    case "moveLeft": motion = "left"
+    case "moveRight": motion = "right"
+    case "moveUp": motion = "up"
+    case "moveDown": motion = "down"
+    case "moveWordLeft": motion = "wordLeft"
+    case "moveWordRight": motion = "wordRight"
+    case "moveToBeginningOfLine", "moveToLeftEndOfLine": motion = "start"
+    case "moveToEndOfLine", "moveToRightEndOfLine": motion = "end"
+    default: return nil
+    }
+    return .move(motion, extend)
   }
   func insertText(_ value: Any, replacementRange: NSRange) {
     guard canReplaceText, let expected = inputRange(replacementRange),
@@ -4689,14 +4734,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
-    if event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-       window?.firstResponder === self, let id = state?.textTarget, let engine,
-       requestingText || selectedText?.touchesList(state?.listParagraphs) == true {
-      requestLabelSelection(id, engine: engine, edit: .format(event.modifierFlags.contains(.shift) ? "outdent" : "indent", event))
-      return
-    }
-    if event.keyCode == 48 && selectionKey(event) { return }
-    if traverseStops(event, from: self) { return }
+    if event.keyCode == 48 && handleTab(event) { return }
     if event.keyCode == 53 && start != nil {
       cancelOperation(nil)
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
@@ -4721,6 +4759,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   var runShortcut: ((String) -> Void)?
+  private func handleTab(_ event: NSEvent) -> Bool {
+    if event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+       window?.firstResponder === self, let id = state?.textTarget, let engine,
+       requestingText || selectedText?.touchesList(state?.listParagraphs) == true {
+      requestLabelSelection(id, engine: engine, edit: .format(event.modifierFlags.contains(.shift) ? "outdent" : "indent", event))
+      return true
+    }
+    return selectionKey(event) || traverseStops(event, from: self)
+  }
   // Other scripts type their own letters, so use the key's position. An accented
   // Latin letter is its own key. Comma has no letter to compare.
   private func typesOther(_ event: NSEvent, comma: Bool) -> Bool {
@@ -4759,7 +4806,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
     case format(String, NSEvent?, LinkEdit? = nil, value: TypographyValue? = nil)
-    case history(String)
+    case history(String, retainCaret: Bool = false)
 
     var isPreview: Bool {
       if case .mark = self { return true }
@@ -4808,8 +4855,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case 115: motion = "start"
     case 119: motion = "end"
     default:
-      guard command, flags.isDisjoint(with: [.option, .shift]),
-            typesOther(event, comma: false) ? event.keyCode == 0 : event.charactersIgnoringModifiers?.lowercased() == "a"
+      guard command, flags.isDisjoint(with: [.option, .shift]), textShortcut(event, "a", code: 0)
         else { return false }
       motion = "all"
     }
@@ -4832,6 +4878,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     measuringLabel = true
     var current = selectedText
     var beforeHistory: LabelSelection?
+    var caretAfterHistory: (selection: LabelSelection, collapse: Bool)?
     run { [self] in
       // A positionless measurement selects everything. Keep the exact
       // ranges on either side of edits that this queue can undo or redo.
@@ -4839,6 +4886,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       typealias Change = (before: LabelSelection, after: LabelSelection)
       var undo = [Change](), redo = [Change]()
       var grouped: String?
+      var droppedTyping = false
       defer {
         if let draft = rangeLink, draft.selection == nil {
           linkField.abortEditing()
@@ -4855,11 +4903,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       // waiting for Enter or an earlier format keep their own Undo steps.
       while !closed, let state {
         if labelEdits.first?.continuesTyping == false { typingGroup = nil }
-        if case .history(let kind) = labelEdits.first {
+        if case .history(let kind, let retainCaret) = labelEdits.first {
           labelEdits.removeFirst()
           if (kind == "undo" ? state.undo : state.redo) != nil {
             try await submit(["kind": kind])
-            if kind == "undo", let change = undo.popLast() {
+            if retainCaret || (kind == "undo" && undo.isEmpty && droppedTyping), let current {
+              droppedTyping = false
+              caretAfterHistory = (current, !retainCaret)
+              if requestingText, let updated = self.state, updated.labelTarget != id, updated.rows.layer(id) != nil {
+                try await submit(["kind": "select", "ids": [id]])
+              }
+            } else if kind == "undo", let change = undo.popLast() {
               redo.append(change)
               beforeHistory = change.before
             } else if kind == "redo", let change = redo.popLast() {
@@ -4907,6 +4961,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           undo.removeAll()
           redo.removeAll()
           beforeHistory = nil
+          droppedTyping = false
           let placed: LabelSelection = try await engine.request(["op": "selectText", "id": id,
             "revision": updated.revision, "visit": updated.visit,
             "point": ["x": point.x, "y": point.y, "word": false] as [String: Any]])
@@ -4941,7 +4996,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             if typingGroup == nil { typingGroup = (UUID().uuidString, range) }
             intent["typing"] = typingGroup?.key
           }
-          try await submit(intent)
+          let typingRecorded = try await submit(intent)
           guard !closed, let updated = self.state, updated.labelTarget == id else { return }
           let offset = range.start + replacement.utf16.count
           let result: LabelSelection = try await engine.request(["op": "selectText", "id": id,
@@ -4951,8 +5006,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           if state.revision != updated.revision {
             if let typingGroup, typed {
               if grouped == typingGroup.key { undo.removeLast() }
-              grouped = typingGroup.key
-              undo.append((typingGroup.origin, result))
+              if typingRecorded == false {
+                grouped = nil
+                self.typingGroup = nil
+                droppedTyping = true
+              } else {
+                grouped = typingGroup.key
+                undo.append((typingGroup.origin, result))
+              }
             } else {
               undo.append((range, result))
             }
@@ -5016,8 +5077,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             request["position"] = ["motion": motion, "extend": extend, "offset": current.offset, "anchor": current.anchor] as [String: Any]
           }
         }
-        let selection: LabelSelection = try await engine.request(request)
+        var selection: LabelSelection = try await engine.request(request)
         guard !closed else { return }
+        if let (prior, collapse) = caretAfterHistory {
+          caretAfterHistory = nil
+          var offset = prior.offset, anchor = prior.anchor
+          if collapse || !prior.text.utf16.elementsEqual(selection.text.utf16) {
+            let text = selection.text as NSString
+            offset = min(offset, text.length)
+            if offset < text.length { offset = text.rangeOfComposedCharacterSequence(at: offset).location }
+            anchor = offset
+          }
+          request["position"] = ["motion": "retain", "extend": false, "offset": offset, "anchor": anchor] as [String: Any]
+          selection = try await engine.request(request)
+          guard !closed else { return }
+        }
         if let prior = beforeHistory {
           beforeHistory = nil
           // History outside this queue may have changed the text. Never
@@ -5064,7 +5138,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return item.setString(text, forType: .string) ? item : nil
   }
   private func copyKey(_ event: NSEvent) -> Bool {
-    event.charactersIgnoringModifiers?.lowercased() == "c" || (event.keyCode == 8 && typesOther(event, comma: false))
+    textShortcut(event, "c", code: 8)
+  }
+  private func textShortcut(_ event: NSEvent, _ letter: String, code: UInt16) -> Bool {
+    if event.modifierFlags.contains(.command), let key = event.characters?.lowercased(),
+       key.utf8.count == 1, let ascii = key.utf8.first, (97...122).contains(ascii) {
+      return key == letter
+    }
+    return event.charactersIgnoringModifiers?.lowercased() == letter ||
+      (event.keyCode == code && typesOther(event, comma: false))
   }
   private var canReplaceText: Bool {
     !closed && start == nil && window?.firstResponder === self && window?.attachedSheet == nil &&
@@ -5113,13 +5195,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if hasMarkedText(), modifiers.isDisjoint(with: [.command, .control]) { return false }
     if !modifiers.isEmpty, moveLabel(event) { return true }
     if modifiers == .command, canReplaceText {
-      let key = event.charactersIgnoringModifiers?.lowercased()
-      let physical = typesOther(event, comma: false)
-      if physical ? event.keyCode == 7 : key == "x" {
+      if textShortcut(event, "x", code: 7) {
         if !event.isARepeat { cut(nil) }
         return true
       }
-      if physical ? event.keyCode == 9 : key == "v" {
+      if textShortcut(event, "v", code: 9) {
         if !event.isARepeat { paste(nil) }
         return true
       }
@@ -5179,6 +5259,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return .zero
   }
   private var sendingWheel = false
+  private var wheelCommitPending = false
 
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
@@ -5232,7 +5313,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func queueNavigation(at point: CGPoint, dx: CGFloat = 0, dy: CGFloat = 0,
                                shift: Bool = false, zoom: CGFloat? = nil, world: CGPoint? = nil) {
     guard !closed, state?.tour == false, start == nil, resizing == nil,
-          !busy || (sendingWheel && afterEdit == nil),
+          !busy || wheelCommitPending || (sendingWheel && afterEdit == nil),
           !inspectorFocused else { return }
     layoutSubtreeIfNeeded()
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -5260,12 +5341,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if !sendingWheel { flushWheel() }
   }
 
-  private func flushWheel() {
-    guard !busy, start == nil, !wheelSteps.isEmpty, let engine, let state, !closed else { return }
+  private func flushWheel(then command: (() -> Void)? = nil) {
+    guard !busy, start == nil, !wheelSteps.isEmpty, let engine, let state, !closed else {
+      command?()
+      return
+    }
     // Commit before capturing the revision used by zoomPane. A pan
     // keeps its screen offset visible until the camera reply arrives.
     if hasMarkedText() {
-      afterInspector { [weak self] in self?.flushWheel() }
+      wheelCommitPending = true
+      if let command { afterEdit = command }
+      finishMarkedInput()
+      if !busy { wheelCommitPending = false }
       return
     }
     layoutSubtreeIfNeeded()
@@ -5295,6 +5382,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let camera = ["x": x, "y": y, "zoom": zoom]
     clearHover(resetPointer: false)
     sendingWheel = true
+    if let command { afterEdit = { [weak self] in self?.flushWheel(then: command) } }
     run { [self] in
       defer {
         sendingWheel = false
@@ -5310,7 +5398,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         anchors.removeValue(forKey: index)
         try show(result)
         // Give the first queued command priority over residual momentum.
-        if afterEdit == nil {
+        if command != nil {
+          return
+        } else if afterEdit == nil {
           afterEdit = { [weak self] in self?.flushWheel() }
         } else {
           wheelSteps.removeAll()

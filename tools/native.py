@@ -34,6 +34,11 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testDeleteLayer") {
+    const { reason, revision, visit } = self.testDeleteLayer(message.id);
+    if (reason) throw Error(reason);
+    return gridExchange({ op: "refreshImages", revision, visit });
+  }
   if (message.op === "testIndentation")
     return JSON.stringify(self.viewportTestGraph().getNode(message.id).textParagraphs.map(p => p.indentation));
   if (message.op === "testLabelLists") {

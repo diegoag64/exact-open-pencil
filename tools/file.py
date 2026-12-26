@@ -222,6 +222,8 @@ def bundle(work, engine, fixed, entry, output):
                 module.write('import { shaderOfEffect as testShader } from "@open-pencil/scene-graph/shaders";\n'
                              'self.testShaderOfEffect = testShader;\n'
                              'self.testPathFont = data => fontManager.markLoaded("Path Arabic", "Regular", data);\n')
+            elif entry == "mac-host.mjs":
+                module.write('self.testDeleteLayer = id => view.apply(view.request({ kind: "delete", id }));\n')
     demo = "public/demo.fig"
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")

@@ -854,6 +854,7 @@ const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
 const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
+const macWebKit = /Mac/.test(navigator.platform) && navigator.vendor === "Apple Computer, Inc.";
 const fileKeys = {
   KeyN: "new-design", KeyT: "new-tab", KeyO: "open", KeyS: "save-copy", KeyW: "close-tab", Comma: "settings",
 };
@@ -2631,8 +2632,11 @@ class Workspace {
       }
       const deleting = (e.key === "Backspace" || e.key === "Delete") && (e.altKey || e.metaKey || e.ctrlKey);
       // WebKit may decide how much to delete before firing beforeinput.
-      if (!deleting && selection.changed && !selection.point && (e.key === "Backspace" || (e.key === "Delete" && !e.shiftKey)))
-        selectCluster(e.key === "Backspace" ? "deleteContentBackward" : "deleteContentForward");
+      const controlDelete = macWebKit && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      const backward = e.key === "Backspace" || (controlDelete && e.key === "h");
+      const forward = !e.shiftKey && (e.key === "Delete" || (controlDelete && e.key === "d"));
+      if (!deleting && selection.changed && !selection.point && (backward || forward))
+        selectCluster(backward ? "deleteContentBackward" : "deleteContentForward");
       const { horizontal, motion, left, extend } = labelMovement(e, deleting);
       if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.changed || !selection.text.includes("\r"))) {
         e.preventDefault();
