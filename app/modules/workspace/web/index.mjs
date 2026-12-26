@@ -5824,7 +5824,13 @@ class Workspace {
         return;
       }
       if (e.detail < 3 || selection?.canvas !== c || !selection.changed || selection.preedit ||
-          selection.point?.edits.length || selection.point?.history || selection.input.hasAttribute("aria-invalid")) return;
+          selection.input.hasAttribute("aria-invalid")) return;
+      if (selection.point?.history) {
+        const click = selection.point.edits.at(-1)?.click;
+        if (click) (click.press ??= {}).all = true;
+        return;
+      }
+      if (selection.point?.edits.length) return;
       // The third press may still have a caret request in flight.
       delete selection.point;
       selection.input.select();

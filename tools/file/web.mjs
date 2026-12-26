@@ -16537,6 +16537,20 @@ async function labelRedoPendingFormat(browser, engine) {
   });
 }
 
+async function labelTripleClickPendingUndo(browser, engine) {
+  await withPendingLabelUndo(browser, engine, async ({ canvas, tab, input, position, text }) => {
+    await canvas.click({ position, clickCount: 3 });
+    await tab.keyboard.type("New");
+    await tab.evaluate(() => window.releaseFormat());
+    await tab.waitForFunction(el => el.value !== "AB test", await input.elementHandle());
+    assert.equal(await input.inputValue(), "New");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await text(), { text: "New", italic: false, textDecoration: "NONE" });
+    console.log(engine, "triple-click while Undo is pending replaces the entire label");
+  });
+}
+
 async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     await canvas.click({ position: await canvas.evaluate(c => {
@@ -23981,6 +23995,7 @@ async function paintOverlap(browser, engine) {
   await switchLabelAtPoint(browser, engine);
   for (const target of ["canvas", "toolbar", "pane"]) await leavePendingLabelSwitch(browser, engine, target);
   await labelTripleClick(browser, engine);
+  await labelTripleClickPendingUndo(browser, engine);
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
   await labelDeletion(browser, engine);
