@@ -1421,6 +1421,13 @@ def verify_case_inspector(product, work):
     assert "native inspector scroll passed" in result, result
     assert "native single line alpha passed" in result, result
 
+    target = work / "path-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-path-label.fig", target / "gold-preview.fig")
+    result = launch(product, target, "path-label", "wait:5500", "light")
+    assert "native path selection passed" in result, result
+
     target = work / "grow-label"
     target.mkdir()
     (target / "welcome.done").touch()

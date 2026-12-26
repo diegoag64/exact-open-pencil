@@ -37,6 +37,15 @@ struct Layer: Decodable {
   let guides: [CanvasGuide]?
   let id, name: String
   let hidden, unpainted, locked, textBox, editableText: Bool?
+  struct LetterPath: Decodable {
+    struct Box: Decodable { let x, y, width, height: CGFloat }
+    struct Point: Decodable { let x, y: CGFloat }
+    let box: Box
+    let points: [Point]
+    let closed: Bool
+    let start: Point
+  }
+  let letterPath: LetterPath?
   let x, y, width, height: CGFloat
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?

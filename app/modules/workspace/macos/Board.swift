@@ -3144,6 +3144,37 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private static let selectionColor = NSColor(srgbRed: 59/255, green: 130/255, blue: 245/255, alpha: 1)
 
+  private func drawLetterPath(_ path: Layer.LetterPath, placement: CGAffineTransform, in pane: Pane) {
+    guard let context = NSGraphicsContext.current?.cgContext, let first = path.points.first else { return }
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.translateBy(x: pane.origin.x, y: pane.origin.y)
+    context.scaleBy(x: pane.scale, y: pane.scale)
+    context.concatenate(placement)
+    let unit = 1 / pane.scale
+    let box = CGRect(x: path.box.x, y: path.box.y, width: path.box.width, height: path.box.height)
+    context.setLineWidth(unit)
+    context.saveGState()
+    context.setAlpha(0.6)
+    context.setLineDash(phase: 0, lengths: [4 * unit, 4 * unit])
+    context.stroke(box)
+    context.restoreGState()
+    context.beginPath()
+    context.move(to: CGPoint(x: first.x, y: first.y))
+    for p in path.points.dropFirst() { context.addLine(to: CGPoint(x: p.x, y: p.y)) }
+    if path.closed { context.closePath() }
+    let arm = 6 * unit
+    context.move(to: CGPoint(x: box.midX - arm, y: box.midY))
+    context.addLine(to: CGPoint(x: box.midX + arm, y: box.midY))
+    context.move(to: CGPoint(x: box.midX, y: box.midY - arm))
+    context.addLine(to: CGPoint(x: box.midX, y: box.midY + arm))
+    context.strokePath()
+    let marker = CGRect(x: path.start.x - arm / 2, y: path.start.y - arm / 2, width: arm, height: arm)
+    context.setFillColor(NSColor.white.cgColor)
+    context.fill(marker)
+    context.stroke(marker)
+  }
+
   private func drawSizeLabel(_ box: CGRect, layer: Layer?, in pane: Pane, delta: CGPoint) {
     let projected = pane.project(box)
     guard max(projected.width, projected.height) >= 10 else { return }
@@ -3370,6 +3401,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           Self.selectionColor.setStroke()
           let border = NSBezierPath()
           let placement = row.transform(at: box.origin)
+          if selection.count == 1, selection.contains(row.id), let path = row.letterPath {
+            drawLetterPath(path, placement: placement, in: pane)
+            continue
+          }
           let stroke: CGFloat = highlighted && row.section == true && !selection.contains(row.id) ? 2 : 1
           if highlighted, let path = row.hoverPath, let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()

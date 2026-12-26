@@ -2478,6 +2478,30 @@ extension Board {
           print("native axis switch committed")
           return
         }
+        if trial == "path-label" {
+          guard let row = state?.rows.first, row.editableText != true else { throw Failure("Path label") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          guard let path = state?.selected?.letterPath, path.points.count >= 65,
+                state?.textTarget == nil, let rep = bitmapImageRepForCachingDisplay(in: bounds)
+            else { throw Failure("Path selection") }
+          cacheDisplay(in: bounds, to: rep)
+          let ratio = CGFloat(rep.pixelsWide) / bounds.width
+          @MainActor func blue(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            let at = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+            for i in -2...2 {
+              for j in -2...2 {
+                if let color = rep.colorAt(x: Int(at.x * ratio) + i, y: Int(at.y * ratio) + j)?.usingColorSpace(.sRGB),
+                   color.blueComponent - color.redComponent > 0.23 { return true }
+              }
+            }
+            return false
+          }
+          guard blue(30, 20), blue(60, 60), blue(50, 40), blue(0, 17), !blue(0, 20), !blue(35, 35)
+            else { throw Failure("Path selection pixels") }
+          print("native path selection passed")
+          return
+        }
         if trial == "grow-label" {
           guard let window, let row = state?.rows.first else { throw Failure("Growing label") }
           apply(["kind": "select", "ids": [row.id]])
