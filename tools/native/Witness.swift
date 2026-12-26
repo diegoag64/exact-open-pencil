@@ -1675,8 +1675,7 @@ extension Board {
           try await check(35, "TITLE", 3)
           guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo preview commit") }
           print("native length previews passed")
-          @MainActor func dragLength(_ i: Int, _ dx: CGFloat, cancel: Bool = false) throws {
-            let field = lengthFields[i]
+          @MainActor func dragField(_ field: StyleField, _ dx: CGFloat, cancel: Bool = false) throws {
             let origin = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
             @MainActor func pointer(_ type: NSEvent.EventType, _ delta: CGFloat) -> NSEvent {
               NSEvent.mouseEvent(with: type, location: CGPoint(x: origin.x + delta, y: origin.y), modifierFlags: [],
@@ -1703,15 +1702,15 @@ extension Board {
             try route(.leftMouseDown, 0)
             guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Drag focus") }
             try route(.leftMouseDragged, 2)
-            guard changedLength == nil else { throw Failure("Drag threshold") }
+            guard changedLength == nil, changedColor == nil else { throw Failure("Drag threshold") }
             try route(.leftMouseDragged, dx + 2)
-            guard changedLength === field else { throw Failure("Drag start") }
+            guard changedLength === field || changedColor === field else { throw Failure("Drag start") }
             if cancel { editor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
             try route(.leftMouseUp, dx + 2)
           }
-          try dragLength(0, 12, cancel: true)
+          try dragField(lengthFields[0], 12, cancel: true)
           try await check(35, "TITLE", 3)
-          try dragLength(0, 12)
+          try dragField(lengthFields[0], 12)
           try await check(36, "TITLE", 3)
           guard state?.textDecorationThickness == 16.45 else { throw Failure("Layer drag") }
           history("undo")
@@ -1721,7 +1720,7 @@ extension Board {
           requestLabelSelection(id, engine: engine, edit: .move("right", false))
           for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
           try await checkRange(37, 2, "TITLE")
-          try dragLength(1, -20)
+          try dragField(lengthFields[1], -20)
           try await checkRange(38, 2, "TITLE")
           guard selectedText?.caseStyle?.textUnderlineOffset == -3.47, state?.textUnderlineOffset == 6.53
             else { throw Failure("Range offset drag") }
@@ -1885,6 +1884,25 @@ extension Board {
           try await check(54, "TITLE", 3)
           guard state?.decorationColor?.a == 0.5 else { throw Failure("Restore opacity") }
           print("native transparent swatch passed")
+          try dragField(channels[3], 70, cancel: true)
+          try await check(54, "TITLE", 3)
+          guard state?.decorationColor?.a == 0.5 else { throw Failure("Canceled alpha drag") }
+          try dragField(channels[3], 70)
+          try await check(55, "TITLE", 3)
+          guard state?.decorationColor?.a == 1 else { throw Failure("Clamped alpha drag") }
+          history("undo")
+          try await check(56, "TITLE", 3)
+          guard state?.decorationColor?.a == 0.5 else { throw Failure("Undo alpha drag") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(56, 2, "TITLE")
+          if channels[1].isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+          try dragField(channels[1], 16)
+          try await checkRange(57, 2, "TITLE")
+          guard colorHex.stringValue == "FF1000", state?.decorationColor?.g == 0,
+                selectedText?.caseStyle?.decorationColor?.a == 0.5 else { throw Failure("Range green drag") }
+          print("native decoration channel drags passed")
           return
         }
         if trial == "small-caps-menu" {

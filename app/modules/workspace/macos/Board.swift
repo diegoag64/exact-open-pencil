@@ -44,7 +44,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     clearHover()
     hand = false
     zoomKey = nil
-    for field in lengthFields { field.cancelDrag() }
+    for field in lengthFields + channels { field.cancelDrag() }
     wheelSteps.removeAll()
     if start != nil { cancelOperation(nil) }
   }
@@ -701,6 +701,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     override var acceptsFirstResponder: Bool {
       (selecting || (!keepsSelection && NSApp.currentEvent?.type != .leftMouseDown)) && super.acceptsFirstResponder
     }
+    var scrubStep: Double = 1
     var scrub: ((Double) -> Void)?
     private var drag: (start: CGFloat, last: CGFloat, distance: CGFloat?)?
     override func resetCursorRects() {
@@ -725,7 +726,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         tracking.distance = (tracking.distance ?? 0) + dx
       }
       drag = tracking
-      if let distance = tracking.distance { scrub?(floor(Double(distance) + 0.5) * 0.5) }
+      if let distance = tracking.distance { scrub?(floor(Double(distance) + 0.5) * scrubStep) }
     }
     override func mouseUp(with event: NSEvent) {
       let moved = drag?.distance != nil
@@ -1470,6 +1471,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       menu.action = #selector(changeUnderline(_:))
       addSubview(menu)
       addSubview(lengthLabels[i])
+      lengthFields[i].scrubStep = 0.5
       lengthFields[i].scrub = { [weak self] delta in
         guard let self, let editor = self.lengthFields[i].currentEditor(),
               let base = self.lengthNumber(i, "*1"),
@@ -1503,6 +1505,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       addSubview(lengthFields[i])
     }
     for (i, channel) in channels.enumerated() {
+      channel.scrub = { [weak self, weak channel] delta in
+        guard let self, let channel, let editor = channel.currentEditor(), let color = self.shownColor else { return }
+        let value = min(i == 3 ? 100 : 255, max(0, self.channelValue(color, i) + delta))
+        editor.string = String(Int(value))
+        self.changedColor = channel
+        self.previewPaint(channel, editor.string)
+      }
       let cell = NumberCell(textCell: "")
       cell.isEditable = true
       cell.isBezeled = true

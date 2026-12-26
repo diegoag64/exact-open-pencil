@@ -1393,6 +1393,7 @@ def verify_case_inspector(product, work):
     assert "native decoration channels passed" in result, result
     assert "native decoration draft pixels passed" in result, result
     assert "native transparent swatch passed" in result, result
+    assert "native decoration channel drags passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "p3-swatch"
