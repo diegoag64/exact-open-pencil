@@ -14788,10 +14788,20 @@ async function pathLabel(browser, engine) {
         graph.updateNode(id, { text: prefix + "שׁ", textDirection: "LTR", derivedTextGlyphs: glyphs });
         return;
       }
+      if (mode === "rtl-tail" || mode === "turned-tail") {
+        const turned = mode === "turned-tail";
+        const glyphs = [2, 0, 0, 3].map((firstCharacter, i) => {
+          const along = [0, 10, 22, 34][i];
+          return { ...current[0], firstCharacter, advance: [10, 12, 12, 10][i],
+            x: turned ? 60 : along, y: turned ? along : 20, rotation: turned ? -Math.PI / 2 : 0 };
+        });
+        graph.updateNode(id, { text: "שׁבA", textDirection: "LTR", derivedTextGlyphs: glyphs });
+        return;
+      }
       if (mode === "rtl" || mode === "mixed-rtl" || mode === "turned-rtl") {
         const prefix = mode === "mixed-rtl" ? "A" : "";
         const glyphs = [10, 20, 2, 2].map((advance, i) => ({
-          ...current[0], advance, firstCharacter: prefix.length + (i ? 0 : 2),
+          ...current[0], advance, rotation: 0, firstCharacter: prefix.length + (i ? 0 : 2),
           x: [0, 10, 30, 32][i], y: 20,
         }));
         if (prefix) glyphs.unshift({ ...glyphs[0], x: -10, firstCharacter: 0 });
@@ -15107,6 +15117,24 @@ async function pathLabel(browser, engine) {
             throw Error("Tamil before descending run " + JSON.stringify([x, hit, range.offset, click]));
         }
         if (String(await window.savedPathOffsets(mixed)) !== "2,3,3,3,1,0") throw Error("Changed mixed offsets");
+        // The logical successor of shin appears before it on the path.
+        for (const mode of ["rtl-tail", "turned-tail"]) {
+          await window.sharedPath(mixed, mode);
+          const turned = mode === "turned-tail", axis = turned ? "y" : "x";
+          const range = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 0, offset: 2 } });
+          const draft = await ask({ op: "draftText", id: mixed, text: "שׁבA", start: 0, end: 2 });
+          for (const { pathQuads } of [range, draft]) {
+            if (pathQuads.length !== 2 || !pathQuads.every(([a, b], i) =>
+                Math.abs(a[axis] - (10 + 12 * i)) < 0.01 && Math.abs(b[axis] - (22 + 12 * i)) < 0.01))
+              throw Error("Short Hebrew selection " + JSON.stringify([mode, pathQuads]));
+          }
+          for (const [along, expected] of [[11, 2], [33, 0], [35, 3], [43, 4]]) {
+            const point = turned ? { x: 61, y: along } : { x: along, y: 19 };
+            const hit = await ask({ op: "textPoint", id: mixed, ...point });
+            if (hit.offset !== expected) throw Error("Hebrew boundary hit " + JSON.stringify([mode, along, hit]));
+          }
+          if (String(await window.savedPathOffsets(mixed)) !== "2,0,0,3") throw Error("Changed Hebrew indices");
+        }
         // The three boxes of shin with a dot span 10..34 in visual order.
         for (const [mode, text, start, offsets] of [
           ["rtl", "שׁב", 0, "2,0,0,0"], ["mixed-rtl", "Aשׁב", 1, "0,3,1,1,1"],

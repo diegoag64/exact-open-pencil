@@ -1296,7 +1296,7 @@ function pathEditorLabel(label) {
   if (!label.textPathData || !glyphs?.length ||
       !glyphs.some((g, i) => i && g.firstCharacter != null && g.firstCharacter === glyphs[i - 1].firstCharacter)) return label;
   const parts = pathGraphemes.segment(label.text);
-  let positions;
+  let storedIndices;
   const boxes = [];
   for (let i = 0; i < glyphs.length;) {
     const start = glyphs[i].firstCharacter;
@@ -1308,10 +1308,10 @@ function pathEditorLabel(label) {
       const part = parts.containing(start);
       const boundary = part.index + part.segment.length;
       const next = j < glyphs.length ? glyphs[j].firstCharacter : boundary;
-      // At a run change the logical successor may appear later on the
-      // path. Require its stored index so we don't split a ligature.
-      if (next > boundary) positions ??= new Map(glyphs.map((g, k) => [g.firstCharacter, k]));
-      const skipped = next > boundary && positions.get(boundary) > j;
+      // The logical successor can lie on either side of the group in
+      // visual order. Require its stored index so we don't split a ligature.
+      if (next > boundary) storedIndices ??= new Set(glyphs.map(g => g.firstCharacter));
+      const skipped = next > boundary && storedIndices.has(boundary);
       const end = skipped ? boundary : next;
       const moving = glyphs.slice(i, j).filter(g => g.advance > 0);
       if (!Number.isInteger(end) || end <= start || end > label.text.length || !moving.length) {
