@@ -634,7 +634,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
-          key(name) && finite(x, y, width, height) && width > 0 && height > 0
+          key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
+          (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
           ? null
           : "invalid";
       case "select":

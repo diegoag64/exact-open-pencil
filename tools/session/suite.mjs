@@ -1571,6 +1571,10 @@ test("create and move an ellipse with undo and redo", () => {
   }
   reject(view, { ...ellipse, width: 0 }, "invalid");
   equal(view.snapshot(), after);
+  for (const [width, height] of [[5000, 100], [100, 5000], [5000, 5000]]) {
+    reject(view, { ...ellipse, width, height }, "invalid");
+    equal(view.snapshot(), after);
+  }
   equal(doc.log(), journal);
   send(view, move(id, 204, 120));
   equal(view.snapshot().rows.at(-1).x, 204);
