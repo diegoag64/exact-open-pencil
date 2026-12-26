@@ -18364,6 +18364,23 @@ async function paintWave(browser, engine) {
   }
   await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
+    // Both cards are red. Only the first has a saved green/blue
+    // effect frame. Neither input may contain that previous result.
+    if (gpu) {
+      const inputs = await tab.evaluate(() => Promise.all(window.waveInputs.map(async bytes => {
+        const bitmap = await createImageBitmap(new Blob([bytes]));
+        try {
+          const surface = document.createElement("canvas");
+          surface.width = bitmap.width;
+          surface.height = bitmap.height;
+          const ctx = surface.getContext("2d");
+          ctx.drawImage(bitmap, 0, 0);
+          return [bitmap.width, bitmap.height, ...ctx.getImageData(40, 20, 1, 1).data];
+        } finally { bitmap.close(); }
+      })));
+      console.log(engine, "wave inputs", inputs);
+      assert.deepEqual(inputs, Array(2).fill([80, 40, 255, 0, 0, 255]), engine + " shader excluded from input");
+    }
     const sizes = await tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
       const [frame] = graph.getChildren(graph.getPages()[0].id);
@@ -18382,7 +18399,17 @@ async function paintWave(browser, engine) {
       assert.ok(sizes[0] && !sizes[1]);
       assert.deepEqual(pixels.slice(0, 2), [[0, 255, 0, 255], [0, 0, 255, 255]]);
     }
-  });
+  }, { install: () => {
+    window.waveInputs = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", ({ data }) => {
+          if (data?.procedural?.input) window.waveInputs.push(data.procedural.input.slice());
+        });
+      }
+    };
+  } });
 }
 
 async function paintShader(browser, engine) {

@@ -290,3 +290,5 @@
 [Inspect the stored ellipse frame](../evidence/0205.md#inspect-the-stored-ellipse-frame) checks stored pixels where an unclipped wave spills past the outline.
 
 [Keep the original frame for a filled rectangle](../evidence/0205.md#keep-the-original-frame-for-a-filled-rectangle) compares rasterizer and saved bytes across the worker boundary.
+
+[Exclude a saved effect frame from its own input](../evidence/0205.md#exclude-a-saved-effect-frame-from-its-own-input) checks both layer inputs before rasterization.

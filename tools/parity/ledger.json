@@ -537,9 +537,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::the input leaves out the Shader effect itself",
       "owner": "0205",
-      "expected": "the input leaves out the Shader effect itself",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Both 80 × 40 Wave inputs have a red center, including the rectangle with a saved green and blue frame, with WebGPU",
+      "evidence": "evidence/0205.md#exclude-a-saved-effect-frame-from-its-own-input",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.replace-layer",
