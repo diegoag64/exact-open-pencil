@@ -2320,6 +2320,13 @@ extension Board {
           requestLabelSelection(id, engine: engine, edit: .move("right", false))
           for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
           try await checkRange(104, 2, "TITLE")
+          @MainActor func draftHeight() throws {
+            lengthFields[heightField].selectText(nil)
+            guard let field = lengthFields[heightField].currentEditor() as? NSTextView else { throw Failure("Height focus") }
+            field.insertText("200%", replacementRange: field.selectedRange())
+            guard heightMenu.isEnabled else { throw Failure("Height menu disabled") }
+          }
+          try draftHeight()
           heightMenu.selectItem(at: 0)
           _ = heightMenu.sendAction(heightMenu.action, to: heightMenu.target)
           try await checkRange(105, 2, "TITLE")
@@ -2331,10 +2338,15 @@ extension Board {
           guard selectedText?.caseStyle?.lineHeight?.value == 30,
                 lengthFields[heightField].stringValue == "30px" else { throw Failure("Range Fixed") }
           clearSelectedText()
+          try draftHeight()
           heightMenu.selectItem(at: 0)
           _ = heightMenu.sendAction(heightMenu.action, to: heightMenu.target)
           try await check(107, "TITLE", 3)
-          guard state?.lineHeight == nil else { throw Failure("Layer Auto") }
+          window.makeFirstResponder(self)
+          try await check(107, "TITLE", 3)
+          guard state?.lineHeight == nil, lengthFields[heightField].currentEditor() == nil
+            else { throw Failure("Layer Auto after draft") }
+          print("native height draft discarded")
           history("undo")
           try await check(108, "TITLE", 3)
           guard state?.lineHeight?.value == 143 else { throw Failure("Layer Auto Undo") }

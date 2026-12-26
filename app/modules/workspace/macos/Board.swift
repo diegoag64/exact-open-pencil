@@ -1103,6 +1103,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard heightChoices.indices.contains(i), !sender.isHidden, sender.isEnabled,
           !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
           let id = state?.textTarget else { inspectTypography(); return }
+    discardLengthDraft(heightField)
     applyTypography("lineHeightMode", .choice(heightChoices[i]), id: id)
   }
   private let textLengthIcons = (0..<2).map { _ in NSImageView() }
@@ -1348,6 +1349,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if let style = styleRange?.caseStyle { return i == 0 ? style.textDecorationThickness : style.textUnderlineOffset }
     return layerLength(i)
   }
+  // A popup can leave the editor active. A later blur must not apply
+  // its stale draft over an explicit choice.
+  private func discardLengthDraft(_ i: Int) {
+    guard lengthFields[i].currentEditor() != nil else { return }
+    changedLength = nil
+    if styleRange != nil { finishRangeLength(i, text: "", resume: true) }
+    else { lengthFields[i].abortEditing() }
+  }
   private func finishRangeLength(_ i: Int, text: String, resume: Bool) {
     guard let range = styleRange else { return }
     let value = changedLength === lengthFields[i] ? lengthNumber(i, text) : nil
@@ -1410,13 +1419,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       applyTypography("decorationSkipInk", .flag(skipInk.state == .on), id: id)
     } else if let i = lengthModes.firstIndex(where: { $0 === sender }) {
       let automatic = lengthModes[i].indexOfSelectedItem == 0
-      // A popup can keep the shared field editor alive. Discard its
-      // draft so a later blur cannot overwrite this explicit choice.
-      if lengthFields[i].currentEditor() != nil {
-        changedLength = nil
-        if styleRange != nil { finishRangeLength(i, text: "", resume: true) }
-        else { lengthFields[i].abortEditing() }
-      }
+      discardLengthDraft(i)
       guard let metrics = selectedText?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else {
         inspectTypography()
         return
@@ -1503,7 +1506,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
     }
     heightMenu.keepsSelection = caseMenu.keepsSelection
-    heightMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
+    heightMenu.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == heightField)
     if let mode = style?.lineHeightMode ?? state?.lineHeightMode,
        let i = heightChoices.firstIndex(of: mode), i < heightMenu.numberOfItems {
       heightMenu.selectItem(at: i)
