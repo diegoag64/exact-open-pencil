@@ -642,7 +642,7 @@ component App:
   action updateSplit(value: bool):
     splitEnabled = value
   derive editorAvailable = !browsing && historyState != "tour"
-  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour"
+  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…"
   action setFileLabels(value: string):
     fileLabels = value
   derive saveCopyLabel = part(fileLabels, 7)
@@ -651,6 +651,7 @@ component App:
     EditorCommand(id="new-tab", group="File", label=pickerTitle, keys="Cmd + T", enabled=editorAvailable),
     EditorCommand(id="open", group="File", label=homeOpenLabel, keys="Cmd + O", enabled=editorAvailable),
     EditorCommand(id="save-copy", group="File", label=saveCopyLabel, keys="Cmd + S", enabled=editorAvailable),
+    EditorCommand(id="save-as", group="File", label=part(fileLabels, 9), keys="Cmd + Shift + S", enabled=editorAvailable),
     EditorCommand(id="close-tab", group="File", label=part(fileLabels, 3), keys="Cmd + W", enabled=editorAvailable),
     EditorCommand(id="previous-tab", group="File", label=part(fileLabels, 4), keys="Ctrl + Shift + Tab", enabled=editorAvailable),
     EditorCommand(id="next-tab", group="File", label=part(fileLabels, 5), keys="Ctrl + Tab", enabled=editorAvailable),
@@ -807,7 +808,7 @@ component App:
         newTab()
       elif id == "open":
         chooseFile()
-      elif id == "save-copy":
+      elif id == "save-copy" || id == "save-as":
         save()
       elif id == "close-tab":
         closeActive()
@@ -1008,6 +1009,8 @@ component App:
     elif id == "open":
       chooseFile()
     elif id == "save-copy" && editorAvailable:
+      save()
+    elif id == "save-as" && editorAvailable && !closePromptOpen && !settingsOpen && !paletteOpen && welcomeMode == "":
       save()
     elif id == "close-tab" && active != "":
       closeActive()
@@ -1311,7 +1314,11 @@ component App:
                           text(checkedViews.includes(item.id) ? `✓  ${item.label}` : item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                       else:
                         button(style=[Tool], background-color=(item.enabled && focusedMenuItem == item.id ? "primary" : "panel"), width=218, flex-shrink=0, flex-direction=(mirrored ? "row-reverse" : "row"), role="menuitem", color=(!item.enabled ? "muted" : focusedMenuItem == item.id ? "on.primary" : "surface"), focus=markMenuItem(item.id), blur=markMenuItem(""), disabled=(!item.enabled), autofocus=(menu.enabled.indexOf(item.id) == 0), id=`command-${item.id}`, keydown=moveInMenu(menu.id, item.id), press=chooseMenuItem(menu.id, item.id), testId=(menu.id == "view" || menu.id == "help" ? item.id : `${menu.id}-${item.id}`), popovertarget=`${menu.id}-actions`, popovertargetaction="hide"):
-                          text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                          if item.id == "save-as":
+                            text(item.label, flex=1, min-width=0, overflow-wrap="anywhere", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
+                            text(item.keys.split("Cmd").join(commandKey == "Meta" ? "Cmd" : "Ctrl"), aria-hidden=true, white-space="nowrap", font-size=12)
+                          else:
+                            text(item.label, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             button(tabindex=0, style=[Tool], press=insert, disabled=browsing, background-color=(browsing ? "panel" : "panel.field"), color=(browsing ? "muted" : "surface"), id="toolbar-insert", focus=markToolbar("toolbar-insert"), blur=markToolbar(""), testId="insert"):
               text(`+ ${rectangleLabel}`, white-space="nowrap", direction=(language == "ar" ? "rtl" : "ltr"))
             for item in editCommands key=item.id:
