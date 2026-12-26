@@ -19236,7 +19236,7 @@ async function labelLists(browser, engine) {
     await tab.keyboard.press("Tab");
     await ready(2);
     assert.equal(await input.evaluate(el => el.selectionStart), 14);
-    assert.equal(await button("Bulleted list").getAttribute("aria-pressed"), "true");
+    await choices.locator('[value="UNORDERED"][aria-pressed="true"]').waitFor();
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
     await button("Numbered list").click();
@@ -19251,7 +19251,26 @@ async function labelLists(browser, engine) {
     await tab.getByTestId("undo").click();
     await ready(6);
     assert.equal(await button("Numbered list").getAttribute("aria-pressed"), "true");
-    console.log(engine, "mixed lists, caret, immediate Tab, layer numbering, hanging markers and Undo");
+    await button("No list").click();
+    await ready(7);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op !== "draftMove") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeList = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("End");
+    await tab.waitForFunction(() => !!window.resumeList);
+    await button("Bulleted list").click({ timeout: 3000 });
+    await tab.keyboard.press("Tab");
+    await tab.evaluate(() => window.resumeList());
+    await tab.locator('[data-revision="9"][aria-busy="false"]').waitFor({ timeout: 5000 });
+    await input.waitFor();
+    console.log(engine, "mixed lists, caret, immediate and queued Tab, layer numbering, hanging markers and Undo");
   });
 }
 

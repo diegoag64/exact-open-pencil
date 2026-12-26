@@ -206,7 +206,7 @@ function labelChanges(label, value) {
 // Tab must decide synchronously whether to let the browser move focus.
 // Use the same paragraph edits as the worker for lines still in the draft.
 function inLabelList(label, paragraphs) {
-  if (label.pendingList || label.point?.edits.some(edit => ["numbers", "bullets"].includes(edit.toggle))) return true;
+  if (label.pendingList || label.point?.edits.some(edit => ["numbers", "bullets", "listType"].includes(edit.toggle))) return true;
   if (!paragraphs) return false;
   if (!label.changed || label.point) return true;
   const { value, selectionStart: start, selectionEnd: end } = label.input;
