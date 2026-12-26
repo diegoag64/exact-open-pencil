@@ -14776,6 +14776,19 @@ async function pathLabel(browser, engine) {
     await tab.exposeFunction("sharedPath", (id, mode) => tab.workers().at(-1).evaluate(({ id, mode }) => {
       const graph = self.viewportTestGraph();
       const current = graph.getNode(id).derivedTextGlyphs;
+      if (mode === "rtl" || mode === "mixed-rtl" || mode === "turned-rtl") {
+        const prefix = mode === "mixed-rtl" ? "A" : "";
+        const glyphs = [10, 20, 2, 2].map((advance, i) => ({
+          ...current[0], advance, firstCharacter: prefix.length + (i ? 0 : 2),
+          x: [0, 10, 30, 32][i], y: 20,
+        }));
+        if (prefix) glyphs.unshift({ ...glyphs[0], x: -10, firstCharacter: 0 });
+        if (mode === "turned-rtl") {
+          for (const g of glyphs) Object.assign(g, { x: 60, y: g.x, rotation: -Math.PI / 2 });
+        }
+        graph.updateNode(id, { text: prefix + "שׁב", derivedTextGlyphs: glyphs });
+        return;
+      }
       if (mode === "wide-first" || mode === "wide-last" || mode === "prefixed") {
         const advances = mode === "wide-last" ? [2, 2, 20, 10] : [20, 2, 2, 10];
         const glyphs = advances.map((advance, i) => ({
@@ -15006,6 +15019,22 @@ async function pathLabel(browser, engine) {
         for (const [x, expected] of [[-2, 1], [10.5, 1], [13.5, 3]]) {
           const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
           if (hit.offset !== expected) throw Error("Prefixed path hit " + JSON.stringify([x, hit]));
+        }
+        // The three boxes of shin with a dot span 10..34 in visual order.
+        for (const [mode, start, offsets] of [
+          ["rtl", 0, "2,0,0,0"], ["mixed-rtl", 1, "0,3,1,1,1"], ["turned-rtl", 0, "2,0,0,0"],
+        ]) {
+          await window.sharedPath(mixed, mode);
+          const turned = mode === "turned-rtl", axis = turned ? "y" : "x";
+          for (const [along, expected, edge] of [[23.5, start, 34], [20.5, start + 2, 10], [33, start, 34]]) {
+            const point = turned ? { x: 61, y: along } : { x: along, y: 19 };
+            const hit = await ask({ op: "textPoint", id: mixed, ...point });
+            const range = await ask({ op: "selectText", id: mixed, point: { ...point, word: false } });
+            if (hit.offset !== expected || range.offset !== expected || range.anchor !== expected ||
+                ![hit.top, hit.bottom, range.pathCaret.from, range.pathCaret.to].every(p => Math.abs(p[axis] - edge) < 0.01))
+              throw Error("Descending path click " + JSON.stringify([mode, along, hit, range]));
+          }
+          if (String(await window.savedPathOffsets(mixed)) !== offsets) throw Error("Changed descending offsets");
         }
         const missing = await open(new Uint8Array(absent).buffer);
         if (!missing.images?.length || await ask({ op: "textPoint", id: missing.rows[0].id, x: 90, y: 10 }) !== "Invalid text point")

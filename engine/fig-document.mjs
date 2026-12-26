@@ -1,3 +1,5 @@
+import { pathTextSelectionQuads } from "../node_modules/@open-pencil/core/dist/text/path/caret.js";
+import { fontVerticalMetricsSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
@@ -1064,13 +1066,13 @@ function moveText(editor, text, position, allowRange = false) {
   }
 }
 
-function selectionInk(editor, label) {
+function selectionInk(editor, label, pointCaret) {
   const range = editor.hasSelection();
   if (!label.textPathData) return { caret: range ? null : editor.getCaretRect(), rects: editor.getSelectionRects() };
   // Path quads and caret endpoints are local to the same label as the raster.
   // A selection beyond the last visible glyph has no quads. Only a
   // missing caret means Core could not resolve the underlying metrics.
-  const pathCaret = editor.getPathCaret();
+  const pathCaret = pointCaret ?? editor.getPathCaret();
   if (!pathCaret) throw Error("Invalid text selection");
   return { caret: null, rects: [], pathCaret: range ? null : pathCaret,
     pathQuads: range ? editor.getPathSelectionQuads() : [] };
@@ -1332,7 +1334,13 @@ function placeTextCursor(editor, label, local, word = false) {
   // Core's word scanner indexes the string directly. Never pass it
   // an interior box coordinate.
   if (word) return editor.selectWord(Math.floor(editor.caretIndex));
-  if (!label.textPathData || editor.caretIndex === label.text.length) return;
+  if (!label.textPathData) return;
+  const descending = descendingPathHit(label, local);
+  if (descending) {
+    editor.state.cursor = descending.offset;
+    return descending.caret;
+  }
+  if (editor.caretIndex === label.text.length) return;
   const offset = editor.caretIndex;
   const parts = pathGraphemes.segment(label.text);
   const part = parts.containing(offset);
@@ -1361,9 +1369,42 @@ function pathClusterHit(editor, part, local) {
   const quads = editor.getPathSelectionQuads();
   editor.state.selectionAnchor = null;
   editor.state.cursor = cursor;
+  const { trailing, gap } = measurePathHit(quads, local);
+  return { offset: trailing ? end : start, count: quads.length, gap };
+}
+
+// Core ends a box at its visual neighbour's index. In a descending
+// run that can leave a box empty or make it cover unrelated text.
+// Measure in visual order, then map the selected edge back to UTF-16.
+function descendingPathHit(label, local) {
+  const glyphs = label.derivedTextGlyphs;
+  if (!glyphs?.some((g, i) => i && g.firstCharacter < glyphs[i - 1].firstCharacter)) return;
+  const metrics = fontVerticalMetricsSync(label.fontFamily, faceStyleKey(label));
+  if (!metrics || glyphs.some(g => !Number.isInteger(g.firstCharacter) || !Number.isFinite(g.advance))) return;
+  const moving = glyphs.filter(g => g.advance > 0);
+  const visual = moving.map((g, firstCharacter) => ({ ...g, firstCharacter }));
+  const quads = pathTextSelectionQuads(visual, visual.length, 0, visual.length, metrics);
+  const { index } = measurePathHit(quads, local);
+  if (index < 0) return;
+  const start = moving[index].firstCharacter;
+  let i = index, j = index + 1;
+  while (i && moving[i - 1].firstCharacter === start) i--;
+  while (j < moving.length && moving[j].firstCharacter === start) j++;
+  if (j - i < 2 || !(moving[i - 1]?.firstCharacter > start || moving[j]?.firstCharacter < start)) return;
+  const part = pathGraphemes.segment(label.text).containing(start);
+  if (part?.index !== start) return;
+  const end = start + part.segment.length;
+  if (glyphs.some(g => g.firstCharacter > start && g.firstCharacter < end)) return;
+  const { trailing } = measurePathHit(quads.slice(i, j), local);
+  const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
+  return { offset: trailing ? start : end, caret: { from, to } };
+}
+
+function measurePathHit(quads, local) {
   // Measure along the path, not across the chord joining its ends.
   let length = 0, hit = 0, nearest = Infinity;
-  for (const [a, b, , d] of quads) {
+  let index = -1;
+  for (const [i, [a, b, , d]] of quads.entries()) {
     const width = Math.hypot(b.x - a.x, b.y - a.y);
     const height = Math.hypot(d.x - a.x, d.y - a.y);
     if (!width || !height) continue;
@@ -1373,11 +1414,12 @@ function pathClusterHit(editor, part, local) {
     const gap = Math.hypot(Math.max(0, -along, along - width), Math.max(0, -up, up - height));
     if (gap < nearest) {
       nearest = gap;
+      index = i;
       hit = length + Math.max(0, Math.min(width, along));
     }
     length += width;
   }
-  return { offset: hit < length / 2 ? start : end, count: quads.length, gap: nearest };
+  return { trailing: hit >= length / 2, gap: nearest, index };
 }
 
 // Measure against the live paragraph used during editing. Saved glyphs can
@@ -1410,10 +1452,10 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
         placeTextCursor(editor, label, local, true);
         return { id, offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
       }
-      placeTextCursor(editor, label, local);
+      const pointCaret = placeTextCursor(editor, label, local);
       if (label.textPathData) {
         // Missing font metrics must never fall back to a flat paragraph.
-        const path = editor.getPathCaret();
+        const path = pointCaret ?? editor.getPathCaret();
         if (!path) throw Error("Invalid text point");
         return { id, offset: editor.caretIndex,
           top: geometry.toWorld(label, path.to), bottom: geometry.toWorld(label, path.from) };
@@ -1501,6 +1543,7 @@ export async function dispatch(message, rasterizer) {
       editor.setRenderer(renderer);
       try {
         editor.start(pathEditorLabel(node));
+        let pointCaret;
         if (message.point !== undefined) {
           const { x, y, word, anchor } = message.point ?? {};
           if (message.position !== undefined || !Number.isFinite(x) || !Number.isFinite(y) ||
@@ -1511,7 +1554,7 @@ export async function dispatch(message, rasterizer) {
           if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
           if (word) placeTextCursor(editor, node, local, true);
           else {
-            placeTextCursor(editor, node, local);
+            pointCaret = placeTextCursor(editor, node, local);
             editor.state.selectionAnchor = anchor ?? editor.caretIndex;
           }
         } else if (message.position === undefined) editor.selectAll();
@@ -1526,7 +1569,7 @@ export async function dispatch(message, rasterizer) {
         return { text: node.text, plain, direction: node.textDirection,
           textLink: textLinkAt(node, offset), caseStyle: await caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
           offset: editor.caretIndex, anchor: anchorIndex,
-          ...selectionInk(editor, node), axes: [a, b, c, d, tx, ty] };
+          ...selectionInk(editor, node, pointCaret), axes: [a, b, c, d, tx, ty] };
       } finally {
         editor.stop();
       }
