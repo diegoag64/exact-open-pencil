@@ -534,6 +534,8 @@ struct Snapshot: Decodable {
   struct Paragraph: Decodable { let listType: String }
   let listParagraphs: [Paragraph]?
   let textTarget: String?
+  let textCase: String?
+  let smallCaps, forcedSmallCaps: Bool?
   let textLink: TextLink?
   let fontIssues: [FontIssue]
   let visit: Int

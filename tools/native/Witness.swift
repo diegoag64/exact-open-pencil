@@ -1385,6 +1385,36 @@ extension Board {
           print("native label selection passed")
           return
         }
+        if trial == "case-inspector" {
+          guard let rows = state?.rows, rows.count == 3, caseMenu.isHidden else { throw Failure("Case layers") }
+          let id = rows[1].id
+          @MainActor func check(_ revision: Int, _ value: String, _ index: Int) async throws {
+            try await settle()
+            layoutSubtreeIfNeeded()
+            guard state?.revision == revision, state?.textTarget == id, state?.textCase == value,
+                  !caseMenu.isHidden, caseMenu.isEnabled, caseMenu.indexOfSelectedItem == index,
+                  caseMenu.item(at: 4)?.isEnabled == false, caseMenu.item(at: 5)?.isEnabled == false,
+                  !caseMenu.frame.intersects(linkField.frame), !caseMenu.frame.intersects(notice.frame)
+                  else { throw Failure("Case menu at revision \(revision)") }
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await check(0, "ORIGINAL", 0)
+          guard caseMenu.itemTitles == ["Original", "Uppercase", "Lowercase", "Title case", "Small caps", "Forced small caps"]
+            else { throw Failure("Case labels") }
+          caseMenu.selectItem(at: 1)
+          guard caseMenu.sendAction(caseMenu.action, to: caseMenu.target) else { throw Failure("Case action") }
+          try await check(1, "UPPER", 1)
+          history("undo")
+          try await check(2, "ORIGINAL", 0)
+          history("redo")
+          try await check(3, "UPPER", 1)
+          apply(["kind": "select", "ids": [String]()])
+          try await settle()
+          layoutSubtreeIfNeeded()
+          guard caseMenu.isHidden else { throw Failure("Case without a label") }
+          print("case inspector passed")
+          return
+        }
         if trial == "link-inspector" {
           guard let window, let rows = state?.rows, rows.count == 3 else { throw Failure("Link layers") }
           let id = rows[1].id

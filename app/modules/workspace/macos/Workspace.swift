@@ -147,6 +147,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       guard let value = formatter?.call(withArguments: [revision, nodes]), value.isString else { return nil }
       return value.toString()
     }
+    if let labels = module.forProperty("textCaseLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureCases(labels)
+    }
     if let labels = module.forProperty("textLinkLabels")?.forProperty(code)?.toArray() as? [String],
        labels.count == 3, let parser = module.forProperty("linkFromInput") {
       board.configureLinks(labels) { value in

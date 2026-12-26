@@ -129,6 +129,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let alignment: NSTextAlignment = arabic && mirrorInterface ? .right : .left
     title.alignment = alignment
     linkLabel.alignment = alignment
+    caseLabel.alignment = alignment
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
     needsLayout = true
@@ -442,6 +443,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private enum InspectorEdit {
     case position(CGPoint)
     case link(String)
+    case textCase(String)
   }
   private var inspectorEdits = [InspectorEdit]()
   private var pendingPosition: CGPoint?
@@ -554,6 +556,39 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let yLabel = NSTextField(labelWithString: "Y")
   private let xField = NSTextField()
   private let yField = NSTextField()
+  private let caseLabel = NSTextField(labelWithString: "Text case")
+  private let caseMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let cases = ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
+  func configureCases(_ labels: [String]) {
+    guard labels.count == cases.count + 1 else { return }
+    caseLabel.stringValue = labels[0]
+    caseMenu.setAccessibilityLabel(labels[0])
+    caseMenu.removeAllItems()
+    caseMenu.addItems(withTitles: Array(labels.dropFirst()))
+    caseMenu.menu?.autoenablesItems = false
+    inspectCase()
+  }
+
+  private func inspectCase() {
+    caseMenu.isEnabled = (!busy || editingInspector) && state?.textTarget != nil
+    guard let value = state?.textCase, let index = cases.firstIndex(of: value),
+          caseMenu.numberOfItems == cases.count else { return }
+    caseMenu.item(at: 4)?.isEnabled = state?.smallCaps == true
+    caseMenu.item(at: 5)?.isEnabled = state?.forcedSmallCaps == true
+    caseMenu.selectItem(at: index)
+  }
+
+  @objc private func changeCase(_ sender: NSPopUpButton) {
+    let index = sender.indexOfSelectedItem
+    guard !closed, !busy || editingInspector, start == nil, !sender.isHidden,
+          selectedText == nil, !measuringLabel, let id = state?.textTarget,
+          cases.indices.contains(index), sender.selectedItem?.isEnabled == true else {
+      inspectCase()
+      return
+    }
+    queueInspector(.textCase(cases[index]), id: id)
+  }
+
   private let linkLabel = NSTextField(labelWithString: "Link")
   private let linkField = NSTextField()
   private let unlink = NSButton()
@@ -951,7 +986,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     unlink.bezelStyle = .accessoryBarAction
     unlink.target = self
     unlink.action = #selector(editLink(_:))
-    for view in [linkLabel, linkField, unlink] as [NSView] { addSubview(view) }
+    caseMenu.target = self
+    caseMenu.action = #selector(changeCase(_:))
+    for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
@@ -997,6 +1034,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     addSubview(restorePanels)
     xField.nextKeyView = yField
     yField.nextKeyView = linkField
+    linkField.nextKeyView = caseMenu
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
@@ -1292,6 +1330,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // during a text selection. Mod+K opens it for the measured range.
     let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false &&
       (rangeLink != nil || (selectedText == nil && !measuringLabel))
+    let showCase = showLink && rangeLink == nil && state?.textCase != nil
+    caseLabel.isHidden = !showCase
+    caseMenu.isHidden = !showCase
     linkLabel.isHidden = !showLink
     linkField.isHidden = !showLink
     unlink.isHidden = !showLink || inspectedLink == nil
@@ -1334,7 +1375,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkLabel.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 18)
       linkField.frame = CGRect(x: left, y: 120 + shift, width: unlink.isHidden ? 170 : 140, height: 24)
       unlink.frame = CGRect(x: left + 143, y: 118 + shift, width: 28, height: 28)
-      notice.frame = CGRect(x: left, y: (showLink ? 156 : 98) + shift, width: 172, height: 160)
+      caseLabel.frame = CGRect(x: left, y: 156 + shift, width: 172, height: 18)
+      caseMenu.frame = CGRect(x: left - 3, y: 177 + shift, width: 176, height: 26)
+      let noticeTop: CGFloat = showCase ? 212 : (showLink ? 156 : 98)
+      notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {
       if panes.isEmpty {
@@ -1847,6 +1891,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       row = state?.selected
       title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     }
+    inspectCase()
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -2497,6 +2542,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           if point != state?.selected?.box.origin {
             try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
           }
+        case .textCase(let value):
+          try await submit(["kind": "formatText", "id": id, "toggle": "case", "layer": true,
+                            "start": 0, "end": 0, "input": value])
         case .link(let input):
           try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
           // Return can leave the shared field editor active. Normalize

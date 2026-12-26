@@ -1369,6 +1369,15 @@ def verify_label_selection(product, work):
     assert "native label selection passed" in result, result
 
 
+def verify_case_inspector(product, work):
+    target = work / "case-inspector"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "case-inspector", "wait:5500", "light")
+    assert "case inspector passed" in result, result
+
+
 def verify_link_inspector(product, work):
     target = work / "link-inspector"
     target.mkdir()
@@ -1396,6 +1405,7 @@ def verify_paint(product, work):
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_checklists(product, work)
     verify_link_inspector(product, work)
+    verify_case_inspector(product, work)
     verify_label_selection(product, work)
     verify_label_links(product, work)
     verify_label_formats(product, work)
