@@ -10,6 +10,7 @@ import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { loadShaderCatalog } from "@open-pencil/core/shaders";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { createSticky } from "@open-pencil/scene-graph/generated";
 import { percentLength, pixelLength } from "@open-pencil/scene-graph/text";
 
 const ck = await getCanvasKit();
@@ -1047,6 +1048,16 @@ for (const [i, [name, fills, strokes, effects, shaders]] of [
   }
 }
 await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).data);
+
+{
+  const doc = new SceneGraph(), { effect, shader } = waveOf();
+  const sticky = createSticky(doc, doc.getPages()[0].id, { text: "Note" });
+  await Bun.write(path + "-plain-sticky.fig", (await figFormat.writeDocument(doc)).data);
+  const effects = [...sticky.effects, effect];
+  doc.images.set(shader.image, posterBytes);
+  doc.updateNode(sticky.id, { effects, pluginData: withShaderPaints(sticky, [], [shader], effects) });
+  await Bun.write(path + "-standin-sticky.fig", (await figFormat.writeDocument(doc)).data);
+}
 
 // A Figma reader sees the saved image in a locked rectangle just
 // above the original layer. OpenPencil restores the effect on import.

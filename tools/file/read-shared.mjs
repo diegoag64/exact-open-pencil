@@ -232,6 +232,33 @@ for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {
   }
 }
 
+// The generated sticky keeps its editable content beneath the image.
+for (const name of ["standin-sticky", "chromium-standin-sticky-1", "chromium-standin-sticky-2",
+  "webkit-standin-sticky-1", "webkit-standin-sticky-2"]) {
+  const data = await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer();
+  const { nodeChanges } = parseFigBuffer(data);
+  const cards = nodeChanges.filter(n => n.name === "Sticky");
+  assert.equal(cards.length, 2, name);
+  const layer = cards.find(n => n.type === "STICKY"), frame = cards.find(n => n.locked);
+  assert.equal(layer.opacity, 0, name);
+  assert.equal(frame.type, "RECTANGLE", name);
+  assert.equal(frame.opacity, 1, name);
+  assert.deepEqual(frame.fillPaints.map(p => p.type), ["IMAGE"], name);
+  assert.deepEqual(frame.parentIndex.guid, layer.parentIndex.guid, name);
+  assert.ok(layer.parentIndex.position < frame.parentIndex.position, name);
+  const graph = await parseFigFile(data);
+  const restored = graph.getChildren(graph.getPages()[0].id).filter(node => node.name === "Sticky");
+  assert.equal(restored.length, 1, name);
+  const [sticky] = restored;
+  assert.equal(sticky.type, "STICKY", name);
+  assert.equal(sticky.opacity, 1, name);
+  assert.equal(graph.getChildren(sticky.id).find(n => n.name === "Text")?.text, "Note", name);
+  const shader = shaderOfEffect(sticky, sticky.effects.at(-1));
+  assert.deepEqual(shader.preset, { components: [{ type: "WaveDistortion" }] }, name);
+  assert.ok(graph.images.get(shader.image)?.length, name);
+  console.log(name, "transparent sticky and restored note");
+}
+
 // Core must resolve both photo references to the original PNG.
 const photoBytes = new Uint8Array(await Bun.file(process.env.CAPTURE + "/overlap-photos.png").arrayBuffer());
 const photoHash = new Bun.CryptoHasher("sha1").update(photoBytes).digest("hex");

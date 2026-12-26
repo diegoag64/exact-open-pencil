@@ -226,10 +226,12 @@ function transformedSection(n) {
         c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
 }
 
-// Both kinds have independent page rasters and move by their saved origin.
+// Page leaves move by their saved origin. A sticky owns its generated
+// text and author as part of one raster, with no child editing.
 // A mask needs its siblings and a path can have a separate layout box.
 function pageLeaf(node) {
   return node?.type === "RECTANGLE" ||
+    (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly && !node.textPathData);
 }
 
@@ -254,7 +256,7 @@ async function open({ name, data }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, text and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, text, sticky notes and pages starting with a frame or section");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.

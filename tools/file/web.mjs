@@ -18750,8 +18750,38 @@ async function paintLegacyImages(browser, engine) {
   }
 }
 
+async function moveSticky(browser, engine, fixture, expected) {
+  await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
+    const { x, y, a, pixels } = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const box = c.getBoundingClientRect();
+      return { x: box.x + e + 60 * a, y: box.y + f + 60 * a, a,
+        pixels: [60, 200].map(x => [...ctx.getImageData(e + x * a, f + 60 * a, 1, 1).data]) };
+    });
+    assert.deepEqual(pixels, expected, engine + " " + fixture);
+    const state = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [sticky] = graph.getChildren(graph.getPages()[0].id);
+      return [sticky.type, sticky.x, sticky.y, graph.getChildren(sticky.id).map(n => [n.text, n.x, n.y])];
+    });
+    const before = await state();
+    await tab.mouse.move(x, y);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 30 * a, y + 20 * a, { steps: 5 });
+    await tab.mouse.up();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    assert.deepEqual(before.slice(0, 3), ["STICKY", 0, 0]);
+    const moved = await state();
+    assert.deepEqual(moved, ["STICKY", 30, 20, before[3]]);
+    console.log(engine, fixture, before, moved);
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await state(), before);
+  }, { disableGPU: true });
+}
+
 async function paintStandins(browser, engine) {
-  for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {
+  for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade", "sticky"]) {
     let name = "standin-" + kind;
     for (const pass of [1, 2]) {
       await withPaintFixture(browser, engine, name, async (_, tab) => {
@@ -19937,6 +19967,8 @@ async function paintOverlap(browser, engine) {
   await paintLiveWave(browser, engine);
   await paintStyledWave(browser, engine);
   await paintShader(browser, engine);
+  await moveSticky(browser, engine, "plain-sticky", [[168, 218, 255, 255], [168, 218, 255, 255]]);
+  await moveSticky(browser, engine, "standin-sticky", [[0, 255, 0, 255], [0, 0, 255, 255]]);
   await paintStandins(browser, engine);
   await paintLegacyImages(browser, engine);
   await paintShaderUpdates(browser, engine);

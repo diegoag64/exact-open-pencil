@@ -705,8 +705,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a sticky drawn through a Shader effect is written transparent under its frame",
       "owner": "0205",
       "expected": "a sticky drawn through a Shader effect is written transparent under its frame",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#keep-a-sticky-note-under-its-saved-wave",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-glass",

@@ -312,3 +312,5 @@
 [Restore the opacity expression from the image](../evidence/0205.md#restore-the-opacity-expression-from-the-image) tracks the difference from Core for scaled opacity.
 
 [Write one image for two legacy names](../evidence/0205.md#write-one-image-for-two-legacy-names) checks both fill references and the ZIP member count.
+
+[Keep a sticky note under its saved Wave](../evidence/0205.md#keep-a-sticky-note-under-its-saved-wave) checks top-level note movement and the transparent FIG layer.
