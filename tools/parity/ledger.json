@@ -622,9 +622,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::the editor stores an ellipse’s frame within the ellipse",
       "owner": "0205",
-      "expected": "the editor stores an ellipse’s frame within the ellipse",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "The 80 × 80 WaveDistortion frame stored for a 40 × 40 ellipse has a transparent corner and an opaque green center before and after reopening with WebGPU",
+      "evidence": "evidence/0205.md#inspect-the-stored-ellipse-frame",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-fill",

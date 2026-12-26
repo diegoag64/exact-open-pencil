@@ -286,3 +286,5 @@
 [Draw 84 shader fills and their settings](../evidence/0205.md#draw-84-shader-fills-and-their-settings) checks known colors, stacks, refused fills and a moving mouse.
 
 [Map seven more pinned shader tests](../evidence/0205.md#map-seven-more-pinned-shader-tests) leaves 29 shader selectors unmeasured.
+
+[Inspect the stored ellipse frame](../evidence/0205.md#inspect-the-stored-ellipse-frame) checks the image before the scene clips it.

@@ -14353,6 +14353,35 @@ async function paintOutlines(browser, engine) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
       const nodes = (await tab.locator(".inspector").innerText()).match(/(\d+) nodes/)[1];
+      // Inspect the stored frame before compositing it over the white
+      // board. A scene clip could otherwise hide opaque corner pixels.
+      const frame = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [board] = graph.getChildren(graph.getPages()[0].id);
+        const ellipse = graph.getChildren(board.id).find(node => node.name === "ELLIPSE bent");
+        const shader = self.testShaderOfEffect(ellipse, ellipse.effects[0]);
+        const bytes = graph.images.get(shader.image);
+        return bytes ? [...bytes] : null;
+      });
+      assert.equal(!!frame, gpu, engine + " ellipse frame availability");
+      if (frame) {
+        const sample = await tab.evaluate(async bytes => {
+          const image = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+          try {
+            const surface = document.createElement("canvas");
+            surface.width = image.width;
+            surface.height = image.height;
+            const ctx = surface.getContext("2d");
+            ctx.drawImage(image, 0, 0);
+            const pixel = at => [...ctx.getImageData(at, at, 1, 1).data];
+            return [image.width, image.height, pixel(4), pixel(40)];
+          } finally { image.close(); }
+        }, frame);
+        console.log(engine, "stored ellipse", round, sample);
+        assert.deepEqual(sample.slice(0, 2), [80, 80]);
+        assert.equal(sample[2][3], 0);
+        assert.deepEqual(sample[3], [0, 255, 0, 255]);
+      }
       const shapes = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         return [0, 1, 2, 3].map(i => [5, 55].map(y => [...ctx.getImageData(
