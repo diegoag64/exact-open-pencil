@@ -1562,6 +1562,15 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   ]));
 }
 
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("TEXT", page, { name: "Fixed underline", text: "AB test", x: 10, y: 10,
+    width: 460, height: 80, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
+    fills: [ink(0, 0, 0)], textDecoration: "UNDERLINE", textDecorationThickness: 2.19,
+    styleRuns: [{ start: 3, length: 4, style: { textDecorationThickness: 8 } }] });
+  await Bun.write(path + "-fixed-underline.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // The ellipsis can resolve to a text boundary without a visible caret.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;

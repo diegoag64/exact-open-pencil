@@ -1418,6 +1418,9 @@ def verify_case_inspector(product, work):
     assert "native named font face passed" in result, result
     assert "native font family passed" in result, result
     assert "native axis switch committed" in result, result
+    assert "native mixed underline normalization and Undo passed" in result, result
+    assert "native relative height after unit step and Undo passed" in result, result
+    assert "native caret underline retyping preserved the layer default" in result, result
     assert "native inspector scroll passed" in result, result
     assert "native single line alpha passed" in result, result
 

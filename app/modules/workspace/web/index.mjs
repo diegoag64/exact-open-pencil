@@ -1277,7 +1277,7 @@ class Workspace {
       };
     };
     this.typography.forEach(bindControl);
-    const applyStyle = (toggle, input, destination) => {
+    const applyStyle = (toggle, input, destination, preview) => {
       const id = this.state?.textTarget;
       if (!id || (this.busy && !this.editing && !this.retainingLabel)) return this.inspectTypography();
       const label = this.textSelection;
@@ -1285,10 +1285,14 @@ class Workspace {
         if (this.typography.includes(destination)) this.formatDestination = destination;
         else label.input.focus({ preventScroll: true });
         if (label === this.textSelection && !label.preedit && !label.linking)
-          return this.formatLabel(label, toggle, undefined, input);
+          return this.formatLabel(label, toggle, undefined, input, preview);
         return;
       }
       const format = { kind: "formatText", id, toggle, layer: true, start: 0, end: 0, input };
+      if (preview?.ready) {
+        this.holdStylePreview(preview);
+        preview.intent = format;
+      }
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
       // Another relative entry can start before the worker replies.
@@ -1588,7 +1592,10 @@ class Workspace {
         drag.distance += dx;
         const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + Math.round(drag.distance) * step)));
         field.value = String(value);
-        draft.changed = draft.mixed || value !== draft.current;
+        const underline = this.lengthInputs.includes(field);
+        draft.changed = draft.mixed || (underline
+          ? field.lengthValue == null || value !== normalizeNumberValue(draft.current)
+          : value !== draft.current);
         this.previewStyle(draft, draft.color ? channelPaint(draft, value) : value);
       };
       field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
@@ -1708,6 +1715,7 @@ class Workspace {
       else hexField.blur();
     };
     const wireNumber = (field, i, axis) => {
+      const underline = this.lengthInputs.includes(field);
       const length = this.textLengthInputs.includes(field);
       const size = field === this.fontSize;
       const lines = field === this.maxLines;
@@ -1722,6 +1730,7 @@ class Workspace {
         const text = field.value.trim();
         const suffix = length ? (text.match(/(?:px|%)$/i)?.[0].toLowerCase() ?? "") : "";
         const source = text.slice(0, text.length - suffix.length);
+        // Relative expressions use the focus-time value, even after a step changes the unit.
         return { ...evaluateNumberExpression(source, { current: draft.current, mixed: draft.mixed, max: size || axis ? max : undefined }), suffix };
       };
       wireScrub(field, min, step);
@@ -1767,14 +1776,23 @@ class Workspace {
         if (draft?.field === field) {
           this.styleDraft = null;
           stopScrub(field, draft);
-          draft.raster?.bitmap.close();
-          if (draft.ready && !this.closed) this.paint();
           const parsed = parse(draft);
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
-            if (axis || length || size || draft.mixed || value !== draft.current || field.lengthValue == null)
-              draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget);
+            const label = draft.label;
+            const nonEmptyRange = label && (label.changed
+              ? label.input.selectionStart !== label.input.selectionEnd
+              : label.text.length > 0);
+            const shouldApply = underline && label
+              ? nonEmptyRange || field.lengthValue == null || value !== normalize(draft.current)
+              : axis || length || size || draft.label || draft.mixed || value !== draft.current || field.lengthValue == null;
+            if (shouldApply)
+              draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget, draft);
+          }
+          if (this.styleCommitPreview !== draft) {
+            draft.raster?.bitmap.close();
+            if (draft.ready && !this.closed) this.paint();
           }
           this.inspectTypography();
         }
@@ -2659,6 +2677,17 @@ class Workspace {
     if (draft.unit) draft.unit = draft.next.unit;
     return this.drawStylePreview(draft);
   }
+  holdStylePreview(draft) {
+    this.releaseStylePreview(false);
+    this.styleCommitPreview = draft;
+  }
+  releaseStylePreview(repaint = true) {
+    const draft = this.styleCommitPreview;
+    if (!draft) return;
+    this.styleCommitPreview = null;
+    draft.raster?.bitmap.close();
+    if (repaint && !this.closed) this.paint();
+  }
   async drawStylePreview(draft) {
     if (draft.drawing || this.busy) return;
     const { label, id, tab, key } = draft;
@@ -2670,25 +2699,27 @@ class Workspace {
       while (current() && draft.next !== undefined) {
         const input = draft.next;
         delete draft.next;
-        // Before the first keystroke the textarea is empty while
-        // the full original text is selected on the canvas.
-        const original = label && !label.changed;
-        const text = original ? label.text : label?.input.value;
-        const result = await this.ask(worker, { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
-          text, changes: original ? undefined : label && labelChanges(label, text), start: original ? 0 : label?.input.selectionStart ?? 0,
-          end: original ? text.length : label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
-        if (!current() || draft.next !== undefined) continue;
-        const raster = (await this.decode(result, true)).get(id);
-        if (!current() || draft.next !== undefined) {
-          raster?.bitmap.close();
-          continue;
+        try {
+          // Before the first keystroke the textarea is empty while
+          // the full original text is selected on the canvas.
+          const original = label && !label.changed;
+          const text = original ? label.text : label?.input.value;
+          const result = await this.ask(worker, { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
+            text, changes: original ? undefined : label && labelChanges(label, text), start: original ? 0 : label?.input.selectionStart ?? 0,
+            end: original ? text.length : label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
+          if (!current() || draft.next !== undefined) continue;
+          const raster = (await this.decode(result, true)).get(id);
+          if (!current() || draft.next !== undefined) {
+            raster?.bitmap.close();
+            continue;
+          }
+          draft.raster?.bitmap.close();
+          Object.assign(draft, { ready: true, raster, box: result.box, caret: result.caret, rects: result.rects });
+          this.paint();
+        } catch (error) {
+          if (current() && draft.next === undefined) this.notice(error.message, true);
         }
-        draft.raster?.bitmap.close();
-        Object.assign(draft, { ready: true, raster, box: result.box, caret: result.caret, rects: result.rects });
-        this.paint();
       }
-    } catch (error) {
-      if (current()) this.notice(error.message, true);
     } finally {
       draft.drawing = false;
     }
@@ -2836,7 +2867,7 @@ class Workspace {
     return !label.pathQuads && (!this.busy || this.retainingLabel) && !label.input.hasAttribute("aria-invalid") &&
       (label.changed || !label.text.includes("\r"));
   }
-  formatLabel(label, toggle, checkAt, input) {
+  formatLabel(label, toggle, checkAt, input, preview) {
     if (label.point) {
       delete label.point.redo;
       label.point.edits.push({ toggle, input });
@@ -2858,6 +2889,10 @@ class Workspace {
     splitLabelTyping(label, !!this.formatDestination);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
     if (input !== undefined) action.input = input;
+    if (preview?.ready) {
+      this.holdStylePreview(preview);
+      action.preview = preview;
+    }
     // Focus can move to the next picker channel before this range
     // edit reaches the worker or its refreshed measurement arrives.
     if (toggle === "decorationColor" && input && input !== "TEXT") {
@@ -2878,7 +2913,7 @@ class Workspace {
     let available = 0;
     try {
       while (label.formats.length && !this.closed) {
-        const { toggle, start, end, value, steps, history, input } = label.formats.shift();
+        const { toggle, start, end, value, steps, history, input, preview } = label.formats.shift();
         if (history) {
           // Never undo a different document action for a no-op toggle.
           if (!available) continue;
@@ -2923,7 +2958,9 @@ class Workspace {
         }
         const revision = this.state.revision;
         try {
-          await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end, input });
+          const intent = { kind: "formatText", id: label.id, toggle, start, end, input };
+          if (preview) preview.intent = intent;
+          await this.applyOnce(intent);
         } finally {
           if (!this.closed && this.state.revision !== revision) {
             available++;
@@ -3026,6 +3063,7 @@ class Workspace {
       this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
+      this.releaseStylePreview();
       const finishSample = this.finishSampleEdit;
       this.finishSampleEdit = null;
       finishSample?.(failure);
@@ -4057,6 +4095,7 @@ class Workspace {
     if (tab.missingImages) message.missingImages = tab.missingImages;
     if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
     const state = await this.ask(this.worker, message);
+    const preview = this.styleCommitPreview?.intent === intent ? this.styleCommitPreview : null;
     delete tab.missingImages;
     let images, decodeError;
     try {
@@ -4074,6 +4113,7 @@ class Workspace {
       return;
     }
     for (const id of state.clearedImages) {
+      if (decodeError && id === preview?.id) continue;
       this.images.get(id)?.bitmap.close();
       this.images.delete(id);
     }
@@ -4102,6 +4142,14 @@ class Workspace {
       tab.selectedGuide = { from, index, revision: state.revision };
     } else if (!keepGuide && (intent || !["zoomPane", "zoomSelection"].includes(request?.op) || state.activePane !== this.state.activePane)) {
       delete tab.selectedGuide;
+    }
+    if (preview && preview === this.styleCommitPreview) {
+      const label = preview.label;
+      if (label?.ready && images.has(preview.id)) {
+        label.raster?.bitmap.close();
+        Object.assign(label, { ready: false, raster: null });
+      }
+      this.releaseStylePreview(false);
     }
     this.update(state);
     if (decodeError) throw decodeError;
@@ -4948,8 +4996,10 @@ class Workspace {
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
-    const draft = this.styleDraft?.ready && this.styleDraft.tab === this.active && this.styleDraft.id === this.state.textTarget &&
-      canvas === this.activeCanvas() ? this.styleDraft : this.textSelection?.canvas === canvas ? this.textSelection : null;
+    const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
+    const draft = style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+      style.label === this.textSelection && canvas === this.activeCanvas()
+      ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
     let outlines = [];
     if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
@@ -6554,6 +6604,7 @@ class Workspace {
   destroy() {
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
+    this.releaseStylePreview(false);
     this.clearTextSelection(false);
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
