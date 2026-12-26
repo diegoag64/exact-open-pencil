@@ -1410,6 +1410,7 @@ def verify_case_inspector(product, work):
     assert "native named features passed" in result, result
     assert "native additional features passed" in result, result
     assert "native font size passed" in result, result
+    assert "native size bounds passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "p3-swatch"

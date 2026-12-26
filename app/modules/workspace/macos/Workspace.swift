@@ -157,7 +157,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         let parsed = result.forProperty("ok")?.toBool() == true ? result.forProperty("value")?.toDouble() : nil
         let number: Double?
         if direction == 0 {
-          guard let parsed, Float(parsed).isFinite else { return nil }
+          guard let parsed, parsed.isFinite else { return nil }
           number = module.forProperty("normalizeNumberValue")?.call(withArguments: [min(maximum ?? .infinity, max(minimum, parsed))])?.toDouble()
         } else {
           let flags = ["shiftKey": modifiers.contains(.shift), "altKey": modifiers.contains(.option)]

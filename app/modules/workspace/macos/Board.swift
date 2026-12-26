@@ -1110,8 +1110,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     applyTypography("textTruncation", .choice(truncationChoices[i]), id: id)
   }
   var evaluateNumber: ((String, Double?, Double, Double?, Double, Int, NSEvent.ModifierFlags) -> Double?)?
+  private var workingSize: Double?
   private var changedLength: NSTextField? {
-    didSet { if changedLength == nil { clearDecorationPreview() } }
+    didSet { if changedLength == nil { workingSize = nil; clearDecorationPreview() } }
   }
   private var decorationPicture: (id: String, picture: (NSImage, CGPoint)?)?
   private var nextDecorationPreview: (toggle: String, value: TypographyValue)?
@@ -1123,6 +1124,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if decorationPicture != nil { decorationPicture = nil; needsDisplay = true }
   }
   private func previewLength(_ index: Int, _ number: Double) {
+    if index == sizeField { workingSize = number }
     nextDecorationPreview = (lengthKeys[index], .fixed(number))
     drawDecorationPreview()
   }
@@ -1208,7 +1210,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return evaluateNumber?(text, inspectedLength(i), 0, nil, 1, direction, modifiers)
     }
     if i == sizeField {
-      return evaluateNumber?(text, inspectedLength(i), 1, 1000, 1, direction, modifiers)
+      let initial = inspectedLength(i)
+      // Relative expressions keep the initial base. Only an invalid draft
+      // steps from the last valid preview instead.
+      if direction != 0, let workingSize, evaluateNumber?(text, initial, 1, 1000, 1, 0, []) == nil {
+        return evaluateNumber?(String(workingSize), initial, 1, 1000, 1, direction, modifiers)
+      }
+      return evaluateNumber?(text, initial, 1, 1000, 1, direction, modifiers)
     }
     if i == lineLimit {
       // The storage limit is not a percentage base for a line count.

@@ -2272,6 +2272,18 @@ extension Board {
           try await check(100, "TITLE", 3)
           guard sizeControl.stringValue == "25" else { throw Failure("Undo size") }
           print("native font size passed")
+          guard lengthNumber(sizeField, "1e39") == 1000, lengthNumber(sizeField, "-1e39") == 1
+            else { throw Failure("Size bounds") }
+          sizeControl.selectText(nil)
+          guard let sizeEditor = sizeControl.currentEditor() as? NSTextView else { throw Failure("Size editor") }
+          sizeEditor.insertText("24", replacementRange: sizeEditor.selectedRange())
+          sizeEditor.insertText("*", replacementRange: NSRange(location: 2, length: 0))
+          sizeEditor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+          guard Double(sizeEditor.string) == 25 else { throw Failure("Incomplete size draft") }
+          sizeEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+          try await check(100, "TITLE", 3)
+          guard workingSize == nil else { throw Failure("Stale size preview") }
+          print("native size bounds passed")
           return
         }
         if trial == "small-caps-menu" {
