@@ -17843,6 +17843,67 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+async function labelUnderline(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const line = tab.getByRole("button", { name: "Underline", exact: true });
+    const style = tab.getByRole("combobox", { name: "Underline style", exact: true });
+    const skip = tab.getByRole("switch", { name: "Skip ink", exact: true });
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 14, f + 40, 95, 16).data].filter((_, i) => i % 4 === 0);
+    });
+    await canvas.click({ position });
+    await line.waitFor();
+    assert.equal(await style.count(), 0);
+    await line.click();
+    await ready(1);
+    assert.equal(await style.inputValue(), "SOLID");
+    assert.equal(await skip.getAttribute("aria-checked"), "true");
+    const solid = await pixels();
+    await style.selectOption("WAVY");
+    await ready(2);
+    const wavy = await pixels();
+    assert.notDeepEqual(wavy, solid);
+    await style.selectOption("DOTTED");
+    await ready(3);
+    const dotted = await pixels();
+    assert.notDeepEqual(dotted, solid);
+    assert.notDeepEqual(dotted, wavy);
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    assert.deepEqual(await pixels(), wavy);
+    await skip.evaluate(el => { el.click(); el.click(); });
+    await ready(6);
+    assert.equal(await skip.getAttribute("aria-checked"), "true");
+    await tab.getByTestId("undo").click();
+    await ready(7);
+    assert.equal(await skip.getAttribute("aria-checked"), "false");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await style.focus();
+    await style.selectOption("DOTTED");
+    await ready(8);
+    await tab.waitForFunction(el => el.value === "DOTTED", await style.elementHandle());
+    await skip.click();
+    await ready(9);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    assert.deepEqual(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const run = n.styleRuns.find(r => r.start === 1);
+      return [n.textDecorationStyle, n.textDecorationSkipInk, run.length, run.style.textDecorationStyle, run.style.textDecorationSkipInk];
+    }), ["WAVY", false, 1, "DOTTED", true]);
+    console.log(engine, "underline style pixels, skip ink queue, undo and range");
+  });
+}
+
 async function labelDecorations(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20330,6 +20391,7 @@ async function paintOverlap(browser, engine) {
   await labelClipboard(browser, engine);
   await mirroredLabel(browser, engine);
   await paintEmoji(browser, engine);
+  await labelUnderline(browser, engine);
   await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);

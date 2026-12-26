@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -859,6 +859,10 @@ class Workspace {
             <button type="button" value="UNDERLINE" aria-pressed="false"><u>U</u></button>
             <button type="button" value="STRIKETHROUGH" aria-pressed="false"><s>S</s></button>
           </div>
+          <div class="underline-options" hidden>
+            <label><span></span><select data-property="decoration-style"></select></label>
+            <button type="button" role="switch" aria-checked="false" data-property="decoration-skip-ink"></button>
+          </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
@@ -1024,19 +1028,22 @@ class Workspace {
     this.caseSelect = this.caseGroup.querySelector("select");
     this.decorations = this.find(".decorations");
     this.decorationButtons = [...this.decorations.querySelectorAll("button")];
-    this.typography = [this.caseSelect, ...this.decorationButtons];
+    this.underlineOptions = this.find(".underline-options");
+    this.underlineStyle = this.underlineOptions.querySelector("select");
+    this.skipInk = this.underlineOptions.querySelector("button");
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, this.skipInk];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
         // WebKit blurs a button on mouse down. Keep the editor active
         // until the click, but let a native popup take focus.
-        if (control === this.caseSelect) control.focus({ preventScroll: true });
+        if (control.matches("select")) control.focus({ preventScroll: true });
         else event.preventDefault();
       };
       control.onkeydown = event => {
         // Enter activates on keydown. Its repeats will reach the
         // textarea after the button returns focus to the selection.
-        if (event.key === "Enter" && control !== this.caseSelect && this.textSelection)
+        if (event.key === "Enter" && control.matches("button") && this.textSelection)
           this.textSelection.decorationEnter = true;
         if (event.key === "Escape" && this.textSelection) {
           event.stopPropagation();
@@ -1066,6 +1073,13 @@ class Workspace {
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
     for (const button of this.decorationButtons) button.onclick = () => applyStyle("decoration", button.value);
+    this.underlineStyle.onchange = () => applyStyle("decorationStyle", this.underlineStyle.value);
+    this.skipInk.onclick = () => {
+      const checked = this.skipInk.getAttribute("aria-checked") !== "true";
+      applyStyle("decorationSkipInk", checked);
+      // A second click can arrive before the worker publishes the first edit.
+      if (this.editing) this.skipInk.setAttribute("aria-checked", String(checked));
+    };
     this.linkGroup = this.find(".text-link");
     this.linkInput = this.linkGroup.querySelector("input");
     this.unlink = this.linkGroup.querySelector("button");
@@ -1486,7 +1500,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.caseGroup.hidden = this.decorations.hidden = true;
+    this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2033,7 +2047,7 @@ class Workspace {
     const { value, selectionStart, selectionEnd } = label.input;
     splitLabelTyping(label);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
-    if (toggle === "link" || toggle === "case" || toggle === "decoration") action.input = input;
+    if (input !== undefined) action.input = input;
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
@@ -2273,6 +2287,10 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
+    const [styleLabel, solid, dotted, wavy, skipInk] = underlineLabels[code];
+    this.underlineOptions.querySelector("span").textContent = styleLabel;
+    this.underlineStyle.replaceChildren(new Option(solid, "SOLID"), new Option(dotted, "DOTTED"), new Option(wavy, "WAVY"));
+    this.skipInk.textContent = skipInk;
     this.decorationButtons.forEach((button, i) => {
       button.title = decorationLabels[code][i];
       button.setAttribute("aria-label", button.title);
@@ -3404,11 +3422,15 @@ class Workspace {
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     for (const control of this.typography) control.disabled = disabled;
+    this.underlineOptions.hidden = this.caseGroup.hidden || style.textDecoration !== "UNDERLINE";
     if (this.caseGroup.hidden) return;
     for (const button of this.decorationButtons)
       button.setAttribute("aria-pressed", String(style.textDecoration === button.value));
-    const pending = this.pendingEdits.findLast(edit => edit.format?.toggle === "case" && edit.format.id === state.textTarget);
-    this.caseSelect.value = pending?.format.input ?? style.textCase;
+    const pending = toggle => this.pendingEdits.findLast(edit =>
+      edit.format?.toggle === toggle && edit.format.id === state.textTarget)?.format.input;
+    this.caseSelect.value = pending("case") ?? style.textCase;
+    this.underlineStyle.value = pending("decorationStyle") ?? style.textDecorationStyle;
+    this.skipInk.setAttribute("aria-checked", String(pending("decorationSkipInk") ?? style.textDecorationSkipInk));
     for (const option of this.caseSelect.options) {
       option.disabled = (option.value === "SMALL_CAPS" && !style.smallCaps) ||
         (option.value === "SMALL_CAPS_FORCED" && !style.forcedSmallCaps);

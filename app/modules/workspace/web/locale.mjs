@@ -434,6 +434,21 @@ const revisionLabels = {
   "zh-CN": ["版本", { other: "个节点" }],
 };
 
+export const underlineLabels = {
+  "en": ["Underline style", "Solid", "Dotted", "Wavy", "Skip ink"],
+  "ar": ["نمط التسطير", "متصل", "منقط", "متموج", "تجنب الأجزاء النازلة"],
+  "de": ["Unterstreichungsstil", "Durchgezogen", "Gepunktet", "Gewellt", "Unterlängen aussparen"],
+  "es": ["Estilo de subrayado", "Continuo", "Punteado", "Ondulado", "Omitir trazos"],
+  "fr": ["Style du soulignement", "Plein", "Pointillé", "Ondulé", "Éviter les jambages"],
+  "it": ["Stile della sottolineatura", "Continuo", "Punteggiato", "Ondulato", "Salta discendenti"],
+  "ja": ["下線のスタイル", "実線", "点線", "波線", "ディセンダーを避ける"],
+  "ko": ["밑줄 스타일", "실선", "점선", "물결선", "글자 겹침 피하기"],
+  "pl": ["Styl podkreślenia", "Ciągłe", "Kropkowane", "Faliste", "Pomijaj wydłużenia"],
+  "pt-BR": ["Estilo do sublinhado", "Contínuo", "Pontilhado", "Ondulado", "Pular descendentes"],
+  "ru": ["Стиль подчёркивания", "Сплошное", "Точечное", "Волнистое", "Обходить выносные элементы"],
+  "zh-CN": ["下划线样式", "实线", "点线", "波浪线", "避开下伸部分"],
+};
+
 export const decorationLabels = {
   "en": ["Underline", "Strikethrough"],
   "ar": ["تسطير", "يتوسطه خط"],
