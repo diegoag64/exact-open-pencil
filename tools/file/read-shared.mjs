@@ -148,13 +148,14 @@ for (const engine of ["chromium", "webkit"]) {
 }
 
 // Inspect the records Figma sees as well as the graph restored by Core.
+import { linearVariableExpression } from "./packages/fig/src/node-change/variable/expression.ts";
 import { parseFigBuffer } from "@open-pencil/fig";
 import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
 import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
 
 await initCodec();
-for (const kind of ["plain", "glass", "bound"]) {
+for (const kind of ["plain", "glass", "bound", "scaled"]) {
   let original;
   for (const name of ["standin-" + kind, ...["chromium", "webkit"].flatMap(engine =>
     [1, 2].map(pass => engine + "-standin-" + kind + "-" + pass))]) {
@@ -188,13 +189,17 @@ for (const kind of ["plain", "glass", "bound"]) {
     assert.ok(bytes?.length);
     original ??= bytes;
     assert.deepEqual(bytes, original, name);
-    if (kind === "bound") {
+    if (kind === "bound" || kind === "scaled") {
       const hasOpacity = row => [...(row.variableConsumptionMap?.entries ?? []),
         ...(row.parameterConsumptionMap?.entries ?? [])].some(entry => entry.variableField === "OPACITY");
       assert.ok(hasOpacity(frame) && !hasOpacity(layer), name);
       assert.ok(layer.variableModeBySetMap?.entries.length);
       assert.deepEqual(frame.variableModeBySetMap, layer.variableModeBySetMap, name);
       const binding = field => graph.variables.get(card.boundVariables[field])?.name;
+      if (kind === "scaled") {
+        assert.equal(linearVariableExpression(layer.effects[1].radiusVar)?.multiplier, 2, name);
+        assert.equal(layer.effects[1].radius, 8, name);
+      }
       assert.equal(binding("opacity"), "Fade", name);
       assert.equal(card.opacity, 0.5, name);
       assert.equal(binding("effects/2/radius"), "Blur", name);

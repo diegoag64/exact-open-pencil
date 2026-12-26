@@ -1038,7 +1038,7 @@ await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).da
 
 // A Figma reader sees the saved image in a locked rectangle just
 // above the original layer. OpenPencil restores the effect on import.
-for (const kind of ["plain", "glass", "bound"]) {
+for (const kind of ["plain", "glass", "bound", "scaled"]) {
   const doc = new SceneGraph(), { effect, shader } = waveOf();
   doc.images.set(shader.image, posterBytes);
   const parent = doc.createNode("FRAME", doc.getPages()[0].id, {
@@ -1052,10 +1052,11 @@ for (const kind of ["plain", "glass", "bound"]) {
   });
   doc.updateNode(card.id, { pluginData: withShaderPaints(card, [], [shader], effects) });
   doc.createNode("RECTANGLE", parent.id, { name: "Below", width: 10, height: 10 });
-  if (kind === "bound") {
+  if (kind === "bound" || kind === "scaled") {
     const tokens = doc.createCollection("Tokens");
     doc.bindVariable(card.id, "opacity", doc.createVariable("Fade", "FLOAT", tokens.id, 50).id);
     doc.bindVariable(card.id, "effects/2/radius", doc.createVariable("Blur", "FLOAT", tokens.id, 4).id);
+    if (kind === "scaled") doc.updateNode(card.id, { variableBindingScales: { "effects/2/radius": 2 } });
     doc.updateNode(card.id, { variableModes: { [tokens.id]: doc.createMode(tokens.id, "Dim") } });
   }
   await Bun.write(path + "-standin-" + kind + ".fig", (await figFormat.writeDocument(doc)).data);

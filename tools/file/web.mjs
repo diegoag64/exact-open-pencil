@@ -18715,10 +18715,19 @@ async function paintWave(browser, engine) {
 }
 
 async function paintStandins(browser, engine) {
-  for (const kind of ["plain", "glass", "bound"]) {
+  for (const kind of ["plain", "glass", "bound", "scaled"]) {
     let name = "standin-" + kind;
     for (const pass of [1, 2]) {
       await withPaintFixture(browser, engine, name, async (_, tab) => {
+        if (kind === "scaled") {
+          const scale = await tab.workers()[0].evaluate(() => {
+            const graph = self.viewportTestGraph();
+            const card = [...graph.getAllNodes()].find(node => node.name === "Card");
+            return [card.variableBindingScales, card.effects[2].radius];
+          });
+          console.log(engine, "scaled shadow", pass, scale);
+          assert.deepEqual(scale, [{ opacity: 0.01, "effects/2/radius": 2 }, 8], engine + " restored shadow scale");
+        }
         name = engine + "-standin-" + kind + "-" + pass;
         await tab.getByTestId("insert").click();
         await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();

@@ -164,12 +164,28 @@ def restore_effect_indexes(script):
   let alias = (variableId) => variableAlias(context.graph, variableId, context.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
     if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
-    script.write_text(source.replace(anchor, anchor + """
+    source = source.replace(anchor, anchor + """
   if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
     const positions = node2.effects.flatMap((effect, i) =>
       effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);
     indexes = indexes.map(i => i === null ? null : positions[i] ?? null);
-  }"""))
+  }""")
+    # Fig shifts variable IDs when inserting baked effects, but leaves
+    # their multipliers at the raw record positions. Shift both maps
+    # together in the same update, including for lazily loaded pages.
+    shifts = {
+        "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;":
+            "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
+        "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3);":
+            "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3); scales = withEffectBindingsShifted(scales, at3);",
+        "effects: effects2,\n      boundVariables: boundVariables2,":
+            "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
+    }
+    for lookup, replacement in shifts.items():
+        if source.count(lookup) != 1:
+            raise ValueError("Check Fig's restored shader bindings: " + lookup)
+        source = source.replace(lookup, replacement)
+    script.write_text(source)
 
 
 def bundle(work, engine, fixed, entry, output):
