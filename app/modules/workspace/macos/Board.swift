@@ -616,12 +616,30 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     default: return i == 0 ? state?.textDecorationThickness : state?.textUnderlineOffset
     }
   }
-  private func lengthNumber(_ i: Int, _ text: String, direction: Int = 0) -> Double? {
+  // Option+Up can become two paragraph commands. Handle arrows in
+  // this field's own editor before AppKit translates them.
+  private final class LengthEditor: NSTextView {
+    var step: ((Int, NSEvent.ModifierFlags) -> Void)?
+    override func keyDown(with event: NSEvent) {
+      guard event.keyCode == 125 || event.keyCode == 126,
+            event.modifierFlags.isDisjoint(with: [.control, .command]), !hasMarkedText(), let step
+        else { super.keyDown(with: event); return }
+      step(event.keyCode == 126 ? 1 : -1, event.modifierFlags)
+    }
+  }
+  private final class LengthCell: NSTextFieldCell {
+    let editor = LengthEditor()
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+      editor.isFieldEditor = true
+      return editor
+    }
+  }
+  private func lengthNumber(_ i: Int, _ text: String, direction: Int = 0, modifiers: NSEvent.ModifierFlags = []) -> Double? {
     guard let metrics = state?.automaticUnderline else { return nil }
     let fixed = layerLength(i)
     let auto = i == 0 ? metrics.thickness : metrics.offset
     return evaluateLength?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000,
-                           direction, NSApp.currentEvent?.modifierFlags ?? [])
+                           direction, modifiers)
   }
   func controlTextDidEndEditing(_ notification: Notification) {
     guard let field = notification.object as? NSTextField,
@@ -662,6 +680,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if sender === skipInk {
       applyTypography("decorationSkipInk", .flag(skipInk.state == .on), id: id)
     } else if let i = lengthModes.firstIndex(where: { $0 === sender }) {
+      // A popup can keep the shared field editor alive. Discard its
+      // draft so a later blur cannot overwrite this explicit choice.
+      if lengthFields[i].currentEditor() != nil {
+        changedLength = nil
+        lengthFields[i].abortEditing()
+      }
       guard let metrics = selectedText?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else {
         inspectTypography()
         return
@@ -1169,6 +1193,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       menu.action = #selector(changeUnderline(_:))
       addSubview(menu)
       addSubview(lengthLabels[i])
+      let cell = LengthCell(textCell: "")
+      cell.isEditable = true
+      cell.isBezeled = true
+      cell.drawsBackground = true
+      cell.editor.step = { [weak self, weak editor = cell.editor] direction, modifiers in
+        guard let self, let editor, let value = self.lengthNumber(i, editor.string, direction: direction,
+                                                                modifiers: modifiers) else { return }
+        editor.string = String(value)
+        editor.selectAll(nil)
+        self.changedLength = self.lengthFields[i]
+      }
+      lengthFields[i].cell = cell
       lengthFields[i].delegate = self
       lengthFields[i].lineBreakMode = .byClipping
       lengthFields[i].baseWritingDirection = .leftToRight

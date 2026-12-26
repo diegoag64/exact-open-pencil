@@ -1569,6 +1569,35 @@ extension Board {
           try typeLength(0, "/2")
           try await check(26, "TITLE", 3)
           guard state?.textDecorationThickness == 5 else { throw Failure("Queued relative length") }
+          lengthFields[0].selectText(nil)
+          guard let number = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Arrow focus") }
+          @MainActor func arrow(_ flags: NSEvent.ModifierFlags, _ up: Bool, _ expected: Double) throws {
+            let key = up ? "\u{f700}" : "\u{f701}"
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags.union([.numericPad, .function]),
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+              characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: up ? 126 : 125)
+              else { throw Failure("Arrow event") }
+            number.keyDown(with: event)
+            guard Double(number.string) == expected else { throw Failure("Arrow expected \(expected), got \(number.string)") }
+          }
+          try arrow(.shift, true, 10)
+          try arrow(.option, false, 9.95)
+          try arrow([.shift, .option], true, 10.45)
+          number.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          try await check(27, "TITLE", 3)
+          guard state?.textDecorationThickness == 10.45 else { throw Failure("Modified arrow commit") }
+          lengthFields[0].selectText(nil)
+          guard let stale = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Mode focus") }
+          stale.insertText("9", replacementRange: stale.selectedRange())
+          chooseLength(0, 0)
+          try await check(28, "TITLE", 3)
+          window.makeFirstResponder(self)
+          try await check(28, "TITLE", 3)
+          guard state?.textDecorationThickness == nil, lengthFields[0].currentEditor() == nil,
+                lengthModes[0].indexOfSelectedItem == 0 else { throw Failure("Auto after draft") }
+          history("undo")
+          try await check(29, "TITLE", 3)
+          guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo explicit Auto") }
           print("native typed lengths passed")
           return
         }
