@@ -312,22 +312,36 @@ export function createVectorController(editor) {
     if (node.vectorNetwork.regions.length > 0) return false;
     const runs = strokeRuns(node.vectorNetwork.segments);
     if (runs.length !== 1 || runs[0].closed) return false;
-    if (runs[0].segments.some((i) => {
-      const seg = node.vectorNetwork.segments[i];
-      return seg.start === seg.end;
-    })) {
-      return false;
+    const [run] = runs;
+    const order = [run.start];
+    for (const segIndex of run.segments) {
+      const seg = node.vectorNetwork.segments[segIndex];
+      if (seg.start === seg.end) return false;
+      const current = order[order.length - 1];
+      order.push(seg.start === current ? seg.end : seg.start);
     }
     const network = cloneVectorNetwork(node.vectorNetwork);
-    const reversedSegments = [...runs[0].segments].reverse().map((segIndex) => {
-      const seg = network.segments[segIndex];
-      return {
-        start: seg.end,
-        end: seg.start,
-        tangentStart: { ...seg.tangentEnd },
-        tangentEnd: { ...seg.tangentStart },
-      };
-    });
+    const reversedSegments = [];
+    for (let k = run.segments.length - 1; k >= 0; k--) {
+      const seg = network.segments[run.segments[k]];
+      const from = order[k];
+      const to = order[k + 1];
+      if (seg.start === to && seg.end === from) {
+        reversedSegments.push({
+          start: to,
+          end: from,
+          tangentStart: { ...seg.tangentStart },
+          tangentEnd: { ...seg.tangentEnd },
+        });
+      } else {
+        reversedSegments.push({
+          start: to,
+          end: from,
+          tangentStart: { ...seg.tangentEnd },
+          tangentEnd: { ...seg.tangentStart },
+        });
+      }
+    }
     network.segments = reversedSegments;
     const changes = { vectorNetwork: network };
     if (node.strokeGeometry.length) changes.strokeGeometry = [];

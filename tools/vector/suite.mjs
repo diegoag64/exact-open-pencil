@@ -452,6 +452,46 @@ await runCase("stroke_endpoints_swap_line_promotion_reverse_and_branch", async (
   editor.undoAction();
   assert.deepEqual(editor.graph.getNode(curve.id).vectorNetwork.segments[0], seg0Before);
 
+  // Mixed-direction stored segments (0->1, 2->1) still reverse start/end cleanly.
+  const mixed = editor.graph.createNode("VECTOR", pageId, {
+    name: "MixedDirectionOpenPath",
+    x: 20,
+    y: 120,
+    width: 120,
+    height: 40,
+    strokes: [solidStroke(0.2, 0.2, 0.6, 4)],
+    vectorNetwork: {
+      vertices: [
+        { x: 0, y: 20, strokeCap: "CIRCLE_FILLED" },
+        { x: 60, y: 0 },
+        { x: 120, y: 20, strokeCap: "ARROW_EQUILATERAL" },
+      ],
+      segments: [
+        { start: 0, end: 1, tangentStart: { x: 15, y: -10 }, tangentEnd: { x: -15, y: 0 } },
+        { start: 2, end: 1, tangentStart: { x: -15, y: -10 }, tangentEnd: { x: 15, y: 0 } },
+      ],
+      regions: [],
+    },
+  });
+  assert.deepEqual(vec.inspectStrokeEndpoints([mixed.id]), {
+    kind: "pair",
+    start: "CIRCLE_FILLED",
+    end: "ARROW_EQUILATERAL",
+    canSwap: true,
+  });
+  assert.equal(vec.reverseOpenPath(mixed.id), true);
+  assert.deepEqual(vec.inspectStrokeEndpoints([mixed.id]), {
+    kind: "pair",
+    start: "ARROW_EQUILATERAL",
+    end: "CIRCLE_FILLED",
+    canSwap: true,
+  });
+  const mixedSegs = editor.graph.getNode(mixed.id).vectorNetwork.segments;
+  assert.equal(mixedSegs[0].start, 2);
+  assert.equal(mixedSegs[0].end, 1);
+  assert.equal(mixedSegs[1].start, 1);
+  assert.equal(mixedSegs[1].end, 0);
+
   // Rotated LINE promoted to VECTOR in place when given unequal caps; undo reverts to LINE.
   const line = editor.graph.createNode("LINE", pageId, {
     name: "RotatedLine",
