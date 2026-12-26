@@ -914,6 +914,35 @@ sessionTest("a browser draft follows edits and only an unowned one is recovered"
   assert.deepEqual(errors, []);
 });
 
+for (const writing of [false, true]) {
+  sessionTest(`a clean browser tab drops its draft without the debounce${writing ? " while a snapshot is being written" : ""}`, async () => {
+    const connect = await browserRecords(), held = gate();
+    let slow = false;
+    const drafts = documentDrafts({ provider: connect(), locks: lockManager(), delayMs: 60_000 });
+    const { tab, edit: change } = draftTab(drafts, async () => {
+      if (slow) await held.pause();
+      return fig(1);
+    });
+    change();
+    await tab.flush();
+    let flushing;
+    if (writing) {
+      slow = true;
+      change();
+      flushing = tab.flush();
+      await held.reached;
+    }
+    change(false);
+    await wait(20);
+    assert.equal(await connect().get(record("draft", "tab")), null);
+    held.release();
+    await flushing;
+    await tab.flush();
+    assert.equal(await connect().get(record("draft", "tab")), null);
+    drafts.dispose();
+  });
+}
+
 sessionTest("a saved or discarded browser tab removes its draft", async () => {
   const connect = await browserRecords(), locks = lockManager();
   const drafts = documentDrafts({ provider: connect(), locks, delayMs: 0 });

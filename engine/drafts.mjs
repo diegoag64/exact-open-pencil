@@ -65,7 +65,14 @@ export function documentDrafts({
           const first = seen === undefined;
           if (next === seen) return;
           seen = next;
-          if (!first) void ready.then(() => controller?.notifyEdit(), () => {});
+          if (!first) void ready.then(async () => {
+            controller?.notifyEdit();
+            if (closed || state().dirty) return;
+            // beforeunload flushes only dirty tabs, so a clean one drops its draft now,
+            // ahead of any snapshot still being written, and again after it.
+            await doc.discardDraft(session);
+            await controller.flush();
+          }).catch(error => { if (!closed) onError?.(error); });
         },
         flush: () => ready.then(() => controller?.flush()),
         async discard() {

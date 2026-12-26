@@ -154,11 +154,28 @@ async function check(engine) {
     await restart();
     await restored(/gold-preview/, 131);
 
+    // Neither leaves a dirty tab for beforeunload to flush, so nothing may wait for the debounce.
     await saveCopy();
+    await page.reload();
+    await page.waitForTimeout(1500);
+    assert.equal(await tabs().count(), 0, engine + ": reload right after Save Copy");
     await until(0, "Save Copy removes the draft");
     await restart();
     await page.waitForTimeout(1500);
     assert.equal(await tabs().count(), 0);
+
+    await page.getByTestId("home-new-design").click();
+    await ready(false);
+    await page.getByRole("button", { name: /rectangle/i }).first().click();
+    await ready(true);
+    await until(1, "an edit to undo writes a draft");
+    await page.getByTestId("undo").click();
+    await ready(false);
+    await page.reload();
+    await page.waitForTimeout(1500);
+    assert.equal(await tabs().count(), 0, engine + ": reload right after Undo");
+    await until(0, "Undo to clean removes the draft");
+    await restart();
 
     // A new design has no source archive and uses the other FIG writer.
     await page.getByTestId("home-new-design").click();
