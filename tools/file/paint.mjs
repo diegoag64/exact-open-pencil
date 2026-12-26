@@ -30,6 +30,15 @@ const path = process.env.PAINT;
 if (!path) throw Error("Missing paint fixture path");
 await Bun.write(path + ".fig", (await figFormat.writeDocument(graph)).data);
 
+const effectUndo = new SceneGraph();
+effectUndo.createNode("RECTANGLE", effectUndo.getPages()[0].id, {
+  name: "Shadow card", x: 80, y: 80, width: 120, height: 80,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+  effects: [{ type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
+    offset: { x: 0, y: 16 }, radius: 0, spread: 0, visible: true }],
+});
+await Bun.write(path + "-effect-undo.fig", (await figFormat.writeDocument(effectUndo)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];

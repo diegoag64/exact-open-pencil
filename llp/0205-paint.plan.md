@@ -12,6 +12,7 @@
 |---|---|---|---|
 | `0205/paint` | Settled frames and exports preserve compositing and color while stale tiles and editing overlays stay out of output. (Step 3) | — | unmeasured |
 | `0205/shader-cancellation` | Cancelling an explicit web page draw rejects only that draw and releases its rasterizer before the queued draw starts. (Step 3) | `python3 tools/file.py --paint-cancellation` | holds |
+| `0205/shader-effect-undo` | Setting a shader preset takes one undo step; Undo redraws a restored shader or repaints the exact original effect. (Step 3) | `python3 tools/file.py --paint-effect-undo` | holds |
 
 ## Implementation
 
@@ -22,7 +23,7 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The next shader check is `paint.shader.effect-undo`: change an ordinary effect to a shader effect with its preset, then undo both changes in one step.
+The next shader check is `paint.shader.split-effects`: turn each preset into its own effect in a single edit.
 
 The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stops in Chromium at the text-paint area check, before reaching the Wave probe. The same revision-13 wait times out with the original production files. To diagnose it, inspect the text-paint input and current revision after submitting the hex value in `labelPaintArea`.
 
@@ -311,6 +312,8 @@ The background `python3 tools/parity/scratch.py run python3 tools/native.py --pa
 [Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks that page navigation reports shader preparation only on demand, keeps the old page visible while drawing, and stores the destination frame.
 
 [Cancel a page draw with another queued](../evidence/0205.md#cancel-a-page-draw-with-another-queued) checks the cancelled caller, rasterizer lifetime and the queued frame on the web canvas.
+
+[Undo a shader effect edit](../evidence/0205.md#undo-a-shader-effect-edit) checks the effect slot, preset, history and restored pixels.
 
 [Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo, bounded image counts on repeated failures, and reopening a saved text fallback with or without a working rasterizer.
 
