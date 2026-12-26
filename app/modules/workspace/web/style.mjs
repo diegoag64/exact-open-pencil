@@ -215,7 +215,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .font-axes label, .text-lengths label {min-width:0;overflow-wrap:anywhere}
 .text-case {display:block;margin-top:12px}
 .font-face {margin-top:12px;align-items:end}
-.font-face .font-family {grid-column:1/-1}
+.font-face .font-family, .truncation .text-resize {grid-column:1/-1}
 .font-face label {min-width:0;overflow-wrap:anywhere}
 .font-face select {width:100%;min-width:0;color:var(--surface)}
 .text-case select {display:block;margin-top:4px;color:var(--surface)}

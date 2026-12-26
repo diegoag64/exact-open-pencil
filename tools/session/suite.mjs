@@ -1926,6 +1926,36 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("auto width requires a scoped measurer and preserves box history");
 }
 
-if (passed.length !== 59) throw Error("incomplete session suite");
+{
+  const graph = new SceneGraph(ids());
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "ABC", width: 100, height: 80, textAutoResize: "NONE",
+  });
+  const doc = bindDocument("resize-modes", graph), writer = doc.attach("writer");
+  const mode = input => ({ kind: "formatText", id: label.id, start: 1, end: 2, toggle: "textAutoResize", input });
+  reject(writer, mode("AUTO_WIDTH"), "invalid");
+  reject(writer, mode("HEIGHT"), "unmeasured-text");
+  const resize = input => writer.applyText(writer.request(mode(input)), async () => true,
+    () => ({ width: 60, height: 36 }));
+  const box = () => [label.textAutoResize, label.width, label.height];
+  await resize("HEIGHT");
+  equal(box(), ["HEIGHT", 100, 36]);
+  await resize("WIDTH_AND_HEIGHT");
+  equal(box(), ["WIDTH_AND_HEIGHT", 60, 36]);
+  await resize("NONE");
+  equal(box(), ["NONE", 60, 36]);
+  send(writer, undo);
+  equal(box(), ["WIDTH_AND_HEIGHT", 60, 36]);
+  send(writer, undo);
+  equal(box(), ["HEIGHT", 100, 36]);
+  send(writer, undo);
+  equal(box(), ["NONE", 100, 80]);
+  graph.updateNode(label.id, { rotation: 30 });
+  reject(writer, mode("HEIGHT"), "invalid");
+  doc.close();
+  passed.push("resizing modes measure the whole layer and undo dimensions");
+}
+
+if (passed.length !== 60) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -17413,6 +17413,28 @@ async function replaceLabel(browser, engine, preview = false) {
           start();
           const copy = await ask({ op: "open", name: "Wide.fig", data: saved.data });
           if (copy.rows[0].width !== width || !same(copy.images[0], changed.images[0])) throw Error("Auto width reopen " + JSON.stringify([width, copy.rows[0].width]));
+          const target = copy.rows[0].id;
+          await ask({ intent: { kind: "select", ids: [target] } });
+          const mode = input => ask({ intent: { kind: "formatText", id: target, start: 0, end: 3,
+            toggle: "textAutoResize", input } });
+          const fixed = await mode("NONE");
+          if (fixed.textAutoResize !== "NONE" || fixed.rows[0].width !== width) throw Error("Fix width");
+          await ask({ intent: { kind: "replaceText", id: target, start: 0, end: text.length, text: "One\nTwo" } });
+          const wrapped = await mode("HEIGHT");
+          if (wrapped.textAutoResize !== "HEIGHT" || wrapped.rows[0].height !== 64 ||
+              wrapped.rows[0].width !== width) throw Error("Fit height");
+          const fitted = await mode("WIDTH_AND_HEIGHT");
+          if (!(fitted.rows[0].width < width) || fitted.rows[0].height !== 64) throw Error("Fit width");
+          const restore = await ask({ intent: { kind: "undo" } });
+          if (restore.textAutoResize !== "HEIGHT" || restore.rows[0].width !== width) throw Error("Undo resizing");
+          const resized = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const again = await ask({ op: "open", name: "Resized.fig", data: resized.data });
+          const visible = await ask({ intent: { kind: "select", ids: [again.rows[0].id] } });
+          if (visible.textAutoResize !== "HEIGHT" || again.rows[0].height !== 64 ||
+              again.rows[0].width !== width || !same(again.images[0], wrapped.images[0])) throw Error("Resize reopen");
           worker.terminate();
           start();
         }
@@ -17903,6 +17925,20 @@ async function labelGrowth(browser, engine) {
       await input.elementHandle());
     await tab.locator('[data-revision="0"][data-dirty="false"]').waitFor();
     console.log(engine, "auto height third line caret", await input.evaluate(el => el.selectionStart));
+    const menu = tab.getByRole("combobox", { name: "Resizing", exact: true });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    assert.equal(await menu.inputValue(), "HEIGHT");
+    await menu.selectOption("WIDTH_AND_HEIGHT");
+    await ready(2);
+    assert.equal(await menu.inputValue(), "WIDTH_AND_HEIGHT");
+    await menu.selectOption("NONE");
+    await ready(3);
+    assert.equal(await menu.inputValue(), "NONE");
+    await tab.keyboard.press("Escape");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await ready(4);
+    assert.equal(await menu.inputValue(), "WIDTH_AND_HEIGHT");
+    console.log(engine, "resizing choices and Undo");
   });
 }
 

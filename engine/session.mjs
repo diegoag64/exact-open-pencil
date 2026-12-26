@@ -26,6 +26,7 @@ export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTA
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
+  ["textAutoResize", "Set text resizing"],
   ["hangingList", "Change hanging lists"],
   ["textTruncation", "Change text truncation"],
   ["maxLines", "Change maxLines"],
@@ -66,6 +67,7 @@ export function figureProperties(features, available) {
 }
 
 const panelChoices = new Map([
+  ["textAutoResize", ["WIDTH_AND_HEIGHT", "HEIGHT", "NONE"]],
   ["lineHeightMode", ["AUTO", "FIXED"]],
   ["numberStyle", Object.keys(NUMBER_STYLE_FEATURES)],
   ["numberPosition", ["NORMAL", "SUPS", "SUBS"]],
@@ -450,11 +452,15 @@ export function editedContent(node, changes, emptied = {}) {
   return content !== node && textChanged(node, content) ? content : null;
 }
 
+export function canResizeLabel(node) {
+  return node.width > 0 && !node.rotation && !node.skew && !node.flipX && !node.flipY;
+}
+
 export function editableLabel(node, page) {
   return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
     !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
       ((node.textAutoResize === "HEIGHT" || node.textAutoResize === "WIDTH_AND_HEIGHT") &&
-        node.width > 0 && !node.rotation && !node.skew && !node.flipX && !node.flipY));
+        canResizeLabel(node)));
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -605,6 +611,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (!editableLabel(node, page)) return "unknown-layer";
         if (kind === "formatText") {
           const { toggle, start, end } = intent;
+          if (toggle === "textAutoResize" && !canResizeLabel(node)) return "invalid";
           // Paragraph operations only count newlines. Core can place the
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
@@ -730,7 +737,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       if (textBudget === measureText) return measureText;
       if (textBudget === false) return refuse("text-too-large");
       // Never commit estimated dimensions in a session without a renderer.
-      if (graph.getNode(id).textAutoResize !== "NONE" && !getTextMeasurer()) return refuse("unmeasured-text");
+      if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     sequence++;

@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -925,6 +925,7 @@ class Workspace {
           <div class="text-box-options truncation fields" hidden>
             <label><span></span><select data-property="textTruncation"></select></label>
             <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="maxLines"></label>
+            <label class="text-resize"><span></span><select data-property="textAutoResize"></select></label>
           </div>
           <div class="text-alignment text-buttons" hidden>
             <div role="group" data-property="textAlignHorizontal"></div>
@@ -1158,7 +1159,7 @@ class Workspace {
     this.paragraphLengths = this.find(".paragraph-lengths");
     this.spacingInputs = [...this.paragraphLengths.querySelectorAll("input")];
     this.maxLines = this.truncation.querySelector("input");
-    this.boxMenus = [...this.boxOptions.querySelectorAll("select"), this.truncation.querySelector("select")];
+    this.boxMenus = [...this.boxOptions.querySelectorAll("select"), ...this.truncation.querySelectorAll("select")];
     this.alignment = this.find(".text-alignment");
     const [horizontal, vertical] = this.alignment.children;
     const styleButton = (group, value, path) => {
@@ -3110,7 +3111,11 @@ class Workspace {
       button.setAttribute("aria-label", button.title);
     });
     const [directionLabel, automatic, trimLabel, standard, capHeight] = textBoxLabels[code];
-    const [directionMenu, trimMenu, truncationMenu] = this.boxMenus;
+    const [directionMenu, trimMenu, truncationMenu, resizeMenu] = this.boxMenus;
+    const [resize, autoWidth, growHeight, fixedSize] = resizeLabels[code];
+    resizeMenu.previousElementSibling.textContent = resize;
+    resizeMenu.replaceChildren(new Option(autoWidth, "WIDTH_AND_HEIGHT"), new Option(growHeight, "HEIGHT"),
+      new Option(fixedSize, "NONE"));
     const [truncationTitle, disabledText, ending, lineLimit] = truncationLabels[code];
     truncationMenu.previousElementSibling.textContent = truncationTitle;
     truncationMenu.replaceChildren(new Option(disabledText, "DISABLED"), new Option(ending, "ENDING"));
@@ -4477,6 +4482,7 @@ class Workspace {
       menu.value = pending(key) ?? style[key];
       menu.title = menu.selectedOptions[0]?.text ?? "";
     }
+    this.boxMenus[3].parentElement.hidden = !style.textAutoResize;
     this.maxLines.parentElement.hidden = this.boxMenus[2].value !== "ENDING";
     this.maxLines.lengthValue = pending("maxLines") ?? style.maxLines;
     if (this.styleDraft?.field !== this.maxLines) this.maxLines.value = String(this.maxLines.lengthValue ?? 1);

@@ -704,6 +704,21 @@ export const listLabels = {
   "zh-CN": ["列表样式", "无列表", "项目符号列表", "编号列表", "核对清单", "悬挂列表"],
 };
 
+export const resizeLabels = {
+  "en": ["Resizing", "Auto width", "Auto height", "Fixed size"],
+  "ar": ["تغيير الحجم", "عرض تلقائي", "ارتفاع تلقائي", "حجم ثابت"],
+  "de": ["Größenänderung", "Automatische Breite", "Automatische Höhe", "Fest"],
+  "es": ["Redimensionado", "Anchura automática", "Altura automática", "Fijo"],
+  "fr": ["Redimensionnement", "Largeur automatique", "Hauteur automatique", "Fixe"],
+  "it": ["Ridimensionamento", "Larghezza automatica", "Altezza automatica", "Fisso"],
+  "ja": ["サイズ変更", "幅を自動調整", "高さを自動調整", "固定"],
+  "ko": ["크기 조정", "자동 너비", "자동 높이", "고정 크기"],
+  "pl": ["Zmiana rozmiaru", "Automatyczna szerokość", "Automatyczna wysokość", "Stały"],
+  "pt-BR": ["Redimensionamento", "Largura automática", "Altura automática", "Tamanho fixo"],
+  "ru": ["Изменение размера", "Автоматическая ширина", "Автоматическая высота", "Фиксированный"],
+  "zh-CN": ["调整大小", "自动宽度", "自动高度", "固定"],
+};
+
 export const truncationLabels = {
   "en": ["Truncation", "Disabled", "Ending ellipsis", "Maximum lines"],
   "ar": ["الاقتطاع", "معطّل", "علامة حذف في النهاية", "الحد الأقصى للأسطر"],

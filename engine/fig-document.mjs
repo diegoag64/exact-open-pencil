@@ -30,7 +30,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -164,7 +164,7 @@ const compositeModes = new Set([
 ]);
 const textRasterFields = [
   "listSpacing", "paragraphSpacing", "paragraphIndent",
-  "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
+  "textAutoResize", "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
   "text", "styleRuns", "textParagraphs", "fontFeatures", "lineHeight", "letterSpacing", "fontSize", "fontFamily", "fontWeight", "fontStyle", "italic", "fontVariations", "opticalSizeFromFontSize", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
@@ -987,6 +987,7 @@ async function caseAt(node, offset, start = 0, end) {
   return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
     ...paragraphProperties(node, start, end ?? node.text.length), hangingList: node.hangingList,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
+    textAutoResize: canResizeLabel(node) ? node.textAutoResize : null,
     textTruncation: node.textTruncation, maxLines: node.maxLines,
     commonFeatures: featureStates(shown), ...figureProperties(shown.fontFeatures, available),
     ...lengthProperties(graph, node, start, end ?? start, shown),
