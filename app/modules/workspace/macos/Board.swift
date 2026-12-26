@@ -2631,6 +2631,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.action = #selector(changeCase(_:))
     for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { inspectorContent.addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
+    notice.isSelectable = false
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
       button.target = self
