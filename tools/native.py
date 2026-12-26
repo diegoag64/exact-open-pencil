@@ -1307,6 +1307,15 @@ def verify_label_typing(product, work):
     assert "native label typing passed" in result, result
 
 
+def verify_label_navigation(product, work):
+    target = work / "navigate-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "navigate-label", "wait:7000", "light")
+    assert "native label navigation passed" in result, result
+
+
 def verify_label_delete(product, work):
     target = work / "delete-label"
     target.mkdir()
@@ -1509,6 +1518,7 @@ def verify_paint(product, work):
     verify_label_lists(product, work)
     verify_label_indent(product, work)
     verify_label_caret(product, work)
+    verify_label_navigation(product, work)
     verify_label_clipboard(product, work)
     verify_label_delete(product, work)
     verify_label_marked(product, work)
