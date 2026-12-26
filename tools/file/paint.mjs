@@ -1469,6 +1469,15 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
     width: 460, height: 50, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
     fontWeight: 400, fills: [ink(0, 0, 0)], styleRuns: [{ start: 0, length: 3, style: { fontWeight: 700 } }] });
   await Bun.write(path + "-runs.fig", (await figFormat.writeDocument(graph)).data);
+  graph.documentColorSpace = "display-p3";
+  await Bun.write(path + "-runs-p3.fig", (await figFormat.writeDocument(graph)).data);
+  const { saturationBrightnessPixels, sliderTrackBackground } = await import("./src/components/color-picker-panel/backgrounds.ts");
+  const spaces = { stored: "display-p3", shown: "srgb" };
+  await Bun.write(path + "-picker-p3.rgba", saturationBrightnessPixels(180, spaces));
+  const muted = { space: "rgb", r: 128, g: 64, b: 64, alpha: 1 };
+  await Bun.write(path + "-picker-p3.json", JSON.stringify([
+    sliderTrackBackground(muted, "hue", "hsl", spaces), sliderTrackBackground(muted, "alpha", "rgb", spaces),
+  ]));
 }
 
 // The ellipsis can resolve to a text boundary without a visible caret.

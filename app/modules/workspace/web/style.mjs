@@ -161,11 +161,12 @@ button:disabled {cursor:default;color:var(--muted)}
 .decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 .paint-picker {position:fixed;inset:auto;margin:0;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--surface);box-shadow:0 6px 24px #18244126;font-size:12px}
 .paint-picker div {display:flex;gap:4px;margin-top:8px}
-.paint-picker input[type="range"] {appearance:none;display:block;width:100%;height:12px;padding:0;margin:14px 0;touch-action:none;cursor:pointer;border-radius:8px;background:linear-gradient(to right,transparent,var(--paint)),repeating-conic-gradient(#ccc 0 25%,white 0 50%) 0/8px 8px}
+.paint-picker input[type="range"] {appearance:none;display:block;width:100%;height:12px;padding:0;margin:14px 0;touch-action:none;cursor:pointer;border-radius:8px;background:var(--fade,linear-gradient(to right,transparent,var(--paint))),repeating-conic-gradient(#ccc 0 25%,white 0 50%) 0/8px 8px}
 .paint-picker input[data-test-id="color-slider-hue"] {background:linear-gradient(to right,red,#ff0,#0f0,#0ff,blue,#f0f,red)}
 .paint-picker input[type="range"]::-webkit-slider-thumb {appearance:none;width:16px;height:16px;border:2px solid white;background:transparent;box-shadow:0 0 0 1px #0005;border-radius:50%}
 .paint-picker button.paint-area {position:relative;display:block;width:100%;height:auto;aspect-ratio:1;padding:0;margin-top:10px;overflow:hidden;touch-action:none;cursor:crosshair;background:linear-gradient(transparent,black),linear-gradient(to right,white,hsl(var(--hue) 100% 50%))}
-.paint-area i {position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:11px;height:11px;border-radius:50%;border:2px solid white;box-shadow:0 0 2px #0009}
+.paint-area canvas {pointer-events:none;position:absolute;inset:0}
+.paint-area i {z-index:1;position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:11px;height:11px;border-radius:50%;border:2px solid white;box-shadow:0 0 2px #0009}
 .paint-picker label {display:grid;text-align:center;gap:4px}
 .paint-picker input {width:50px;min-width:0;text-align:center;padding:4px}
 .decoration-color button.paint-trigger {width:22px;padding:3px;margin:0;background:transparent}

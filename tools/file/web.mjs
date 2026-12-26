@@ -18190,6 +18190,48 @@ async function labelUnderlineNumbers(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelPaintProfile(browser, engine) {
+  const pixels = await readFile(capture + "/overlap-picker-p3.rgba");
+  const tracks = JSON.parse(await readFile(capture + "/overlap-picker-p3.json", "utf8"));
+  await withPaintFixture(browser, engine, "runs-p3", async (canvas, tab) => {
+    await tab.getByTestId("wide-gamut").getByRole("button").click();
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    await hex.fill("804040");
+    await hex.press("Enter");
+    await ready(3);
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    await trigger.click();
+    const dialog = tab.getByRole("dialog", { name: "Edit color" });
+    assert.deepEqual(await dialog.evaluate((el, tracks) => {
+      const [hue, alpha] = el.querySelectorAll('[type="range"]');
+      const ref = document.createElement("div");
+      ref.style.backgroundImage = tracks[0];
+      return [!!ref.style.backgroundImage && ref.style.backgroundImage === hue.style.backgroundImage,
+        alpha.style.getPropertyValue("--fade") === tracks[1]];
+    }, tracks), [true, true]);
+    assert.equal(await trigger.locator("i").evaluate(el => el.style.backgroundColor), "rgb(138, 59, 62)");
+    await tab.getByRole("slider", { name: "Hue" }).click();
+    await ready(4);
+    assert.equal(await hex.inputValue(), "408080");
+    const actual = await dialog.locator("canvas:visible").evaluate(c =>
+      [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data]);
+    assert.equal(actual.length, 64 * 64 * 4);
+    const differences = actual.filter((v, i) => v !== pixels[i]).length;
+    assert.equal(differences, 0);
+    console.log(engine, "P3 picker tracks and 4096 pixels match pinned sRGB preview");
+  });
+}
+
 async function labelPaintArea(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21197,6 +21239,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelPaintProfile(browser, engine);
   await labelPaintArea(browser, engine);
   await labelPaintHue(browser, engine);
   await labelPaintAlpha(browser, engine);

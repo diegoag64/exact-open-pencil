@@ -12,7 +12,7 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { parseColor, colorToHexRaw, convertToHsb, convertToRgb, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToHsb, convertToRgb, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
@@ -24,6 +24,41 @@ function paintWithHue(color, hue) {
   const hsb = paintHSB(color);
   const rgb = convertToRgb({ ...hsb, h: hue % 360, s: hsb.s || 100, b: hsb.b || 100 });
   return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+}
+
+// The board currently presents Display P3 files in sRGB. Mix the
+// stored components before clipping, as in the pinned picker.
+const pickerCSS = color => colorToProfileCSS(color, "display-p3", "srgb");
+function pickerGradient(stops) {
+  const colors = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    for (let j = 0; j < 8; j++) {
+      const from = stops[i], to = stops[i + 1];
+      const mix = key => from[key] + (to[key] - from[key]) * (j / 8);
+      const color = pickerCSS({ r: mix("r"), g: mix("g"), b: mix("b"), a: mix("a") });
+      colors.push(color + " " + ((i + j / 8) / (stops.length - 1) * 100) + "%");
+    }
+  }
+  colors.push(pickerCSS(stops.at(-1)) + " 100%");
+  return "linear-gradient(to right in display-p3, " + colors.join(", ") + ")";
+}
+
+function drawPickerArea(canvas, hue) {
+  if (canvas.paintHue === hue) return;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(64, 64);
+  const full = paintWithHue({ r: 1, g: 0, b: 0, a: 1 }, hue);
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const s = x / 63, b = 1 - y / 63;
+      const channel = v => b * (1 - s + s * v);
+      const stored = { r: channel(full.r), g: channel(full.g), b: channel(full.b), a: 1 };
+      const shown = convertColor(stored, "display-p3", "srgb");
+      image.data.set([shown.r * 255, shown.g * 255, shown.b * 255, 255], (y * 64 + x) * 4);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  canvas.paintHue = hue;
 }
 
 // Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
@@ -883,7 +918,7 @@ class Workspace {
           </div>
           <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
             <strong></strong>
-            <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i></button>
+            <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><canvas width="64" height="64" aria-hidden="true" hidden></canvas></button>
             <input type="range" min="0" max="360" data-test-id="color-slider-hue">
             <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
             <div>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
@@ -1128,6 +1163,7 @@ class Workspace {
       this.areaHue = paintHSB(this.shownPaint).h;
       this.syncArea(this.shownPaint);
       picker.showPopover({ source: trigger });
+      this.syncPickerProfile(this.shownPaint);
       const x = getComputedStyle(trigger).direction === "rtl" ? box.right + 8 : box.left - picker.offsetWidth - 8;
       picker.style.left = Math.max(4, Math.min(innerWidth - picker.offsetWidth - 4, x)) + "px";
       picker.style.top = Math.max(4, Math.min(innerHeight - picker.offsetHeight - 4, box.top)) + "px";
@@ -1159,7 +1195,7 @@ class Workspace {
         this.channels.forEach((field, i) => {
           field.value = Math.round(draft.paint[field.dataset.channel] * (i === 3 ? 100 : 255));
         });
-        this.alpha.style.setProperty("--paint", "#" + colorToHexRaw(draft.paint));
+        this.syncPickerProfile(draft.paint);
         this.previewStyle(draft, draft.paint);
       };
       const releaseSlider = commit => {
@@ -3829,6 +3865,22 @@ class Workspace {
     this.area.setAttribute("aria-valuenow", Math.round(s));
     this.area.setAttribute("aria-valuetext", saturation + " " + Math.round(s) + "%, " + brightness + " " + Math.round(b) + "%");
   }
+  syncPickerProfile(color) {
+    this.alpha.style.setProperty("--paint", "#" + colorToHexRaw(color));
+    const wide = this.state.colorSpace === "display-p3";
+    const pixels = this.area.lastElementChild;
+    pixels.hidden = !wide;
+    if (!wide) {
+      this.hue.style.backgroundImage = "";
+      this.alpha.style.removeProperty("--fade");
+    } else if (this.picker.matches(":popover-open")) {
+      drawPickerArea(pixels, this.areaHue ?? 0);
+      if (!this.hue.style.backgroundImage)
+        this.hue.style.backgroundImage = pickerGradient([0, 60, 120, 180, 240, 300, 360].map(h =>
+          paintWithHue({ r: 1, g: 0, b: 0, a: 1 }, h)));
+      this.alpha.style.setProperty("--fade", pickerGradient([{ ...color, a: 0 }, { ...color, a: 1 }]));
+    }
+  }
   syncArea(color) {
     const { h, s, b } = paintHSB(color);
     if (s > 0 && b > 0) this.areaHue = h;
@@ -3875,7 +3927,7 @@ class Workspace {
     this.alpha.setAttribute("aria-label", names[3]);
     if (color && this.styleDraft?.field !== this.alpha) {
       this.alpha.value = color.a * 100;
-      this.alpha.style.setProperty("--paint", "#" + colorToHexRaw(color));
+      this.syncPickerProfile(color);
     }
     this.picker.firstElementChild.textContent = edit;
     this.picker.setAttribute("aria-label", edit);
@@ -3890,7 +3942,7 @@ class Workspace {
     const hex = color && colorToHexRaw(color);
     const swatch = this.colorGroup.querySelector("i");
     swatch.hidden = !color;
-    swatch.style.backgroundColor = color ? "#" + hex : "";
+    swatch.style.backgroundColor = !color ? "" : state.colorSpace === "display-p3" ? pickerCSS({ ...color, a: 1 }) : "#" + hex;
     swatch.style.opacity = color?.a ?? 1;
     this.paintTrigger.nextElementSibling.textContent = this.customPaint ? "…" : inherited;
     this.paintTrigger.nextElementSibling.hidden = !!color;
