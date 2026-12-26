@@ -82,7 +82,8 @@ const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlin
 export const isParagraphLength = toggle => TEXT_PARAGRAPH_SPACING_FIELDS.includes(toggle);
 export const validParagraphLength = value => Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value));
 const panelProperty = toggle => detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
-  toggle === "decorationColor" || toggle === "maxLines";
+  toggle === "decorationColor" || toggle === "fontSize" || toggle === "maxLines";
+export const validFontSize = value => Number.isFinite(value) && value >= 1 && value <= 1000;
 // The FIG schema stores the line limit as a signed int.
 export const validMaxLines = value => Number.isInteger(value) && value >= 1 && value <= 0x7fffffff;
 export function validUnderlineLength(toggle, value) {
@@ -193,7 +194,7 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
     else if (toggle === "decorationSkipInk") patch = { textDecorationSkipInk: input };
     else if (toggle === "decorationColor")
       patch = { textDecorationFills: decorationFills(node, start === end ? 0 : start, input) };
-    else if (underlineLengths.has(toggle)) patch = { [toggle]: input };
+    else if (toggle === "fontSize" || underlineLengths.has(toggle)) patch = { [toggle]: input };
     else patch = { textCase: input };
     // An inspector change on a closed layer clears overrides for that field.
     // During editing a caret changes the base, leaving ranges intact.
@@ -452,6 +453,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
               : detailTags.has(toggle) ? typeof value === "boolean"
               : isParagraphLength(toggle) ? validParagraphLength(value)
+              : toggle === "fontSize" ? validFontSize(value)
               : toggle === "maxLines" ? validMaxLines(value)
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
             return valid &&
@@ -642,7 +644,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (intent.toggle === "decorationColor") title = "Change decoration color";
         if (intent.toggle === "decorationStyle") title = "Change underline style";
         if (intent.toggle === "decorationSkipInk") title = "Change underline skip ink";
-        if (underlineLengths.has(intent.toggle) || isParagraphLength(intent.toggle)) title = "Change " + intent.toggle;
+        if (intent.toggle === "fontSize" || underlineLengths.has(intent.toggle) || isParagraphLength(intent.toggle)) title = "Change " + intent.toggle;
         if (boxTitles.has(intent.toggle)) title = boxTitles.get(intent.toggle);
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";

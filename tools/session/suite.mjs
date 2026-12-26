@@ -512,6 +512,27 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("font size follows a range, the caret base and a layer replacement", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "abc", fontSize: 16, textAutoResize: "NONE",
+    styleRuns: [{ start: 0, length: 2, style: { italic: true, fontSize: 20 } }] });
+  const doc = bindDocument("size", graph), writer = doc.attach("writer");
+  const size = (input, start = 0, end = 0, layer = undefined) => ({ kind: "formatText", id: node.id, toggle: "fontSize", input, start, end, layer });
+  for (const bad of [null, "12", 0.99, 1000.1, NaN, Infinity]) reject(writer, size(bad), "invalid");
+  send(writer, size(22.5, 1, 3));
+  const first = () => getStyleAt(node.styleRuns, 0);
+  equal([first().fontSize, getStyleAt(node.styleRuns, 1).fontSize, node.fontSize], [20, 22.5, 16]);
+  send(writer, size(1, 2, 2));
+  equal([node.fontSize, first().fontSize], [1, 20]);
+  send(writer, size(1000, 0, 0, true));
+  equal([node.fontSize, first()], [1000, { italic: true }]);
+  send(writer, undo);
+  send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal([node.fontSize, first()], [16, { italic: true, fontSize: 20 }]);
+  doc.close();
+});
+
 test("font details group encodable switches and omit automatic and covered tags", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "1/2", textAutoResize: "NONE" });
@@ -1707,6 +1728,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 50) throw Error("incomplete session suite");
+if (passed.length !== 51) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

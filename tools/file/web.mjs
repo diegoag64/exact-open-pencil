@@ -17361,6 +17361,24 @@ async function replaceLabel(browser, engine, preview = false) {
         const listState = await selectTasks();
         if (!listState.hangingList || listState.listType !== "ORDERED" || !same(boxes(hanging), boxes(reopenedList)))
           throw Error("Reopened list mismatch " + JSON.stringify([listState.listType, listState.hangingList]));
+        const sizeDraft = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes",
+          start: 0, end: 3, lengthPreview: { toggle: "fontSize", input, layer: false } });
+        if (await sizeDraft(0) !== "Invalid font size preview") throw Error("Invalid font size");
+        const proposedSize = await sizeDraft(23.5);
+        if (proposedSize.caseStyle.fontSize !== 23.5 || revision !== 0) throw Error("Font size preview");
+        const sized = await ask({ intent: { ...tick, toggle: "fontSize", input: 23.5, end: 3 } });
+        if (sized.fontSize !== 23.5 || !same(boxes(sized), boxes(proposedSize)) ||
+            same(boxes(sized), boxes(reopenedList))) throw Error("Font size commit");
+        const sizeFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const reopenedSize = await ask({ op: "open", name: "Size.fig", data: sizeFile.data });
+        if ((await selectTasks()).fontSize !== 23.5 || !same(boxes(reopenedSize), boxes(sized))) throw Error("Font size reopen");
+        worker.terminate();
+        start();
+        await ask({ op: "open", name: "List.fig", data: savedTasks.data });
+        await selectTasks();
         const space = { ...tick, toggle: "listSpacing", input: 6.5, end: 4 };
         const draftSpacing = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes",
           start: 0, end: 4, lengthPreview: { toggle: "listSpacing", input, layer: false } });
