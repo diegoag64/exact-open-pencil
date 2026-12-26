@@ -792,8 +792,9 @@
       "owner": "0206",
       "fixture": "tests/fixtures/fonts/SmallCapsTest.ttf",
       "expected": "Small caps use the font's substituted glyphs",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0206.md",
+      "target": "python3 tools/text.py",
+      "result": "matched"
     },
     {
       "id": "text.small-caps.web",
