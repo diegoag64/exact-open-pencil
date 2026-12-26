@@ -539,6 +539,15 @@ test("alignment changes the text box and preserves selected character runs", () 
   send(writer, command(h, "JUSTIFIED", 3, 3));
   send(writer, command(v, "CENTER"));
   check("JUSTIFIED", "CENTER");
+  reject(writer, command("textDirection", "LEFT"), "invalid");
+  reject(writer, command("leadingTrim", "AUTO"), "invalid");
+  const direction = send(writer, command("textDirection", "RTL"));
+  equal(send(writer, command("textDirection", "RTL")).revision, direction.revision);
+  send(writer, command("leadingTrim", "CAP_HEIGHT", 0, 0, true));
+  equal([node.textDirection, node.leadingTrim, node.styleRuns], ["RTL", "CAP_HEIGHT", runs]);
+  send(writer, undo);
+  send(writer, undo);
+  equal([node.textDirection, node.leadingTrim, node.styleRuns], ["AUTO", "NONE", runs]);
   doc.close();
 });
 

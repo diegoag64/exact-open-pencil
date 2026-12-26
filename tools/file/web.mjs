@@ -17437,6 +17437,21 @@ async function replaceLabel(browser, engine, preview = false) {
         const selectedBox = await ask({ intent: { kind: "select", ids: [target] } });
         if (!same(pixels(bottom), pixels(reopenedBox)) || selectedBox.textAlignHorizontal !== "RIGHT" ||
             selectedBox.textAlignVertical !== "BOTTOM") throw Error("Reopened alignment changed");
+        // Trailing punctuation makes the paragraph direction visible even in Latin text.
+        const punctuated = await ask({ intent: { kind: "replaceText", id: target, start: 7, end: 7, text: "!" } });
+        const rtl = await align("textDirection", "RTL");
+        const trimmed = await align("leadingTrim", "CAP_HEIGHT");
+        if (rtl.textDirection !== "RTL" || trimmed.leadingTrim !== "CAP_HEIGHT" ||
+            same(pixels(punctuated), pixels(rtl)) || same(pixels(rtl), pixels(trimmed)))
+          throw Error("Direction or vertical trim did not repaint");
+        const boxFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const boxAgain = await ask({ op: "open", name: "Trimmed.fig", data: boxFile.data });
+        const boxStyle = await ask({ intent: { kind: "select", ids: [target] } });
+        if (!same(pixels(trimmed), pixels(boxAgain)) || boxStyle.textDirection !== "RTL" ||
+            boxStyle.leadingTrim !== "CAP_HEIGHT") throw Error("Direction or vertical trim lost on reopen");
         // Imported names such as Bold and Italic must follow a range's
         // new weight and slant through both the renderer and FIG writer.
         for (const [toggle, startAt, endAt] of [["bold", 0, 1], ["italic", 3, 7], ["bold", 3, 7]]) {
