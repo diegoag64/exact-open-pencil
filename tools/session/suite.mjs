@@ -512,6 +512,29 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("line height and letter spacing retain units on ranges and layers", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontSize: 16, textAutoResize: "NONE" });
+  const doc = bindDocument("lengths", graph), writer = doc.attach("writer");
+  const set = (toggle, value, unit, end = 0) => ({ kind: "formatText", id: node.id, toggle,
+    input: { value, unit }, start: 0, end, ...(end ? {} : { layer: true }) });
+  for (const bad of [set("letterSpacing", 1, "EM"), set("lineHeight", -1, "PIXELS"), set("letterSpacing", 1e39, "PERCENT"),
+    set("lineHeight", null, "PERCENT")]) reject(writer, bad, "invalid");
+  send(writer, set("lineHeight", 140, "PERCENT", 1));
+  send(writer, set("letterSpacing", -1.25, "PIXELS", 1));
+  const first = () => getStyleAt(node.styleRuns, 0);
+  equal(first().lineHeight, { value: 140, unit: "PERCENT" });
+  equal(first().letterSpacing, { value: -1.25, unit: "PIXELS" });
+  send(writer, set("lineHeight", 0, "PIXELS"));
+  equal([node.lineHeight, first().lineHeight, first().letterSpacing.value], [{ value: 0, unit: "PIXELS" }, undefined, -1.25]);
+  send(writer, set("letterSpacing", 8, "PERCENT"));
+  equal([node.styleRuns, node.letterSpacing], [[], { value: 8, unit: "PERCENT" }]);
+  for (let i = 0; i < 3; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal([node.styleRuns, node.lineHeight], [[], null]);
+  doc.close();
+});
+
 test("size variables detach only on the edited target and return on Undo", () => {
   const graph = new SceneGraph(ids());
   graph.addCollection({ id: "c", name: "Sizes", modes: [{ modeId: "m", name: "Default" }], defaultModeId: "m", variableIds: [] });
@@ -1755,6 +1778,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 52) throw Error("incomplete session suite");
+if (passed.length !== 53) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

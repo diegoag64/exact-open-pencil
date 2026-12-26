@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, sizeBinding, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -163,7 +163,7 @@ const compositeModes = new Set([
 const textRasterFields = [
   "listSpacing", "paragraphSpacing", "paragraphIndent",
   "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
-  "text", "styleRuns", "textParagraphs", "fontFeatures", "fontSize", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
+  "text", "styleRuns", "textParagraphs", "fontFeatures", "lineHeight", "letterSpacing", "fontSize", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
 const rasterFields = new Set([
@@ -930,6 +930,9 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
     if (isParagraphLength(toggle)) {
       if (!validParagraphLength(input) || typeof layer !== "boolean" || !Number.isInteger(start) ||
           !Number.isInteger(end) || (layer && (start !== 0 || end !== 0))) throw Error("Invalid paragraph preview");
+    } else if (isTextLength(toggle)) {
+      if (!validTextLength(toggle, input) || typeof layer !== "boolean" || !textRange(text, start, end) ||
+          (layer && (start !== 0 || end !== 0))) throw Error("Invalid text length preview");
     } else if (toggle === "fontSize") {
       if (!validFontSize(input) || typeof layer !== "boolean" || !textRange(text, start, end) ||
           (layer && (start !== 0 || end !== 0))) throw Error("Invalid font size preview");
@@ -956,6 +959,7 @@ function caseAt(node, offset, start = 0, end) {
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
     textTruncation: node.textTruncation, maxLines: node.maxLines,
     commonFeatures: featureStates(shown), ...figureProperties(shown.fontFeatures, available),
+    ...lengthProperties(graph, node, start, end ?? start, shown),
     fontSize: shown.fontSize, ...sizeBinding(graph, node, start, end ?? start),
     bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,

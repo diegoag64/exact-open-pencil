@@ -83,7 +83,13 @@ const panelChoices = new Map([
 const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlineOffset", -1000]]);
 export const isParagraphLength = toggle => TEXT_PARAGRAPH_SPACING_FIELDS.includes(toggle);
 export const validParagraphLength = value => Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value));
-const panelProperty = toggle => detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+export const isTextLength = key => key === "lineHeight" || key === "letterSpacing";
+export function validTextLength(key, input) {
+  return isTextLength(key) && (input?.unit === "PIXELS" || input?.unit === "PERCENT") &&
+    Number.isFinite(input.value) && Number.isFinite(Math.fround(input.value)) &&
+    (key !== "lineHeight" || input.value >= 0);
+}
+const panelProperty = toggle => isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "fontSize" || toggle === "maxLines";
 export const validFontSize = value => Number.isFinite(value) && value >= 1 && value <= 1000;
 // The FIG schema stores the line limit as a signed int.
@@ -151,8 +157,8 @@ function sharedListType(textParagraphs, first, last) {
 
 // BindableValueRoot checks identity before resolution. A mixed selection
 // can detach its bindings even when one of the variables is unavailable.
-export function sizeBinding(graph, node, start, end) {
-  const variable = node.boundVariables.fontSize;
+function numberBinding(graph, node, start, end, field) {
+  const variable = node.boundVariables[field];
   const ids = new Set();
   if (start === end) ids.add(variable);
   else {
@@ -161,18 +167,33 @@ export function sizeBinding(graph, node, start, end) {
       if (run.start >= end) break;
       if (run.start + run.length <= start) continue;
       if (cursor < run.start) ids.add(variable);
-      ids.add((run.style.boundVariables ?? node.boundVariables).fontSize);
+      ids.add((run.style.boundVariables ?? node.boundVariables)[field]);
       cursor = run.start + run.length;
     }
     if (cursor < end) ids.add(variable);
   }
-  if (ids.size > 1) return { sizeBinding: "mixed" };
+  if (ids.size > 1) return { state: "mixed" };
   const [id] = ids;
-  if (id === undefined) return { sizeBinding: "unbound" };
+  if (id === undefined) return { state: "unbound" };
   const value = resolveEffectiveBindingValue({
     graph, getVariable: key => graph.variables.get(key), getCollection: key => graph.variableCollections.get(key),
-  }, id, { nodeId: node.id, path: "fontSize" });
-  return Number.isFinite(value) ? { sizeBinding: "bound", fontSize: value } : { sizeBinding: "unresolved" };
+  }, id, { nodeId: node.id, path: field });
+  return Number.isFinite(value) ? { state: "bound", value } : { state: "unresolved" };
+}
+
+export function sizeBinding(graph, node, start, end) {
+  const { state, value } = numberBinding(graph, node, start, end, "fontSize");
+  return state === "bound" ? { sizeBinding: state, fontSize: value } : { sizeBinding: state };
+}
+
+export function lengthProperties(graph, node, start, end, shown) {
+  const result = {};
+  for (const key of ["lineHeight", "letterSpacing"]) {
+    const { state, value } = numberBinding(graph, node, start, end, key);
+    result[key + "Binding"] = state;
+    result[key] = state === "bound" ? { value, unit: "PIXELS" } : shown[key];
+  }
+  return result;
 }
 
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
@@ -222,10 +243,11 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
     else if (toggle === "decorationSkipInk") patch = { textDecorationSkipInk: input };
     else if (toggle === "decorationColor")
       patch = { textDecorationFills: decorationFills(node, start === end ? 0 : start, input) };
+    else if (isTextLength(toggle)) patch = { [toggle]: { value: input.value, unit: input.unit } };
     else if (toggle === "fontSize" || underlineLengths.has(toggle)) patch = { [toggle]: input };
     else patch = { textCase: input };
-    if (toggle === "fontSize") {
-      const { sizeBinding: binding } = sizeBinding(graph, node, start, end);
+    if (toggle === "fontSize" || isTextLength(toggle)) {
+      const { state: binding } = numberBinding(graph, node, start, end, toggle);
       if (binding === "unresolved") return null;
       if (binding !== "unbound") {
         if (start !== end) {
@@ -234,8 +256,8 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
         }
         const boundVariables = { ...node.boundVariables };
         const variableBindingScales = { ...node.variableBindingScales };
-        delete boundVariables.fontSize;
-        delete variableBindingScales.fontSize;
+        delete boundVariables[toggle];
+        delete variableBindingScales[toggle];
         patch = { ...patch, boundVariables, variableBindingScales };
       }
     }
@@ -496,6 +518,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
               : detailTags.has(toggle) ? typeof value === "boolean"
               : isParagraphLength(toggle) ? validParagraphLength(value)
+              : isTextLength(toggle) ? validTextLength(toggle, value)
               : toggle === "fontSize" ? validFontSize(value)
               : toggle === "maxLines" ? validMaxLines(value)
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
@@ -687,15 +710,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (intent.toggle === "decorationColor") title = "Change decoration color";
         if (intent.toggle === "decorationStyle") title = "Change underline style";
         if (intent.toggle === "decorationSkipInk") title = "Change underline skip ink";
-        if (intent.toggle === "fontSize" || underlineLengths.has(intent.toggle) || isParagraphLength(intent.toggle)) title = "Change " + intent.toggle;
+        if (isTextLength(intent.toggle) || intent.toggle === "fontSize" || underlineLengths.has(intent.toggle) || isParagraphLength(intent.toggle)) title = "Change " + intent.toggle;
         if (boxTitles.has(intent.toggle)) title = boxTitles.get(intent.toggle);
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";
-        if (intent.toggle === "fontSize" && content.boundVariables) {
+        if ((intent.toggle === "fontSize" || isTextLength(intent.toggle)) && content.boundVariables) {
           // Let Core also record instance claims and refresh bound layouts.
           const { boundVariables, variableBindingScales, ...changes } = content;
           history.runBatch(title, () => {
-            editor.unbindVariable(id, "fontSize");
+            editor.unbindVariable(id, intent.toggle);
             editor.updateNodeWithUndo(id, changes, title);
           });
         } else editor.updateNodeWithUndo(id, content, title);

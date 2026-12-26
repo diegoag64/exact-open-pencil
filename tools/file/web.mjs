@@ -17388,6 +17388,32 @@ async function replaceLabel(browser, engine, preview = false) {
         const listState = await selectTasks();
         if (!listState.hangingList || listState.listType !== "ORDERED" || !same(boxes(hanging), boxes(reopenedList)))
           throw Error("Reopened list mismatch " + JSON.stringify([listState.listType, listState.hangingList]));
+        {
+          const height = { value: 130, unit: "PERCENT" };
+          const tracking = { value: 2.5, unit: "PIXELS" };
+          const draftHeight = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes", start: 0, end: 0,
+            lengthPreview: { toggle: "lineHeight", input, layer: true } });
+          if (await draftHeight({ ...height, value: -1 }) !== "Invalid text length preview") throw Error("Negative height");
+          const proposed = await draftHeight(height);
+          const taller = await ask({ intent: { ...tick, toggle: "lineHeight", input: height, layer: true } });
+          if (!same(boxes(proposed), boxes(taller)) || same(boxes(taller), boxes(reopenedList)))
+            throw Error("Line height preview or commit");
+          const tracked = await ask({ intent: { ...tick, toggle: "letterSpacing", input: tracking, end: 3 } });
+          if (same(boxes(tracked), boxes(taller))) throw Error("Letter spacing repaint");
+          const file = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const copy = await ask({ op: "open", name: "Lengths.fig", data: file.data });
+          const layer = await selectTasks();
+          if (layer.lineHeight?.value !== 100 * Math.fround(1.3) || layer.lineHeight.unit !== "PERCENT" ||
+              layer.letterSpacing?.value !== 2.5 || layer.letterSpacing.unit !== "PIXELS" || !same(boxes(copy), boxes(tracked)))
+            throw Error("Text lengths reopen " + JSON.stringify([layer.lineHeight, layer.letterSpacing]));
+          worker.terminate();
+          start();
+          await ask({ op: "open", name: "List.fig", data: savedTasks.data });
+          await selectTasks();
+        }
         const sizeDraft = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes",
           start: 0, end: 3, lengthPreview: { toggle: "fontSize", input, layer: false } });
         if (await sizeDraft(0) !== "Invalid font size preview") throw Error("Invalid font size");
