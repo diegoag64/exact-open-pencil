@@ -706,6 +706,17 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         const request = structuredClone(message);
         const result = apply(view, request, measureText);
         if (result !== measureText) return result;
+        // offersFace is permissive until the family catalog resolves.
+        // Check the displayed character's family before measuring a face
+        // change, then revalidate the attachment and revision after the wait.
+        const { kind, id, toggle, start, end } = request.intent;
+        if (kind === "formatText" && toggle === "face") {
+          const offset = start === end ? 0 : start;
+          const [shown] = characterStyles(graph.getNode(id), offset, offset + 1);
+          await fontManager.familyFaces(shown.fontFamily);
+          const checked = apply(view, request, measureText);
+          if (checked !== measureText) return checked;
+        }
         const accepted = await fits(structuredClone(request.intent), structuredClone(insertionStyle(view, request.intent)));
         return apply(view, request, accepted === true);
       },

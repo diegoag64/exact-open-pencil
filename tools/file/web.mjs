@@ -17154,7 +17154,8 @@ async function replaceLabel(browser, engine, preview = false) {
     const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
     const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, narrow }) => {
+    const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, narrow, mixed: samples }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17342,6 +17343,16 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(boxes(done), boxes(reopenedTasks))) throw Error("Reopened checkbox changed");
         worker.terminate();
         start();
+        const families = await ask({ op: "open", name: "Samples.fig", data: new Uint8Array(samples).buffer });
+        const regular = families.rows.find(row => row.name === "Sample 3").id;
+        for (const end of [0, 2]) {
+          const unchanged = await ask({ intent: { kind: "formatText", id: regular, toggle: "face",
+            input: "ITALIC", start: 0, end, layer: end === 0 || undefined } });
+          if (unchanged.revision !== 0 || unchanged.undo || unchanged.dirty)
+            throw Error("Unsupported italic changed history " + JSON.stringify([unchanged.revision, unchanged.undo, unchanged.dirty]));
+        }
+        worker.terminate();
+        start();
         const overflow = await ask({ op: "open", name: "Narrow.fig", data: new Uint8Array(narrow).buffer });
         let dark = false;
         for (let x = 14; x <= 40 && !dark; x += 2) {
@@ -17501,7 +17512,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, narrow });
+    }, { data: [...bytes], preview, runs, tasks, narrow, mixed });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {

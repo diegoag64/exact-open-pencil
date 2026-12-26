@@ -808,11 +808,13 @@ test("text formatting toggles selected graphemes or the label default", () => {
 {
   const family = "Fixture Regular Only";
   fontManager.setHostFontCatalog([{ family, faces: [{ style: "Regular", weight: 400, italic: false }] }]);
-  await fontManager.familyFaces(family);
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "AB", textAutoResize: "NONE", fontFamily: family });
   const doc = bindDocument("faces", graph), writer = doc.attach("writer");
   const command = { kind: "formatText", id: node.id, start: 0, end: 2, toggle: "underline" };
+  const face = { ...command, toggle: "face", input: "ITALIC" };
+  const skipped = await writer.applyText(writer.request(face), async () => { throw Error("Measured missing face"); });
+  equal([skipped.revision, skipped.dirty], [0, false]);
   for (const toggle of ["bold", "italic"]) for (const end of [0, 2])
     equal(send(writer, { ...command, toggle, end }).revision, 0);
   equal((await writer.applyText(writer.request(command), async () => false)).reason, "text-too-large");
