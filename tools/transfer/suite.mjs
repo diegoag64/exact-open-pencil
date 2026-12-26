@@ -143,6 +143,11 @@ test("Figma HTML envelopes round-trip and reject malformed or oversized input be
     await refused(new TransferSession({ provider: provider("figma-html", html) }), target, "MALFORMED_PAYLOAD");
   }
   assert.throws(() => decodeFigmaHtmlPayload(figma, { maxBytes: 2 }), error("PAYLOAD_TOO_LARGE"));
+  const largeMeta = encodeFigmaHtmlPayload({ meta: { name: "x".repeat(64) }, binary: bytes("a") });
+  assert.throws(() => decodeFigmaHtmlPayload(largeMeta, { maxBytes: 64 }), error("PAYLOAD_TOO_LARGE"));
+  const envelopeSize = Buffer.byteLength(figma);
+  assert.deepEqual(decodeFigmaHtmlPayload(figma, { maxBytes: envelopeSize }), expected);
+  assert.throws(() => decodeFigmaHtmlPayload(" " + figma, { maxBytes: envelopeSize }), error("PAYLOAD_TOO_LARGE"));
   const session = new TransferSession({
     provider: provider({ type: "text/html", data: wrapped }, wrapped, {
       decodeFigma(envelope) {

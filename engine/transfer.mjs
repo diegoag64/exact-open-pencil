@@ -157,11 +157,12 @@ function decodeBase64(value, maxBytes) {
 
 export function decodeFigmaHtmlPayload(html, { maxBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
   if (typeof html !== "string") throw malformed();
+  checkSize(Buffer.byteLength(html), maxBytes);
   const meta64 = metaMarker.exec(html)?.[1];
   const binary64 = binaryMarker.exec(html)?.[1];
   if (!meta64 || !binary64) throw malformed();
   const binary = decodeBase64(binary64, maxBytes);
-  const metadata = decodeBase64(meta64, DEFAULT_MAX_PAYLOAD_BYTES);
+  const metadata = decodeBase64(meta64, maxBytes - binary.byteLength);
   let meta;
   try {
     meta = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(metadata));
