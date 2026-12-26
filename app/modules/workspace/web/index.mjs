@@ -2524,11 +2524,18 @@ class Workspace {
     let direction = this.labelDirection(label);
     if (!label.formats) return direction;
     const history = label.formatHistory.slice();
+    const pending = new Set(label.rich?.steps);
     // The caret can move before either a format or its Undo is acknowledged.
     for (const action of [label.formatAction, ...label.formats]) {
       if (!action) continue;
-      if (action.history) direction = history.pop() ?? direction;
-      else if (action.toggle !== "textDirection" || action.input !== direction) {
+      if (action.history) {
+        direction = history.pop() ?? direction;
+        continue;
+      }
+      for (const step of action.steps) {
+        if (pending.delete(step)) history.length = 0;
+      }
+      if (action.toggle !== "textDirection" || action.input !== direction) {
         history.push(direction);
         if (action.toggle === "textDirection") direction = action.input;
       }

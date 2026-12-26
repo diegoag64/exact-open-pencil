@@ -21054,6 +21054,24 @@ async function labelBoxOptions(browser, engine) {
       "queued Undo must still determine the direction while the Undo reply is held");
     await tab.evaluate(() => window.undoReply());
     await check(7, "LTR", "CAP_HEIGHT");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.evaluate(() => { delete window.directionReply; delete window.undoReply; });
+    await direction.selectOption("RTL");
+    await tab.waitForFunction(() => !!window.directionReply);
+    await tab.keyboard.insertText("ABC");
+    await input.evaluate(el => el.setSelectionRange(0, 3));
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await input.evaluate(el => el.setSelectionRange(1, 2, "forward"));
+    await tab.keyboard.press("Shift+ArrowLeft");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3],
+      "queued Undo must not cross the typing commit and reverse RTL");
+    await tab.evaluate(() => window.directionReply());
+    await tab.waitForFunction(() => !!window.undoReply);
+    await tab.evaluate(() => window.undoReply());
+    await check(11, "RTL", "CAP_HEIGHT");
     console.log(engine, "direction, RTL range movement, cap height and Undo");
   });
 }
