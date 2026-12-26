@@ -1731,7 +1731,7 @@ class Workspace {
           ? field.lengthValue == null || value !== normalizeNumberValue(draft.current)
           : value !== draft.current);
         if (!draft.color) return this.previewStyle(draft, value);
-        draft.previewOrigin ??= { areaHue: this.areaHue, areaPoint: this.areaPoint, hue: this.hue.value };
+        draft.previewOrigin ??= { areaHue: this.areaHue, areaPoint: this.areaPoint, areaHex: this.areaHex, hue: this.hue.value };
         const model = channelModel(draft, value), paint = channelPaint(draft, value, model);
         this.syncPaintControls(paint, model, draft.previewOrigin);
         this.previewStyle(draft, paint);
@@ -1769,9 +1769,10 @@ class Workspace {
         this.styleDraft = null;
         stopScrub(field, draft);
         if (!draft.changed && draft.previewOrigin) {
-          const { areaHue, areaPoint, hue } = draft.previewOrigin;
+          const { areaHue, areaPoint, areaHex, hue } = draft.previewOrigin;
           this.areaHue = areaHue;
           this.areaPoint = areaPoint;
+          this.areaHex = areaHex;
           this.hue.value = hue;
         }
         draft.raster?.bitmap.close();

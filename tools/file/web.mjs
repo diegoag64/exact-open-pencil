@@ -20800,11 +20800,28 @@ async function labelChannelBlackEndpoint(browser, engine) {
     await ready(4);
     const blackCommit = await colorArea();
     assert.equal(await hex.inputValue(), "000000");
+    await tab.mouse.move(x, y);
+    await tab.mouse.down();
+    await tab.mouse.move(x + 40, y);
+    assert.equal(await hex.inputValue(), "666666");
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await ready(4);
+    const blackCancel = await colorArea();
+    assert.equal(await hex.inputValue(), "000000");
     await area.press("PageUp");
     await ready(5);
-    assert.deepEqual([blackPreview, blackCommit, await hex.inputValue()],
-      ["Saturation 50%, Brightness 0%", "Saturation 50%, Brightness 0%", "1A0D0D"]);
-    console.log(engine, "HSL Lightness through a transient color to black, then area brightness");
+    const blackPoint = "Saturation 50%, Brightness 0%";
+    assert.deepEqual([blackPreview, blackCommit, blackCancel, await hex.inputValue()],
+      [blackPoint, blackPoint, blackPoint, "1A0D0D"]);
+    await hex.fill("000");
+    await hex.press("Enter");
+    await ready(6);
+    assert.equal(await colorArea(), "Saturation 0%, Brightness 0%");
+    await area.press("PageUp");
+    await ready(7);
+    assert.equal(await hex.inputValue(), "1A1A1A");
+    console.log(engine, "area brightness after HSL Lightness drag, cancellation from black and external black");
   });
 }
 
@@ -21206,7 +21223,7 @@ async function labelPaintPicker(browser, engine) {
     if (await design.getAttribute("aria-expanded") !== "true") await design.click();
     await trigger.click();
     await dialog.waitFor();
-    await tab.getByTestId("color-format-select").focus();
+    await tab.getByRole("combobox", { name: "RGB / HSL / HSB" }).focus();
     await tab.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await design.getAttribute("aria-expanded"), "true");
