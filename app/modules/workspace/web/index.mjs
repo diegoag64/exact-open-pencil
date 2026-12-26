@@ -1780,9 +1780,12 @@ class Workspace {
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
-            const selection = draft.label?.input;
-            const shouldApply = underline && selection
-              ? selection.selectionStart !== selection.selectionEnd || field.lengthValue == null || value !== normalize(draft.current)
+            const label = draft.label;
+            const nonEmptyRange = label && (label.changed
+              ? label.input.selectionStart !== label.input.selectionEnd
+              : label.text.length > 0);
+            const shouldApply = underline && label
+              ? nonEmptyRange || field.lengthValue == null || value !== normalize(draft.current)
               : axis || length || size || draft.label || draft.mixed || value !== draft.current || field.lengthValue == null;
             if (shouldApply)
               draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget, draft);

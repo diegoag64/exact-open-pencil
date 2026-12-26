@@ -19439,6 +19439,17 @@ async function labelLengthFocus(browser, engine) {
     await thickness.press("Enter");
     await ready(12);
     assert.deepEqual(await lastFour(), [4, 4, 8, 8]);
+    await input.press("Escape");
+    await canvas.press("Enter");
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]), ["", 0, 0]);
+    await thickness.click();
+    assert.equal(await thickness.inputValue(), "8");
+    await tab.keyboard.type("8");
+    await thickness.press("Enter");
+    await idle.waitFor();
+    assert.deepEqual(await lastFour(), [8, 8, 8, 8]);
+    assert.equal(await idle.getAttribute("data-revision"), "13");
     console.log(engine, "click and replace, range field traversal, Tab and explicit automatic measurement");
   });
 }
