@@ -512,6 +512,33 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("common features edit the displayed style and retain unrelated tags", () => {
+  const graph = new SceneGraph(ids());
+  const base = { tag: "ZERO", enabled: true }, custom = { tag: "TNUM", enabled: true };
+  const runs = [{ start: 1, length: 2, style: { italic: true, fontFeatures: [custom] } }];
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "ABC", textAutoResize: "NONE", fontFeatures: [base], styleRuns: structuredClone(runs),
+  });
+  const doc = bindDocument("features", graph), writer = doc.attach("writer");
+  const set = (toggle, input, start = 0, end = 0) => ({ kind: "formatText", id: node.id, toggle, input, start, end });
+  reject(writer, set("kern", true), "invalid");
+  reject(writer, set("KERN", 1), "invalid");
+  send(writer, set("KERN", false, 1, 3));
+  equal(node.styleRuns[0].style.fontFeatures, [custom, { tag: "KERN", enabled: false }]);
+  equal(send(writer, set("KERN", false, 1, 3)).revision, 1);
+  send(writer, set("CALT", false, 2, 2));
+  equal(node.fontFeatures, [base, { tag: "CALT", enabled: false }]);
+  equal(node.styleRuns[0].style.fontFeatures.length, 2);
+  send(writer, { ...set("LIGA", false), layer: true });
+  equal(node.fontFeatures, [base, { tag: "CALT", enabled: false }, { tag: "LIGA", enabled: false }]);
+  equal(node.styleRuns, [{ start: 1, length: 2, style: { italic: true } }]);
+  send(writer, undo);
+  send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal([node.fontFeatures, node.styleRuns], [[base], runs]);
+  doc.close();
+});
+
 test("paragraph lengths inherit independently and preserve list metadata", () => {
   const graph = new SceneGraph(ids());
   const item = { listType: "CHECKLIST", indentation: 2, checked: true, listSpacing: 4 };
@@ -1612,6 +1639,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 46) throw Error("incomplete session suite");
+if (passed.length !== 47) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

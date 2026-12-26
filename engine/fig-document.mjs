@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -163,7 +163,7 @@ const compositeModes = new Set([
 const textRasterFields = [
   "listSpacing", "paragraphSpacing", "paragraphIndent",
   "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
-  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
+  "text", "styleRuns", "textParagraphs", "fontFeatures", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
 const rasterFields = new Set([
@@ -951,6 +951,7 @@ function caseAt(node, offset, start = 0, end = node.text.length) {
     ...paragraphProperties(node, start, end), hangingList: node.hangingList,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
     textTruncation: node.textTruncation, maxLines: node.maxLines,
+    commonFeatures: featureStates(shown),
     bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,
     textDecorationThickness: shown.textDecorationThickness, textUnderlineOffset: shown.textUnderlineOffset,

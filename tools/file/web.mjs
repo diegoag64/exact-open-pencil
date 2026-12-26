@@ -17384,6 +17384,26 @@ async function replaceLabel(browser, engine, preview = false) {
         const reset = await ask({ intent: { ...tick, toggle: "listSpacing", layer: true, input: 0 } });
         if (reset.listSpacing !== 0 || (await ask({ intent: { kind: "undo" } })).listSpacing !== null)
           throw Error("Spacing override reset or Undo");
+        const arrows = await ask({ intent: { kind: "replaceText", id: tasksId, start: 0, end: 14, text: "a->b a->b" } });
+        const alternates = { ...tick, toggle: "CALT", input: false, start: 5, end: 9 };
+        const featureSelection = () => ask({ op: "selectText", id: tasksId,
+          position: { motion: "retain", anchor: 9, offset: 5, extend: true } });
+        const changedArrows = await ask({ intent: alternates });
+        if (!arrows.commonFeatures.CALT || !changedArrows.commonFeatures.CALT ||
+            (await featureSelection()).caseStyle.commonFeatures.CALT || same(boxes(arrows), boxes(changedArrows)))
+          throw Error("Contextual alternate range");
+        const arrowFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const arrowCopy = await ask({ op: "open", name: "Arrows.fig", data: arrowFile.data });
+        const arrowState = await selectTasks();
+        if (!arrowState.commonFeatures.LIGA || !arrowState.commonFeatures.KERN ||
+            (await featureSelection()).caseStyle.commonFeatures.CALT || !same(boxes(arrowCopy), boxes(changedArrows)))
+          throw Error("Reopened feature range");
+        const allArrows = await ask({ intent: { ...alternates, start: 0, end: 0, layer: true } });
+        if (allArrows.commonFeatures.CALT || same(boxes(allArrows), boxes(arrowCopy)) ||
+            !same(boxes(arrowCopy), boxes(await ask({ intent: { kind: "undo" } })))) throw Error("Layer features or Undo");
         worker.terminate();
         start();
         const short = await ask({ op: "open", name: "Short.fig", data: new Uint8Array(truncated).buffer });

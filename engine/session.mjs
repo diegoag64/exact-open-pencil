@@ -5,6 +5,7 @@ import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
+import { featureEnabled, withFeatures } from "../node_modules/@open-pencil/vue/src/controls/typography/features.ts";
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -25,7 +26,12 @@ const boxTitles = new Map([
   ["textDirection", "Change text direction"],
   ["leadingTrim", "Change vertical trim"],
 ]);
+const commonFeatures = ["LIGA", "CALT", "KERN"];
+export function featureStates(style) {
+  return Object.fromEntries(commonFeatures.map(tag => [tag, featureEnabled(style.fontFeatures, tag)]));
+}
 const panelChoices = new Map([
+  ...commonFeatures.map(tag => [tag, [true, false]]),
   ["hangingList", [true, false]],
   ["listType", ["NONE", "UNORDERED", "ORDERED", "CHECKLIST"]],
   ["textTruncation", ["DISABLED", "ENDING"]],
@@ -130,7 +136,10 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
-    if (toggle === "face") {
+    if (commonFeatures.includes(toggle)) {
+      const [shown] = characterStyles(node, start === end ? 0 : start, (start === end ? 0 : start) + 1);
+      patch = { fontFeatures: withFeatures(shown.fontFeatures, { [toggle]: input }) };
+    } else if (toggle === "face") {
       const offset = start === end ? 0 : start;
       const [shown] = characterStyles(node, offset, offset + 1);
       const bold = input === "BOLD";
@@ -587,6 +596,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         break;
       case "formatText": {
         let title = "Toggle " + intent.toggle;
+        if (commonFeatures.includes(intent.toggle)) title = "Change " + intent.toggle + " feature";
         if (intent.toggle === "listType") title = "Change list style";
         if (intent.toggle === "face") title = intent.input === "BOLD" ? "Change font weight" : "Toggle italic";
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
