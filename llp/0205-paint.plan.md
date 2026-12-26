@@ -21,6 +21,12 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
+The next shader check is `paint.shader.cancellation`: cancel one explicit page draw while a second is queued, then verify the second resolves independently. The busy web workspace serializes navigation, so use a probe at the draw boundary rather than two navigation shortcuts.
+
+The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stops in Chromium at the text-paint area check, before reaching the Wave probe. The same revision-13 wait times out with the original production files. To diagnose it, inspect the text-paint input and current revision after submitting the hex value in `labelPaintArea`.
+
+The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
+
 ## Proof
 
 [Select a layer under another rectangle](../evidence/0205.md#select-a-layer-under-another-rectangle) checks web scene order and the selected edge against Core at 1× and 2×.
@@ -301,7 +307,7 @@
 
 [Redraw a wave after a child changes](../evidence/0205.md#redraw-a-wave-after-a-child-changes) checks placement and content on page return.
 
-[Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks page preparation and the stored reply.
+[Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks that page navigation reports shader preparation only on demand, keeps the old page visible while drawing, and stores the destination frame.
 
 [Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo, bounded image counts on repeated failures, and reopening a saved text fallback with or without a working rasterizer.
 

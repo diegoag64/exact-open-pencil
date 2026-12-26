@@ -169,8 +169,11 @@ def verify_command_key(product, folder):
 
 
 def verify_file_shortcuts(product, folder):
-    output = launch(product, folder, "shortcuts", "wait:16000", "light")
+    original = (folder / "gold-preview.fig").read_bytes()
+    output = launch(product, folder, "shortcuts", "wait:22000", "light")
     assert "shortcuts true" in output, output
+    assert (folder / "gold-preview.fig").read_bytes() == original
+    assert (folder / "shortcut-copy-2.fig").is_file()
     report = json.loads((folder / "shortcuts.json").read_text())
     assert report["dialogs_presented"] == report["dialogs_open"] == 1, report["dialogs_presented"]
     assert report["focused_test_id"] == "app-settings-done", report["focused_test_id"]
@@ -440,10 +443,11 @@ def verify_palette_hints(product, folder):
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
     assert labels[labels.index("File"):labels.index("↑ ↓  Navigate     Enter  Run     Esc  Close")] == [
-        "File", "New design", "Cmd + N", "New tab", "Cmd + T", "Open…", "Cmd + O", "Save Copy", "Cmd + S", "Close tab", "Cmd + W",
+        "File", "New design", "Cmd + N", "New tab", "Cmd + T", "Open…", "Cmd + O", "Save Copy", "Cmd + S",
+        "Save as…", "Cmd + Shift + S", "Close tab", "Cmd + W",
         "Select previous tab", "Ctrl + Shift + Tab", "Select next tab", "Ctrl + Tab", "Settings…", "Cmd + ,",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
-        "Select all", "Cmd + A", "Select inverse", "Cmd + Shift + A",
+        "Select all", "Cmd + A",
     ]
 
 
@@ -479,7 +483,7 @@ def verify_shortcuts(product, folder):
         heading = labels.index("Command palette")
         assert labels.index("Canvas focused") < labels.index("Cmd + Y") < labels.index("Split right") < heading
         assert labels[heading + 1] == "Open commands"
-        for text in ["Keyboard shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
+        for text in ["Keyboard shortcuts", "Save as…", "Cmd + Shift + S", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
             assert text in report["texts"], text
     launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
     closed = json.loads((folder / "shortcuts-return.json").read_text())
@@ -1382,6 +1386,20 @@ def verify_label_selection(product, work):
 
 
 def verify_case_inspector(product, work):
+    position = work / "range-length-position-focus"
+    position.mkdir()
+    (position / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", position / "gold-preview.fig")
+    result = launch(product, position, "range-length-position-focus", "wait:5500", "light")
+    assert "native range length position focus passed" in result, result
+
+    automatic = work / "auto-underline-inspector"
+    automatic.mkdir()
+    (automatic / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", automatic / "gold-preview.fig")
+    result = launch(product, automatic, "auto-underline-inspector", "wait:5500", "light")
+    assert "native automatic underline editing passed" in result, result
+
     target = work / "case-inspector"
     target.mkdir()
     (target / "welcome.done").touch()
