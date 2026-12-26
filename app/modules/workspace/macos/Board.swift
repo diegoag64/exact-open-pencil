@@ -2650,6 +2650,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   private var labelSession = UUID().uuidString
   private var measuringLabel = false
   private enum LabelEdit {
+    case paste(() -> String?)
     case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
     case replace(String)
     case move(String, Bool)
@@ -2741,6 +2742,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           continue
         }
         guard state.textTarget == id else { return }
+        if current != nil, case .paste(let read) = labelEdits.first {
+          labelEdits.removeFirst()
+          if let text = read(), !text.isEmpty, !text.utf8.contains(0) {
+            labelEdits.insert(.replace(text), at: 0)
+          }
+          continue
+        }
         if let range = current, case .transfer(let cut, let write) = labelEdits.first {
           labelEdits.removeFirst()
           if let item = copyItem(range), write(item), cut {
@@ -2873,8 +2881,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     guard canReplaceText else { return }
     pasteLabel(NSPasteboard.general.string(forType: .string))
   }
-  private func pasteLabel(_ text: String?) {
-    guard canReplaceText, let id = state?.textTarget, let engine, let text, !text.isEmpty, !text.utf8.contains(0) else { return }
+  private func pasteLabel(_ read: @autoclosure @escaping () -> String?) {
+    guard canReplaceText, let id = state?.textTarget, let engine else { return }
+    // Normally snapshot the clipboard at the key press. A pending Copy
+    // or Cut must write its selection first.
+    if labelEdits.contains(where: { if case .transfer = $0 { return true }; return false }) {
+      labelEdits.append(.paste(read))
+      return
+    }
+    guard let text = read(), !text.isEmpty, !text.utf8.contains(0) else { return }
     requestLabelSelection(id, engine: engine, edit: .replace(text))
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {

@@ -634,6 +634,13 @@ extension Board {
           guard let engine else { throw Failure("Clipboard engine") }
           let flags: [Int] = try await engine.request(["op": "testLabelStyles", "id": id])
           guard flags == Array(repeating: 4, count: 7) else { throw Failure("Lost emptied style") }
+          copied = "stale"
+          key(123, .shift)
+          transferLabel(cut: true) { item in copied = item.string(forType: .string); return copied != nil }
+          pasteLabel(copied)
+          try await settle()
+          guard copied == "t", selectedText?.text == "AB test", selectedText?.offset == 7
+            else { throw Failure("Paste read before pending Cut") }
           print("native label clipboard passed")
           return
         }
