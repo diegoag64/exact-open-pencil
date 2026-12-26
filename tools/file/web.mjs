@@ -14801,6 +14801,27 @@ async function pathLabel(browser, engine) {
         graph.updateNode(id, { text: prefix + "שׁב", derivedTextGlyphs: glyphs });
         return;
       }
+      if (mode === "ligature") {
+        // Two glyphs for two letters with no separate index for i.
+        const glyphs = [0, 0, 2].map((firstCharacter, i) => ({
+          ...current[0], firstCharacter, x: 12 * i, y: 20, advance: 12, rotation: 0,
+        }));
+        graph.updateNode(id, { text: "fiB", derivedTextGlyphs: glyphs });
+        return;
+      }
+      if (mode === "tamil-boundary" || mode === "emoji-boundary") {
+        const tamil = mode === "tamil-boundary";
+        const indices = tamil ? [0, 1, 1, 1, 4, 3] : [0, 0, 5, 4];
+        const widths = tamil ? [10, 20, 2, 2, 10, 10] : [12, 12, 10, 10];
+        let x = tamil ? -10 : 0;
+        const glyphs = indices.map((firstCharacter, i) => {
+          const g = { ...current[0], firstCharacter, x, y: 20, advance: widths[i], rotation: 0 };
+          x += g.advance;
+          return g;
+        });
+        graph.updateNode(id, { text: tamil ? "Aகொאא" : "👍🏽אב", textDirection: "LTR", derivedTextGlyphs: glyphs });
+        return;
+      }
       if (mode === "ltr-before-rtl") {
         const glyphs = [2, 3, 3, 3, 1, 0].map((firstCharacter, i) => ({
           ...current[0], firstCharacter, x: [-10, 0, 20, 22, 24, 34][i], y: 20,
@@ -15048,6 +15069,32 @@ async function pathLabel(browser, engine) {
           const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
           if (hit.offset !== expected) throw Error("Prefixed path hit " + JSON.stringify([x, hit]));
         }
+        // The next visual glyph skips over the logical end of the shared group.
+        for (const [mode, text, start, end, offsets] of [
+          ["tamil-boundary", "Aகொאא", 1, 3, "0,1,1,1,4,3"],
+          ["emoji-boundary", "👍🏽אב", 0, 4, "0,0,5,4"],
+        ]) {
+          await window.sharedPath(mixed, mode);
+          for (const x of [11.5, 12.5, 23.5]) {
+            const expected = x < 12 ? start : end, edge = x < 12 ? 0 : 24;
+            const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
+            const click = await ask({ op: "draftPoint", id: mixed, text, x, y: 19 });
+            const redraw = await ask({ op: "draftText", id: mixed, text, start: click.offset, pathHit: click.pathHit });
+            if (hit.offset !== expected || click.offset !== expected ||
+                ![hit.top, redraw.pathCaret.from].every(p => Math.abs(p.x - edge) < 0.01))
+              throw Error("Skipped path boundary " + JSON.stringify([mode, x, hit, click]));
+          }
+          const neighbour = await ask({ op: "textPoint", id: mixed, x: 24.5, y: 19 });
+          if (neighbour.offset !== end + 1) throw Error("Changed neighbouring hit " + mode);
+          const range = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: start, offset: end } });
+          const width = range.pathQuads.reduce((sum, [a, b]) => sum + b.x - a.x, 0);
+          if (Math.abs(width - 24) > 0.01 || String(await window.savedPathOffsets(mixed)) !== offsets)
+            throw Error("Short path selection " + JSON.stringify([mode, width]));
+        }
+        await window.sharedPath(mixed, "ligature");
+        const firstLetter = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 0, offset: 1 } });
+        if (firstLetter.pathQuads.length !== 1 || Math.abs(firstLetter.pathQuads[0][1].x - 12) > 0.01)
+          throw Error("Ligature split at missing index");
         await window.sharedPath(mixed, "ltr-before-rtl");
         for (const [x, expected, edge] of [[13.5, 5, 24], [10.5, 3, 0]]) {
           const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });

@@ -1296,6 +1296,7 @@ function pathEditorLabel(label) {
   if (!label.textPathData || !glyphs?.length ||
       !glyphs.some((g, i) => i && g.firstCharacter != null && g.firstCharacter === glyphs[i - 1].firstCharacter)) return label;
   const parts = pathGraphemes.segment(label.text);
+  let positions;
   const boxes = [];
   for (let i = 0; i < glyphs.length;) {
     const start = glyphs[i].firstCharacter;
@@ -1305,7 +1306,13 @@ function pathEditorLabel(label) {
     if (j === i + 1) boxes.push(glyphs[i]);
     else {
       const part = parts.containing(start);
-      const end = j < glyphs.length ? glyphs[j].firstCharacter : part.index + part.segment.length;
+      const boundary = part.index + part.segment.length;
+      const next = j < glyphs.length ? glyphs[j].firstCharacter : boundary;
+      // At a run change the logical successor may appear later on the
+      // path. Require its stored index so we don't split a ligature.
+      if (next > boundary) positions ??= new Map(glyphs.map((g, k) => [g.firstCharacter, k]));
+      const skipped = next > boundary && positions.get(boundary) > j;
+      const end = skipped ? boundary : next;
       const moving = glyphs.slice(i, j).filter(g => g.advance > 0);
       if (!Number.isInteger(end) || end <= start || end > label.text.length || !moving.length) {
         for (let k = i; k < j; k++) boxes.push(glyphs[k]);
@@ -1317,9 +1324,10 @@ function pathEditorLabel(label) {
           const position = k * units / moving.length;
           boxes.push({ ...g, firstCharacter: start + (units < moving.length ? position : Math.floor(position)) });
         });
-        // Core gives the last box one unit by default. End it at the
-        // visible grapheme so a clipped suffix cannot claim any ink.
-        if (j === glyphs.length && end < label.text.length && boxes.at(-1).firstCharacter + 1 !== end) {
+        // Give Core an explicit end when the next visual index skips
+        // it or the path clips the remaining text.
+        const clipped = j === glyphs.length && end < label.text.length && boxes.at(-1).firstCharacter + 1 !== end;
+        if (skipped || clipped) {
           const last = boxes.at(-1), angle = last.rotation ?? 0;
           boxes.push({ ...last, firstCharacter: end, advance: 0,
             x: last.x + last.advance * Math.cos(angle), y: last.y - last.advance * Math.sin(angle) });
