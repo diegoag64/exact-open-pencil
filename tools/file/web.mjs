@@ -18238,7 +18238,19 @@ async function labelPaintProfile(browser, engine) {
     assert.equal(actual.length, 64 * 64 * 4);
     const differences = actual.filter((v, i) => v !== pixels[i]).length;
     assert.equal(differences, 0);
-    console.log(engine, "P3 picker tracks and 4096 pixels match pinned sRGB preview");
+    const lightness = dialog.getByRole("slider", { name: "Lightness" });
+    await lightness.press("End");
+    await ready(5);
+    assert.equal(await hex.inputValue(), "FFFFFF");
+    assert.ok(await lightness.evaluate((input, expected) => {
+      const ref = document.createElement("div");
+      ref.style.backgroundImage = expected;
+      return !!ref.style.backgroundImage && ref.style.backgroundImage === input.style.backgroundImage;
+    }, tracks[6]));
+    await lightness.click();
+    await ready(6);
+    assert.equal(await hex.inputValue(), "55AAAA");
+    console.log(engine, "P3 picker tracks, neutral gradient, retained hue and 4096 pixels match pinned sRGB preview");
   });
 }
 

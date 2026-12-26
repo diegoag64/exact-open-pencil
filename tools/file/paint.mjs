@@ -1479,6 +1479,7 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
     sliderTrackBackground(muted, "hue", "hsl", spaces), sliderTrackBackground(muted, "alpha", "rgb", spaces),
     sliderTrackBackground(muted, "saturation", "hsb", spaces), sliderTrackBackground(muted, "brightness", "hsb", spaces),
     sliderTrackBackground(muted, "saturation", "hsl", spaces), sliderTrackBackground(muted, "lightness", "hsl", spaces),
+    sliderTrackBackground({ ...muted, r: 255, g: 255, b: 255 }, "lightness", "hsl", spaces),
   ]));
 }
 

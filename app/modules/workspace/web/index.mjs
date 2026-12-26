@@ -3934,7 +3934,9 @@ class Workspace {
       if (this.styleDraft?.field !== slider) slider.value = native[axis];
       if (this.state.colorSpace === "display-p3") {
         // Reka shows HSB saturation along a constant half-lightness track.
-        const base = axis === "s" && format === "hsb" ? { ...convertToHsl(native), l: 50 } : native;
+        // The profile override uses the external paint, even when the
+        // slider remembers a hue that RGB cannot represent.
+        const base = axis === "s" && format === "hsb" ? { ...paintChannels(color, "hsl"), l: 50 } : model;
         const steps = axis === "l" ? [0, 50, 100] : [0, 100];
         slider.style.background = pickerGradient(steps.map(value => {
           const rgb = convertToRgb({ ...base, [axis]: value, alpha: 1 });
