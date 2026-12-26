@@ -1246,6 +1246,17 @@ function pickRows(rows, ids) {
       row.textBox = true;
       row.hidden = !n.visible;
     } else row.frame = true;
+    const parent = graph.getNode(n.parentId);
+    if (parent?.type === "SECTION" && frameTypes.has(n.type)) {
+      const siblings = graph.getChildren(parent.id).filter(node => !node.internalOnly && frameTypes.has(node.type));
+      const i = siblings.findIndex(node => node.id === id);
+      if (i >= 0 && siblings.length > 1) {
+        row.tabSiblings = {
+          next: siblings[(i + siblings.length - 1) % siblings.length].id,
+          previous: siblings[(i + 1) % siblings.length].id,
+        };
+      }
+    }
     const at = panelPosition(n, graph);
     row.panel = { x: panelNumber(at.x), y: panelNumber(at.y), dx: n.x - at.x, dy: n.y - at.y };
     if (a !== 1 || b !== 0 || c !== 0 || d !== 1) {

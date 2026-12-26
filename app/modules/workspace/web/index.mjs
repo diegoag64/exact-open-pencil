@@ -6417,6 +6417,8 @@ class Workspace {
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
       // Keep Backspace repeats on the canvas, including Shift for forward history.
       if (!mod && e.code === "Backspace") e.preventDefault();
       // Ignore another sibling step until the worker returns the new
@@ -6441,6 +6443,8 @@ class Workspace {
           // including hidden and locked siblings as in selection/navigation.ts.
           const ids = this.state.selection.map(id => {
             const parent = parentOf(rows, id);
+            const tab = parent?.picked?.find(row => row.id === id)?.tabSiblings;
+            if (tab) return e.shiftKey ? tab.previous : tab.next;
             const siblings = parent?.contents ?? parent?.parts ?? rows;
             const i = siblings.findIndex(row => row.id === id);
             return i < 0 ? id : siblings[(i + (e.shiftKey ? 1 : -1) + siblings.length) % siblings.length].id;
@@ -6487,12 +6491,16 @@ class Workspace {
         if (!e.repeat && !this.drag) this.togglePixelSnap();
         return;
       }
-      if (!mod && e.shiftKey && ["Quote", "KeyR", "KeyG"].includes(e.code)) {
-        e.preventDefault();
-        if (!e.repeat) this.toggleCanvasAid({ KeyR: "view-rulers", KeyG: "view-guides", Quote: "view-pixel-grid" }[e.code], c);
-        return;
+      if (!mod && e.shiftKey) {
+        const aid = letter === "r" ? "view-rulers" : letter === "g" ? "view-guides" :
+          e.code === "Quote" && letter !== "n" ? "view-pixel-grid" : null;
+        if (aid) {
+          e.preventDefault();
+          if (!e.repeat) this.toggleCanvasAid(aid, c);
+          return;
+        }
       }
-      if (!mod && e.key.toLowerCase() === "z") {
+      if (!mod && key === "z") {
         e.preventDefault();
         if (!this.hand && !this.drag && !e.repeat) {
           this.clearHover();
@@ -6510,7 +6518,6 @@ class Workspace {
         }
         return;
       }
-      const key = e.key.toLowerCase();
       if (!mod && !e.shiftKey && (key === "pageup" || key === "pagedown")) {
         e.preventDefault();
         if (index === (this.state.activePane ?? 0))
@@ -6521,10 +6528,10 @@ class Workspace {
       if (mod !== e.shiftKey && ["Digit0", "Digit1", "Digit2"].includes(e.code)) {
         e.preventDefault();
         this.command({ Digit0: "zoom100", Digit1: "zoomFit", Digit2: "zoomSelection" }[e.code]);
-      } else if (mod && (typesLatin(e) ? key === "a" : e.code === "KeyA")) {
+      } else if (mod && letter === "a") {
         e.preventDefault();
         if (!e.repeat) this.command(e.shiftKey ? "selectInverse" : "selectAll");
-      } else if (!mod && e.code === "KeyN") {
+      } else if (!mod && letter === "n") {
         e.preventDefault();
         this.command(e.shiftKey ? "previousFrame" : "nextFrame");
       } else if ((mod || e.shiftKey) && (key === "=" || key === "+" || (e.shiftKey && e.code === "Equal"))) {
