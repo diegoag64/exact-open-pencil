@@ -371,6 +371,38 @@ await runCase("holes_and_region_fills", async () => {
 
   editor.undoAction();
   assert.equal(editor.graph.getNode(donut.id).vectorNetwork.regions[0].fills[0].color.r, 0.18);
+
+  // Regression: corner edits in node-edit mode preserve region fills and fillStyleId.
+  assert.equal(
+    vec.setRegions(donut.id, [
+      {
+        windingRule: "EVENODD",
+        loops: [[0, 1, 2, 3], [4, 5, 6, 7]],
+        fills: [solidPaint(0.18, 0.52, 0.92)],
+        fillStyleId: "style:region-primary",
+      },
+    ]),
+    true,
+  );
+  vec.enterNodeEdit(donut.id);
+  assert.equal(vec.setVertexCornerRadius(donut.id, 0, 10), true);
+  vec.exitNodeEdit(true);
+  const afterCorner = editor.graph.getNode(donut.id).vectorNetwork;
+  assert.equal(afterCorner.vertices[0].cornerRadius, 10);
+  assert.equal(afterCorner.regions[0].fills[0].color.r, 0.18);
+  assert.equal(afterCorner.regions[0].fillStyleId, "style:region-primary");
+
+  // Regression: setRegionFills & setRegions during active node-edit preserve both handle and region edits on exit.
+  vec.enterNodeEdit(donut.id);
+  vec.setHandle(0, "tangentStart", { x: 12, y: -6 });
+  assert.equal(vec.setRegionFills(donut.id, 0, [solidPaint(0.75, 0.25, 0.55)]), true);
+  vec.exitNodeEdit(true);
+  const afterLiveRegion = editor.graph.getNode(donut.id).vectorNetwork;
+  assert.equal(afterLiveRegion.regions[0].fills[0].color.r, 0.75);
+  assert(
+    Math.hypot(afterLiveRegion.segments[0].tangentStart.x, afterLiveRegion.segments[0].tangentStart.y) > 5,
+    "uncommitted handle edit must survive region edit + exitNodeEdit",
+  );
 });
 
 // 6. Editable line/path end caps, swapping, reverse open path, line->vector promotion, line-end drag.

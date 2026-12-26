@@ -8,11 +8,14 @@ import {
   openPathEnds,
   vertexCap,
 } from "@open-pencil/scene-graph/arrow-caps";
-import { getNodeLocalMatrix } from "@open-pencil/scene-graph/coordinate";
+import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { cloneVectorNetwork } from "@open-pencil/scene-graph/copy";
 import { findInstanceAncestor } from "@open-pencil/scene-graph/instances";
 import { strokeRuns } from "@open-pencil/scene-graph/paths";
-import { straightNetwork } from "@open-pencil/scene-graph/vector-network";
+import {
+  straightNetwork,
+  transformVectorNetwork,
+} from "@open-pencil/scene-graph/vector-network";
 
 const CHANGE_ENDPOINTS = "Change stroke endpoints";
 const VALID_SIDES = new Set(["start", "end"]);
@@ -156,12 +159,127 @@ function assertValidCap(cap) {
   if (!VALID_CAPS.has(cap)) throw new TypeError(`Invalid stroke cap: ${cap}`);
 }
 
+function regionLoopsKey(region) {
+  return region.loops.map((loop) => loop.join(",")).join("|");
+}
+
+function hasSavedRegionPaints(regions) {
+  return Array.isArray(regions) && regions.some(
+    (r) => r.fills !== undefined || r.fillStyleId !== undefined,
+  );
+}
+
+function geometryDiffers(es) {
+  const orig = es.origAbsNetwork;
+  if (!orig) return true;
+  if (es.vertices.length !== orig.vertices.length || es.segments.length !== orig.segments.length) {
+    return true;
+  }
+  for (let i = 0; i < es.vertices.length; i++) {
+    const a = es.vertices[i];
+    const b = orig.vertices[i];
+    if (
+      a.x !== b.x ||
+      a.y !== b.y ||
+      a.cornerRadius !== b.cornerRadius ||
+      a.handleMirroring !== b.handleMirroring ||
+      a.strokeCap !== b.strokeCap
+    ) {
+      return true;
+    }
+  }
+  for (let i = 0; i < es.segments.length; i++) {
+    const a = es.segments[i];
+    const b = orig.segments[i];
+    if (
+      a.start !== b.start ||
+      a.end !== b.end ||
+      a.tangentStart.x !== b.tangentStart.x ||
+      a.tangentStart.y !== b.tangentStart.y ||
+      a.tangentEnd.x !== b.tangentEnd.x ||
+      a.tangentEnd.y !== b.tangentEnd.y
+    ) {
+      return true;
+    }
+  }
+  if (es.regions.length !== orig.regions.length) return true;
+  for (let i = 0; i < es.regions.length; i++) {
+    if (
+      es.regions[i].windingRule !== orig.regions[i].windingRule ||
+      regionLoopsKey(es.regions[i]) !== regionLoopsKey(orig.regions[i])
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Create a framework-neutral vector and path editing controller bound to an
  * OpenPencil Core editor instance.
  */
 export function createVectorController(editor) {
   if (!editor || !editor.graph) throw new TypeError("editor required");
+
+  function restoreRegionPaints(nodeId, savedRegions) {
+    if (!hasSavedRegionPaints(savedRegions)) return false;
+    const node = editor.graph.getNode(nodeId);
+    if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
+    const currentRegions = node.vectorNetwork.regions;
+    if (currentRegions.length !== savedRegions.length) return false;
+    let needsRestore = false;
+    const network = cloneVectorNetwork(node.vectorNetwork);
+    for (let i = 0; i < savedRegions.length; i++) {
+      const saved = savedRegions[i];
+      const cur = network.regions[i];
+      if (regionLoopsKey(saved) !== regionLoopsKey(cur)) continue;
+      if (saved.fills !== undefined && cur.fills === undefined) {
+        cur.fills = structuredClone(saved.fills);
+        needsRestore = true;
+      }
+      if (saved.fillStyleId !== undefined && cur.fillStyleId === undefined) {
+        cur.fillStyleId = saved.fillStyleId;
+        needsRestore = true;
+      }
+    }
+    if (!needsRestore) return false;
+    const fillGeometry = regenerateFillGeometry(network, node.fillGeometry);
+    editor.updateNodeWithUndo(nodeId, { vectorNetwork: network, fillGeometry }, "Edit vector");
+    return true;
+  }
+
+  function syncNodeEditFromGraph(es) {
+    const updated = editor.graph.getNode(es.nodeId);
+    if (!updated || updated.type !== "VECTOR" || !updated.vectorNetwork) return;
+    const abs = transformVectorNetwork(
+      getWorldMatrix(editor.graph, es.nodeId),
+      updated.vectorNetwork,
+    );
+    es.origNetwork = cloneVectorNetwork(updated.vectorNetwork);
+    es.origAbsNetwork = abs;
+    es.regions = abs.regions.map((r) => ({
+      windingRule: r.windingRule,
+      loops: r.loops.map((l) => [...l]),
+    }));
+  }
+
+  function commitNodeEditPreservingPaints(es) {
+    const node = editor.graph.getNode(es.nodeId);
+    const savedRegions = node?.vectorNetwork ? structuredClone(node.vectorNetwork.regions) : [];
+    if (!geometryDiffers(es)) {
+      es.changeStart = null;
+      return;
+    }
+    if (hasSavedRegionPaints(savedRegions)) {
+      editor.undo.runBatch("Edit vector", () => {
+        editor.commitNodeEditChanges();
+        restoreRegionPaints(es.nodeId, savedRegions);
+      });
+      syncNodeEditFromGraph(es);
+    } else {
+      editor.commitNodeEditChanges();
+    }
+  }
 
   function inspectStrokeEndpoints(nodeIds) {
     const nodes = resolveNodes(editor.graph, nodeIds);
@@ -246,7 +364,12 @@ export function createVectorController(editor) {
       if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || vertexIndex >= es.vertices.length) {
         return false;
       }
-      editor.nodeEditPushHistory();
+      commitNodeEditPreservingPaints(es);
+      es.changeStart = cloneVectorNetwork({
+        vertices: es.vertices,
+        segments: es.segments,
+        regions: es.regions,
+      });
       const next = { ...es.vertices[vertexIndex] };
       if (cornerRadius === 0) delete next.cornerRadius;
       else next.cornerRadius = cornerRadius;
@@ -271,6 +394,8 @@ export function createVectorController(editor) {
   }
 
   function setRegionFills(nodeId, regionIndex, fills) {
+    const es = editor.getNodeEditState();
+    if (es && es.nodeId === nodeId) commitNodeEditPreservingPaints(es);
     const node = editor.graph.getNode(nodeId);
     if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
     const network = cloneVectorNetwork(node.vectorNetwork);
@@ -285,10 +410,13 @@ export function createVectorController(editor) {
       { vectorNetwork: network, fillGeometry },
       "Edit region fill",
     );
+    if (es && es.nodeId === nodeId) syncNodeEditFromGraph(es);
     return true;
   }
 
   function setRegions(nodeId, regions) {
+    const es = editor.getNodeEditState();
+    if (es && es.nodeId === nodeId) commitNodeEditPreservingPaints(es);
     const node = editor.graph.getNode(nodeId);
     if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
     const network = cloneVectorNetwork(node.vectorNetwork);
@@ -296,6 +424,7 @@ export function createVectorController(editor) {
       windingRule: region.windingRule ?? "EVENODD",
       loops: region.loops.map((loop) => [...loop]),
       ...(region.fills !== undefined ? { fills: structuredClone(region.fills) } : {}),
+      ...(region.fillStyleId !== undefined ? { fillStyleId: region.fillStyleId } : {}),
     }));
     const fillGeometry = regenerateFillGeometry(network, node.fillGeometry);
     editor.updateNodeWithUndo(
@@ -303,6 +432,7 @@ export function createVectorController(editor) {
       { vectorNetwork: network, fillGeometry },
       "Edit vector regions",
     );
+    if (es && es.nodeId === nodeId) syncNodeEditFromGraph(es);
     return true;
   }
 
@@ -406,7 +536,22 @@ export function createVectorController(editor) {
 
     // Vector network node editing
     enterNodeEdit: (nodeId, options) => editor.enterNodeEditMode(nodeId, options),
-    exitNodeEdit: (commit = true, options) => editor.exitNodeEditMode(commit, options),
+    exitNodeEdit: (commit = true, options) => {
+      const es = editor.getNodeEditState();
+      if (!commit || !es) return editor.exitNodeEditMode(commit, options);
+      const node = editor.graph.getNode(es.nodeId);
+      const savedRegions = node?.vectorNetwork ? structuredClone(node.vectorNetwork.regions) : [];
+      if (!hasSavedRegionPaints(savedRegions)) {
+        return editor.exitNodeEditMode(true, options);
+      }
+      if (!geometryDiffers(es)) {
+        return editor.exitNodeEditMode(false, options);
+      }
+      editor.undo.runBatch("Edit vector", () => {
+        editor.exitNodeEditMode(true, options);
+        restoreRegionPaints(es.nodeId, savedRegions);
+      });
+    },
     nodeEditState: () => editor.getNodeEditState(),
     selectVertex: (index, addToSelection = false) =>
       editor.nodeEditSelectVertex(index, addToSelection),
