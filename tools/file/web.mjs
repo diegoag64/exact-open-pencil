@@ -17843,6 +17843,51 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+async function labelCaseRange(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    const field = tab.getByRole("combobox", { name: "Text case", exact: true });
+    const check = async (revision, base, ranges) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const g = self.viewportTestGraph(), n = g.getChildren(g.getPages()[0].id)[1];
+        return [n.text, n.textCase, Array.from(n.text, (_, i) =>
+          n.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style.textCase ?? "")];
+      }), ["AB test", base, ranges]);
+    };
+    const partial = ["", "LOWER", "LOWER", "LOWER", "", "", ""];
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
+      await tab.keyboard.press(key);
+    await field.focus();
+    await field.evaluate(el => el.dispatchEvent(new FocusEvent("blur")));
+    await field.press("Escape");
+    await input.waitFor();
+    await field.focus();
+    await field.selectOption("LOWER");
+    await check(1, "ORIGINAL", partial);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 4]);
+    await tab.waitForFunction(el => el.value === "LOWER", await field.elementHandle());
+    await tab.keyboard.press("ArrowRight");
+    await tab.waitForFunction(el => el.value === "ORIGINAL", await field.elementHandle());
+    await field.focus();
+    await field.selectOption("UPPER");
+    await check(2, "UPPER", partial);
+    await input.waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("undo").click();
+    await check(3, "ORIGINAL", partial);
+    await tab.getByTestId("undo").click();
+    await check(4, "ORIGINAL", Array(7).fill(""));
+    console.log(engine, "range and caret case, retained selection, undo");
+  });
+}
+
 async function labelCaseField(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const field = tab.getByRole("combobox", { name: "Text case", exact: true });
@@ -20161,6 +20206,7 @@ async function paintOverlap(browser, engine) {
   await labelClipboard(browser, engine);
   await mirroredLabel(browser, engine);
   await paintEmoji(browser, engine);
+  await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);
   await paintSmallCaps(browser, engine);
   await paintSystemFonts(browser, engine);

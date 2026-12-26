@@ -1018,10 +1018,33 @@ class Workspace {
     this.file = this.find('[type="file"]');
     this.caseGroup = this.find(".text-case");
     this.caseSelect = this.caseGroup.querySelector("select");
+    this.caseSelect.onpointerdown = () => {
+      // WebKit need not focus a popup on click. Transfer focus explicitly
+      // so the textarea keeps its selection until a choice or dismissal.
+      if (this.textSelection) this.caseSelect.focus({ preventScroll: true });
+    };
+    this.caseSelect.onkeydown = event => {
+      if (event.key === "Escape" && this.textSelection) {
+        event.stopPropagation();
+        this.textSelection.input.focus({ preventScroll: true });
+      }
+    };
+    this.caseSelect.onblur = event => {
+      if (root.activeElement === this.caseSelect) return;
+      const label = this.textSelection;
+      if (label && event.relatedTarget !== label.input) this.finishLabelInput();
+    };
     this.caseSelect.onchange = () => {
       const id = this.state?.textTarget, input = this.caseSelect.value;
-      if (!id || (this.busy && !this.editing) || this.textSelection || this.caseSelect.selectedOptions[0]?.disabled)
+      if (!id || (this.busy && !this.editing) || this.caseSelect.selectedOptions[0]?.disabled)
         return this.inspectCase();
+      const label = this.textSelection;
+      if (label) {
+        label.input.focus({ preventScroll: true });
+        if (label === this.textSelection && !label.preedit && !label.linking)
+          this.formatLabel(label, "case", undefined, input);
+        return;
+      }
       const format = { kind: "formatText", id, toggle: "case", layer: true, start: 0, end: 0, input };
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
@@ -1064,7 +1087,7 @@ class Workspace {
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
     this.fields = [...root.querySelectorAll('[type="number"]')];
-    this.inspectorInputs = [...this.fields, this.linkInput];
+    this.inspectorInputs = [...this.fields, this.linkInput, this.caseSelect];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -1457,6 +1480,8 @@ class Workspace {
     // replaces it, and subsequent native edits belong to the same draft.
     const showOriginal = () => {
       selection.next = null;
+      delete selection.caseStyle;
+      this.inspectCase();
       selection.raster?.bitmap.close();
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
       this.resetCaretBlink(selection);
@@ -1550,6 +1575,7 @@ class Workspace {
       this.previewLabel(selection);
     };
     input.addEventListener("compositionstart", () => {
+      this.caseSelect.disabled = true;
       selection.preedit = { value: input.value, changed: selection.changed, invalid: input.hasAttribute("aria-invalid"),
         start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
     });
@@ -1663,8 +1689,8 @@ class Workspace {
         input.oninput();
       }
     };
-    input.onblur = () => {
-      if (!selection.linking) this.finishLabelInput();
+    input.onblur = event => {
+      if (!selection.linking && event.relatedTarget !== this.caseSelect) this.finishLabelInput();
     };
     this.host.shadowRoot.append(input);
     input.focus({ preventScroll: true });
@@ -1891,6 +1917,8 @@ class Workspace {
           }
           selection.raster?.bitmap.close();
           Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
+          selection.caseStyle = result.caseStyle;
+          this.inspectCase();
           if (selection.linking?.loading) {
             const link = selection.linking;
             link.loading = false;
@@ -1980,7 +2008,7 @@ class Workspace {
     const { value, selectionStart, selectionEnd } = label.input;
     splitLabelTyping(label);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
-    if (toggle === "link") action.input = input;
+    if (toggle === "link" || toggle === "case") action.input = input;
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
@@ -3341,14 +3369,17 @@ class Workspace {
   }
   inspectCase() {
     const state = this.state;
-    this.caseGroup.hidden = !state?.textTarget || !!this.textSelection;
-    this.caseSelect.disabled = (this.busy && !this.editing) || this.caseGroup.hidden;
+    const label = this.textSelection;
+    const style = label?.caseStyle ?? state;
+    this.caseGroup.hidden = !state?.textTarget || !!label?.linking;
+    this.caseSelect.disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
+      (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     if (this.caseGroup.hidden) return;
     const pending = this.pendingEdits.findLast(edit => edit.format?.toggle === "case" && edit.format.id === state.textTarget);
-    this.caseSelect.value = pending?.format.input ?? state.textCase;
+    this.caseSelect.value = pending?.format.input ?? style.textCase;
     for (const option of this.caseSelect.options) {
-      option.disabled = (option.value === "SMALL_CAPS" && !state.smallCaps) ||
-        (option.value === "SMALL_CAPS_FORCED" && !state.forcedSmallCaps);
+      option.disabled = (option.value === "SMALL_CAPS" && !style.smallCaps) ||
+        (option.value === "SMALL_CAPS_FORCED" && !style.forcedSmallCaps);
     }
   }
   inspectLink() {

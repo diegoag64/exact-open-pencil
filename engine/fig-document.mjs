@@ -1,4 +1,5 @@
 import { alignedInk, measureInk } from "./text-ink.mjs";
+import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
@@ -21,7 +22,7 @@ import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { TextEditor, getStyleAt, fontFeaturesSync, shownTextStyle, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
+import { TextEditor, getStyleAt, fontFeaturesSync, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -607,12 +608,7 @@ async function projection(index = chapter, prepared) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
       state.textLink = textLinkAt(node, 0);
-      // The inspector reflects the first character, including its face.
-      const shown = { ...node, ...shownTextStyle(node) };
-      const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
-      state.textCase = shown.textCase;
-      state.smallCaps = !!tags?.includes("SMCP");
-      state.forcedSmallCaps = state.smallCaps && tags.includes("C2SC");
+      Object.assign(state, caseAt(node, 0));
       // A keyboard commit can beat the draft's first layout reply.
       for (const { start, length, style } of node.styleRuns) {
         if (style.hyperlink?.type === "NODE") (state.layerLinks ??= []).push({ start, end: start + length });
@@ -915,6 +911,15 @@ function prepareDraft(renderer, node, { text, changes, textSession }) {
     kind: changes === undefined ? "replaceText" : "editText" }, view.previewStyle(node.id, textSession));
 }
 
+// The panel follows the first selected character. A collapsed range
+// shows the first character of the layer, as in selection-style.ts.
+function caseAt(node, offset) {
+  const [shown] = characterStyles(node, offset, offset + 1);
+  const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
+  const smallCaps = !!tags?.includes("SMCP");
+  return { textCase: shown.textCase, smallCaps, forcedSmallCaps: smallCaps && tags.includes("C2SC") };
+}
+
 function textLinkAt(node, offset) {
   const link = getStyleAt(node.styleRuns, offset).hyperlink;
   return link?.type === "NODE"
@@ -986,12 +991,14 @@ async function draftLabel(node, request) {
       editor.state.cursor = end;
       const caret = start === end ? editor.getCaretRect() : null;
       const rects = editor.getSelectionRects();
-      const textLink = textLinkAt(label, start === end ? 0 : start);
-      if (!bounds) return { caret, rects, textLink, images: [] };
+      const offset = start === end ? 0 : start;
+      const textLink = textLinkAt(label, offset);
+      const caseStyle = caseAt(label, offset);
+      if (!bounds) return { caret, rects, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
-      return { caret, rects, textLink, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+      return { caret, rects, textLink, caseStyle, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
     } finally {
       editor.stop();
     }
