@@ -385,6 +385,8 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [File shortcuts](../evidence/0201.md#file-shortcuts) covers Cmd+N, T, O, S, W and comma, Ctrl+Tab in both directions, and the Mac File menu.
 
+[Save As](../evidence/0201.md#save-as) adds the localized command and Cmd/Ctrl+Shift+S without changing Save Copy. The browser probe passes. On macOS arm64, Swift compilation of `LocalWorkspace` exited on signal 9 with both `main` and the changed app sources under the same witness harness. Next, package the witness on a macOS host that can complete the build and run `verify_file_shortcuts`. The next independent command-surface check is Help → OpenPencil Documentation. Step 3 remains unmeasured.
+
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 
 [Zoom to selection and frames](../evidence/0201.md#zoom-to-selection-and-frames) covers the three commands and their keys on both hosts.

@@ -1,9 +1,10 @@
 # LLP 0202: Protect local edits across saves, crashes and upgrades
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
 **Source:** `src/app/document/autosave`, `src/app/document/recovery`, `src/app/document/io/watch`, `src/app/storage`, `desktop/src/files`, `tests/e2e/autosave.spec.ts`, `tests/e2e/recovery.spec.ts`, `tests/e2e/storage`
 **Related:** LLP 0200, LLP 0201
+**Governs:** `engine/storage.mjs`, `engine/storage-file.mjs`, `engine/autosave.mjs`, `tools/storage.py`, `tools/storage/suite.mjs`, `evidence/0202.md`
 
 ## Properties
 
@@ -19,3 +20,23 @@
 ## Verification
 
 3. Kill before and after durable write and before acknowledgment. Reopen each time and compare old or complete new file. Race a second edit and external modification against save. Assert no silent overwrite, a recoverable draft and a dirty marker until its own revision persists.
+
+## Proof
+
+[Step 1 storage boundary](../evidence/0202.md): keep workspace IDs separate from
+file grants and acknowledge only the document session's saved checkpoint.
+The engine slice covers explicit new/open/save actions, drafts, recent-file
+metadata, and staged, journaled writes through local providers. It does not
+change the workspace UI.
+
+[Step 2 autosave and recovery controller](../evidence/0202.md#step-2): debounce
+committed edits into local drafts without acknowledging a save. Serialize draft
+and explicit saves, keep close failures actionable, and expose explicit Save As,
+Reload and Overwrite choices. This is a host-independent slice, not a change to
+the browser or macOS workspace.
+
+Next open step: wire the controller to the browser workspace with an IndexedDB
+draft provider and the real FIG snapshot writer. Exercise close and reload
+through a browser restart before adding macOS scoped files, drop/download and
+recent restoration. Repeat the interruption and revision races through the
+shipped hosts for Step 3.

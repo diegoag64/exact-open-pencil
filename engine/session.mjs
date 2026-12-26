@@ -594,7 +594,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   }
 
   function snapshot(view) {
-    return { ...metadata(view), rows: rows(view.page) };
+    return { ...metadata(view), rows: rows(view.page),
+      typingRecorded: typing?.view === view.token ? history.peekUndo()?.coalesceKey === typing.key : undefined };
   }
 
   function guideOwner(page, id) {
@@ -1104,12 +1105,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
-    async drawPageFrames(page, rasterizer, renderer, ck) {
+    async drawPageFrames(page, rasterizer, { renderer, ck, onProgress } = {}) {
       if (closed || !rasterizer) return;
       editor.setShaderRasterizer(rasterizer);
       try {
         if (renderer) editor.setCanvasKit(ck, renderer);
-        await editor.drawPageShaderFrames(page);
+        await editor.drawPageShaderFrames(page, { onProgress });
       } finally {
         editor.setShaderRasterizer(null);
         if (renderer) editor.removeCanvasRenderer(renderer);
