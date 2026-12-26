@@ -1133,6 +1133,104 @@ extension Board {
           print("native label lists passed")
           return
         }
+        if trial == "range-link" || trial == "range-node" {
+          let name = trial == "range-link" ? "Runs" : "Linked"
+          guard let window, let engine, let id = state?.rows.first(where: { $0.name == name })?.id
+            else { throw Failure("No link label") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Link focus") }
+          @MainActor func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func openLink() throws -> NSTextView {
+            guard shortcut("k", code: 40), let editor = linkField.currentEditor() as? NSTextView
+              else { throw Failure("No focused range link") }
+            return editor
+          }
+          @MainActor func check(_ revision: Int, _ value: String) async throws {
+            try await settle()
+            let links: [String] = try await engine.request(["op": "testLabelLinks", "id": id])
+            guard state?.revision == revision, links == ["","","",value,value,value,value] else {
+              throw Failure("Range link revision \(state?.revision ?? -1), links \(links)")
+            }
+          }
+          key(36)
+          if trial == "range-node" {
+            key(123)
+            key(124)
+            key(124, .shift)
+            key(124, .shift)
+            let fast = try openLink()
+            fast.insertText("blocked.invalid", replacementRange: fast.selectedRange())
+            fast.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            try await settle()
+            guard state?.revision == 0, selectedText?.selectedString == "B ",
+                  selectedText?.textLink?.type == "NODE" else { throw Failure("Layer link revision \(state?.revision ?? -1), selection \(selectedText?.selectedString ?? "-"), type \(selectedText?.textLink?.type ?? "-")") }
+            let field = try openLink()
+            guard field.string == "Destination", !field.isEditable, !unlink.isHidden
+              else { throw Failure("Layer link field") }
+            unlink.performClick(nil)
+            try await settle()
+            guard state?.revision == 1, selectedText?.textLink == nil else { throw Failure("Remove layer link") }
+            history("undo")
+            try await settle()
+            let links: [String] = try await engine.request(["op": "testLabelLinks", "id": id])
+            guard let target = state?.rows.first?.id, links == ["",target,target,"","","",""]
+              else { throw Failure("Restore layer link") }
+            print("native range link passed")
+            return
+          }
+          key(124)
+          for _ in 0..<4 { key(123, .shift) }
+          let early = try openLink()
+          early.insertText("example.invalid", replacementRange: early.selectedRange())
+          early.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          let url = "https://example.invalid"
+          try await check(1, url)
+          guard selectedText?.selectedString == "test", selectedText?.offset == 3,
+                linkField.isHidden, selectedText?.textLink?.value == url else { throw Failure("Lost backward range \(selectedText?.offset ?? -1), focus \(window.firstResponder === self), hidden \(linkField.isHidden), URL \(selectedText?.textLink?.value ?? "-")") }
+          let editor = try openLink()
+          guard editor.string == url, !unlink.isHidden else { throw Failure("Wrong link target") }
+          editor.selectAll(nil)
+          editor.insertText("not a link", replacementRange: editor.selectedRange())
+          editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          guard linkField.textColor == .systemRed, linkField.currentEditor() != nil else { throw Failure("Invalid URL") }
+          editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+          try await check(1, url)
+          guard selectedText?.selectedString == "test" else { throw Failure("Escape lost range") }
+          _ = try openLink()
+          unlink.performClick(nil)
+          try await check(2, "")
+          history("undo")
+          try await check(3, url)
+          key(36)
+          key(124)
+          for _ in 0..<4 { key(123, .shift) }
+          let late = try openLink()
+          late.insertText("other.invalid", replacementRange: late.selectedRange())
+          try await settle()
+          guard late.string == "other.invalid" else { throw Failure("Late target replaced URL") }
+          window.makeFirstResponder(self)
+          try await check(4, "https://other.invalid")
+          guard selectedText == nil else { throw Failure("Blur reopened range") }
+          key(36)
+          key(124)
+          try await settle()
+          let whole = try openLink()
+          whole.insertText("all.invalid", replacementRange: whole.selectedRange())
+          whole.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          try await settle()
+          let links: [String] = try await engine.request(["op": "testLabelLinks", "id": id])
+          guard state?.revision == 5, links == Array(repeating: "https://all.invalid", count: 7)
+            else { throw Failure("Collapsed link revision \(state?.revision ?? -1) links \(links)") }
+          history("undo")
+          try await check(6, "https://other.invalid")
+          print("native range link passed")
+          return
+        }
         if trial == "format-label" {
           guard let window, let engine, let id = state?.rows.first(where: { $0.name == "Runs" })?.id
             else { throw Failure("No Runs label") }

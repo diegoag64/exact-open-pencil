@@ -42,6 +42,11 @@ window.exchange = async message => {
       return (p?.listType ?? "NONE") + (p?.checked ? "+" : "");
     }));
   }
+  if (message.op === "testLabelLinks") {
+    const node = self.viewportTestGraph().getNode(message.id);
+    return JSON.stringify(Array.from({ length: node.text.length }, (_, i) =>
+      node.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style.hyperlink?.value ?? ""));
+  }
   if (message.op === "testLabelStyles") {
     const node = self.viewportTestGraph().getNode(message.id);
     return JSON.stringify(Array.from(node.text, (_, i) => {
@@ -1291,6 +1296,16 @@ def verify_label_lists(product, work):
     assert "native label lists passed" in result, result
 
 
+def verify_label_links(product, work):
+    for trial, fixture in [("range-link", "runs"), ("range-node", "node-link")]:
+        target = work / trial
+        target.mkdir()
+        (target / "welcome.done").touch()
+        shutil.copy(work / f"overlap-{fixture}.fig", target / "gold-preview.fig")
+        result = launch(product, target, trial, "wait:7500", "light")
+        assert "native range link passed" in result, result
+
+
 def verify_label_formats(product, work):
     target = work / "format-label"
     target.mkdir()
@@ -1337,6 +1352,7 @@ def verify_paint(product, work):
     verify_checklists(product, work)
     verify_link_inspector(product, work)
     verify_label_selection(product, work)
+    verify_label_links(product, work)
     verify_label_formats(product, work)
     verify_label_lists(product, work)
     verify_label_indent(product, work)

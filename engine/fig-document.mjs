@@ -1250,7 +1250,8 @@ export async function dispatch(message, rasterizer) {
         // Replacing the whole buffer after a partial edit must not flatten
         // existing style runs, paragraph overrides or CRLF offsets.
         const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
-        return { text: node.text, plain, direction: node.textDirection,
+        const textLink = textLinkAt(node, editor.hasSelection() ? Math.min(editor.caretIndex, editor.state.selectionAnchor) : 0);
+        return { text: node.text, plain, direction: node.textDirection, textLink,
           offset: editor.caretIndex, anchor: editor.state.selectionAnchor ?? editor.caretIndex,
           caret: editor.hasSelection() ? null : editor.getCaretRect(),
           rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };

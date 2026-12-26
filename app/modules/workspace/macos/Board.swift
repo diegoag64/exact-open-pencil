@@ -395,7 +395,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private(set) var closed = false
   private var requestingText = false
   private var selectedText: LabelSelection? {
-    didSet { resetCaretBlink() }
+    didSet {
+      if (oldValue == nil) != (selectedText == nil) { needsLayout = true }
+      resetCaretBlink()
+    }
   }
   private var caretHidden = false
   private var caretBlink: Task<Void, Never>?
@@ -443,6 +446,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var inspectorEdits = [InspectorEdit]()
   private var pendingPosition: CGPoint?
   private var pendingLink: String?
+  // The field takes focus immediately, even before the queued caret
+  // arrives. Never substitute the layer's first link for a missing one.
+  private struct RangeLink {
+    var selection: LabelSelection?
+    var typed = false
+  }
+  private var rangeLink: RangeLink?
+  private var inspectedLink: Snapshot.TextLink? {
+    if let rangeLink { return rangeLink.selection?.textLink }
+    return state?.textLink
+  }
   private var afterEdit: (() -> Void)?
   private struct ToolZoom {
     let index: Int
@@ -1274,10 +1288,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     if count == 0 { resizing = nil; ratios.removeAll() }
     for item in [title, xLabel, yLabel, xField, yField] { item.isHidden = panelsHidden || state == nil }
-    let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false
+    // As in the browser, keep the whole-label control out of reach
+    // during a text selection. Mod+K opens it for the measured range.
+    let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false &&
+      (rangeLink != nil || (selectedText == nil && !measuringLabel))
     linkLabel.isHidden = !showLink
     linkField.isHidden = !showLink
-    unlink.isHidden = !showLink || state?.textLink == nil
+    unlink.isHidden = !showLink || inspectedLink == nil
     restorePanels.isHidden = !panelsHidden
     if panelsHidden {
       restorePanels.sizeToFit()
@@ -1671,7 +1688,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
-      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? selectedText,
+      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? rangeLink?.selection ?? selectedText,
          selectedText.axes.count == 6, let context = NSGraphicsContext.current?.cgContext {
         let axes = selectedText.axes
         context.saveGState()
@@ -1830,10 +1847,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       row = state?.selected
       title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     }
-    linkField.isEnabled = !busy && state?.textTarget != nil && state?.textLink?.type != "NODE"
-    unlink.isEnabled = !busy && state?.textLink != nil
+    linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
+    unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
-      linkField.stringValue = state?.textLink?.value ?? ""
+      linkField.stringValue = inspectedLink?.value ?? ""
       linkField.textColor = .labelColor
     }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
@@ -1888,7 +1905,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
     if field === linkField {
       field.textColor = .labelColor
-      if field.stringValue != (state.textLink?.value ?? "") && validLink?(field.stringValue) == true {
+      rangeLink?.typed = true
+      if field.stringValue != (inspectedLink?.value ?? "") && validLink?(field.stringValue) == true {
         historyState?("undo")
       } else { publishHistory(state) }
       return
@@ -1938,6 +1956,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if !measuringLabel, hasMarkedText() {
       afterInspector { [weak self] in self?.run(onSuccess: onSuccess, action) }
       return
+    }
+    if rangeLink != nil {
+      linkField.abortEditing()
+      rangeLink = nil
     }
     clearSelectedText(keepMark: measuringLabel)
     busy = true
@@ -2342,7 +2364,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()
-    guard measuringLabel, !closed else { return false }
+    guard measuringLabel, rangeLink == nil, !closed else { return false }
     labelEdits.append(.history(kind))
     return true
   }
@@ -2359,14 +2381,71 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     apply(["kind": kind])
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-    guard control === linkField, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+    guard control === linkField else { return false }
+    if rangeLink != nil {
+      switch selector {
+      case #selector(NSResponder.cancelOperation(_:)):
+        endRangeLink(nil, resume: true)
+      case #selector(NSResponder.insertNewline(_:)):
+        let input = textView.string
+        if inspectedLink?.type == "NODE" { endRangeLink(nil, resume: true) }
+        else if validLink?(input) == true { endRangeLink(input, resume: true) }
+        else { linkField.textColor = .systemRed }
+      default: return false
+      }
+      return true
+    }
+    guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
     textView.string = state?.textLink?.value ?? ""
     linkField.textColor = .labelColor
     window?.makeFirstResponder(self)
     if let state { publishHistory(state) }
     return true
   }
+  private func beginRangeLink() {
+    finishMarkedInput()
+    rangeLink = RangeLink(selection: selectedText)
+    inspect()
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    linkField.selectText(nil)
+    if let editor = linkField.currentEditor() {
+      editor.isEditable = inspectedLink?.type != "NODE"
+    } else {
+      rangeLink = nil
+      inspect()
+    }
+  }
+
+  private func endRangeLink(_ input: String?, resume: Bool) {
+    guard let draft = rangeLink, let id = state?.textTarget, let engine else { return }
+    linkField.currentEditor()?.isEditable = true
+    if resume {
+      linkField.abortEditing()
+      window?.makeFirstResponder(self)
+    }
+    rangeLink = nil
+    inspect()
+    needsLayout = true
+    if let state { publishHistory(state) }
+    selectedText = draft.selection
+    requestingText = measuringLabel && resume
+    needsDisplay = true
+    if let input, draft.selection.map({ input != ($0.textLink?.value ?? "") }) ?? draft.typed {
+      requestLabelSelection(id, engine: engine, edit: .format("link", nil, input))
+    }
+    // Blur can move focus back to the board before the submission
+    // returns. Only Return, Escape and Remove resume text editing.
+    if !resume { clearSelectedText() }
+  }
+
   @objc private func editLink(_ sender: NSControl) {
+    if rangeLink != nil {
+      let removing = sender === unlink
+      let input = removing ? "" : linkField.stringValue
+      endRangeLink(removing || validLink?(input) == true ? input : nil, resume: removing)
+      return
+    }
     guard !closed, start == nil, !busy || editingInspector, let state, let id = state.textTarget else { return }
     let removing = sender === unlink
     if removing, linkField.currentEditor() != nil {
@@ -2856,7 +2935,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case switchTo(String, CGPoint)
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
-    case format(String, NSEvent?)
+    case format(String, NSEvent?, String? = nil)
     case history(String)
 
     var isPreview: Bool {
@@ -2938,7 +3017,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var undo = [Change](), redo = [Change]()
       var grouped: String?
       defer {
+        if let draft = rangeLink, draft.selection == nil {
+          linkField.abortEditing()
+          rangeLink = nil
+        }
         measuringLabel = false
+        needsLayout = true
         destinationLabel = nil
         if selectedText == nil { typingGroup = nil; discardPreview() }
         labelEdits.removeAll()
@@ -3054,7 +3138,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           finishLabelMeasurement(result, updated)
           return
         }
-        if let current, case .format(let toggle, let tab) = labelEdits.first {
+        if let current, case .format(let toggle, let tab, let input) = labelEdits.first {
           labelEdits.removeFirst()
           if let tab {
             // A pending list toggle can turn every line plain. Decide
@@ -3071,7 +3155,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
               return
             }
           }
-          try await submit(["kind": "formatText", "id": id, "toggle": toggle, "start": current.start, "end": current.end])
+          var intent: [String: Any] = ["kind": "formatText", "id": id, "toggle": toggle,
+                                       "start": current.start, "end": current.end]
+          if let input {
+            if !input.isEmpty && current.textLink?.type == "NODE" { continue }
+            intent["input"] = input
+          }
+          try await submit(intent)
           if state.revision != self.state?.revision {
             undo.append((current, current))
             redo.removeAll()
@@ -3118,6 +3208,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func finishLabelMeasurement(_ selection: LabelSelection, _ state: Snapshot) {
     showRevision(state)
+    if rangeLink != nil {
+      rangeLink?.selection = selection
+      if rangeLink?.typed == false || selection.textLink?.type == "NODE" {
+        let editor = linkField.currentEditor()
+        editor?.string = selection.textLink?.value ?? ""
+        editor?.selectAll(nil)
+        editor?.isEditable = selection.textLink?.type != "NODE"
+      }
+      needsLayout = true
+      return
+    }
     guard requestingText, window?.firstResponder === self else { return }
     selectedText = selection
     needsDisplay = true
@@ -3198,6 +3299,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
        copyKey(event), window?.firstResponder === self,
        requestingText || selectedText?.selectedString != nil {
       if !event.isARepeat { copy(nil) }
+      return true
+    }
+    if event.keyCode == 40, modifiers == .command || modifiers == .control,
+       canReplaceText, !panelsHidden, state?.tour == false {
+      if !event.isARepeat { beginRangeLink() }
       return true
     }
     if !closed, window?.attachedSheet == nil, window?.firstResponder === self,
