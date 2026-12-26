@@ -18,6 +18,8 @@ import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
+import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -143,7 +145,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -534,6 +536,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   const views = new Map();
   const replies = new Map();
   const journal = [];
+  const shaderFrameAliases = new Map();
   let revision = 0,
     sequence = 0,
     closed = false,
@@ -706,10 +709,18 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "opacity":
         if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
-      case "setShaderEffect": {
+      case "setShaderEffect":
+      case "setShaderEffects": {
         const node = graph.getNode(id);
         if (!node || id === page || graph.pageOf(id) !== page ||
             graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
+        if (intent.kind === "setShaderEffects") {
+          const { presets } = intent;
+          if (!Array.isArray(presets) || presets.length > 8 || !Array.from(presets).every(drawableEffects))
+            return "invalid";
+          return !presets.length || drawableEffects({ components: presets.flatMap(preset => preset.components) })
+            ? null : "invalid";
+        }
         const { index, preset } = intent;
         return Number.isInteger(index) && index >= 0 && node.effects[index] && drawableEffects(preset)
           ? null : "invalid";
@@ -764,6 +775,53 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const before = { x: node.x, y: node.y };
     editor.updateNode(id, { x, y });
     editor.commitMove(new Map([[id, before]]));
+  }
+
+  function replayHistory(kind) {
+    const undoing = kind === "undo";
+    const step = undoing ? history.peekUndo() : history.peekRedo();
+    const changes = undoing ? step?.changes.toReversed() : step?.changes;
+    const shaders = new Map();
+    // The pinned history merges plugin data by plugin and key, but shader
+    // entries share both. Replay that field by image, leaving other keys to Core.
+    const byImage = (node, aliases) => new Map(readShaderPaints(node).map(shader => {
+      const image = aliases?.get(shader.image);
+      return image ? [image, { ...shader, image, frame: undefined }] : [shader.image, shader];
+    }));
+    for (const change of changes ?? []) {
+      if (change.kind !== "document") continue;
+      for (const { id, fields } of change.change.updated) {
+        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
+        const node = graph.getNode(id);
+        if (!node) continue;
+        const aliases = shaderFrameAliases.get(id);
+        const before = byImage(fields.before, aliases), after = byImage(fields.after, aliases);
+        const live = shaders.get(id) ?? byImage(node);
+        if (!aliases && Math.max(before.size, after.size, live.size) < 2 && !shaders.has(id)) continue;
+        const restored = undoing ? before : after;
+        for (const image of new Set([...before.keys(), ...after.keys()])) {
+          if (isEqual(before.get(image), after.get(image))) continue;
+          if (restored.has(image)) live.set(image, restored.get(image));
+          else live.delete(image);
+        }
+        shaders.set(id, live);
+      }
+    }
+    history[kind]();
+    for (const [id, entries] of shaders) {
+      const node = graph.getNode(id);
+      if (!node) continue;
+      const aliases = shaderFrameAliases.get(id);
+      const effects = aliases ? node.effects.map(effect => {
+        const image = aliases.get(effect.shader?.image);
+        return image ? { ...effect, shader: { ...effect.shader, image } } : effect;
+      }) : node.effects;
+      const patch = {};
+      if (!isEqual(effects, node.effects)) patch.effects = effects;
+      if (!isEqual(byImage(node), entries))
+        patch.pluginData = withAllPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shader, [...entries.values()]);
+      if (Object.keys(patch).length) graph.updateNode(id, patch);
+    }
   }
 
   function allowed(view, kind) {
@@ -988,11 +1046,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
         break;
-      case "undo":
-        history.undo();
+      case "setShaderEffects":
+        editor.setShaderEffects([id], intent.presets);
         break;
+      case "undo":
       case "redo":
-        history.redo();
+        replayHistory(kind);
         break;
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
@@ -1184,6 +1243,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
+    noteShaderFrameAlias(id, image, next) {
+      if (!shaderFrameAliases.has(id)) shaderFrameAliases.set(id, new Map());
+      const aliases = shaderFrameAliases.get(id);
+      for (const [source, current] of aliases) {
+        if (current === image) aliases.set(source, next);
+      }
+      aliases.set(image, next);
+    },
     drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress, signal } = {}) {
       const drawing = shaderDrawQueue.then(async () => {
         if (closed || !rasterizer) return;
@@ -1233,6 +1300,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       closed = true;
       views.clear();
       replies.clear();
+      shaderFrameAliases.clear();
       journal.length = 0;
       editor.dispose();
       editor.releaseGraphResources();
@@ -1251,7 +1319,7 @@ export function replay(doc, log, generateId) {
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout", "setShaderEffect"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };

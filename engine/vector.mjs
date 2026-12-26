@@ -19,6 +19,7 @@ import {
 
 const CHANGE_ENDPOINTS = "Change stroke endpoints";
 const VALID_SIDES = new Set(["start", "end"]);
+const BOOLEAN_OPERATIONS = new Set(["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"]);
 const VALID_CAPS = new Set([
   "NONE",
   "ROUND",
@@ -539,6 +540,11 @@ export function createVectorController(editor) {
     return result;
   }
 
+  function booleanOperationSelected(operation) {
+    if (!BOOLEAN_OPERATIONS.has(operation)) throw new TypeError("Invalid Boolean operation");
+    return editor.booleanOperationSelected(operation);
+  }
+
   return {
     // Pen state transitions
     penState: () => {
@@ -620,5 +626,7 @@ export function createVectorController(editor) {
 
     // Stroke expansion
     outlineStroke,
+
+    booleanOperationSelected,
   };
 }
