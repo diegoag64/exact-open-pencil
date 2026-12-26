@@ -17235,6 +17235,7 @@ async function replaceLabel(browser, engine, preview = false) {
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
     const mirrored = preview ? [] : [...await readFile(capture + "/overlap-wide-mirror.fig")];
     const wide = preview ? [] : [...await readFile(capture + "/overlap-grow-width.fig")];
+    const skewGrow = preview ? [] : [...await readFile(capture + "/overlap-grow-skew.fig")];
     const turnedGrow = preview ? [] : [...await readFile(capture + "/overlap-grow-turned.fig")];
     const grow = preview ? [] : [...await readFile(capture + "/overlap-grow.fig")];
     const boundSize = preview ? [] : [...await readFile(capture + "/overlap-bound-size.fig")];
@@ -17243,7 +17244,7 @@ async function replaceLabel(browser, engine, preview = false) {
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
     const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, turnedGrow, wide, mirrored, boundSize, narrow, mixed: samples, truncated }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, turnedGrow, skewGrow, wide, mirrored, boundSize, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17440,7 +17441,7 @@ async function replaceLabel(browser, engine, preview = false) {
           worker.terminate();
           start();
         }
-        for (const fixture of [grow, turnedGrow]) {
+        for (const fixture of [grow, turnedGrow, skewGrow]) {
           const one = await ask({ op: "open", name: "Grow.fig", data: new Uint8Array(fixture).buffer });
           const id = one.rows[0].id;
           await ask({ intent: { kind: "select", ids: [id] } });
@@ -17466,11 +17467,11 @@ async function replaceLabel(browser, engine, preview = false) {
           const placed = state => ({ ...state.images[0], dx: state.rows[0].x + state.images[0].dx,
             dy: state.rows[0].y + state.images[0].dy });
           if (copy.rows[0].height !== 96 || !same(placed(copy), placed(three))) throw Error("Auto height reopen");
-          if (fixture === turnedGrow) {
+          if (fixture !== grow) {
             const row = three.rows[0], restored = copy.rows[0];
             if (!row.axes || row.axes.some((v, i) => v !== draft.box.axes[i] || Math.abs(v - restored.axes[i]) > 0.001) ||
                 Math.abs(row.x - restored.x) > 0.001 || Math.abs(row.y - restored.y) > 0.001)
-              throw Error("Rotated text placement " + JSON.stringify([draft.box, row, restored]));
+              throw Error("Transformed text placement " + JSON.stringify([draft.box, row, restored]));
             worker.terminate();
             start();
             continue;
@@ -17988,7 +17989,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, grow, turnedGrow, wide, mirrored, boundSize, narrow, mixed, truncated });
+    }, { data: [...bytes], preview, runs, tasks, grow, turnedGrow, skewGrow, wide, mirrored, boundSize, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
@@ -18008,7 +18009,7 @@ async function replaceLabel(browser, engine, preview = false) {
 }
 
 async function labelGrowth(browser, engine) {
-  for (const fixture of ["grow", "grow-turned", "grow-mirror"]) await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
+  for (const fixture of ["grow", "grow-turned", "grow-mirror", "grow-skew"]) await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
     const { e, f, a } = await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), stroke = ctx.strokeRect;
       ctx.strokeRect = function(x, y, w, h) {
@@ -18019,6 +18020,10 @@ async function labelGrowth(browser, engine) {
       return { e, f, a };
     });
     const position = y => {
+      if (fixture === "grow-skew") {
+        const cy = y === 16 ? 16 : 48;
+        return { x: e + (10 + (y - cy) / 2) * a, y: f + (cy + (y - cy) * Math.cos(Math.PI / 6)) * a };
+      }
       if (fixture !== "grow-turned") return { x: e + (fixture === "grow" ? 10 : 150) * a, y: f + y * a };
       const cy = y === 16 ? 16 : 48, cos = Math.cos(Math.PI / 6);
       return { x: e + (260 - 70 * cos - (y - cy) / 2) * a,

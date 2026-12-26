@@ -1,5 +1,6 @@
 // Core owns the original archive, page checkpoints, occurrence IDs and patch journal.
 // Keep that graph alive through saves and lazy loads. Never rebuild it from view rows.
+import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import {
@@ -245,7 +246,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   graph.emitter.on("node:updated", (id, changes) => {
     if (!("width" in changes || "height" in changes)) return;
     const node = graph.getNode(id);
-    if (node?.type === "TEXT" && (node.rotation || node.flipX || node.flipY) && !node.textPathData &&
+    if (node?.type === "TEXT" && isTransformed(node) && !node.textPathData &&
         graph.getNode(node.parentId)?.type === "CANVAS") {
       node.source.fig.rawSize = null;
       node.source.fig.rawTransform = null;

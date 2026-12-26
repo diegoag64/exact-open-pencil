@@ -7,7 +7,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
 import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "@open-pencil/core/geometry";
-import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
+import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
@@ -1085,7 +1085,7 @@ async function draftLabel(node, request) {
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
       const box = { width: label.width, height: label.height };
-      if (label.rotation || label.flipX || label.flipY) Object.assign(box, projectedBox(label, preview, label));
+      if (isTransformed(label)) Object.assign(box, projectedBox(label, preview, label));
       if (!bounds) return { box, caret, rects, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));

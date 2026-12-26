@@ -2517,6 +2517,7 @@ extension Board {
           let world: CGPoint
           if row.axes?.first == -1 { world = CGPoint(x: row.x + 150, y: row.y + 80) }
           else if row.axes == nil { world = CGPoint(x: row.x + 10, y: row.y + 80) }
+          else if row.axes?.first == 1 { world = CGPoint(x: row.x + 26, y: row.y + 48 + 32 * cos(CGFloat.pi / 6)) }
           else { world = CGPoint(x: row.x + 80 - 70 * cos(CGFloat.pi / 6) - 16, y: row.y + 48 - 35 + 32 * cos(CGFloat.pi / 6)) }
           guard let axes = markedPreview?.selection.axes,
                 abs(local.applying(row.transform(at: row.box.origin, using: axes)).x - world.x) < 0.01

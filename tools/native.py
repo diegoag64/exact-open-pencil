@@ -1429,7 +1429,7 @@ def verify_case_inspector(product, work):
         result = launch(product, target, trial, "wait:5500", "light")
         assert "native path selection passed" in result, result
 
-    for fixture in ("grow", "grow-turned", "grow-mirror"):
+    for fixture in ("grow", "grow-turned", "grow-mirror", "grow-skew"):
         target = work / (fixture + "-label")
         target.mkdir()
         (target / "welcome.done").touch()

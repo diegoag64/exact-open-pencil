@@ -256,7 +256,7 @@ test("one text replacement preserves style, list state and history across panes"
                      { start: 6.5 }, { text: 1 }, { text: "\ud800" }])
     reject(writer, { ...replace, ...bad }, "invalid");
   for (const id of [other.id, graph.createNode("TEXT", frame.id, {}).id,
-    ...[{ locked: true }, { visible: false }, { internalOnly: true }, { isMask: true }, { textAutoResize: "HEIGHT", skew: 15 }]
+    ...[{ locked: true }, { visible: false }, { internalOnly: true }, { isMask: true }, { textAutoResize: "HEIGHT", skew: 90 }]
       .map(props => graph.createNode("TEXT", page, { text: label.text, textAutoResize: "NONE", ...props }).id)])
     reject(writer, { ...replace, id }, "unknown-layer");
   send(writer, select(label.id));
@@ -1959,6 +1959,10 @@ test("FIG guide identities stay distinct after transfer", () => {
   equal(box(), ["WIDTH_AND_HEIGHT", 60, 36]);
   send(writer, undo);
   graph.updateNode(label.id, { skew: 15 });
+  await resize("HEIGHT");
+  equal(box(), ["HEIGHT", 100, 36]);
+  send(writer, undo);
+  graph.updateNode(label.id, { skew: -90 });
   reject(writer, mode("HEIGHT"), "invalid");
   doc.close();
   passed.push("resizing modes measure the whole layer and undo dimensions");
