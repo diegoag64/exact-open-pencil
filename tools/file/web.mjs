@@ -25929,6 +25929,10 @@ async function drawRectangle(browser, engine) {
             if (data.result?.rows) window.rectangleProjection = data.result.rows;
           });
         }
+        postMessage(...args) {
+          if (window.rectangleRequests) window.rectangleRequests.push(args[0]);
+          super.postMessage(...args);
+        }
       };
     });
     await tab.route("**/*", localOnly);
@@ -26045,6 +26049,40 @@ async function drawRectangle(browser, engine) {
         await session.detach();
       }
     }
+    await actions("view-menu");
+    await tab.getByRole("menuitem", { name: "Split right", exact: true }).click();
+    const left = tab.getByLabel("Left view", { exact: true });
+    const right = tab.getByLabel("Right view", { exact: true });
+    const rightActive = tab.getByRole("button", { name: "Activate right view", exact: true });
+    await rightActive.and(tab.locator('[aria-pressed="true"]')).waitFor();
+    const split = await snapshot(11);
+    const dragIn = async (pane, x, y, dx) => {
+      const point = await pane.evaluate((c, [x, y]) => {
+        const rect = c.getBoundingClientRect(), transform = c.getContext("2d").getTransform();
+        return { x: rect.x + (transform.a * x + transform.e) * rect.width / c.width,
+          y: rect.y + (transform.d * y + transform.f) * rect.height / c.height };
+      }, [x, y]);
+      await tab.mouse.move(point.x, point.y);
+      await tab.mouse.down();
+      await tab.mouse.move(point.x + dx, point.y);
+      await tab.mouse.up();
+    };
+    await right.press("r");
+    await tab.evaluate(() => { window.rectangleRequests = []; });
+    await dragIn(left, 220, 140, 24);
+    const requests = await tab.evaluate(() => {
+      const requests = window.rectangleRequests;
+      delete window.rectangleRequests;
+      return requests;
+    });
+    assert.deepEqual(requests, [], "An armed rectangle press on an inactive pane must not send an intent");
+    assert.deepEqual(await snapshot(11), split);
+    assert.equal(await rightActive.getAttribute("aria-pressed"), "true");
+    await dragIn(right, 220, 140, 24);
+    const afterCancel = await snapshot(12);
+    assert.equal(afterCancel.children, split.children);
+    assert.equal(afterCancel.undo, "Move");
+    console.log("Inactive pane drag cancels rectangle mode without editing", engine);
     console.log("Passed rectangle authoring", engine, browser.version());
   } finally {
     await tab.close();

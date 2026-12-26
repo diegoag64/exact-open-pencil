@@ -6444,8 +6444,9 @@ class Workspace {
         }
         return;
       }
-      if (this.rectangleTool && e.button === 0 && index === (this.state.activePane ?? 0)) {
+      if (this.rectangleTool && e.button === 0) {
         e.preventDefault();
+        if (index !== (this.state.activePane ?? 0)) return this.cancelMove();
         if (this.busy || pane.scale < minZoom) return;
         c.focus();
         if (!this.rectangleTool || this.busy) return;

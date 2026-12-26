@@ -5858,7 +5858,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                             source: event.modifierFlags.contains(.option) ? nil : source)
       return
     }
-    if rectangleTool && !secondary && index == (state.activePane ?? 0) {
+    if rectangleTool && !secondary {
+      guard index == (state.activePane ?? 0) else { cancelOperation(nil); return }
       guard !busy, start == nil, pane.scale >= minZoom,
             window?.makeFirstResponder(self) == true, rectangleTool, !busy else { return }
       selectedGuide = nil
