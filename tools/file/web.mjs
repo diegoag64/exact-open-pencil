@@ -14949,7 +14949,18 @@ async function pathLabel(browser, engine) {
       const [r, , b] = ctx.getImageData(e + a * 73, f + a * 50, 1, 1).data;
       return b - r > 90;
     }, cHandle);
-    console.log(engine, "path text selection, replacement and undo");
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await canvas.press("Enter");
+    await input.waitFor();
+    assert.equal(await labelTransfer(canvas, "paste", "XYZ"), "XYZ");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    await canvas.press("Enter");
+    await input.waitFor();
+    assert.equal(await labelTransfer(canvas, "copy"), "XYZ");
+    assert.equal(await labelTransfer(canvas, "cut"), "");
+    assert.equal(await labelTransfer(canvas, "copy"), "XYZ");
+    console.log(engine, "path text selection, replacement, undo and synthetic paste");
   });
 }
 
@@ -17273,6 +17284,21 @@ async function mirroredLabel(browser, engine) {
   });
 }
 
+function labelTransfer(canvas, type, value = "") {
+  return canvas.evaluate((c, [type, value]) => {
+    const clipboardData = new DataTransfer();
+    if (type === "paste") {
+      clipboardData.setData("text/html", "<b>Ignore this</b>");
+      if (value) clipboardData.setData("text/plain", value);
+    }
+    const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+    Object.defineProperty(event, "clipboardData", { value: clipboardData });
+    c.getRootNode().host.dispatchEvent(event);
+    return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
+  }, [type, value]);
+}
+
+
 async function labelClipboard(browser, engine) {
   await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -17282,17 +17308,7 @@ async function labelClipboard(browser, engine) {
     await canvas.click({ position });
     const wait = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`).waitFor();
     await wait(0);
-    const clipboard = (type, value = "") => canvas.evaluate((c, [type, value]) => {
-      const clipboardData = new DataTransfer();
-      if (type === "paste") {
-        clipboardData.setData("text/html", "<b>Ignore this</b>");
-        if (value) clipboardData.setData("text/plain", value);
-      }
-      const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
-      Object.defineProperty(event, "clipboardData", { value: clipboardData });
-      c.getRootNode().host.dispatchEvent(event);
-      return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
-    }, [type, value]);
+    const clipboard = (type, value) => labelTransfer(canvas, type, value);
     const contents = () => tab.workers()[0].evaluate(() => {
       const g = self.viewportTestGraph();
       return g.getChildren(g.getPages()[0].id)[1].text;

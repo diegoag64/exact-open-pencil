@@ -1154,6 +1154,8 @@ class Workspace {
     this.host.oncopy = this.host.oncut = this.host.onpaste = event => {
       const selection = this.textSelection;
       if (!selection || selection.changed || root.activeElement !== selection.input || !event.clipboardData || event.defaultPrevented) return;
+      // Cutting the entire path would leave it without any glyphs.
+      if (selection.pathQuads && event.type === "cut") return event.preventDefault();
       let text = "";
       if (event.type === "paste") {
         text = event.clipboardData.getData("text/plain");
@@ -1164,7 +1166,7 @@ class Workspace {
       }
       event.preventDefault();
       if (event.type !== "copy") {
-        this.apply({ kind: "replaceText", id: this.state.textTarget, start: 0, end: selection.text.length, text });
+        this.apply({ kind: "replaceText", id: selection.id, start: 0, end: selection.text.length, text });
         selection.canvas.focus({ preventScroll: true });
       }
     };
