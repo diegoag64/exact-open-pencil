@@ -4165,8 +4165,13 @@ class Workspace {
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
-    return new Promise((resolve, reject) => {
+    const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
+    const reply = new Promise((resolve, reject) => {
       worker.onmessage = ({ data, ports }) => {
+        if (data.progress) {
+          if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
+          return;
+        }
         if (data.procedural) {
           this.drawProcedural(ports[0], data.procedural);
           return;
@@ -4180,11 +4185,12 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (navigator.gpu && (["open", "previousPage", "nextPage"].includes(message.op) ||
+      if (navigator.gpu && (pageSwitch || message.op === "open" ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message);
     });
+    return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
   }
   async open(file, sourceKey, tour = false) {
     if (file && !file.name.toLowerCase().endsWith(".fig"))

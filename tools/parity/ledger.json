@@ -406,9 +406,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a page is prepared only once its shaders have frames, without drawing in the background",
       "owner": "0205",
-      "expected": "a page is prepared only once its shaders have frames, without drawing in the background",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "No shader work occurs before navigation; the old page stays busy with drawing-shaders until the destination frame is ready and stored",
+      "evidence": "evidence/0205.md#wait-for-a-wave-already-drawing",
+      "target": "python3 tools/file.py --paint-prepare-page",
+      "result": "matched"
     },
     {
       "id": "paint.shader.cancellation",
