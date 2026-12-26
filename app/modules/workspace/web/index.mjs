@@ -12,7 +12,7 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToHsb, convertToHsl, convertToRgb, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToHsb, convertToHsl, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
@@ -937,6 +937,11 @@ class Workspace {
             <input type="range" min="0" max="360" data-test-id="color-slider-hue">
             <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
             <div><select data-test-id="color-format-select" aria-label="RGB / HSL / HSB"><option value="rgb">RGB</option><option value="hsl">HSL</option><option value="hsb">HSB</option></select>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
+            <div class="paint-tracks" hidden>
+              <label><span></span><input type="range" min="0" max="100" step="0.1"></label>
+              <label><span></span><input type="range" min="0" max="100" step="0.1"></label>
+              <small dir="auto"></small>
+            </div>
           </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -1110,11 +1115,14 @@ class Workspace {
     this.picker = this.find(".paint-picker");
     this.area = this.picker.querySelector(".paint-area");
     [this.hue, this.alpha] = this.picker.querySelectorAll('[type="range"]');
+    this.paintTracks = this.picker.querySelector(".paint-tracks");
+    this.modelSliders = [...this.paintTracks.querySelectorAll("input")];
     this.paintFormat = this.picker.querySelector("select");
     this.paintFormat.onchange = () => {
       // End the old channel draft before relabeling its input.
       this.paintFormat.focus({ preventScroll: true });
       this.inspectTypography();
+      this.placePicker();
     };
     this.channels = [...this.picker.querySelectorAll("[data-channel]")];
     this.underlineOptions = this.find(".underline-options");
@@ -1122,7 +1130,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1178,16 +1186,13 @@ class Workspace {
     const picker = this.picker, trigger = this.paintTrigger;
     trigger.onclick = () => {
       if (picker.matches(":popover-open")) return picker.hidePopover();
-      const box = trigger.getBoundingClientRect();
       if (!this.shownPaint) return;
       this.areaPoint = null;
       this.areaHue = paintHSB(this.shownPaint).h;
       this.syncArea(this.shownPaint);
       picker.showPopover({ source: trigger });
       this.syncPickerProfile(this.shownPaint);
-      const x = getComputedStyle(trigger).direction === "rtl" ? box.right + 8 : box.left - picker.offsetWidth - 8;
-      picker.style.left = Math.max(4, Math.min(innerWidth - picker.offsetWidth - 4, x)) + "px";
-      picker.style.top = Math.max(4, Math.min(innerHeight - picker.offsetHeight - 4, box.top)) + "px";
+      this.placePicker();
       this.channels[0].focus({ preventScroll: true });
     };
     const areaPaint = (color, x, y) => {
@@ -1196,9 +1201,14 @@ class Workspace {
       const rgb = convertToRgb({ space: "hsb", h: this.areaHue, s, b, alpha: color.a });
       return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
     };
-    for (const slider of [this.area, this.hue, this.alpha]) {
-      const paintAt = color => slider === this.hue ? paintWithHue(color, slider.valueAsNumber)
-        : { ...color, a: slider.valueAsNumber / 100 };
+    for (const slider of [this.area, this.hue, this.alpha, ...this.modelSliders]) {
+      const paintAt = color => {
+        if (slider === this.hue) return paintWithHue(color, slider.valueAsNumber);
+        if (slider === this.alpha) return { ...color, a: slider.valueAsNumber / 100 };
+        const model = paintChannels(color, this.paintFormat.value);
+        const rgb = convertToRgb({ ...model, [slider.dataset.axis]: slider.valueAsNumber });
+        return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+      };
       // Keep a press out of history until release. Own the pointer so
       // cancelling also stops the browser from changing the thumb.
       const moveSlider = event => {
@@ -1211,7 +1221,7 @@ class Workspace {
         } else {
           slider.value = Number(slider.max) * x;
           draft.paint = paintAt(draft.color);
-          if (slider === this.hue) this.syncArea(draft.paint);
+          if (slider !== this.alpha) this.syncArea(draft.paint);
         }
         this.syncChannels(draft.paint);
         this.syncPickerProfile(draft.paint);
@@ -3888,9 +3898,41 @@ class Workspace {
     this.area.setAttribute("aria-valuenow", Math.round(s));
     this.area.setAttribute("aria-valuetext", saturation + " " + Math.round(s) + "%, " + brightness + " " + Math.round(b) + "%");
   }
+  placePicker() {
+    const picker = this.picker, trigger = this.paintTrigger;
+    const box = trigger.getBoundingClientRect();
+    const x = getComputedStyle(trigger).direction === "rtl" ? box.right + 8 : box.left - picker.offsetWidth - 8;
+    picker.style.left = Math.max(4, Math.min(innerWidth - picker.offsetWidth - 4, x)) + "px";
+    picker.style.top = Math.max(4, Math.min(innerHeight - picker.offsetHeight - 4, box.top)) + "px";
+  }
+  syncTracks(color, model, labels) {
+    const format = this.paintFormat.value;
+    this.paintTracks.hidden = format === "rgb";
+    if (this.paintTracks.hidden || !color) return;
+    const [, , , , , , saturation, brightness, lightness, hslHint, hsbHint] = labels;
+    this.paintTracks.lastElementChild.textContent = format === "hsl" ? hslHint : hsbHint;
+    this.modelSliders.forEach((slider, i) => {
+      const axis = format[i + 1];
+      const channel = axis === "s" ? "saturation" : axis === "l" ? "lightness" : "brightness";
+      slider.dataset.axis = axis;
+      slider.dataset.testId = "color-slider-" + format + "-" + axis;
+      slider.previousElementSibling.textContent = axis === "s" ? saturation : axis === "l" ? lightness : brightness;
+      if (this.styleDraft?.field !== slider) slider.value = model[axis];
+      if (this.state.colorSpace === "display-p3") {
+        // Reka shows HSB saturation along a constant half-lightness track.
+        const base = axis === "s" && format === "hsb" ? { ...paintChannels(color, "hsl"), l: 50 } : model;
+        const steps = axis === "l" ? [0, 50, 100] : [0, 100];
+        slider.style.background = pickerGradient(steps.map(value => {
+          const rgb = convertToRgb({ ...base, [axis]: value, alpha: 1 });
+          return rgba255ToColor(rgb.r, rgb.g, rgb.b, 1);
+        }));
+      } else slider.style.background = getSliderGradient(model, channel, format);
+    });
+  }
   syncChannels(color) {
     const format = this.paintFormat.value;
     const values = color && paintChannels(color, format);
+    this.syncTracks(color, values, pickerLabels[this.language]);
     const [, red, green, blue, alpha, hue, saturation, brightness, lightness] = pickerLabels[this.language];
     const names = format === "rgb" ? [red, green, blue, alpha]
       : [hue, saturation, format === "hsl" ? lightness : brightness, alpha];
@@ -4705,7 +4747,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.area || field === this.hue || field === this.alpha || this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return field === this.area || field === this.hue || field === this.alpha || this.modelSliders.includes(field) || this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;

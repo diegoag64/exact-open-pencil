@@ -40,6 +40,7 @@ def bundle_web_helpers(folder):
                           b'export { evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./packages/vue/src/controls/number-expression/evaluate.ts";'
                           b'export { colorToHexRaw, parseColor, rgba255ToColor, convertColor, colorToProfileCSS } from "./packages/scene-graph/src/color/index.ts";'
                           b'export { convertToHsb, convertToHsl, convertToRgb } from "./node_modules/reka-ui/src/shared/color/convert.ts";'
+                          b'export { getSliderGradient } from "./node_modules/reka-ui/src/shared/color/gradient.ts";'
                           b'export { linkFromInput } from "./packages/core/src/text/links.ts";'
                           b'export { resolveTextDirection } from "./packages/scene-graph/src/text/direction.ts";'))
     # Settings counts and clears the fonts that the document workers keep.

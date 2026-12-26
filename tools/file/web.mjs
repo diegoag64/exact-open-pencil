@@ -18220,6 +18220,16 @@ async function labelPaintProfile(browser, engine) {
         alpha.style.getPropertyValue("--fade") === tracks[1]];
     }, tracks), [true, true]);
     assert.equal(await trigger.locator("i").evaluate(el => el.style.backgroundColor), "rgb(138, 59, 62)");
+    const format = dialog.getByRole("combobox");
+    for (const [mode, offset] of [["hsb", 2], ["hsl", 4]]) {
+      await format.selectOption(mode);
+      assert.deepEqual(await dialog.locator(".paint-tracks input").evaluateAll((inputs, expected) =>
+        inputs.map((input, i) => {
+          const ref = document.createElement("div");
+          ref.style.backgroundImage = expected[i];
+          return !!ref.style.backgroundImage && ref.style.backgroundImage === input.style.backgroundImage;
+        }), tracks.slice(offset, offset + 2)), [true, true]);
+    }
     await tab.getByRole("slider", { name: "Hue" }).click();
     await ready(4);
     assert.equal(await hex.inputValue(), "408080");
@@ -18229,6 +18239,65 @@ async function labelPaintProfile(browser, engine) {
     const differences = actual.filter((v, i) => v !== pixels[i]).length;
     assert.equal(differences, 0);
     console.log(engine, "P3 picker tracks and 4096 pixels match pinned sRGB preview");
+  });
+}
+
+async function labelPaintTracks(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const format = tab.getByRole("combobox", { name: "RGB / HSL / HSB" });
+    const choose = async value => {
+      await format.focus();
+      await format.selectOption(value);
+    };
+    const slider = name => tab.getByRole("slider", { name, exact: true });
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    await slider("Hue").click();
+    await ready(3);
+    await choose("hsl");
+    await slider("Lightness").press("End");
+    await ready(4);
+    assert.equal(await hex.inputValue(), "FFFFFF");
+    await slider("Lightness").press("Escape");
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    assert.equal(await hex.inputValue(), "00FFFF");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    await choose("hsb");
+    const brightness = slider("Brightness");
+    const box = await brightness.boundingBox();
+    await tab.mouse.move(box.x + 10, box.y + box.height / 2);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.equal(await brightness.inputValue(), "100");
+    await brightness.click();
+    await ready(6);
+    assert.equal(await hex.inputValue(), "008080");
+    await slider("Saturation").click();
+    await ready(7);
+    assert.equal(await hex.inputValue(), "408080");
+    await tab.screenshot({ path: capture + "/" + engine + "-tracks.png" });
+    await slider("Saturation").press("Escape");
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    console.log(engine, "HSL lightness and Undo, HSB brightness, held Escape and range saturation");
   });
 }
 
@@ -21310,6 +21379,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelPaintTracks(browser, engine);
   await labelPaintFormats(browser, engine);
   await labelPaintProfile(browser, engine);
   await labelPaintArea(browser, engine);

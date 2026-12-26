@@ -1477,6 +1477,8 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   const muted = { space: "rgb", r: 128, g: 64, b: 64, alpha: 1 };
   await Bun.write(path + "-picker-p3.json", JSON.stringify([
     sliderTrackBackground(muted, "hue", "hsl", spaces), sliderTrackBackground(muted, "alpha", "rgb", spaces),
+    sliderTrackBackground(muted, "saturation", "hsb", spaces), sliderTrackBackground(muted, "brightness", "hsb", spaces),
+    sliderTrackBackground(muted, "saturation", "hsl", spaces), sliderTrackBackground(muted, "lightness", "hsl", spaces),
   ]));
 }
 
