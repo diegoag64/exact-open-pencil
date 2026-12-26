@@ -127,6 +127,7 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
   async function authorize(adapter, context, { docId, incarnation, tabId }) {
     const { origin, credential, tabId: contextTab } = context;
     if (originRequired.has(adapter) && (!key(origin) || !origins.has(origin))) return refuse("wrong_origin");
+    if (adapter === "mcp-http" && !key(credential)) return refuse("invalid_credential");
     if (adapter === "browser-bridge" && (!key(contextTab) || !key(tabId))) return refuse("wrong_session");
     if (!sameTab(contextTab, tabId)) return refuse("wrong_session");
     const started = registration;
@@ -196,10 +197,12 @@ export function createSdkAdapter(host, context) {
 
 export function createCliAdapter(host, context) {
   const call = adapter(host, "cli", context);
-  return { async call(...args) {
-    const json = await call(...args);
-    return { exitCode: json.ok ? 0 : json.error.code === "invalid_usage" ? 2 : 1, json };
-  } };
+  const bound = { ...context };
+  const reply = json => ({ exitCode: json.ok ? 0 : json.error.code === "invalid_usage" ? 2 : 1, json });
+  return {
+    async call(...args) { return reply(await call(...args)); },
+    async list(target) { return reply(await host.route("cli", bound, target, null, null, true)); },
+  };
 }
 
 export function createMcpAdapter(host, transport, context) {
