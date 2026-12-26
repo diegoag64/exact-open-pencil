@@ -1040,15 +1040,6 @@ class Workspace {
     this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk];
     for (const control of this.typography) {
       control.onpointerdown = event => {
-        if (this.lengthInputs.includes(control)) {
-          // The first press selects the entire number. Later presses
-          // place the caret without selecting it again.
-          if (!event.button && root.activeElement !== control) {
-            event.preventDefault();
-            control.focus({ preventScroll: true });
-          }
-          return;
-        }
         if (!this.textSelection) return;
         // WebKit blurs a button on mouse down. Keep the editor active
         // until the click, but let a native popup take focus.
@@ -1101,6 +1092,42 @@ class Workspace {
     this.lengthInputs.forEach((field, i) => {
       const key = this.lengthModes[i].dataset.property;
       const min = i ? -1000 : 0;
+      // Only the initial press scrubs. Once editing, use native caret
+      // placement and selection until focus leaves the number.
+      field.onpointerdown = event => {
+        if (event.button) return;
+        if (this.lengthDraft?.drag || event.isPrimary === false) return event.preventDefault();
+        if (root.activeElement === field) return;
+        event.preventDefault();
+        field.focus({ preventScroll: true });
+        const draft = this.lengthDraft;
+        if (draft?.field !== field) return;
+        field.setPointerCapture(event.pointerId);
+        draft.drag = { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
+      };
+      field.onpointermove = event => {
+        const draft = this.lengthDraft, drag = draft?.drag;
+        if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
+        const dx = event.clientX - drag.last;
+        drag.last = event.clientX;
+        if (!drag.moved && Math.abs(event.clientX - drag.start) <= 2) return;
+        field.style.cursor = "ew-resize";
+        drag.moved = true;
+        drag.distance += dx;
+        const value = normalizeNumberValue(Math.max(min, draft.current + Math.round(drag.distance) * 0.5));
+        field.value = String(value);
+        draft.changed = value !== draft.current;
+        this.previewLength(draft, value);
+      };
+      field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
+        const draft = this.lengthDraft, drag = draft?.drag;
+        if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
+        delete draft.drag;
+        if (event.type !== "pointerup") draft.changed = false;
+        else if (!drag.moved) return field.select();
+        if (draft.label) draft.label.input.focus({ preventScroll: true });
+        else field.blur();
+      };
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
         const current = field.lengthValue ?? Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100;
@@ -1140,6 +1167,11 @@ class Workspace {
         const draft = this.lengthDraft;
         if (draft?.field === field) {
           this.lengthDraft = null;
+          field.style.cursor = "";
+          if (draft.drag) {
+            draft.changed = false;
+            if (field.hasPointerCapture(draft.drag.pointer)) field.releasePointerCapture(draft.drag.pointer);
+          }
           draft.raster?.bitmap.close();
           if (draft.ready && !this.closed) this.paint();
           const parsed = evaluateNumberExpression(field.value, draft);
@@ -1728,6 +1760,7 @@ class Workspace {
       if (e.key === "Enter") delete selection.decorationEnter;
     };
     input.onkeydown = e => {
+      if (e.key === "Escape" && e.repeat) return e.preventDefault();
       if (e.key === "Enter" && selection.decorationEnter) {
         if (e.repeat) return e.preventDefault();
         delete selection.decorationEnter;
