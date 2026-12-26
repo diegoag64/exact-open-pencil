@@ -159,10 +159,15 @@ button:disabled {cursor:default;color:var(--muted)}
 .decorations {display:flex;gap:4px;margin-top:8px}
 .decorations button {width:32px;height:32px;text-align:center;font-weight:600}
 .decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
+.paint-picker {position:fixed;inset:auto;margin:0;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--surface);box-shadow:0 6px 24px #18244126;font-size:12px}
+.paint-picker div {display:flex;gap:4px;margin-top:8px}
+.paint-picker label {display:grid;text-align:center;gap:4px}
+.paint-picker input {width:50px;min-width:0;text-align:center;padding:4px}
+.decoration-color button.paint-trigger {width:22px;padding:3px;margin:0;background:transparent}
 .decoration-color {margin-top:8px;font-size:12px}
 .decoration-color div {display:flex;align-items:center;gap:6px;margin-top:4px}
 .decoration-color input {min-width:0;flex:1;font-family:monospace}
-.decoration-color i {width:16px;height:16px;border-radius:3px;box-shadow:0 0 0 1px var(--muted)}
+.decoration-color i {display:block;width:16px;height:16px;border-radius:3px;box-shadow:0 0 0 1px var(--muted)}
 .decoration-color button {margin-inline-start:auto;text-align:center;width:28px;height:28px}
 .underline-options {display:grid;gap:6px;margin-top:8px}
 .underline-options select {margin-top:4px;color:var(--surface)}

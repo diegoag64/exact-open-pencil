@@ -13,12 +13,13 @@ import { commonMessageDefaults } from "./packages/vue/src/i18n/messages/common.t
 import { commandMessageDefaults } from "./packages/vue/src/i18n/messages/commands.ts";
 import { toolMessageDefaults } from "./packages/vue/src/i18n/messages/tools.ts";
 
+import { pickerPanelMessageDefaults } from "./packages/vue/src/i18n/messages/panels/pickers.ts";
 import { libraryPanelMessageDefaults } from "./packages/vue/src/i18n/messages/panels/libraries.ts";
 import { typographyPanelMessageDefaults } from "./packages/vue/src/i18n/messages/panels/typography.ts";
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -145,6 +146,9 @@ for (const code of AVAILABLE_LOCALES) {
     typography.decorationOffset, typography.decorationOffsetMode, panels.auto, panels.sizingFixed]);
   assert.deepEqual(underlineLabels[code], [typography.decorationStyle, typography.decorationSolid,
     typography.decorationDotted, typography.decorationWavy, typography.skipInk]);
+  const picker = code === "en" ? pickerPanelMessageDefaults :
+    await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels/pickers.json`).json();
+  assert.deepEqual(pickerLabels[code], [picker.editColor, picker.red, picker.green, picker.blue, picker.alpha]);
   assert.deepEqual(decorationColorLabels[code], [typography.decorationColor, typography.decorationTextColor,
     typography.addDecorationColor, typography.removeDecorationColor]);
   assert.deepEqual(decorationLabels[code], [menu.underline, menu.strikethrough]);

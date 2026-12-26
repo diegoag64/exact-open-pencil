@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -868,7 +868,11 @@ class Workspace {
             <button type="button" role="switch" aria-checked="false" data-property="decoration-skip-ink"></button>
           </div>
           <div class="decoration-color" hidden>
-            <span></span><div><i aria-hidden="true"></i><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
+            <span></span><div><button type="button" class="paint-trigger" aria-haspopup="dialog"><i aria-hidden="true"></i></button><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
+          </div>
+          <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
+            <strong></strong>
+            <div>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
           </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -1037,13 +1041,16 @@ class Workspace {
     this.decorationButtons = [...this.decorations.querySelectorAll("button")];
     this.colorGroup = this.find(".decoration-color");
     this.colorHex = this.colorGroup.querySelector("input");
-    this.colorToggle = this.colorGroup.querySelector("button");
+    this.colorToggle = this.colorGroup.querySelector("button:last-child");
+    this.paintTrigger = this.colorGroup.querySelector(".paint-trigger");
+    this.picker = this.find(".paint-picker");
+    this.channels = [...this.picker.querySelectorAll("input")];
     this.underlineOptions = this.find(".underline-options");
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.colorHex, this.colorToggle];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, ...this.channels];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1083,15 +1090,12 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
       // Another relative entry can start before the worker replies.
-      if (this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
+      if (toggle === "decorationColor" || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
     for (const button of this.decorationButtons) button.onclick = () => applyStyle("decoration", button.value);
-    this.colorToggle.onclick = () => {
-      const style = this.textSelection?.caseStyle ?? this.state;
-      applyStyle("decorationColor", style.decorationColor ? null : "TEXT");
-    };
+    this.colorToggle.onclick = () => applyStyle("decorationColor", this.customPaint ? null : "TEXT");
     this.underlineStyle.onchange = () => applyStyle("decorationStyle", this.underlineStyle.value);
     for (const mode of this.lengthModes) mode.onchange = () => {
       const style = this.textSelection?.caseStyle ?? this.state;
@@ -1099,6 +1103,76 @@ class Workspace {
       const fixed = Math.round(style.automaticUnderline[metric] * 100) / 100;
       applyStyle(mode.dataset.property, mode.value === "AUTO" ? null : fixed);
     };
+    const picker = this.picker, trigger = this.paintTrigger;
+    trigger.onclick = () => {
+      if (picker.matches(":popover-open")) return picker.hidePopover();
+      const box = trigger.getBoundingClientRect();
+      picker.showPopover({ source: trigger });
+      const x = getComputedStyle(trigger).direction === "rtl" ? box.right + 8 : box.left - picker.offsetWidth - 8;
+      picker.style.left = Math.max(4, Math.min(innerWidth - picker.offsetWidth - 4, x)) + "px";
+      picker.style.top = Math.max(4, Math.min(innerHeight - picker.offsetHeight - 4, box.top)) + "px";
+      this.channels[0].focus({ preventScroll: true });
+    };
+    for (const field of this.channels) {
+      const key = field.dataset.channel, max = key === "a" ? 100 : 255;
+      field.onpointerdown = event => {
+        if (!event.button && root.activeElement !== field) {
+          event.preventDefault();
+          field.focus({ preventScroll: true });
+        }
+      };
+      field.onfocus = () => {
+        const color = this.shownPaint;
+        if (!color) return;
+        this.styleDraft = { field, key: "decorationColor", color, current: Math.round(color[key] * max),
+          id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        field.select();
+      };
+      const number = draft => {
+        const parsed = evaluateNumberExpression(field.value, draft);
+        return parsed.ok ? Math.min(max, Math.max(0, parsed.value)) : undefined;
+      };
+      field.oninput = () => {
+        const draft = this.styleDraft;
+        if (draft?.field !== field) return;
+        draft.changed = true;
+        const value = number(draft);
+        if (value !== undefined) this.previewStyle(draft, { ...draft.color, [key]: value / max });
+      };
+      field.onkeydown = event => {
+        const draft = this.styleDraft;
+        if (event.isComposing || draft?.field !== field) return;
+        if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          field.value = stepNumberValue(number(draft) ?? draft.current, event.key === "ArrowUp" ? 1 : -1, 1, event, 0, max);
+          field.select();
+          field.oninput();
+        } else if (["Escape", "Enter"].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") draft.changed = false;
+          else if (this.textSelection) this.textSelection.decorationEnter = true;
+          (this.textSelection?.input ?? trigger).focus({ preventScroll: true });
+          picker.hidePopover();
+        }
+      };
+      const leave = field.onblur;
+      field.onblur = event => {
+        const draft = this.styleDraft;
+        if (draft?.field === field) {
+          this.styleDraft = null;
+          draft.raster?.bitmap.close();
+          if (draft.ready && !this.closed) this.paint();
+          const value = number(draft);
+          if (draft.changed && value !== undefined && value !== draft.current && draft.tab === this.active &&
+              draft.id === this.state?.textTarget && draft.label === this.textSelection)
+            draft.commit = applyStyle("decorationColor", { ...draft.color, [key]: value / max }, event.relatedTarget);
+          this.inspectTypography();
+        }
+        leave(event);
+      };
+    }
     const hexField = this.colorHex;
     hexField.onpointerdown = event => {
       if (!event.button && root.activeElement !== hexField) {
@@ -1107,7 +1181,7 @@ class Workspace {
       }
     };
     hexField.onfocus = () => {
-      const current = (this.textSelection?.caseStyle ?? this.state).decorationColor;
+      const current = this.shownPaint;
       this.styleDraft = { field: hexField, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
       hexField.select();
     };
@@ -1164,7 +1238,7 @@ class Workspace {
         const value = normalizeNumberValue(Math.max(min, draft.current + Math.round(drag.distance) * 0.5));
         field.value = String(value);
         draft.changed = value !== draft.current;
-        this.previewLength(draft, value);
+        this.previewStyle(draft, value);
       };
       field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
         const draft = this.styleDraft, drag = draft?.drag;
@@ -1187,7 +1261,7 @@ class Workspace {
         if (draft?.field !== field) return;
         draft.changed = true;
         if (/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i.test(field.value))
-          this.previewLength(draft, normalizeNumberValue(Math.max(min, Number(field.value))));
+          this.previewStyle(draft, normalizeNumberValue(Math.max(min, Number(field.value))));
       };
       field.onkeydown = event => {
         const draft = this.styleDraft;
@@ -1199,7 +1273,7 @@ class Workspace {
           field.value = String(stepNumberValue(parsed.ok ? parsed.value : draft.current,
             event.key === "ArrowUp" ? 1 : -1, 0.5, event, min));
           draft.changed = true;
-          this.previewLength(draft, Number(field.value));
+          this.previewStyle(draft, Number(field.value));
         } else if (event.key === "Escape" || event.key === "Enter") {
           event.preventDefault();
           event.stopPropagation();
@@ -2047,8 +2121,8 @@ class Workspace {
       if (!this.closed && this.active === point.tab) this.command(...point.command);
     });
   }
-  async previewLength(draft, value) {
-    if (!Number.isFinite(Math.fround(value))) return;
+  async previewStyle(draft, value) {
+    if (draft.key !== "decorationColor" && !Number.isFinite(Math.fround(value))) return;
     draft.next = value;
     if (draft.drawing || this.busy) return;
     const { label, id, tab, key } = draft;
@@ -2063,7 +2137,7 @@ class Workspace {
         const text = label?.input.value;
         const result = await this.ask(worker, { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
           text, changes: label && labelChanges(label, text), start: label?.input.selectionStart ?? 0,
-          end: label?.input.selectionEnd ?? 0, lengthPreview: { toggle: key, input, layer: !label } });
+          end: label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
         if (!current() || draft.next !== undefined) continue;
         const raster = (await this.decode(result, true)).get(id);
         if (!current() || draft.next !== undefined) {
@@ -2395,7 +2469,7 @@ class Workspace {
       this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
-      if (this.styleDraft?.next !== undefined) this.previewLength(this.styleDraft, this.styleDraft.next);
+      if (this.styleDraft?.next !== undefined) this.previewStyle(this.styleDraft, this.styleDraft.next);
     }
     if (retained && this.textSelection === retained && !this.closed) {
       // Even a failed file write can follow a committed document edit.
@@ -3639,30 +3713,46 @@ class Workspace {
       control.disabled = disabled && !(this.retainingLabel && control === this.formatDestination && label?.formats);
     this.underlineOptions.hidden = this.caseGroup.hidden || style.textDecoration !== "UNDERLINE";
     this.colorGroup.hidden = this.caseGroup.hidden || !["UNDERLINE", "STRIKETHROUGH"].includes(style.textDecoration);
+    if (this.colorGroup.hidden && this.picker.matches(":popover-open")) this.picker.hidePopover();
     if (this.caseGroup.hidden) return;
+    const pending = toggle => {
+      const matches = format => format?.toggle === toggle && format.id === state.textTarget;
+      const last = this.pendingEdits.findLast(edit => matches(edit.format))?.format;
+      return last ? last.input : matches(this.activeFormat) ? this.activeFormat.input : undefined;
+    };
     const [colorLabel, inherited, add, remove] = decorationColorLabels[this.language];
-    const color = style.decorationColor;
+    const queuedPaint = pending("decorationColor");
+    // The worker resolves TEXT from the first shown character. Until
+    // then allow a second toggle but don't edit an unknown RGB value.
+    const color = this.shownPaint = queuedPaint === undefined ? style.decorationColor : queuedPaint === "TEXT" ? null : queuedPaint;
+    this.customPaint = queuedPaint === "TEXT" || !!color;
+    if (!color && this.picker.matches(":popover-open")) this.picker.hidePopover();
+    const [edit, ...names] = pickerLabels[this.language];
+    this.picker.firstElementChild.textContent = edit;
+    this.picker.setAttribute("aria-label", edit);
+    this.paintTrigger.setAttribute("aria-label", edit);
+    this.paintTrigger.hidden = !color;
+    this.channels.forEach((field, i) => {
+      field.setAttribute("aria-label", names[i]);
+      if (color && this.styleDraft?.field !== field)
+        field.value = Math.round(color[field.dataset.channel] * (i === 3 ? 100 : 255));
+    });
     this.colorGroup.firstElementChild.textContent = colorLabel;
     const hex = color && colorToHexRaw(color);
     const swatch = this.colorGroup.querySelector("i");
     swatch.hidden = !color;
     swatch.style.backgroundColor = color ? "#" + hex : "";
     swatch.style.opacity = color?.a ?? 1;
-    swatch.nextElementSibling.textContent = inherited;
-    swatch.nextElementSibling.hidden = !!color;
+    this.paintTrigger.nextElementSibling.textContent = this.customPaint ? "…" : inherited;
+    this.paintTrigger.nextElementSibling.hidden = !!color;
     this.colorHex.hidden = !color;
     this.colorHex.setAttribute("aria-label", colorLabel);
     if (this.styleDraft?.field !== this.colorHex) this.colorHex.value = hex || "";
-    this.colorToggle.textContent = color ? "−" : "+";
-    this.colorToggle.title = color ? remove : add;
+    this.colorToggle.textContent = this.customPaint ? "−" : "+";
+    this.colorToggle.title = this.customPaint ? remove : add;
     this.colorToggle.setAttribute("aria-label", this.colorToggle.title);
     for (const button of this.decorationButtons)
       button.setAttribute("aria-pressed", String(style.textDecoration === button.value));
-    const pending = toggle => {
-      const matches = format => format?.toggle === toggle && format.id === state.textTarget;
-      const last = this.pendingEdits.findLast(edit => matches(edit.format))?.format;
-      return last ? last.input : matches(this.activeFormat) ? this.activeFormat.input : undefined;
-    };
     this.caseSelect.value = pending("case") ?? style.textCase;
     this.underlineStyle.value = pending("decorationStyle") ?? style.textDecorationStyle;
     for (const mode of this.lengthModes) {
@@ -4380,7 +4470,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;

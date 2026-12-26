@@ -464,6 +464,21 @@ export const underlineLabels = {
   "zh-CN": ["下划线样式", "实线", "点线", "波浪线", "避开下伸部分"],
 };
 
+export const pickerLabels = {
+  "en": ["Edit color", "Red", "Green", "Blue", "Alpha"],
+  "ar": ["تعديل اللون", "أحمر", "أخضر", "أزرق", "ألفا"],
+  "de": ["Farbe bearbeiten", "Rot", "Grün", "Blau", "Alpha"],
+  "es": ["Editar color", "Rojo", "Verde", "Azul", "Alfa"],
+  "fr": ["Modifier la couleur", "Rouge", "Vert", "Bleu", "Alpha"],
+  "it": ["Modifica colore", "Rosso", "Verde", "Blu", "Alfa"],
+  "ja": ["色を編集", "赤", "緑", "青", "アルファ"],
+  "ko": ["색상 편집", "빨강", "초록", "파랑", "알파"],
+  "pl": ["Edytuj kolor", "Czerwony", "Zielony", "Niebieski", "Alfa"],
+  "pt-BR": ["Editar cor", "Vermelho", "Verde", "Azul", "Alfa"],
+  "ru": ["Изменить цвет", "Красный", "Зелёный", "Синий", "Альфа"],
+  "zh-CN": ["编辑颜色", "红色", "绿色", "蓝色", "透明度"],
+};
+
 export const decorationColorLabels = {
   "en": ["Decoration color", "Text color", "Add decoration color", "Remove decoration color"],
   "ar": ["لون الزخرفة", "لون النص", "إضافة لون للزخرفة", "إزالة لون الزخرفة"],

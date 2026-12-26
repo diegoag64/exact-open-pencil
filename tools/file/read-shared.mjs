@@ -402,3 +402,15 @@ for (const engine of ["chromium", "webkit"]) {
   ]);
   console.log(engine, "saved red underline and blue B");
 }
+
+// Picker edits keep the layer's opacity on a range RGB change.
+for (const engine of ["chromium", "webkit"]) {
+  const file = Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-picker.fig");
+  const graph = await parseFigFile(await file.arrayBuffer());
+  const label = graph.getChildren(graph.getPages()[0].id)[1];
+  const layer = label.textDecorationFills[0];
+  const range = label.styleRuns.find(run => run.start === 1 && run.length === 1).style.textDecorationFills[0];
+  assert.deepEqual([layer.opacity, layer.color, range.opacity, range.color],
+    [0.5, { r: 1, g: 0, b: 0, a: 1 }, 0.5, { r: 1, g: 0, b: 1, a: 1 }]);
+  console.log(engine, "saved red and magenta decorations at half opacity");
+}

@@ -18190,6 +18190,80 @@ async function labelUnderlineNumbers(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelPaintPicker(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const channel = name => tab.getByRole("textbox", { name, exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    await channel("Red").fill("300");
+    const red = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const data = ctx.getImageData(e + 14, f + 45, 95, 12).data;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] - data[i + 2] > 90) count++;
+      return count;
+    });
+    for (let i = 0; i < 100 && !(await red()); i++) await tab.waitForTimeout(20);
+    assert(await red() > 80);
+    await ready(2);
+    await tab.keyboard.press("Escape");
+    assert.equal(await red(), 0);
+    await trigger.click();
+    await channel("Red").fill("255");
+    await channel("Alpha").click();
+    await ready(3);
+    await channel("Alpha").fill("50");
+    await tab.keyboard.press("Enter");
+    await ready(4);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    assert.equal(await channel("Alpha").inputValue(), "50");
+    await tab.screenshot({ path: capture + "/" + engine + "-picker.png" });
+    await channel("Blue").click();
+    await channel("Blue").fill("245");
+    await tab.keyboard.press("Shift+ArrowUp");
+    await tab.keyboard.press("Enter");
+    await ready(5);
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    assert.equal(await channel("Decoration color").inputValue(), "FF00FF");
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await saveDecoration(tab, engine, 5, "picker");
+    await tab.getByTestId("undo").click();
+    await ready(6);
+    assert.equal(await channel("Decoration color").inputValue(), "FF0000");
+    // Dispatch both actions in the same turn, ahead of the worker reply.
+    const twice = button => button.evaluate(el => { el.click(); el.click(); });
+    await twice(tab.getByRole("button", { name: "Remove decoration color" }));
+    await ready(8);
+    assert.equal(await channel("Decoration color").inputValue(), "000000");
+    await channel("Decoration color").evaluate(el => {
+      for (const code of ["FF0000", "000"]) {
+        el.focus();
+        el.value = code;
+        el.blur();
+      }
+    });
+    await ready(10);
+    assert.equal(await channel("Decoration color").inputValue(), "000000");
+    console.log(engine, "RGB preview, Escape, layer alpha, range channel step, Undo and rapid edits");
+  }, { persistent: true });
+}
+
 async function labelDecorationHex(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20922,6 +20996,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelPaintPicker(browser, engine);
   await labelDecorationHex(browser, engine);
   await labelDecorationColor(browser, engine);
   await labelUnderlineLengths(browser, engine);
