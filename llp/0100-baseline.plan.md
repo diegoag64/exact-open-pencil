@@ -46,3 +46,5 @@ All five controls detected their intended differences. The archive control remov
 The [ledger](../tools/parity/ledger.json) has six entries. Verify executed two replays with zero mismatches or failures. Pointer cancellation, interleaved undo and browser end caps remain skipped by this runner. Small caps remains blocked by the font pointer. The generated backlog contains 3,154 of 3,159 test files without a selector. These are source harness results only. The Exact implementation remains unmeasured.
 
 [Disposable checks](../tools/parity/README.md#disposable-checks) keep per-step builds out of the shared inputs. On arm64 macOS the scratch tests cover failed checks, concurrent cleanup, abandoned runs and redirected storage. The session suite passed 38 checks in Bun and Chromium inside the copy. Cleanup left the pinned source and runtime in place.
+
+Cleanup keeps the ownership marker until all payloads are gone. Interrupting removal in the scratch suite leaves a marked run that the next sweep removes. An inaccessible old run emits a warning without blocking the next check.

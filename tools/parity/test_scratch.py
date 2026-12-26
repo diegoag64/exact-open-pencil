@@ -1,6 +1,7 @@
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from scratch import checkout, clean, MARK, workspace
 
@@ -41,6 +42,24 @@ class ScratchTests(unittest.TestCase):
             self.assertFalse(path.exists())
         self.assertEqual(len(list(self.base.iterdir())), 3)
         self.assertTrue((target / "pin").exists())
+
+    def test_interrupted_removal_is_retried(self):
+        with self.assertRaises(KeyboardInterrupt):
+            with patch("scratch.shutil.rmtree", side_effect=KeyboardInterrupt):
+                with checkout(self.root) as (path, _):
+                    (path / ".parity/build").mkdir()
+        self.assertEqual((path / MARK).read_text(), path.name)
+        self.assertEqual(clean(self.root), 1)
+        self.assertFalse(path.exists())
+
+    def test_cleanup_warns_and_continues(self):
+        path = self.base / "run-00000001"
+        path.mkdir()
+        (path / MARK).write_text(path.name)
+        with patch("scratch.remove_run", side_effect=PermissionError), patch("sys.stderr") as errors:
+            self.assertEqual(clean(self.root), 0)
+            self.assertIn(str(path), str(errors.write.call_args_list))
+        self.assertEqual(clean(self.root), 1)
 
     def test_redirected_scratch(self):
         self.base.rmdir()

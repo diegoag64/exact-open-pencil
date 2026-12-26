@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +23,20 @@ def workspace(root):
     return base / "scratch"
 
 
+def remove_run(path):
+    # An interrupted removal must leave the ownership proof in place
+    # until the last potentially large payload is gone.
+    for child in path.iterdir():
+        if child.name == MARK:
+            continue
+        if not child.is_symlink() and child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    (path / MARK).unlink()
+    path.rmdir()
+
+
 def clean(root):
     removed = 0
     for path in workspace(root).iterdir():
@@ -34,10 +49,12 @@ def clean(root):
             with marker.open() as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if lock.read() == path.name and path.exists():
-                    shutil.rmtree(path)
+                    remove_run(path)
                     removed += 1
         except (FileNotFoundError, BlockingIOError):
             continue  # Already removed or still in use.
+        except OSError as error:
+            print(f"Could not reclaim {path}: {error}", file=sys.stderr)
     return removed
 
 
@@ -48,7 +65,7 @@ def checkout(root):
     with ExitStack() as stack:
         path = Path(tempfile.mkdtemp(prefix="run-", dir=workspace(root)))
         lock = stack.enter_context((path / MARK).open("x"))
-        stack.callback(shutil.rmtree, path)
+        stack.callback(remove_run, path)
         fcntl.flock(lock, fcntl.LOCK_EX)
         lock.write(path.name)
         lock.flush()
