@@ -19095,19 +19095,20 @@ async function withLengthFixture(browser, engine, check) {
 }
 
 async function labelLengthScrub(browser, engine) {
+  const scrub = tab => async field => {
+    const box = await field.boundingBox();
+    const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+    await tab.mouse.move(x, y);
+    await tab.mouse.down();
+    return dx => tab.mouse.move(x + dx, y);
+  };
   await withLengthFixture(browser, engine, async ({ canvas, tab, position, thickness, ready, coverage }) => {
     await canvas.click({ position });
     await tab.getByRole("button", { name: "Underline", exact: true }).click();
     await ready(1);
     await coverage(0, 0);
     const offset = tab.getByRole("textbox", { name: "Offset", exact: true });
-    const press = async field => {
-      const box = await field.boundingBox();
-      const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
-      await tab.mouse.move(x, y);
-      await tab.mouse.down();
-      return dx => tab.mouse.move(x + dx, y);
-    };
+    const press = scrub(tab);
     const auto = await thickness.inputValue();
     let move = await press(thickness);
     const initial = Number(await thickness.inputValue());
@@ -19178,6 +19179,32 @@ async function labelLengthScrub(browser, engine) {
     await ready(6);
     assert.equal(await mode.inputValue(), "AUTO");
     console.log(engine, "underline drag threshold, preview, Escape, clamp, one Undo and signed range offset");
+  });
+  await withPaintFixture(browser, engine, "fixed-underline", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const thickness = tab.getByRole("textbox", { name: "Thickness", exact: true });
+    const readThickness = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), node = graph.getChildren(graph.getPages()[0].id)[0];
+      return [node.textDecorationThickness, node.styleRuns[0]?.style.textDecorationThickness];
+    });
+    await canvas.click({ position });
+    const before = await readThickness();
+    assert.deepEqual(before, [Math.fround(2.19), 8]);
+    const move = await scrub(tab)(thickness);
+    const start = Number(await thickness.inputValue());
+    await move(14);
+    assert.notEqual(Number(await thickness.inputValue()), start);
+    await move(0);
+    assert.equal(Number(await thickness.inputValue()), Number(start.toPrecision(14)));
+    await tab.mouse.up();
+    const idle = tab.locator('[data-revision][aria-busy="false"]');
+    await idle.waitFor();
+    assert.deepEqual(await readThickness(), before);
+    assert.equal(await idle.getAttribute("data-revision"), "0");
+    console.log(engine, "fixed underline scrub preserves the imported value and range override");
   });
 }
 
