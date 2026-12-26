@@ -114,10 +114,12 @@ function rpcRefusal(reply, status, id, data, code) {
     error: { code, message: data, data: { code: data } } } });
 }
 
-async function subprocess(...args) {
+async function subprocess(credential, ...args) {
   let result, exitCode = 0;
   try {
-    result = await exec("node", ["engine/automation-cli.mjs", ...args], { timeout: 15000 });
+    result = await exec("node", ["engine/automation-cli.mjs", ...args], {
+      timeout: 15000, env: { ...process.env, OPENPENCIL_AUTOMATION_CREDENTIAL: credential },
+    });
   } catch (error) {
     if (typeof error.code !== "number" || error.killed) throw error;
     exitCode = error.code;
@@ -274,23 +276,25 @@ test("live HTTP rejects bad framing and credentials without side effects", () =>
 })));
 
 test("headless CLI subprocess uses the local adapter or the same live HTTP document", () => using({}, f => withHttp(f, async url => {
-  const live = ["--url", url, "--origin", origin, "--credential"];
+  const live = ["--url", url, "--origin", origin];
   const before = await f.state();
-  for (const args of [[...live, "edit", "tools", "extra"], [...live, "edit", "call", "create", "{"],
-    [...live, "edit", "call", "create", "{}"], ["--local", "--unrecognized", "tools"]]) {
-    assert.deepEqual(await subprocess(...args), { exitCode: 2, json: denied("invalid_usage") });
+  for (const args of [[...live, "tools", "extra"], [...live, "call", "create", "{"],
+    [...live, "call", "create", "{}"], ["--local", "--unrecognized", "tools"],
+    [...live, "--credential", "edit", "call", "create", JSON.stringify(shape)]]) {
+    assert.deepEqual(await subprocess("edit", ...args), { exitCode: 2, json: denied("invalid_usage") });
     assert.deepEqual(await f.state(), before);
   }
-  assert.deepEqual(await subprocess(...live, "edit", "call", "undo"),
+  assert.deepEqual(await subprocess("", ...live, "tools"), { exitCode: 2, json: denied("invalid_usage") });
+  assert.deepEqual(await subprocess("edit", ...live, "call", "undo"),
     { exitCode: 1, json: denied("empty-history") });
-  assert.deepEqual(await subprocess(...live, "bad", "call", "create", JSON.stringify(shape)),
+  assert.deepEqual(await subprocess("bad", ...live, "call", "create", JSON.stringify(shape)),
     { exitCode: 1, json: denied("invalid_credential") });
-  const discovered = await subprocess(...live, "edit", "tools");
+  const discovered = await subprocess("edit", ...live, "tools");
   assert.equal(discovered.exitCode, 0);
   assert.equal(hashDiscovery(await success(discovered.json)), discoveryHash);
   assert.deepEqual(await f.state(), before);
 
-  const edited = await subprocess(...live, "edit", "call", "create", JSON.stringify(shape));
+  const edited = await subprocess("edit", ...live, "call", "create", JSON.stringify(shape));
   assert.equal(edited.exitCode, 0);
   const current = await success(f.writer.call(f.doc, "inspect"));
   matchSession(await success(edited.json), current);
@@ -300,22 +304,22 @@ test("headless CLI subprocess uses the local adapter or the same live HTTP docum
 
 if (realSession) {
   test("headless CLI subprocess creates in a deterministic blank local document", async () => {
-    const listed = await subprocess("--local", "tools");
+    const listed = await subprocess("", "--local", "tools");
     assert.equal(listed.exitCode, 0);
     assert.equal(hashDiscovery(await success(listed.json)), discoveryHash);
     const args = ["--local", "call", "create", JSON.stringify(shape)];
-    const created = await subprocess(...args);
+    const created = await subprocess("", ...args);
     assert.equal(created.exitCode, 0);
     const result = await success(created.json);
     assert.equal(result.docId, "local");
     assert.equal(result.revision, 1);
     assert.equal(result.rows.length, 1);
     assert.equal(result.rows[0].name, shape.name);
-    assert.deepEqual(await subprocess(...args), created);
-    const empty = await subprocess("--local", "call", "inspect");
+    assert.deepEqual(await subprocess("", ...args), created);
+    const empty = await subprocess("", "--local", "call", "inspect");
     assert.equal(empty.exitCode, 0);
     assert.deepEqual((await success(empty.json)).rows, []);
-    assert.deepEqual(await subprocess("--local", "call", "undo"),
+    assert.deepEqual(await subprocess("", "--local", "call", "undo"),
       { exitCode: 1, json: denied("empty-history") });
   });
 } else console.log("SKIP local CLI subprocess: pinned OpenPencil packages unavailable");

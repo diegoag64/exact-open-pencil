@@ -2,14 +2,14 @@ import { createAutomationHost, createCliAdapter } from "./automation.mjs";
 
 const refuse = code => ({ ok: false, error: { code } });
 
-function parse(argv) {
+function parse(argv, env) {
   const flags = new Map();
   let index = 0;
   while (argv[index]?.startsWith("--")) {
     const flag = argv[index++];
     if (flags.has(flag)) return;
     if (flag === "--local") flags.set(flag, true);
-    else if (["--url", "--origin", "--credential"].includes(flag) &&
+    else if (["--url", "--origin"].includes(flag) &&
         argv[index]?.trim() && !argv[index].startsWith("--")) flags.set(flag, argv[index++]);
     else return;
   }
@@ -20,9 +20,9 @@ function parse(argv) {
     url = new URL(flags.get("--url"));
     if (url.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(url.hostname) ||
         url.pathname !== "/mcp" || url.username || url.password || url.search || url.hash ||
-        !flags.has("--origin") || !flags.has("--credential")) return;
+        !flags.has("--origin")) return;
   }
-  const origin = flags.get("--origin"), credential = flags.get("--credential")?.trim();
+  const origin = flags.get("--origin"), credential = env.OPENPENCIL_AUTOMATION_CREDENTIAL?.trim() ?? "";
   if (origin && (!/^[\x21-\x7e]+$/.test(origin) || !/^[\x21-\x7e]+$/.test(credential))) return;
   const [command, name, input, ...extra] = argv.slice(index);
   if (command === "tools" && name === undefined) return { url, origin, credential };
@@ -73,10 +73,10 @@ async function remote({ url, origin, credential, name, args }) {
   return refuse("transport_error");
 }
 
-export async function runCli(argv, { stdout } = process) {
+export async function runCli(argv, { stdout, env } = process) {
   let options;
   try {
-    options = parse(argv);
+    options = parse(argv, env);
   } catch {
     // Invalid URL or JSON arguments.
   }
