@@ -16988,7 +16988,7 @@ async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false) {
   });
 }
 
-async function labelEscapeFormatUndo(browser, engine, noChange = false, typing = false) {
+async function labelEscapeFormatUndo(browser, engine, noChange = false, typing = false, twice = false) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const revision = () => tab.locator('[data-revision][aria-busy="false"]');
     await canvas.click({ position: await canvas.evaluate(c => {
@@ -17034,18 +17034,25 @@ async function labelEscapeFormatUndo(browser, engine, noChange = false, typing =
     await tab.keyboard.press("Escape");
     assert(await canvas.evaluate(el => el === el.getRootNode().activeElement));
     await tab.keyboard.press("ControlOrMeta+z");
+    if (twice) await tab.keyboard.press("ControlOrMeta+z");
     await tab.evaluate(() => window.releaseFormat());
     await revision().waitFor();
-    assert.deepEqual(await content(), formatted);
-    assert.equal(await revision().getAttribute("data-revision"), noChange ? "1" : typing ? "4" : "3");
+    assert.deepEqual(await content(), twice ? original : formatted);
+    assert.equal(await revision().getAttribute("data-revision"), twice ? "5" : noChange ? "1" : typing ? "4" : "3");
     await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    if (twice) {
+      await tab.getByTestId("redo").click();
+      await tab.locator('[data-revision="6"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await content(), formatted);
+    }
     if (typing) {
       await tab.getByTestId("redo").click();
-      await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+      await tab.locator(`[data-revision="${twice ? 7 : 5}"][aria-busy="false"]`).waitFor();
       assert.equal((await content()).text, "Z");
     }
     if (!noChange) await tab.screenshot({ path: capture + "/" + engine + "-escape-format-undo.png" });
-    console.log(engine, typing ? "Undo after Escape reverses typing before pending Bold" :
+    console.log(engine, twice ? "two Undos after Escape reverse typing and pending Bold" :
+      typing ? "Undo after Escape reverses typing before pending Bold" :
       noChange ? "Undo after Escape preserves an unrelated move on a no-op" : "Undo after Escape removes pending Bold");
   });
 }
@@ -22612,8 +22619,14 @@ async function labelBoxOptions(browser, engine) {
       "queued Undo must not cross the typing commit and reverse RTL");
     await tab.evaluate(() => window.directionReply());
     await tab.waitForFunction(() => !!window.undoReply);
+    await tab.evaluate(() => {
+      const reply = window.undoReply;
+      delete window.undoReply;
+      reply();
+    });
+    await tab.waitForFunction(() => !!window.undoReply);
     await tab.evaluate(() => window.undoReply());
-    await check(11, "RTL", "CAP_HEIGHT");
+    await check(12, "RTL", "CAP_HEIGHT");
     console.log(engine, "direction, RTL range movement, cap height and Undo");
   });
 }
@@ -25503,6 +25516,7 @@ async function paintOverlap(browser, engine) {
   await labelEscapeFormatUndo(browser, engine);
   await labelEscapeFormatUndo(browser, engine, true);
   await labelEscapeFormatUndo(browser, engine, false, true);
+  await labelEscapeFormatUndo(browser, engine, false, true, true);
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);
   await labelCheckBoxes(browser, engine);

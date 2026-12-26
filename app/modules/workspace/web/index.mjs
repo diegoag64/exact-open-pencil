@@ -2648,6 +2648,10 @@ class Workspace {
         e.preventDefault();
         beginLabelRange(selection);
         const pending = selection.point;
+        if (pending?.history && !pending.edits.length && !motion) {
+          this.moveLabelCaret(selection, left, extend);
+          return;
+        }
         if (pending) pending.edits.push(motion ? { motion, extend } : { left, extend });
         else if (motion) selection.point = { motion, extend, edits: [] };
         else this.moveLabelCaret(selection, left, extend);
@@ -2696,7 +2700,8 @@ class Workspace {
     for (const action of [label.formatAction, ...label.formats]) {
       if (!action) continue;
       if (action.steps?.filter(step => pending.delete(step)).length) {
-        history.undo = [{ direction }];
+        if (!action.history) history.undo.length = 0;
+        history.undo.push({ direction });
         history.redo.length = 0;
       }
       if (action.history) {
@@ -3161,7 +3166,8 @@ class Workspace {
           const revision = this.state.revision;
           const directionBeforeTyping = this.labelDirection(label);
           await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
-          history.undo.length = history.redo.length = 0;
+          if (!command) history.undo.length = 0;
+          history.redo.length = 0;
           if (this.state.revision !== revision)
             history.undo.push({ direction: directionBeforeTyping, typing: { before, after: value, changes } });
         }
