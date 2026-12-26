@@ -15741,10 +15741,16 @@ async function labelCheckBoxes(browser, engine) {
       await canvas.click({ position: { x: x + 90, y: y + 20 } });
       await tab.waitForFunction(() => !!window.releaseBox);
       await tab.keyboard.press("ControlOrMeta+z");
-      if (escape) await tab.keyboard.press("Escape");
+      if (escape) {
+        await tab.keyboard.press("Escape");
+        await tab.keyboard.type("v");
+      }
       await tab.evaluate(() => window.releaseBox());
-      if (escape) await tab.locator("textarea.label-input").waitFor({ state: "detached" });
-      else await tab.waitForFunction(el => el.value === "Pay\nShip\nNotes!", await input.elementHandle());
+      if (escape) {
+        await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+        const idle = tab.locator('[data-revision][aria-busy="false"]');
+        assert.equal(await idle.getAttribute("data-revision"), "22", "typing after Escape committed a revision");
+      } else await tab.waitForFunction(el => el.value === "Pay\nShip\nNotes!", await input.elementHandle());
       await check(22, original + "!", [false, false]);
     }
     for (const [same, revision] of [[true, 26], [false, 30]]) {
@@ -15764,6 +15770,186 @@ async function labelCheckBoxes(browser, engine) {
       await check(revision, original + (same ? "!Y" : "!YY"), [same, false]);
     }
     console.log(engine, "tick and clear while editing, preserve range and undo separately from typing");
+  });
+}
+
+async function queuedChecklistHistory(browser, engine) {
+  for (const redo of [false, true]) await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const input = tab.locator("textarea.label-input:focus");
+    const { e, f } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { e, f };
+    });
+    const first = { x: e + 44, y: f + 30 }, second = { x: e + 44, y: f + 69 };
+    await canvas.dblclick({ position: { x: e + 98, y: f + 30 } });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      let held = false;
+      window.checklistActions = [];
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent) {
+          const { kind, toggle } = message.intent;
+          window.checklistActions.push(toggle ?? kind);
+        }
+        if (!held && message.op === "draftPoint") {
+          held = true;
+          window.releaseChecklist = () => post.call(this, message, ...args);
+          return;
+        }
+        return post.call(this, message, ...args);
+      };
+    });
+    if (!redo) await tab.keyboard.type("Y");
+    await canvas.click({ position: first });
+    await tab.waitForFunction(() => !!window.releaseChecklist);
+    if (redo) await tab.keyboard.type("Z");
+    await canvas.click({ position: second });
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press(redo ? "ControlOrMeta+Shift+z" : "ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseChecklist());
+    await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.checklistActions),
+      redo ? ["check", "editText", "check", "undo", "redo"] : ["editText", "check", "check", "undo", "undo"]);
+    assert.deepEqual(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const node = graph.getChildren(graph.getPages()[0].id)[1];
+      return [node.text, node.textParagraphs.map(p => !!p.checked)];
+    }), redo ? ["Pay\nShip\nNotesZ", [true, false]] : ["Pay\nShip\nNotesY", [false, true]]);
+    console.log(engine, redo ? "Redo the last queued checklist tick" : "Undo two queued checklist ticks without undoing typing");
+  });
+}
+
+async function splitChecklistBoxes(browser, engine) {
+  for (const fixture of ["tasks", "hanging-tasks"]) await withPaintFixture(browser, engine, "split-" + fixture, async (canvas, tab) => {
+    const graphState = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const pages = graph.getPages();
+      const [rectangle, tasks] = graph.getChildren(pages[0].id);
+      const [, draft] = graph.getChildren(pages[1].id);
+      return { rectangle: rectangle.id, checked: !!tasks.textParagraphs[0].checked,
+        pages: pages.map(page => page.id), draft: draft?.text };
+    });
+    const { rectangle, pages } = await graphState();
+    const position = pane => pane.evaluate((c, hanging) => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + a * (hanging ? 56 : 44), y: f + a * 30 };
+    }, fixture === "hanging-tasks");
+    const first = await position(canvas);
+    await canvas.click({ position: { x: first.x, y: first.y + 125 } });
+    await tab.locator(`[data-selection="${rectangle}"][aria-busy="false"]`).waitFor();
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    await canvas.nth(1).waitFor();
+    const idle = (revision, selected, page = pages[0]) =>
+      tab.locator(`[data-page="${page}"][data-revision="${revision}"][data-selection="${selected}"][aria-busy="false"]`).waitFor();
+    await idle(0, "");
+    await tab.locator("section.current canvas[tabindex]:visible").press("PageDown");
+    await tab.locator("section.current").getByText("Other page", { exact: true }).waitFor();
+    await idle(0, "", pages[1]);
+    const target = tab.locator("section:not(.current) canvas[tabindex]:visible");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      window.checklistDispatch = [];
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op === "focusPane" || ["editText", "replaceText"].includes(message.intent?.kind) ||
+            message.intent?.toggle === "check")
+          window.checklistDispatch.push(message);
+        return post.call(this, message, ...args);
+      };
+    });
+    await target.click({ position: await position(target) });
+    await tab.locator(`[data-page="${pages[0]}"][aria-busy="false"]`).waitFor();
+    const dispatch = await tab.evaluate(() => window.checklistDispatch);
+    assert.deepEqual(dispatch.map(message => message.op), ["focusPane", "apply"]);
+    await idle(1, rectangle);
+    assert.equal(dispatch[0].index, 0);
+    assert.equal(dispatch[0].ids, undefined);
+    assert.equal(dispatch[1].intent.toggle, "check");
+    assert.deepEqual(await graphState(), { rectangle, checked: true, pages, draft: "Draft" });
+    await tab.screenshot({ path: capture + "/" + engine + "-split-checked-" + fixture + ".png" });
+    await tab.getByTestId("undo").click();
+    await idle(2, rectangle);
+    assert.deepEqual(await graphState(), { rectangle, checked: false, pages, draft: "Draft" });
+    console.log(engine, fixture, "tick in an inactive pane on another page without changing selection");
+
+    await tab.locator("section:not(.current) .activate").filter({ hasText: "Other page" }).click();
+    await idle(2, "", pages[1]);
+    const active = tab.locator("section.current canvas[tabindex]:visible");
+    await active.dblclick({ position: await active.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + a * 60, y: f + a * 30 };
+    }) });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.type("!");
+    await tab.waitForFunction(el => el.value === "Draft!", await input.elementHandle());
+    await tab.evaluate(() => { window.checklistDispatch.length = 0; });
+    await target.click({ position: await position(target) });
+    await tab.locator(`[data-page="${pages[0]}"][aria-busy="false"]`).waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.checklistDispatch.map(m => m.intent?.toggle ?? m.intent?.text ?? m.op)),
+      ["Draft!", "focusPane", "check"]);
+    await idle(4, rectangle);
+    assert.deepEqual(await graphState(), { rectangle, checked: true, pages, draft: "Draft!" });
+    await tab.getByTestId("undo").click();
+    await idle(5, rectangle);
+    assert.deepEqual(await graphState(), { rectangle, checked: false, pages, draft: "Draft!" });
+    console.log(engine, fixture, "commit the outgoing label before focusing and ticking the inactive pane");
+  });
+}
+
+async function splitSharedChecklist(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    await canvas.nth(1).waitFor();
+    const active = tab.locator("section.current canvas[tabindex]:visible");
+    const inactive = tab.locator("section:not(.current) canvas[tabindex]:visible");
+    const position = (pane, x, y) => pane.evaluate((c, [x, y]) => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + a * x, y: f + a * y };
+    }, [x, y]);
+    const state = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const tasks = graph.getChildren(graph.getPages()[0].id)[1];
+      return [tasks.text, tasks.textParagraphs.map(p => !!p.checked)];
+    });
+    await active.dblclick({ position: await position(active, 98, 30) });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await tab.keyboard.press("ArrowLeft");
+    await tab.keyboard.type("Long ");
+    await tab.keyboard.press("Enter");
+    const edited = "Long \nPay\nShip\nNotes";
+    await tab.waitForFunction(([el, value]) => el.value === value, [await input.elementHandle(), edited]);
+    assert.deepEqual(await state(), ["Pay\nShip\nNotes", [false, true]]);
+    const target = canvas.first();
+    await inactive.click({ position: await position(inactive, 44, 69) });
+    await target.locator("xpath=..").and(tab.locator("section.current")).waitFor();
+    await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await state(), [edited, [false, false, false]]);
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await state(), [edited, [false, false, true]]);
+    console.log(engine, "tick the same task after typing moves it in a shared split page");
+
+    await active.dblclick({ position: await position(active, 98, 30) });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowLeft");
+    await input.evaluate((el, value) => el.setSelectionRange(value.indexOf("\nShip"), value.indexOf("\nNotes")), edited);
+    await tab.keyboard.press("Backspace");
+    const removed = "Long \nPay\nNotes";
+    assert.equal(await input.inputValue(), removed);
+    const second = canvas.nth(1);
+    await inactive.click({ position: await position(inactive, 44, 108) });
+    await second.locator("xpath=..").and(tab.locator("section.current")).waitFor();
+    const idle = tab.locator('[data-revision][aria-busy="false"]');
+    assert.equal(await idle.getAttribute("data-revision"), "4");
+    assert.deepEqual(await state(), [removed, [false, false]]);
+    console.log(engine, "activate the pane without ticking a different task when the clicked task was removed");
   });
 }
 
@@ -23620,7 +23806,10 @@ async function paintOverlap(browser, engine) {
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);
   await labelCheckBoxes(browser, engine);
+  await queuedChecklistHistory(browser, engine);
   await canvasCheckBoxes(browser, engine);
+  await splitChecklistBoxes(browser, engine);
+  await splitSharedChecklist(browser, engine);
   await leaveLabelForCheckbox(browser, engine);
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
