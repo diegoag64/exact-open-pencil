@@ -2503,7 +2503,14 @@ extension Board {
             guard let window, window.makeFirstResponder(self) else { throw Failure("Path focus") }
             openLabel(row.id, in: state?.activePane ?? 0)
             try await settle()
-            guard selectedText?.pathQuads?.count == 2 else { throw Failure("Path range") }
+            guard selectedText?.pathQuads?.count == 2, !panelsHidden else { throw Failure("Path range") }
+            for modifier in [NSEvent.ModifierFlags.command, .control] {
+              let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifier,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40)!
+              guard performKeyEquivalent(with: shortcut), window.firstResponder === self,
+                    rangeLink == nil, selectedText?.selectedString == "II" else { throw Failure("Path link focus") }
+            }
             var wrote = false
             transferLabel(cut: true) { _ in wrote = true; return true }
             try await settle()

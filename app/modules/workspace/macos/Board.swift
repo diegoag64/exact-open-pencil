@@ -5133,7 +5133,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     if event.keyCode == 40, modifiers == .command || modifiers == .control,
        canReplaceText, !panelsHidden, state?.tour == false {
-      if !event.isARepeat { beginRangeLink() }
+      if state?.textTarget != nil, !event.isARepeat { beginRangeLink() }
       return true
     }
     if !closed, window?.attachedSheet == nil, window?.firstResponder === self,
