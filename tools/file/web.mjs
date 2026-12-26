@@ -17372,6 +17372,28 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(pixels(underline), pixels(loaded))) throw Error("Reopened formatting changed");
         await ask({ intent: { kind: "select", ids: [target] } });
         if ((await ask({ op: "selectText", id: target })).text !== "AB test") throw Error("Formatting changed text");
+        // Picker drafts render on an isolated graph. The next real edit
+        // must produce identical pixels and a single Undo must restore it.
+        const paint = { r: 1, g: 0, b: 0.2, a: 0.6 };
+        const previewColor = (layer, input) => ask({ op: "draftText", id: target, text: layer ? "ignored" : "AB test",
+          start: layer ? 0 : 3, end: layer ? 0 : 5, colorPreview: { layer, input } });
+        for (const invalid of [null, "TEXT", { ...paint, a: 2 }, { ...paint, r: NaN }])
+          if (await previewColor(true, invalid) !== "Invalid decoration color preview") throw Error("Invalid color accepted");
+        if (await ask({ op: "draftText", id: target, text: "A\u0301", start: 0, end: 1,
+          colorPreview: { layer: false, input: paint } }) !== "Invalid decoration color preview")
+          throw Error("Color preview split a grapheme");
+        for (const layer of [true, false]) {
+          const before = revision;
+          const draft = await previewColor(layer, paint);
+          const original = await ask({ op: "draftText", id: target, text: "AB test" });
+          if (same(pixels(draft), pixels(loaded)) || !same(pixels(original), pixels(loaded)) || revision !== before)
+            throw Error("Color draft leaked or did not paint");
+          const committed = await ask({ intent: { kind: "formatText", id: target, toggle: "decorationColor",
+            input: paint, layer: layer || undefined, start: layer ? 0 : 3, end: layer ? 0 : 5 } });
+          if (revision !== before + 1 || !same(pixels(draft), pixels(committed)) ||
+              !same(pixels(loaded), pixels(await ask({ intent: { kind: "undo" } }))))
+            throw Error("Color draft mismatch or extra history");
+        }
         // Imported names such as Bold and Italic must follow a range's
         // new weight and slant through both the renderer and FIG writer.
         for (const [toggle, startAt, endAt] of [["bold", 0, 1], ["italic", 3, 7], ["bold", 3, 7]]) {

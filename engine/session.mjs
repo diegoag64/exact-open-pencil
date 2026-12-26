@@ -27,7 +27,7 @@ export function validUnderlineLength(toggle, value) {
   return underlineLengths.has(toggle) && (value === null || (Number.isFinite(value) &&
     value >= underlineLengths.get(toggle) && Number.isFinite(Math.fround(value))));
 }
-function validDecorationColor(input) {
+export function validDecorationColor(input) {
   return input === null || input === "TEXT" || (!!input && typeof input === "object" && !Array.isArray(input) &&
     ["r", "g", "b", "a"].every(key => Number.isFinite(input[key]) && input[key] >= 0 && input[key] <= 1));
 }
@@ -55,7 +55,7 @@ function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
 }
 
-function textRange(value, start, end) {
+export function textRange(value, start, end) {
   if (!validOffsets(value, start, end)) return false;
   const segments = graphemes.segment(value);
   return [start, end].every(i => i === value.length || segments.containing(i)?.index === i);

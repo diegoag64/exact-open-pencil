@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, textRange, validDecorationColor, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -884,7 +884,7 @@ async function drawPageFrames(page, rasterizer) {
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
 // selection before the session changes history or the original archive.
-async function prepareReplacement(renderer, intent, insertionStyle, underline) {
+async function prepareReplacement(renderer, intent, insertionStyle, decoration) {
   const { id, start, end, text, kind, changes } = intent;
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
   const original = preview.getNode(id);
@@ -893,8 +893,8 @@ async function prepareReplacement(renderer, intent, insertionStyle, underline) {
   const changed = kind === "formatText" ? formattedContent(original, intent)
     : editedContent(original, ordered ? changes : [{ start, end, text }], insertionStyle);
   if (changed) preview.updateNode(id, changed);
-  if (underline) {
-    const patch = formattedContent(preview.getNode(id), underline);
+  if (decoration) {
+    const patch = formattedContent(preview.getNode(id), decoration);
     if (patch) preview.updateNode(id, patch);
   }
   const label = preview.getNode(id);
@@ -908,22 +908,29 @@ async function prepareReplacement(renderer, intent, insertionStyle, underline) {
   }
   // The editor measures overflowing lines even on fixed boxes. Core uses
   // this height for the offscreen surfaces that draw shadows.
-  if (changed || underline) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
+  if (changed || decoration) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
   const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => alignedInk(exportBounds(preview, [id])));
   if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) return null;
   return { preview, bounds, label };
 }
 
-function prepareDraft(renderer, node, { text, changes, textSession, lengthPreview, start, end }) {
-  let underline;
+function prepareDraft(renderer, node, { text, changes, textSession, lengthPreview, colorPreview, start, end }) {
+  let decoration;
+  if (colorPreview !== undefined) {
+    const { input, layer } = colorPreview ?? {};
+    if (lengthPreview || typeof layer !== "boolean" || !input || input === "TEXT" || !validDecorationColor(input) ||
+        !textRange(text, start, end) || (layer && (start !== 0 || end !== 0)))
+      throw Error("Invalid decoration color preview");
+    decoration = { toggle: "decorationColor", input, start, end, layer };
+  }
   if (lengthPreview) {
     const { toggle, input, layer } = lengthPreview;
     if (!validUnderlineLength(toggle, input) || (layer && (start !== 0 || end !== 0)))
       throw Error("Invalid underline preview");
-    underline = { toggle, input, start, end, layer };
+    decoration = { toggle, input, start, end, layer };
   }
   return prepareReplacement(renderer, { id: node.id, start: 0, end: node.text.length, text, changes,
-    kind: changes === undefined ? "replaceText" : "editText" }, view.previewStyle(node.id, textSession), underline);
+    kind: changes === undefined ? "replaceText" : "editText" }, view.previewStyle(node.id, textSession), decoration);
 }
 
 // The panel follows the first selected character. A collapsed range
@@ -1260,7 +1267,7 @@ export async function dispatch(message, rasterizer) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
         !editableLabel(node, current.page)) throw Error("Invalid text selection");
-    if (message.op === "draftText" && message.lengthPreview?.layer)
+    if (message.op === "draftText" && (message.lengthPreview?.layer || message.colorPreview?.layer))
       return draftLabel(node, { ...message, text: node.text, changes: undefined });
     if (message.op === "draftPoint") return textPoint(message, current.page);
     if (message.op === "draftText" || message.op === "draftMove") return draftLabel(node, message);
