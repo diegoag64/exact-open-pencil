@@ -14374,13 +14374,16 @@ async function paintOutlines(browser, engine) {
             const ctx = surface.getContext("2d");
             ctx.drawImage(image, 0, 0);
             const pixel = at => [...ctx.getImageData(at, at, 1, 1).data];
-            return [image.width, image.height, pixel(4), pixel(40)];
+            // At (4, 4) even the unclipped wave is transparent.
+            // At (10, 10) it spills beyond the ellipse.
+            return [image.width, image.height, pixel(4), pixel(10), pixel(40)];
           } finally { image.close(); }
         }, frame);
         console.log(engine, "stored ellipse", round, sample);
         assert.deepEqual(sample.slice(0, 2), [80, 80]);
         assert.equal(sample[2][3], 0);
-        assert.deepEqual(sample[3], [0, 255, 0, 255]);
+        assert.equal(sample[3][3], 0, engine + " stored wave outside the ellipse");
+        assert.deepEqual(sample[4], [0, 255, 0, 255]);
       }
       const shapes = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();

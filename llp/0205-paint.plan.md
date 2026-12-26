@@ -287,4 +287,4 @@
 
 [Map seven more pinned shader tests](../evidence/0205.md#map-seven-more-pinned-shader-tests) leaves 29 shader selectors unmeasured.
 
-[Inspect the stored ellipse frame](../evidence/0205.md#inspect-the-stored-ellipse-frame) checks the image before the scene clips it.
+[Inspect the stored ellipse frame](../evidence/0205.md#inspect-the-stored-ellipse-frame) checks stored pixels where an unclipped wave spills past the outline.
