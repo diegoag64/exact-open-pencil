@@ -22,6 +22,7 @@ const panelChoices = new Map([
   ["decorationStyle", ["SOLID", "DOTTED", "WAVY"]],
   ["decorationSkipInk", [true, false]],
 ]);
+const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlineOffset", -1000]]);
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
@@ -38,7 +39,7 @@ function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
-  if (panelChoices.has(toggle)) {
+  if (panelChoices.has(toggle) || underlineLengths.has(toggle)) {
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
@@ -48,6 +49,7 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
       patch = { textDecoration: style.textDecoration === input ? "NONE" : input };
     } else if (toggle === "decorationStyle") patch = { textDecorationStyle: input };
     else if (toggle === "decorationSkipInk") patch = { textDecorationSkipInk: input };
+    else if (underlineLengths.has(toggle)) patch = { [toggle]: input };
     else patch = { textCase: input };
     // An inspector change on a closed layer clears overrides for that field.
     // During editing a caret changes the base, leaving ranges intact.
@@ -311,8 +313,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
-          if (panelChoices.has(toggle)) {
-            return panelChoices.get(toggle).includes(intent.input) &&
+          if (panelChoices.has(toggle) || underlineLengths.has(toggle)) {
+            const value = intent.input;
+            const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
+              : value === null || (Number.isFinite(value) && value >= underlineLengths.get(toggle) &&
+                Number.isFinite(Math.fround(value)));
+            return valid &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
               textRange(node.text, start, end) ? null : "invalid";
           }
@@ -494,6 +500,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
         if (intent.toggle === "decorationStyle") title = "Change underline style";
         if (intent.toggle === "decorationSkipInk") title = "Change underline skip ink";
+        if (underlineLengths.has(intent.toggle)) title = "Change " + intent.toggle;
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";
         editor.updateNodeWithUndo(id, content, title);

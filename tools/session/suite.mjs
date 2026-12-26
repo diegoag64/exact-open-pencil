@@ -386,6 +386,40 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("fixed and automatic underline lengths keep independent range overrides", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A😀g", textAutoResize: "NONE", textDecoration: "UNDERLINE",
+    styleRuns: [{ start: 1, length: 2, style: { italic: true } }],
+  });
+  const doc = bindDocument("lengths", graph), writer = doc.attach("writer");
+  const thickness = "textDecorationThickness", offset = "textUnderlineOffset";
+  const command = (toggle, input, start = 1, end = 3, layer) =>
+    ({ kind: "formatText", id: node.id, toggle, input, start, end, layer });
+  for (const bad of [command(thickness, -0.5), command(offset, -1001), command(thickness, "1"),
+    command(offset, Infinity), command(offset, undefined), command(thickness, Number.MAX_VALUE),
+    command(offset, false), command(offset, null, 2, 3), command(thickness, 2, 1, 3, true)])
+    reject(writer, bad, "invalid");
+  const selected = () => getStyleAt(node.styleRuns, 1);
+  send(writer, command(thickness, 2.5, 0, 0, true));
+  send(writer, command(offset, -1000));
+  send(writer, command(thickness, null));
+  equal(selected(), { italic: true, textUnderlineOffset: -1000, textDecorationThickness: null });
+  equal(send(writer, command(thickness, null)).revision, 3);
+  send(writer, command(offset, -0.5, 3, 3));
+  equal([node.textUnderlineOffset, selected().textUnderlineOffset], [-0.5, -1000]);
+  send(writer, command(thickness, 0, 0, 0, true));
+  equal([node.textDecorationThickness, selected()], [0, { italic: true, textUnderlineOffset: -1000 }]);
+  send(writer, command(offset, null, 0, 0, true));
+  equal([node.textUnderlineOffset, selected()], [null, { italic: true }]);
+  for (let i = 0; i < 5; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal([node.textDecorationThickness, node.textUnderlineOffset, selected()], [null, null, { italic: true }]);
+  send(writer, redo);
+  equal(node.textDecorationThickness, 2.5);
+  doc.close();
+});
+
 test("underline style and skip ink edit independent fields", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, {
@@ -1371,6 +1405,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 39) throw Error("incomplete session suite");
+if (passed.length !== 40) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -162,7 +162,7 @@ const compositeModes = new Set([
 ]);
 const textRasterFields = [
   "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase",
-  "textDecorationStyle", "textDecorationSkipInk",
+  "textDecorationStyle", "textDecorationSkipInk", "textDecorationThickness", "textUnderlineOffset",
 ];
 const rasterFields = new Set([
   ...textRasterFields, "derivedTextGlyphs", "derivedTextHeight",
