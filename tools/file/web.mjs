@@ -17422,6 +17422,17 @@ async function replaceLabel(browser, engine, preview = false) {
             !same(boxes(raised), boxes(reopenedDigits))) throw Error("Reopened figures changed");
         if (!same(boxes(tabular), boxes(await figures("numberPosition", "NORMAL"))) ||
             !same(boxes(digits), boxes(await figures("numberStyle", "DEFAULT")))) throw Error("Reset figures");
+        const zero = await figures("ZERO", true);
+        if (!zero.numbers.some(item => item.tag === "ZERO" && item.enabled) || same(boxes(digits), boxes(zero)))
+          throw Error("Slashed zero " + JSON.stringify(zero.numbers));
+        const zeroFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const zeroCopy = await ask({ op: "open", name: "Zero.fig", data: zeroFile.data });
+        if (!(await selectTasks()).numbers.some(item => item.tag === "ZERO" && item.enabled) ||
+            !same(boxes(zeroCopy), boxes(zero)) || !same(boxes(digits), boxes(await figures("ZERO", false))))
+          throw Error("Slashed zero reopen or reset");
         const named = (state, tag) => [...state.stylisticSets, ...state.characterVariants].find(item => item.tag === tag);
         const openDigits = await figures("SS01", true);
         if (!named(openDigits, "SS01")?.enabled || named(openDigits, "SS01").name !== "Open digits" ||

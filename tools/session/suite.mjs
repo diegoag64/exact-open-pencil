@@ -512,6 +512,27 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("font details group encodable switches and omit automatic and covered tags", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "1/2", textAutoResize: "NONE" });
+  const doc = bindDocument("details", graph), writer = doc.attach("writer");
+  const set = (toggle, input) => ({ kind: "formatText", id: node.id, toggle, input, start: 0, end: 3 });
+  for (const tag of ["CCMP", "DNOM", "SMCP", "FAKE", "ZERO "]) reject(writer, set(tag, true), "invalid");
+  reject(writer, set("CASE", 1), "invalid");
+  for (const tag of ["FRAC", "CASE", "DLIG", "SINF"]) send(writer, set(tag, true));
+  const available = "zero frac case cpsp dlig salt mark sinf clig fake onum".split(" ").map(tag => ({ tag }));
+  const details = figureProperties(getStyleAt(node.styleRuns, 0).fontFeatures, available);
+  const switches = group => group.map(item => [item.tag, item.enabled]);
+  equal(switches(details.letterCase), [["CASE", true], ["CPSP", false]]);
+  equal(switches(details.numbers), [["FRAC", true], ["ZERO", false]]);
+  equal(switches(details.letterforms), [["DLIG", true], ["SALT", false]]);
+  equal(switches(details.other), [["SINF", true], ["CLIG", true], ["ONUM", false]]);
+  equal(figureProperties([], [{ tag: "onum" }, { tag: "tnum" }]).other, []);
+  for (let i = 0; i < 3; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  doc.close();
+});
+
 test("stylistic sets and character variants preserve names, order and FIG limits", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "012", textAutoResize: "NONE" });
@@ -1686,6 +1707,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 49) throw Error("incomplete session suite");
+if (passed.length !== 50) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

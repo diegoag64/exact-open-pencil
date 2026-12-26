@@ -1,5 +1,6 @@
 // One synchronous writer per document. Only the host creates attachments or
 // acknowledges a save. Views receive closures scoped to a single attachment.
+import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
@@ -30,9 +31,14 @@ const boxTitles = new Map([
   ["leadingTrim", "Change vertical trim"],
 ]);
 const commonFeatures = ["LIGA", "CALT", "KERN"];
-// OpenTypeFeature in the pinned FIG schema covers SS01–20 and CV01–99.
-const namedFeature = tag => typeof tag === "string" && /^(?:SS(?:0[1-9]|1[0-9]|20)|CV(?:0[1-9]|[1-9][0-9]))$/.test(tag);
-const featureToggle = tag => commonFeatures.includes(tag) || namedFeature(tag);
+// Match FIG's typed tags and numeric fields. The panel also offers
+// standalone figure switches when the font lacks a complete pair.
+const featureGroups = ["letterCase", "numbers", "letterforms", "stylisticSets", "characterVariants", "other"];
+const schemaTags = figmaSchema.definitions.find(item => item.name === "OpenTypeFeature").fields;
+const encodable = fontFeatureSections(schemaTags.map(({ name }) => ({ tag: name })));
+const detailTags = new Set([...featureGroups.flatMap(group => encodable[group].map(item => item.tag)),
+  "FRAC", "LNUM", "ONUM", "PNUM", "TNUM"]);
+const featureToggle = tag => commonFeatures.includes(tag) || detailTags.has(tag);
 export function featureStates(style) {
   return Object.fromEntries(commonFeatures.map(tag => [tag, featureEnabled(style.fontFeatures, tag)]));
 }
@@ -44,13 +50,13 @@ function offeredWith(options, current, fallback) {
 }
 
 export function figureProperties(features, available) {
-  if (!available) return { numberStyles: [], numberPositions: [], stylisticSets: [], characterVariants: [] };
+  if (!available) return { numberStyles: [], numberPositions: [], ...Object.fromEntries(featureGroups.map(key => [key, []])) };
   const sections = fontFeatureSections(available);
   const numberStyle = numberStyleOf(features), numberPosition = numberPositionOf(features);
-  const choices = group => group.filter(item => namedFeature(item.tag))
+  const choices = group => group.filter(item => detailTags.has(item.tag))
     .map(({ tag, name }) => ({ tag, name, enabled: featureEnabled(features, tag) }));
   return { numberStyle, numberPosition,
-    stylisticSets: choices(sections.stylisticSets), characterVariants: choices(sections.characterVariants),
+    ...Object.fromEntries(featureGroups.map(key => [key, choices(sections[key])])),
     numberStyles: offeredWith(sections.numberStyles, numberStyle, "DEFAULT"),
     numberPositions: offeredWith(sections.numberPositions, numberPosition, "NORMAL") };
 }
@@ -75,7 +81,7 @@ const panelChoices = new Map([
 const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlineOffset", -1000]]);
 export const isParagraphLength = toggle => TEXT_PARAGRAPH_SPACING_FIELDS.includes(toggle);
 export const validParagraphLength = value => Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value));
-const panelProperty = toggle => namedFeature(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+const panelProperty = toggle => detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "maxLines";
 // The FIG schema stores the line limit as a signed int.
 export const validMaxLines = value => Number.isInteger(value) && value >= 1 && value <= 0x7fffffff;
@@ -444,7 +450,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           if (panelProperty(toggle)) {
             const value = intent.input;
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
-              : namedFeature(toggle) ? typeof value === "boolean"
+              : detailTags.has(toggle) ? typeof value === "boolean"
               : isParagraphLength(toggle) ? validParagraphLength(value)
               : toggle === "maxLines" ? validMaxLines(value)
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
