@@ -545,6 +545,12 @@ export function createVectorController(editor) {
     return editor.booleanOperationSelected(operation);
   }
 
+  function flattenSelected() {
+    const es = editor.getNodeEditState();
+    if (es && editor.state.selectedIds.has(es.nodeId)) commitNodeEditPreservingPaints(es);
+    return editor.flattenSelected();
+  }
+
   return {
     // Pen state transitions
     penState: () => {
@@ -628,5 +634,6 @@ export function createVectorController(editor) {
     outlineStroke,
 
     booleanOperationSelected,
+    flattenSelected,
   };
 }
