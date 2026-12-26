@@ -37,3 +37,27 @@ Capture requires a new directory. Compare reads raw files by case ID and ignores
 - `copy.fig` is a real ZIP archive. Compare every member by name and SHA-256 of uncompressed bytes. Ignore ZIP ordering, compression and envelope timestamps. The volatile content field list is empty. A byte difference flags review. Decoded field-level equivalence across different writers belongs to 0200.
 
 The ledger's source SHA applies to every row. Resolve fixture digests by path in its sha256 map. Target and result describe future Exact checks. A passing reference leaves them unmeasured. Backlog prints the pinned test files with no selector yet, including deferred work. A selected file may still have uncovered tests.
+
+## Disposable checks
+
+On macOS or Linux, run checks from the port root.
+
+```sh
+python3 tools/parity/scratch.py run python3 tools/session.py
+python3 tools/parity/scratch.py run python3 tools/file.py --paint
+python3 tools/parity/scratch.py clean
+du -sh .parity
+```
+
+Each command runs in a fresh copy of the working files, including
+uncommitted edits. Its build outputs and captures disappear on exit,
+including failure. To keep a small proof, copy it out inside the command
+using `PORT_ROOT`, or redirect the command's output from the parent shell.
+Run preparation in the port root first. The copy links to the shared
+`.parity/source` and `.parity/runtime`. Treat those as shared inputs.
+Use the root for Git operations and explicit deliverables.
+
+Each run first removes abandoned marked runs under `.parity/scratch`.
+The same sweep is available as `clean` after review or interruption.
+A lock protects active runs. The sweep leaves unmarked folders,
+old captures and named exports outside its workspace alone.
