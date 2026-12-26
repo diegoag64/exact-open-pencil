@@ -213,7 +213,10 @@ button:disabled {cursor:default;color:var(--muted)}
 .height-mode {grid-column:1/-1;display:flex;align-items:center;gap:6px}
 .height-mode select {min-width:0;width:50%;margin-inline-start:auto;color:var(--surface)}
 .font-axes label, .text-lengths label {min-width:0;overflow-wrap:anywhere}
-.font-size, .text-case {display:block;margin-top:12px}
+.text-case {display:block;margin-top:12px}
+.font-face {margin-top:12px;align-items:end}
+.font-face label {min-width:0;overflow-wrap:anywhere}
+.font-face select {width:100%;min-width:0;color:var(--surface)}
 .text-case select {display:block;margin-top:4px;color:var(--surface)}
 .text-link {display:flex;align-items:end;gap:6px;margin-top:12px}
 .text-link label {min-width:0;flex:1}

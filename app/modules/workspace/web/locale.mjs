@@ -599,6 +599,21 @@ export const featureLabels = {
   "zh-CN": ["标准连字", "上下文替代字形", "字距调整"],
 };
 
+export const fontWeightLabels = {
+  "en": "Font weight",
+  "ar": "سماكة الخط",
+  "de": "Schriftstärke",
+  "es": "Peso de fuente",
+  "fr": "Graisse",
+  "it": "Peso del carattere",
+  "ja": "フォントの太さ",
+  "ko": "글꼴 굵기",
+  "pl": "Grubość czcionki",
+  "pt-BR": "Peso da fonte",
+  "ru": "Насыщенность шрифта",
+  "zh-CN": "字重",
+};
+
 export const axisLabels = {
   "en": {"wght":"Weight","wdth":"Width","slnt":"Slant","ital":"Italic","opsz":"Optical size","FILL":"Fill","GRAD":"Grade","mode":"Optical size mode"},
   "ar": {"wght":"السماكة","wdth":"العرض","slnt":"الإمالة","ital":"مائل","opsz":"الحجم البصري","FILL":"التعبئة","GRAD":"الدرجة","mode":"وضع الحجم البصري"},

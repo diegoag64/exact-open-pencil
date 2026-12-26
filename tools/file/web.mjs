@@ -19693,6 +19693,39 @@ async function labelSize(browser, engine) {
   });
 }
 
+async function labelNamedFace(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const face = tab.getByRole("combobox", { name: "Font weight", exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    const original = await face.inputValue();
+    assert.ok(original && original !== "Bold");
+    assert.equal(await face.locator("option", { hasText: "Italic" }).count(), 0);
+    await face.selectOption("Bold");
+    await ready(1);
+    await tab.waitForFunction(el => el.value === "Bold", await face.elementHandle());
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [11, 14]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await face.inputValue(), original);
+    await face.selectOption("Medium");
+    await ready(2);
+    assert.equal(await face.inputValue(), "Medium");
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    assert.equal(await face.inputValue(), original);
+    console.log(engine, "named range Bold, layer Medium and Undo");
+  });
+}
+
 async function labelFontAxes(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22651,6 +22684,7 @@ async function paintOverlap(browser, engine) {
   await labelFeatures(browser, engine);
   await labelBoundSize(browser, engine);
   await labelSize(browser, engine);
+  await labelNamedFace(browser, engine);
   await labelFontAxes(browser, engine);
   await labelTextLengths(browser, engine);
   await labelSpacing(browser, engine);
