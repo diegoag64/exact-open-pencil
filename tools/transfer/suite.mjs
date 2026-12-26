@@ -489,6 +489,7 @@ test("macOS UTI mapping, Sketch decode and permission use the injected pasteboar
     "public.html": figmaHtml,
     "public.svg-image": "<svg/>",
     "public.png": png, "public.jpeg": png, "public.webp": png, "public.gif": png,
+    "com.compuserve.gif": png, "org.webmproject.webp": png,
     "public.file-url": [file("file")],
     "public.utf8-plain-text": "fallback",
     "com.bohemiancoding.sketch.v3": bytes("Sketch"),
@@ -514,6 +515,12 @@ test("macOS UTI mapping, Sketch decode and permission use the injected pasteboar
   })) {
     types = [type];
     assert.equal((await pasteInto(session, document())).flavor, flavor);
+  }
+  for (const [type, mimeType] of [["com.compuserve.gif", "image/gif"], ["org.webmproject.webp", "image/webp"]]) {
+    types = [type, "public.utf8-plain-text"];
+    const pasted = await pasteInto(session, document());
+    assert.equal(pasted.flavor, "image");
+    assert.equal(pasted.inserted[0].assets[0].mimeType, mimeType);
   }
   types = [];
   await refused(session, document(), "UNSUPPORTED_FLAVOR");

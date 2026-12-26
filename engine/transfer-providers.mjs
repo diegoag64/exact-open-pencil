@@ -236,6 +236,7 @@ const macTypes = new Map([
   ["public.html", htmlType], ["com.bohemiancoding.sketch.v3", "com.bohemiancoding.sketch.v3"],
   ["com.bohemiancoding.sketch.v2", "com.bohemiancoding.sketch.v2"], ["public.svg-image", svgType],
   ...images.map(type => ["public." + type.split("/")[1], type]),
+  ["com.compuserve.gif", "image/gif"], ["org.webmproject.webp", "image/webp"],
   ["public.file-url", "files"], ["public.utf8-plain-text", textType],
   [styleType, styleType],
 ]);
