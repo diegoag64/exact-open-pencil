@@ -31,7 +31,7 @@ if (!path) throw Error("Missing paint fixture path");
 await Bun.write(path + ".fig", (await figFormat.writeDocument(graph)).data);
 
 const effectUndo = new SceneGraph();
-effectUndo.createNode("RECTANGLE", effectUndo.getPages()[0].id, {
+const undoCard = effectUndo.createNode("RECTANGLE", effectUndo.getPages()[0].id, {
   name: "Shadow card", x: 80, y: 80, width: 120, height: 80,
   fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
   effects: [{ type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -855,6 +855,13 @@ await Bun.write(path + "-cycles.fig", (await figFormat.writeDocument(cycles)).da
 
 // The stored frame replaces the original red layer. Its twin has no frame.
 import { createShaderEffect, createShaderPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+const importedStack = ["WaveDistortion", "Twirl"].map(type => createShaderEffect({ components: [{ type }] }));
+const importedEffects = [...undoCard.effects, ...importedStack.map(({ effect }) => effect)];
+effectUndo.images.set(importedStack[1].shader.image, posterBytes);
+effectUndo.updateNode(undoCard.id, { effects: importedEffects,
+  pluginData: withShaderPaints(undoCard, undoCard.fills, importedStack.map(({ shader }) => shader), importedEffects) });
+await Bun.write(path + "-effect-poster-undo.fig", (await figFormat.writeDocument(effectUndo)).data);
+
 const shaders = new SceneGraph();
 const shaderFrame = shaders.createNode("FRAME", shaders.getPages()[0].id, {
   width: 100, height: 20, fills: [],

@@ -771,6 +771,8 @@ function moveShaderFrame(node, shader, bytes, poster) {
     restoredPosters.add(image);
     graph.images.set(image, poster);
   }
+  if (effects.some((effect, index) => effect !== node.effects[index]))
+    session.noteShaderFrameAlias(node.id, image, next);
   graph.updateNode(node.id, { fills, strokes, effects, pluginData });
 }
 

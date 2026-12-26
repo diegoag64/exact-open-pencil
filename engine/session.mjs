@@ -524,6 +524,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   const views = new Map();
   const replies = new Map();
   const journal = [];
+  const shaderFrameAliases = new Map();
   let revision = 0,
     sequence = 0,
     closed = false,
@@ -743,16 +744,20 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const shaders = new Map();
     // The pinned history merges plugin data by plugin and key, but shader
     // entries share both. Replay that field by image, leaving other keys to Core.
-    const byImage = node => new Map(readShaderPaints(node).map(shader => [shader.image, shader]));
+    const byImage = (node, aliases) => new Map(readShaderPaints(node).map(shader => {
+      const image = aliases?.get(shader.image);
+      return image ? [image, { ...shader, image, frame: undefined }] : [shader.image, shader];
+    }));
     for (const change of changes ?? []) {
       if (change.kind !== "document") continue;
       for (const { id, fields } of change.change.updated) {
         if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const node = graph.getNode(id);
         if (!node) continue;
-        const before = byImage(fields.before), after = byImage(fields.after);
+        const aliases = shaderFrameAliases.get(id);
+        const before = byImage(fields.before, aliases), after = byImage(fields.after, aliases);
         const live = shaders.get(id) ?? byImage(node);
-        if (Math.max(before.size, after.size, live.size) < 2 && !shaders.has(id)) continue;
+        if (!aliases && Math.max(before.size, after.size, live.size) < 2 && !shaders.has(id)) continue;
         const restored = undoing ? before : after;
         for (const image of new Set([...before.keys(), ...after.keys()])) {
           if (isEqual(before.get(image), after.get(image))) continue;
@@ -765,9 +770,17 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     history[kind]();
     for (const [id, entries] of shaders) {
       const node = graph.getNode(id);
-      if (!node || isEqual(byImage(node), entries)) continue;
-      const pluginData = withAllPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shader, [...entries.values()]);
-      graph.updateNode(id, { pluginData });
+      if (!node) continue;
+      const aliases = shaderFrameAliases.get(id);
+      const effects = aliases ? node.effects.map(effect => {
+        const image = aliases.get(effect.shader?.image);
+        return image ? { ...effect, shader: { ...effect.shader, image } } : effect;
+      }) : node.effects;
+      const patch = {};
+      if (!isEqual(effects, node.effects)) patch.effects = effects;
+      if (!isEqual(byImage(node), entries))
+        patch.pluginData = withAllPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shader, [...entries.values()]);
+      if (Object.keys(patch).length) graph.updateNode(id, patch);
     }
   }
 
@@ -1164,6 +1177,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
+    noteShaderFrameAlias(id, image, next) {
+      if (!shaderFrameAliases.has(id)) shaderFrameAliases.set(id, new Map());
+      const aliases = shaderFrameAliases.get(id);
+      for (const [source, current] of aliases) {
+        if (current === image) aliases.set(source, next);
+      }
+      aliases.set(image, next);
+    },
     drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress, signal } = {}) {
       const drawing = shaderDrawQueue.then(async () => {
         if (closed || !rasterizer) return;
@@ -1213,6 +1234,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       closed = true;
       views.clear();
       replies.clear();
+      shaderFrameAliases.clear();
       journal.length = 0;
       editor.dispose();
       editor.releaseGraphResources();

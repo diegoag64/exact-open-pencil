@@ -24358,9 +24358,46 @@ async function paintSplitEffects(browser, engine) {
       [["WaveDistortion", "Twirl"], ["WaveDistortion", "Twirl"], ["Twirl"], ["WaveDistortion", "Twirl"]]);
     console.log(engine, "split / original pixels", JSON.stringify([splitPixels, originalPixels]));
   }, { install: installEffectEditProbe });
+
+  await withPaintFixture(browser, engine, "effect-poster-undo", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      return { id: card.id, shaders: card.effects.filter(effect => effect.shader)
+        .map(effect => self.testShaderOfEffect(card, effect)) };
+    });
+    const initial = await read();
+    const presets = state => state.shaders.map(shader => shader?.preset);
+    const original = ["WaveDistortion", "Twirl"].map(type => ({ components: [{ type }] }));
+    const edited = original.toReversed();
+    assert.deepEqual(presets(initial), original);
+    const ready = (revision, dirty) => tab.locator(
+      `[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    const pixel = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 140 * a, f + 120 * a, 1, 1).data];
+    });
+    await tab.evaluate(intent => window.testSetShaderEffect(intent),
+      { kind: "setShaderEffects", id: initial.id, presets: edited });
+    await ready(1, true);
+    const redrawn = await read();
+    assert.deepEqual(presets(redrawn), edited);
+    assert.notEqual(redrawn.shaders[1].image, initial.shaders[1].image, engine + " imported frame renamed");
+    assert.deepEqual(await pixel(), [0, 255, 255, 255], engine + " edited imported stack");
+    await tab.getByTestId("undo").click();
+    await ready(2, false);
+    assert.deepEqual(presets(await read()), original, engine + " restored imported presets");
+    assert.deepEqual(await pixel(), [255, 0, 255, 255], engine + " restored imported stack");
+    await tab.getByTestId("redo").click();
+    await ready(3, true);
+    assert.deepEqual(presets(await read()), edited);
+    assert.deepEqual(await pixel(), [0, 255, 255, 255], engine + " redone imported stack");
+    console.log(engine, "renamed imported frame restored on Undo and Redo");
+  }, { install: installEffectEditProbe, installArg: true });
 }
 
-function installEffectEditProbe() {
+function installEffectEditProbe(keepImportedPoster) {
   Object.defineProperty(navigator, "gpu", { value: {} });
   window.effectUndoDraws = [];
   window.effectEditChains = [];
@@ -24384,13 +24421,15 @@ function installEffectEditProbe() {
         surface.width = request.width;
         surface.height = request.height;
         const ctx = surface.getContext("2d");
-        ctx.fillStyle = types.length > 1 ? "#ff00ff" : type === "WaveDistortion" ? "#0000ff" : "#00ff00";
+        ctx.fillStyle = types.length > 1 ? (type === "WaveDistortion" ? "#ff00ff" : "#00ffff")
+          : type === "WaveDistortion" ? "#0000ff" : "#00ff00";
         ctx.fillRect(0, 0, request.width, request.height);
         event.ports[0].postMessage(Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
         event.ports[0].close();
       });
     }
     postMessage(message, ...rest) {
+      if (keepImportedPoster && message.op === "open") message = { ...message, effectInput: false };
       if (message.op === "apply" && ["setShaderEffect", "setShaderEffects"].includes(message.intent?.kind)) {
         this.effectUndo = true;
         window.effectUndoReply = undefined;
