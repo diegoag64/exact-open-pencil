@@ -1081,10 +1081,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let heightField = 7
   private let textLengths = 7...8
   private var automaticHeight = "Auto"
+  private let heightMenu = CaseMenu(frame: .zero, pullsDown: false)
+  private let heightLabel = NSTextField(labelWithString: "")
+  private let heightChoices = ["AUTO", "FIXED"]
+  @objc private func changeHeightMode(_ sender: NSPopUpButton) {
+    let i = sender.indexOfSelectedItem
+    guard heightChoices.indices.contains(i), !sender.isHidden, sender.isEnabled,
+          !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
+          let id = state?.textTarget else { inspectTypography(); return }
+    applyTypography("lineHeightMode", .choice(heightChoices[i]), id: id)
+  }
   private let textLengthIcons = (0..<2).map { _ in NSImageView() }
   func configureTextLengths(_ labels: [String]) {
     guard labels.count == 5 else { return }
     automaticHeight = labels[2]
+    heightLabel.stringValue = labels[0]
+    heightLabel.toolTip = labels[3]
+    heightLabel.lineBreakMode = .byTruncatingTail
+    heightMenu.setAccessibilityLabel(labels[3])
+    heightMenu.removeAllItems()
+    heightMenu.addItems(withTitles: [labels[2], labels[4]])
     for (n, i) in textLengths.enumerated() {
       let symbol = n == 0 ? "arrow.up.and.down" : "arrow.left.and.right"
       textLengthIcons[n].image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -1471,6 +1487,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !measuringLabel {
         button.state = (style?.textDecoration ?? state?.textDecoration) == decorations[i] ? .on : .off
       }
+    }
+    heightMenu.keepsSelection = caseMenu.keepsSelection
+    heightMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
+    if let mode = style?.lineHeightMode ?? state?.lineHeightMode,
+       let i = heightChoices.firstIndex(of: mode), i < heightMenu.numberOfItems {
+      heightMenu.selectItem(at: i)
+      heightMenu.toolTip = heightMenu.titleOfSelectedItem
     }
     truncationMenu.keepsSelection = caseMenu.keepsSelection
     truncationMenu.isEnabled = caseMenu.isEnabled
@@ -2050,6 +2073,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       addSubview(menu)
       addSubview(lengthLabels[i])
     }
+    heightMenu.target = self
+    heightMenu.action = #selector(changeHeightMode(_:))
+    addSubview(heightLabel)
+    addSubview(heightMenu)
     truncationMenu.target = self
     truncationMenu.action = #selector(changeTruncation(_:))
     addSubview(truncationMenu)
@@ -2234,8 +2261,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.nextKeyView = i + 1 < listButtons.count ? listButtons[i + 1] : lengthFields[spacingFields.lowerBound]
     }
     for i in spacingFields {
-      lengthFields[i].nextKeyView = i == spacingFields.upperBound ? lengthFields[heightField] : lengthFields[i + 1]
+      lengthFields[i].nextKeyView = i == spacingFields.upperBound ? heightMenu : lengthFields[i + 1]
     }
+    heightMenu.nextKeyView = lengthFields[heightField]
     lengthFields[heightField].nextKeyView = lengthFields[textLengths.upperBound]
     lengthFields[textLengths.upperBound].nextKeyView = underlineMenu
     underlineMenu.nextKeyView = lengthFields[0]
@@ -2580,6 +2608,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
     for label in lengthLabels { label.isHidden = !showUnderline }
     for i in lengthModes.indices { lengthFields[i].isHidden = !showUnderline }
+    heightMenu.isHidden = !showCase
+    heightLabel.isHidden = !showCase
     truncationMenu.isHidden = !showCase
     lengthFields[lineLimit].isHidden = !showCase || state?.textTruncation != "ENDING"
     for menu in lengthModes { menu.isHidden = !showUnderline }
@@ -2657,6 +2687,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         spacingIcons[n].frame = CGRect(x: x + (mirrored ? 42 : 0), y: 269 + shift, width: 14, height: 16)
         lengthFields[i].frame = CGRect(x: x + (mirrored ? 0 : 16), y: 266 + shift, width: 40, height: 22)
       }
+      heightLabel.frame = CGRect(x: left + (mirrored ? 94 : 0), y: 295 + shift, width: 78, height: 18)
+      heightMenu.frame = CGRect(x: left + (mirrored ? -3 : 79), y: 291 + shift, width: 95, height: 26)
+      if showCase { shift += 28 }
       for (n, i) in textLengths.enumerated() {
         let x = left + CGFloat((mirrored ? 1 - n : n) * 88)
         textLengthIcons[n].frame = CGRect(x: x + (mirrored ? 68 : 0), y: 295 + shift, width: 16, height: 16)

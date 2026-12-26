@@ -2310,6 +2310,31 @@ extension Board {
           try await check(104, "TITLE", 3)
           guard state?.lineHeight?.value == 143 else { throw Failure("Undo tracking") }
           print("native text lengths passed")
+          guard heightMenu.indexOfSelectedItem == 1, heightMenu.isEnabled, !heightMenu.isHidden,
+                !heightMenu.frame.intersects(lengthFields[tracking].frame) else { throw Failure("Height menu") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(104, 2, "TITLE")
+          heightMenu.selectItem(at: 0)
+          _ = heightMenu.sendAction(heightMenu.action, to: heightMenu.target)
+          try await checkRange(105, 2, "TITLE")
+          guard heightMenu.indexOfSelectedItem == 0, lengthFields[heightField].stringValue == "Auto",
+                state?.lineHeight?.value == 143 else { throw Failure("Range Auto") }
+          heightMenu.selectItem(at: 1)
+          _ = heightMenu.sendAction(heightMenu.action, to: heightMenu.target)
+          try await checkRange(106, 2, "TITLE")
+          guard selectedText?.caseStyle?.lineHeight?.value == 30,
+                lengthFields[heightField].stringValue == "30px" else { throw Failure("Range Fixed") }
+          clearSelectedText()
+          heightMenu.selectItem(at: 0)
+          _ = heightMenu.sendAction(heightMenu.action, to: heightMenu.target)
+          try await check(107, "TITLE", 3)
+          guard state?.lineHeight == nil else { throw Failure("Layer Auto") }
+          history("undo")
+          try await check(108, "TITLE", 3)
+          guard state?.lineHeight?.value == 143 else { throw Failure("Layer Auto Undo") }
+          print("native height mode passed")
           return
         }
         if trial == "bound-size" {

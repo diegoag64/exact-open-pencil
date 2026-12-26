@@ -443,6 +443,7 @@ struct LabelSelection: Decodable {
     let sizeBinding: String
     let lineHeight: PanelTextLength?
     let lineHeightBinding: String
+    let lineHeightMode: String
     let letterSpacing: PanelTextLength?
     let letterSpacingBinding: String
     let listSpacing, paragraphSpacing, paragraphIndent: Double?
@@ -576,6 +577,7 @@ struct Snapshot: Decodable {
   let sizeBinding: String?
   let lineHeight: PanelTextLength?
   let lineHeightBinding: String?
+  let lineHeightMode: String?
   let letterSpacing: PanelTextLength?
   let letterSpacingBinding: String?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
