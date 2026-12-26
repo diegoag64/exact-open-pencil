@@ -398,7 +398,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var selectedText: LabelSelection? {
     didSet {
       if (oldValue == nil) != (selectedText == nil) { needsLayout = true }
-      inspectCase()
+      inspectTypography()
       resetCaretBlink()
     }
   }
@@ -444,7 +444,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private enum InspectorEdit {
     case position(CGPoint)
     case link(String)
-    case textCase(String)
+    case typography(String, String)
   }
   private var inspectorEdits = [InspectorEdit]()
   private var pendingPosition: CGPoint?
@@ -564,6 +564,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var keepsSelection = false
     override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
   }
+  private final class DecorationButton: NSButton {
+    var keepsSelection = false
+    override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
+  }
+  private let decorations = ["UNDERLINE", "STRIKETHROUGH"]
+  private let decorationButtons = [DecorationButton(), DecorationButton()]
+  func configureDecorations(_ labels: [String]) {
+    guard labels.count == decorations.count else { return }
+    for (i, button) in decorationButtons.enumerated() {
+      button.toolTip = labels[i]
+      button.setAccessibilityLabel(labels[i])
+    }
+  }
+  @objc private func changeDecoration(_ sender: NSButton) {
+    guard let index = decorationButtons.firstIndex(where: { $0 === sender }), !sender.isHidden, sender.isEnabled,
+          !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
+          let id = state?.textTarget else { inspectTypography(); return }
+    applyTypography("decoration", decorations[index], id: id)
+  }
   private let caseMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let cases = ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
   func configureCases(_ labels: [String]) {
@@ -573,14 +592,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.removeAllItems()
     caseMenu.addItems(withTitles: Array(labels.dropFirst()))
     caseMenu.menu?.autoenablesItems = false
-    inspectCase()
+    inspectTypography()
   }
 
-  private func inspectCase() {
+  private func inspectTypography() {
     let style = selectedText?.caseStyle
     caseMenu.keepsSelection = selectedText != nil || measuringLabel
     caseMenu.isEnabled = (!busy || editingInspector) && state?.textTarget != nil && markedInput == nil
-    guard let value = style?.textCase ?? state?.textCase, let index = cases.firstIndex(of: value),
+    for (i, button) in decorationButtons.enumerated() {
+      button.keepsSelection = caseMenu.keepsSelection
+      button.isEnabled = caseMenu.isEnabled
+      if !measuringLabel {
+        button.state = (style?.textDecoration ?? state?.textDecoration) == decorations[i] ? .on : .off
+      }
+    }
+    guard !measuringLabel, let value = style?.textCase ?? state?.textCase, let index = cases.firstIndex(of: value),
           caseMenu.numberOfItems == cases.count else { return }
     caseMenu.item(at: 4)?.isEnabled = style?.smallCaps ?? (state?.smallCaps == true)
     caseMenu.item(at: 5)?.isEnabled = style?.forcedSmallCaps ?? (state?.forcedSmallCaps == true)
@@ -593,14 +619,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard !closed, !busy || editingInspector, start == nil, !sender.isHidden,
           !measuringLabel, markedInput == nil, let id = state?.textTarget,
           cases.indices.contains(index), sender.selectedItem?.isEnabled == true else {
-      inspectCase()
+      inspectTypography()
       return
     }
+    applyTypography("case", cases[index], id: id)
+  }
+
+  private func applyTypography(_ toggle: String, _ input: String, id: String) {
     if selectedText != nil {
-      guard window?.firstResponder === self, let engine else { inspectCase(); return }
-      requestLabelSelection(id, engine: engine, edit: .format("case", nil, textCase: cases[index]))
+      guard window?.firstResponder === self, let engine else { inspectTypography(); return }
+      requestLabelSelection(id, engine: engine, edit: .format(toggle, nil, value: input))
     } else {
-      queueInspector(.textCase(cases[index]), id: id)
+      queueInspector(.typography(toggle, input), id: id)
     }
   }
 
@@ -1001,6 +1031,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     unlink.bezelStyle = .accessoryBarAction
     unlink.target = self
     unlink.action = #selector(editLink(_:))
+    for (i, button) in decorationButtons.enumerated() {
+      button.setButtonType(.toggle)
+      button.bezelStyle = .accessoryBarAction
+      button.image = NSImage(systemSymbolName: i == 0 ? "underline" : "strikethrough", accessibilityDescription: nil)
+      button.imagePosition = .imageOnly
+      button.target = self
+      button.action = #selector(changeDecoration(_:))
+      addSubview(button)
+    }
     caseMenu.target = self
     caseMenu.action = #selector(changeCase(_:))
     for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { addSubview(view) }
@@ -1050,6 +1089,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     xField.nextKeyView = yField
     yField.nextKeyView = linkField
     linkField.nextKeyView = caseMenu
+    caseMenu.nextKeyView = decorationButtons[0]
+    decorationButtons[0].nextKeyView = decorationButtons[1]
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
@@ -1348,6 +1389,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let showCase = !panelsHidden && state?.tour == false && rangeLink == nil && state?.textCase != nil
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
+    for button in decorationButtons { button.isHidden = !showCase }
     linkLabel.isHidden = !showLink
     linkField.isHidden = !showLink
     unlink.isHidden = !showLink || inspectedLink == nil
@@ -1392,7 +1434,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       unlink.frame = CGRect(x: left + 143, y: 118 + shift, width: 28, height: 28)
       caseLabel.frame = CGRect(x: left, y: 156 + shift, width: 172, height: 18)
       caseMenu.frame = CGRect(x: left - 3, y: 177 + shift, width: 176, height: 26)
-      let noticeTop: CGFloat = showCase ? 212 : (showLink ? 156 : 98)
+      for (i, button) in decorationButtons.enumerated() {
+        let x = title.alignment == .right ? left + 140 - CGFloat(i) * 36 : left + CGFloat(i) * 36
+        button.frame = CGRect(x: x, y: 208 + shift, width: 32, height: 28)
+      }
+      let noticeTop: CGFloat = showCase ? 244 : (showLink ? 156 : 98)
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {
@@ -1906,7 +1952,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       row = state?.selected
       title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     }
-    inspectCase()
+    inspectTypography()
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -2557,8 +2603,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           if point != state?.selected?.box.origin {
             try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
           }
-        case .textCase(let value):
-          try await submit(["kind": "formatText", "id": id, "toggle": "case", "layer": true,
+        case .typography(let toggle, let value):
+          try await submit(["kind": "formatText", "id": id, "toggle": toggle, "layer": true,
                             "start": 0, "end": 0, "input": value])
         case .link(let input):
           try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
@@ -2778,7 +2824,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let selected: NSRange
     var base: LabelSelection?
   }
-  private var markedInput: MarkedInput? { didSet { inspectCase() } }
+  private var markedInput: MarkedInput? { didSet { inspectTypography() } }
   private var markedPreview: LabelPreview?
   private var markedPicture: (NSImage, CGPoint)?
   private func picture(_ id: String) -> (NSImage, CGPoint)? {
@@ -3022,7 +3068,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case switchTo(String, CGPoint)
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
-    case format(String, NSEvent?, LinkEdit? = nil, textCase: String? = nil)
+    case format(String, NSEvent?, LinkEdit? = nil, value: String? = nil)
     case history(String)
 
     var isPreview: Bool {
@@ -3225,7 +3271,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           finishLabelMeasurement(result, updated)
           return
         }
-        if let current, case .format(let toggle, let tab, let link, let textCase) = labelEdits.first {
+        if let current, case .format(let toggle, let tab, let link, let value) = labelEdits.first {
           labelEdits.removeFirst()
           if let tab {
             // A pending list toggle can turn every line plain. Decide
@@ -3244,7 +3290,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
           var intent: [String: Any] = ["kind": "formatText", "id": id, "toggle": toggle,
                                        "start": current.start, "end": current.end]
-          if let textCase { intent["input"] = textCase }
+          if let value { intent["input"] = value }
           // Only Remove can clear a layer destination. An early field
           // submission may arrive before its destination is known.
           if let link {

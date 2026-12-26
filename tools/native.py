@@ -1382,6 +1382,7 @@ def verify_case_inspector(product, work):
     shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
     result = launch(product, target, "case-inspector", "wait:5500", "light")
     assert "case inspector passed" in result and "range case passed" in result, result
+    assert "native decorations passed" in result, result
 
 
 def verify_link_inspector(product, work):

@@ -1444,6 +1444,30 @@ extension Board {
           for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
           try await checkRange(5, 2, "TITLE")
           print("range case passed")
+          let line = decorationButtons[0], strike = decorationButtons[1]
+          guard line.toolTip == "Underline", strike.toolTip == "Strikethrough",
+                !line.isHidden, !strike.isHidden, line.image != nil, strike.image != nil,
+                !line.acceptsFirstResponder, !strike.frame.intersects(notice.frame)
+            else { throw Failure("Decoration controls") }
+          strike.performClick(nil)
+          try await checkRange(6, 2, "TITLE")
+          guard strike.state == .on, line.state == .off, state?.textDecoration == "NONE",
+                selectedText?.caseStyle?.textDecoration == "STRIKETHROUGH" else { throw Failure("Range strike") }
+          line.performClick(nil)
+          try await checkRange(7, 2, "TITLE")
+          guard line.state == .on, strike.state == .off else { throw Failure("Range underline") }
+          clearSelectedText()
+          layoutSubtreeIfNeeded()
+          guard line.state == .off else { throw Failure("Layer decoration") }
+          strike.performClick(nil)
+          try await settle()
+          guard state?.revision == 8, state?.textDecoration == "STRIKETHROUGH", strike.state == .on
+            else { throw Failure("Layer strike") }
+          history("undo")
+          try await settle()
+          guard state?.revision == 9, state?.textDecoration == "NONE", strike.state == .off
+            else { throw Failure("Undo layer decoration") }
+          print("native decorations passed")
           return
         }
         if trial == "small-caps-menu" {
