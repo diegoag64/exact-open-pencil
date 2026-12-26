@@ -1036,6 +1036,31 @@ for (const [i, [name, fills, strokes, effects, shaders]] of [
 }
 await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).data);
 
+// A Figma reader sees the saved image in a locked rectangle just
+// above the original layer. OpenPencil restores the effect on import.
+for (const kind of ["plain", "glass", "bound"]) {
+  const doc = new SceneGraph(), { effect, shader } = waveOf();
+  doc.images.set(shader.image, posterBytes);
+  const parent = doc.createNode("FRAME", doc.getPages()[0].id, {
+    name: "Stack", width: 200, height: 200, layoutMode: "VERTICAL",
+  });
+  const shadow = { ...soft("DROP_SHADOW", 4), color: { r: 0, g: 0, b: 0, a: 0.25 } };
+  const effects = [shadow, effect, { ...shadow, type: "INNER_SHADOW" }];
+  if (kind === "glass") effects.push({ ...shadow, type: "GLASS" });
+  const card = doc.createNode("RECTANGLE", parent.id, {
+    name: "Card", width: 120, height: 80, opacity: 0.8, effects,
+  });
+  doc.updateNode(card.id, { pluginData: withShaderPaints(card, [], [shader], effects) });
+  doc.createNode("RECTANGLE", parent.id, { name: "Below", width: 10, height: 10 });
+  if (kind === "bound") {
+    const tokens = doc.createCollection("Tokens");
+    doc.bindVariable(card.id, "opacity", doc.createVariable("Fade", "FLOAT", tokens.id, 50).id);
+    doc.bindVariable(card.id, "effects/2/radius", doc.createVariable("Blur", "FLOAT", tokens.id, 4).id);
+    doc.updateNode(card.id, { variableModes: { [tokens.id]: doc.createMode(tokens.id, "Dim") } });
+  }
+  await Bun.write(path + "-standin-" + kind + ".fig", (await figFormat.writeDocument(doc)).data);
+}
+
 // In the unfilled card the child's shadow would land inside the input.
 for (const filled of [true, false]) {
   const cards = new SceneGraph(), { effect, shader } = waveOf();

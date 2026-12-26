@@ -146,3 +146,62 @@ for (const engine of ["chromium", "webkit"]) {
   }
   console.log(engine, "saved link across styles");
 }
+
+// Inspect the records Figma sees as well as the graph restored by Core.
+import { parseFigBuffer } from "@open-pencil/fig";
+import { initCodec } from "@open-pencil/kiwi/fig/codec";
+import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
+
+await initCodec();
+for (const kind of ["plain", "glass", "bound"]) {
+  let original;
+  for (const name of ["standin-" + kind, ...["chromium", "webkit"].flatMap(engine =>
+    [1, 2].map(pass => engine + "-standin-" + kind + "-" + pass))]) {
+    const data = await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer();
+    const { nodeChanges } = parseFigBuffer(data);
+    const cards = nodeChanges.filter(row => row.name === "Card");
+    assert.equal(cards.length, 2, name);
+    const layer = cards.find(row => !row.locked), frame = cards.find(row => row.locked);
+    const below = nodeChanges.find(row => row.name === "Below");
+    const glass = kind === "glass" ? ["GLASS"] : [];
+    assert.equal(layer.opacity, 0, name);
+    assert.deepEqual(layer.effects.map(e => e.type), ["DROP_SHADOW", "INNER_SHADOW", ...glass], name);
+    assert.equal(frame.type, "RECTANGLE");
+    assert.equal(frame.stackPositioning, "ABSOLUTE");
+    assert.deepEqual(frame.size, layer.size);
+    assert.deepEqual(frame.transform, layer.transform);
+    assert.deepEqual(frame.parentIndex.guid, layer.parentIndex.guid);
+    assert.deepEqual(below.parentIndex.guid, layer.parentIndex.guid);
+    assert.ok(layer.parentIndex.position < frame.parentIndex.position && frame.parentIndex.position < below.parentIndex.position);
+    assert.deepEqual(frame.fillPaints.map(p => p.type), ["IMAGE"]);
+    assert.deepEqual(frame.effects.map(e => e.type), ["DROP_SHADOW", ...glass]);
+    assert.ok(frame.pluginData.some(entry => entry.pluginID === OPEN_PENCIL_PLUGIN_ID));
+    const graph = await parseFigFile(data);
+    const restored = [...graph.getAllNodes()].filter(node => node.name === "Card");
+    assert.equal(restored.length, 1, name);
+    const [card] = restored;
+    assert.deepEqual(card.effects.map(e => e.type), ["DROP_SHADOW", "SHADER", "INNER_SHADOW", ...glass]);
+    const shader = shaderOfEffect(card, card.effects[1]);
+    assert.deepEqual(shader.preset, { components: [{ type: "WaveDistortion" }] });
+    const bytes = graph.images.get(shader.image);
+    assert.ok(bytes?.length);
+    original ??= bytes;
+    assert.deepEqual(bytes, original, name);
+    if (kind === "bound") {
+      const hasOpacity = row => [...(row.variableConsumptionMap?.entries ?? []),
+        ...(row.parameterConsumptionMap?.entries ?? [])].some(entry => entry.variableField === "OPACITY");
+      assert.ok(hasOpacity(frame) && !hasOpacity(layer), name);
+      assert.ok(layer.variableModeBySetMap?.entries.length);
+      assert.deepEqual(frame.variableModeBySetMap, layer.variableModeBySetMap, name);
+      const binding = field => graph.variables.get(card.boundVariables[field])?.name;
+      assert.equal(binding("opacity"), "Fade", name);
+      assert.equal(card.opacity, 0.5, name);
+      assert.equal(binding("effects/2/radius"), "Blur", name);
+      assert.equal(card.boundVariables["effects/1/radius"], undefined, name);
+    } else {
+      assert.ok(Math.abs(frame.opacity - 0.8) < 1e-6 && Math.abs(card.opacity - 0.8) < 1e-6, name);
+    }
+    console.log(name, "shader frame and restored layer", bytes.length);
+  }
+}

@@ -154,6 +154,24 @@ def font_decoder(work):
     return decoder
 
 
+def restore_effect_indexes(script):
+    # Pinned Fig replays imported effect records without OpenPencil's
+    # shaders. The reader put them back in the graph and shifted bindings.
+    # Map only that replay back to graph indexes, preserving unmodeled
+    # records, native Figma shaders and the normal new-effect writer.
+    source = script.read_text()
+    anchor = """function bindKiwiEffects(context, node2, effects2, keepUnresolved = !1) {
+  let alias = (variableId) => variableAlias(context.graph, variableId, context.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
+    if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
+        raise ValueError("Check Fig's saved effect binding indexes")
+    script.write_text(source.replace(anchor, anchor + """
+  if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
+    const positions = node2.effects.flatMap((effect, i) =>
+      effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);
+    indexes = indexes.map(i => i === null ? null : positions[i] ?? null);
+  }"""))
+
+
 def bundle(work, engine, fixed, entry, output):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
@@ -190,6 +208,7 @@ def bundle(work, engine, fixed, entry, output):
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)
+    restore_effect_indexes(engine / output)
     if entry == "mac-host.mjs":
         # Core uses no characters for a whole pack. Its default subset list
         # omits the scripts being requested. Supply script hints only for

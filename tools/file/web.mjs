@@ -18714,6 +18714,24 @@ async function paintWave(browser, engine) {
   }, { install: captureWaveInputs });
 }
 
+async function paintStandins(browser, engine) {
+  for (const kind of ["plain", "glass", "bound"]) {
+    let name = "standin-" + kind;
+    for (const pass of [1, 2]) {
+      await withPaintFixture(browser, engine, name, async (_, tab) => {
+        name = engine + "-standin-" + kind + "-" + pass;
+        await tab.getByTestId("insert").click();
+        await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+        await tab.getByTestId("save").click();
+        await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+        const pending = tab.waitForEvent("download");
+        await tab.getByRole("link", { name: "Download FIG" }).click();
+        await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+      }, { persistent: true, disableGPU: true });
+    }
+  }
+}
+
 async function paintShader(browser, engine) {
   const saved = pass => engine + "-shader-saved-" + pass;
   let original;
@@ -19871,6 +19889,7 @@ async function paintOverlap(browser, engine) {
   await paintLiveWave(browser, engine);
   await paintStyledWave(browser, engine);
   await paintShader(browser, engine);
+  await paintStandins(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);
   await paintBooleans(browser, engine);

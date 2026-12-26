@@ -671,8 +671,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a .fig shows Figma a Shader effect as its frame over the layer, which keeps its place",
       "owner": "0205",
       "expected": "a .fig shows Figma a Shader effect as its frame over the layer, which keeps its place",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#keep-variables-on-the-effects-after-a-shader",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-restore",
@@ -713,8 +714,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::the frame keeps the glass the canvas draws behind it",
       "owner": "0205",
       "expected": "the frame keeps the glass the canvas draws behind it",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#keep-variables-on-the-effects-after-a-shader",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-opacity",
@@ -723,8 +725,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::a .fig gives Figma the opacity variable on the frame, the layer staying transparent",
       "owner": "0205",
       "expected": "a .fig gives Figma the opacity variable on the frame, the layer staying transparent",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#keep-variables-on-the-effects-after-a-shader",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-mode",
@@ -733,8 +736,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::the frame taking the opacity variable resolves it in the mode the layer sets",
       "owner": "0205",
       "expected": "the frame taking the opacity variable resolves it in the mode the layer sets",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#keep-variables-on-the-effects-after-a-shader",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-variables",
@@ -743,8 +747,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::reading the .fig back keeps the variables of the layer’s opacity and later effects",
       "owner": "0205",
       "expected": "reading the .fig back keeps the variables of the layer’s opacity and later effects",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#keep-variables-on-the-effects-after-a-shader",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-chain",
