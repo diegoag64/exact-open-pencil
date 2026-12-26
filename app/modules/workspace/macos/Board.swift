@@ -624,7 +624,55 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let lengthFields = [LengthField(), LengthField()]
   var evaluateLength: ((String, Double, Double, Int, NSEvent.ModifierFlags) -> Double?)?
-  private var changedLength: NSTextField?
+  private var changedLength: NSTextField? {
+    didSet { if changedLength == nil { clearLengthPreview() } }
+  }
+  private var lengthPicture: (id: String, picture: (NSImage, CGPoint)?)?
+  private var nextLength: (index: Int, value: Double)?
+  private var drawingLength = false
+  private var lengthGeneration = 0
+  private func clearLengthPreview() {
+    lengthGeneration &+= 1
+    nextLength = nil
+    if lengthPicture != nil { lengthPicture = nil; needsDisplay = true }
+  }
+  private func previewLength(_ index: Int, _ number: Double) {
+    nextLength = (index, number)
+    drawLengthPreview()
+  }
+  private func drawLengthPreview() {
+    guard !drawingLength, !busy, !closed, nextLength != nil else { return }
+    drawingLength = true
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { self.drawingLength = false }
+      while let next = self.nextLength, !self.closed, !self.busy,
+            let engine = self.engine, let state = self.state, let id = state.textTarget {
+        self.nextLength = nil
+        let generation = self.lengthGeneration
+        let range = self.lengthRange
+        let preview: [String: Any] = ["toggle": self.lengthKeys[next.index], "input": next.value, "layer": range == nil]
+        var request: [String: Any] = ["op": "draftText", "id": id, "revision": state.revision,
+          "visit": state.visit, "start": range?.start ?? 0, "end": range?.end ?? 0, "lengthPreview": preview]
+        if let range { request["text"] = range.text }
+        struct Draft: Decodable { let images: [Raster] }
+        do {
+          let draft: Draft = try await engine.request(request)
+          guard generation == self.lengthGeneration, self.nextLength == nil, !self.closed, !self.busy,
+                self.engine === engine, self.state?.revision == state.revision, self.state?.textTarget == id else { continue }
+          var picture: (NSImage, CGPoint)?
+          if let image = draft.images.first {
+            guard let pixels = NSImage(data: image.data) else { throw Failure("Invalid underline preview") }
+            picture = (pixels, CGPoint(x: image.dx, y: image.dy))
+          }
+          self.lengthPicture = (id, picture)
+          self.needsDisplay = true
+        } catch {
+          if generation == self.lengthGeneration, self.nextLength == nil, !self.closed { self.showNotice(error.localizedDescription) }
+        }
+      }
+    }
+  }
   private let lengthKeys = ["textDecorationThickness", "textUnderlineOffset"]
   // A second expression can start before the first worker reply.
   private var pendingLengths = [String: TypographyValue]()
@@ -1254,6 +1302,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         editor.string = String(value)
         editor.selectAll(nil)
         self.changedLength = self.lengthFields[i]
+        self.previewLength(i, value)
       }
       lengthFields[i].cell = cell
       lengthFields[i].delegate = self
@@ -2258,7 +2307,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
-    if lengthFields.contains(where: { $0 === field }) { changedLength = field; return }
+    if let i = lengthFields.firstIndex(where: { $0 === field }) {
+      changedLength = field
+      let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
+      if Double(text) != nil, let value = lengthNumber(i, text) { previewLength(i, value) }
+      return
+    }
     if field === linkField {
       field.textColor = .labelColor
       rangeLink?.typed = true
@@ -2367,6 +2421,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !closed {
         if let state { publishHistory(state) }
         inspect()
+        drawLengthPreview()
         followUp?()
         openDrops(after: failure)
       }
@@ -2749,6 +2804,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       textView.string = String(value)
       textView.selectAll(nil)
       changedLength = lengthFields[i]
+      previewLength(i, value)
     }
     return true
   }
@@ -3116,7 +3172,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var markedPreview: LabelPreview?
   private var markedPicture: (NSImage, CGPoint)?
   private func picture(_ id: String) -> (NSImage, CGPoint)? {
-    markedPreview?.id == id ? markedPicture : pictures[id]
+    if let lengthPicture, lengthPicture.id == id { return lengthPicture.picture }
+    return markedPreview?.id == id ? markedPicture : pictures[id]
   }
   private func discardPreview() {
     markedInput = nil
@@ -4683,6 +4740,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if endingZoom { flushWheel() }
   }
   func dispose() {
+    clearLengthPreview()
     clearSelectedText()
     removeCaretObservers()
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)

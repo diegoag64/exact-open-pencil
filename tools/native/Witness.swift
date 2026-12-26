@@ -1631,6 +1631,35 @@ extension Board {
           guard selectedText?.caseStyle?.textDecorationThickness == nil, state?.textDecorationThickness == 10.45
             else { throw Failure("Range draft superseded by Auto") }
           print("native typed range lengths passed")
+          @MainActor func previewThickness(_ range: Bool) async throws {
+            let original = pictures[id]?.0.tiffRepresentation
+            lengthFields[0].selectText(nil)
+            guard let editor = lengthFields[0].currentEditor() as? NSTextView, original != nil
+              else { throw Failure("Preview focus") }
+            editor.insertText("12", replacementRange: editor.selectedRange())
+            editor.selectAll(nil)
+            editor.insertText("18", replacementRange: editor.selectedRange())
+            for _ in 0..<150 where drawingLength || nextLength != nil {
+              try await Task.sleep(for: .milliseconds(10))
+            }
+            guard lengthPicture?.id == id, let preview = picture(id)?.0.tiffRepresentation, preview != original,
+                  pictures[id]?.0.tiffRepresentation == original, state?.revision == 33,
+                  (lengthRange != nil) == range else { throw Failure("Length draft pixels range=\(range)") }
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            guard lengthPicture == nil, picture(id)?.0.tiffRepresentation == original,
+                  state?.revision == 33 else { throw Failure("Cancel thickness draft") }
+          }
+          try await previewThickness(true)
+          try await checkRange(33, 2, "TITLE")
+          clearSelectedText()
+          try await previewThickness(false)
+          try typeLength(0, "15")
+          try await check(34, "TITLE", 3)
+          guard state?.textDecorationThickness == 15, lengthPicture == nil else { throw Failure("Preview commit") }
+          history("undo")
+          try await check(35, "TITLE", 3)
+          guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo preview commit") }
+          print("native length previews passed")
           return
         }
         if trial == "small-caps-menu" {

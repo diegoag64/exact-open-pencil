@@ -80,7 +80,16 @@ function useFontCache(version) {
   });
 }
 
-window.exchange = async (message) => {
+// A number field can submit while its draft is still rendering. The
+// document and headless renderer must finish one operation at a time.
+let pending = Promise.resolve();
+window.exchange = message => {
+  const reply = pending.then(() => exchange(message));
+  pending = reply.then(() => {}, () => {});
+  return reply;
+};
+
+async function exchange(message) {
   useFontCache(message.fontCacheVersion);
   if (message.op === "fallbacks") {
     if (!message.onlineFonts) return "false";
@@ -115,4 +124,4 @@ window.exchange = async (message) => {
   if (result.data) result.data = encode(result.data);
   for (const image of result.images ?? []) image.data = encode(image.data);
   return JSON.stringify(result);
-};
+}
