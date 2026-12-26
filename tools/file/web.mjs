@@ -19606,6 +19606,51 @@ async function labelSize(browser, engine) {
   });
 }
 
+async function labelTextLengths(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const field = name => tab.getByRole("textbox", { name, exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    const height = field("Line height"), tracking = field("Letter spacing");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    await tracking.click();
+    await tab.keyboard.type("-2px");
+    await tab.keyboard.press("ArrowUp");
+    assert.equal(await tracking.inputValue(), "-1px");
+    await tab.keyboard.press("Enter");
+    await ready(1);
+    await tab.waitForFunction(el => el.value === "-1px", await tracking.elementHandle());
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [11, 14]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.notEqual(await tracking.inputValue(), "-1px");
+    const enter = async (control, value, revision) => {
+      await control.click();
+      await tab.keyboard.type(value);
+      await tab.keyboard.press("Enter");
+      await ready(revision);
+    };
+    await enter(height, "130%", 2);
+    assert.equal(await height.inputValue(), "130%");
+    await enter(height, "*1.1", 3);
+    assert.equal(await height.inputValue(), "143%");
+    await enter(tracking, "1+1PX", 4);
+    assert.equal(await tracking.inputValue(), "2px");
+    await tab.screenshot({ path: capture + "/" + engine + "-text-lengths.png" });
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    assert.notEqual(await tracking.inputValue(), "2px");
+    console.log(engine, "range tracking, typed unit step, relative percent line height and Undo");
+  });
+}
+
 async function labelSpacing(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22415,6 +22460,7 @@ async function paintOverlap(browser, engine) {
   await labelFeatures(browser, engine);
   await labelBoundSize(browser, engine);
   await labelSize(browser, engine);
+  await labelTextLengths(browser, engine);
   await labelSpacing(browser, engine);
   await labelLists(browser, engine);
   await labelTruncation(browser, engine);

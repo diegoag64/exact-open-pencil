@@ -599,6 +599,21 @@ export const featureLabels = {
   "zh-CN": ["标准连字", "上下文替代字形", "字距调整"],
 };
 
+export const textLengthLabels = {
+  "en": ["Line height","Letter spacing","Auto","Line height mode","Fixed"],
+  "ar": ["ارتفاع السطر","تباعد الأحرف","تلقائي","وضع ارتفاع السطر","ثابت"],
+  "de": ["Zeilenhöhe","Zeichenabstand","Automatisch","Zeilenhöhenmodus","Fest"],
+  "es": ["Altura de línea","Espaciado entre letras","Auto","Modo de altura de línea","Fijo"],
+  "fr": ["Hauteur de ligne","Espacement des lettres","Auto","Mode de hauteur de ligne","Fixe"],
+  "it": ["Altezza riga","Spaziatura lettere","Auto","Modalità altezza riga","Fisso"],
+  "ja": ["行の高さ","文字間隔","自動","行の高さモード","固定"],
+  "ko": ["줄 높이","자간","자동","줄 높이 모드","고정"],
+  "pl": ["Wysokość wiersza","Odstępy między literami","Auto","Tryb wysokości wiersza","Stały"],
+  "pt-BR": ["Altura da linha","Espaçamento entre letras","Automático","Modo da altura da linha","Fixo"],
+  "ru": ["Высота строки","Межбуквенный интервал","Авто","Режим межстрочного интервала","Фиксированный"],
+  "zh-CN": ["行高","字间距","自动","行高模式","固定"],
+};
+
 export const sizeLabels = {
   "en": "Font size",
   "ar": "حجم الخط",
