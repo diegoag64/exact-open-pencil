@@ -1024,6 +1024,16 @@ class Workspace {
       this.activeCanvas().focus();
     };
     this.fonts = this.find(".fonts");
+    this.fonts.addEventListener("focusout", event => {
+      const dialog = event.relatedTarget?.closest("dialog[open]");
+      if (!dialog) return;
+      dialog.addEventListener("close", () => {
+        const focused = document.activeElement;
+        if (!this.closed && this.state && this.fonts.hidden &&
+            (focused === document.body || dialog.contains(focused)))
+          this.activeCanvas().focus({ preventScroll: true });
+      }, { once: true });
+    });
     const [selectFonts, retryFonts, toggleFonts] = this.fonts.querySelectorAll("button");
     selectFonts.onclick = () => this.command("selectFontIssues");
     retryFonts.onclick = () => this.command("retryFonts");
@@ -3725,8 +3735,8 @@ class Workspace {
   // Workers keep downloaded fonts in this browser. Count them while Settings shows it.
   async fontStore() {
     if (!this.keptFonts) {
-      const { createIndexedDBFontStore } = await import("./font-store.mjs");
-      this.keptFonts ??= createIndexedDBFontStore();
+      const { createFontCache } = await import("./font-store.mjs");
+      this.keptFonts ??= createFontCache();
     }
     return this.keptFonts;
   }
@@ -6455,7 +6465,7 @@ class Workspace {
         if (e.key === "Enter" && !e.repeat && rows.some(r => r.parts || r.contents || r.picked)) {
           const selected = this.state.selection;
           const ids = e.shiftKey
-            ? [...new Set(selected.map(id => parentOf(rows, id)?.id ?? id))]
+            ? [...new Set(selected.map(id => findLayer(rows, id)?.selectionParent ?? parentOf(rows, id)?.id ?? id))]
             : selected.flatMap(id => {
               const layer = findLayer(rows, id);
               const children = layer?.parts ?? layer?.contents;

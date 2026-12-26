@@ -63,7 +63,7 @@ export function useInstalledFonts(load, forget) {
   fontManager.setFallbackUserAgent(navigator.userAgent);
   fontManager.setHostFontLoader(load);
 }
-let keptFonts = false;
+let keptFonts;
 export function keepOnlineFonts() {
   keptFonts = keepFonts();
 }
@@ -1242,6 +1242,8 @@ function pickRows(rows, ids) {
     if (!n || !owner) continue;
     const [a, c, x, b, d, y] = getWorldMatrix(n, graph);
     const row = { id, name: n.name, nested: true, locked: n.locked, x, y, width: n.width, height: n.height };
+    if (n.parentId !== owner.id && graph.getNode(n.parentId)?.type === "FRAME")
+      row.selectionParent = n.parentId;
     if (n.type === "TEXT") {
       row.textBox = true;
       row.hidden = !n.visible;
@@ -1581,6 +1583,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
 export async function dispatch(message, rasterizer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
+  await keptFonts?.();
   // Only the bundled, digest-checked tour may bypass the editable layer subset.
   if (message.op === "tour" && !session) {
     graph = (await openArchive(demo.buffer)).graph;

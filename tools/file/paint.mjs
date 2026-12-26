@@ -1756,6 +1756,14 @@ await Bun.write(path + "-emoji.json", JSON.stringify(emojiDrawn));
 
 // Missing fonts in nested, plain and hidden text, and a hidden text whose font
 // the app does have. Core lists what the reopened page lacks.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  const board = graph.createNode("FRAME", page, { name: "Board", width: 400, height: 200, fills: [ink(1, 1, 1)] });
+  const card = graph.createNode("FRAME", board.id, { name: "Card", x: 10, y: 60, width: 300, height: 120, fills: [] });
+  graph.createNode("TEXT", card.id, { name: "Mono", text: "Mono", x: 10, y: 5, width: 130, height: 24,
+    fontFamily: "Roboto Mono", fontWeight: 400, fontSize: 16, fills: [ink(0, 0, 0)] });
+  await Bun.write(path + "-font-parent.fig", (await figFormat.writeDocument(graph)).data);
+}
 const issueGraph = new SceneGraph(), issuePage = issueGraph.getPages()[0].id;
 const issueBoard = issueGraph.createNode("FRAME", issuePage, { name: "Board", width: 400, height: 200, fills: [ink(1, 1, 1)] });
 const issueOther = issueGraph.createNode("FRAME", issuePage, { name: "Other", x: 450, width: 200, height: 100, fills: [ink(1, 1, 1)] });
