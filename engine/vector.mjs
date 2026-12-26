@@ -1,6 +1,7 @@
 // Framework-neutral vector network and path editing controller (LLP 0208).
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
+import { canMakeBooleanSourceNode } from "@open-pencil/core/canvas";
 import { deleteVectorParts, regenerateFillGeometry } from "@open-pencil/core/vector";
 import {
   arrowEndpointAngle,
@@ -545,9 +546,22 @@ export function createVectorController(editor) {
     return editor.booleanOperationSelected(operation);
   }
 
+  // Mirrors Core's Flatten refusals, so a refused call leaves a pending node edit cancelable.
+  function canFlattenSelection() {
+    const nodes = editor.getSelectedNodes();
+    const topLevel = nodes.filter((node) => !editor.state.selectedIds.has(node.parentId));
+    return Boolean(editor.renderer) && topLevel.length > 0 && topLevel.every((node) =>
+      !node.locked &&
+      node.parentId === topLevel[0].parentId &&
+      canMakeBooleanSourceNode(node, editor.graph),
+    );
+  }
+
   function flattenSelected() {
     const es = editor.getNodeEditState();
-    if (es && editor.state.selectedIds.has(es.nodeId)) commitNodeEditPreservingPaints(es);
+    if (es && editor.state.selectedIds.has(es.nodeId) && canFlattenSelection()) {
+      commitNodeEditPreservingPaints(es);
+    }
     return editor.flattenSelected();
   }
 

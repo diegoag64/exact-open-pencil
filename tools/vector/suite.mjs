@@ -1139,6 +1139,34 @@ await runCase("flatten_keeps_pending_node_edit", () => {
   assert.equal(editor.graph.getNode(sourceId).width, 100);
 });
 
+await runCase("flatten_refusal_leaves_pending_node_edit_cancelable", () => {
+  for (const [type, props, nested] of [
+    ["RECTANGLE", {}, true],
+    ["RECTANGLE", { locked: true }, false],
+    ["SECTION", {}, false],
+  ]) {
+    const { editor, pageId, vec } = makeEditor();
+    vec.penAddVertex(0, 0, pageId);
+    vec.penAddVertex(100, 0, pageId);
+    vec.penAddVertex(100, 100, pageId);
+    vec.penCommit(true);
+    const [sourceId] = editor.graph.getNode(pageId).childIds;
+    const parentId = nested ? editor.graph.createNode("FRAME", pageId).id : pageId;
+    const other = editor.graph.createNode(type, parentId, props);
+    vec.enterNodeEdit(sourceId);
+    const edit = vec.nodeEditState();
+    edit.vertices[1] = { ...edit.vertices[1], x: 160 };
+    editor.select([sourceId, other.id]);
+    const steps = editor.undo.undoStack.length;
+    assert.equal(vec.flattenSelected(), null);
+    assert.equal(editor.undo.undoStack.length, steps, `${type} refusal must not record the pending edit`);
+    assert.equal(editor.graph.getNode(sourceId).width, 100);
+    assert.equal(vec.nodeEditState().vertices[1].x, 160);
+    vec.exitNodeEdit(false);
+    assert.equal(editor.graph.getNode(sourceId).width, 100, "the refused edit must still cancel");
+  }
+});
+
 await runCase("flatten_nested_boolean_paint_attribution_undo_and_hits", async () => {
   const { editor, graph, vec, frame, under, outerId, badge, over } = flattenFixture();
   const before = await renderNodeRgba(graph, frame.id);
