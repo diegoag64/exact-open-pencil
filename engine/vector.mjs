@@ -255,6 +255,18 @@ export function createVectorController(editor) {
       getWorldMatrix(updated, editor.graph),
       updated.vectorNetwork,
     );
+    const liveBaseline = {
+      vertices: abs.vertices.map((v) => ({ ...v })),
+      segments: abs.segments.map((s) => ({
+        ...s,
+        tangentStart: { ...s.tangentStart },
+        tangentEnd: { ...s.tangentEnd },
+      })),
+      regions: abs.regions.map((r) => ({
+        windingRule: r.windingRule,
+        loops: r.loops.map((l) => [...l]),
+      })),
+    };
     es.origNetwork = cloneVectorNetwork(updated.vectorNetwork);
     es.origBounds = {
       x: updated.x,
@@ -262,11 +274,8 @@ export function createVectorController(editor) {
       width: updated.width,
       height: updated.height,
     };
-    es.origAbsNetwork = abs;
-    es.regions = abs.regions.map((r) => ({
-      windingRule: r.windingRule,
-      loops: r.loops.map((l) => [...l]),
-    }));
+    es.origAbsNetwork = liveBaseline;
+    editor.setNodeEditNetwork(es, liveBaseline);
   }
 
   function commitNodeEditPreservingPaints(es) {
@@ -274,6 +283,7 @@ export function createVectorController(editor) {
     const savedRegions = node?.vectorNetwork ? structuredClone(node.vectorNetwork.regions) : [];
     if (!geometryDiffers(es)) {
       es.changeStart = null;
+      syncNodeEditFromGraph(es);
       return;
     }
     if (hasSavedRegionPaints(savedRegions)) {
@@ -281,10 +291,10 @@ export function createVectorController(editor) {
         editor.commitNodeEditChanges();
         restoreRegionPaints(es.nodeId, savedRegions);
       });
-      syncNodeEditFromGraph(es);
     } else {
       editor.commitNodeEditChanges();
     }
+    syncNodeEditFromGraph(es);
   }
 
   function inspectStrokeEndpoints(nodeIds) {
@@ -312,7 +322,11 @@ export function createVectorController(editor) {
     let changed = false;
     const run = () => {
       for (const path of paths) {
-        if (action(path)) changed = true;
+        if (action(path)) {
+          changed = true;
+          const es = editor.getNodeEditState();
+          if (es && es.nodeId === path.node.id) syncNodeEditFromGraph(es);
+        }
       }
     };
     if (paths.length > 1) editor.undo.runBatch(CHANGE_ENDPOINTS, run);
@@ -542,7 +556,7 @@ export function createVectorController(editor) {
       const es = editor.getNodeEditState();
       if (!commit || !es) return editor.exitNodeEditMode(commit, options);
       commitNodeEditPreservingPaints(es);
-      return editor.exitNodeEditMode(false, options);
+      return editor.exitNodeEditMode(true, options);
     },
     nodeEditState: () => editor.getNodeEditState(),
     selectVertex: (index, addToSelection = false) =>

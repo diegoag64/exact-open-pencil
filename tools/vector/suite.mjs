@@ -423,6 +423,59 @@ await runCase("holes_and_region_fills", async () => {
     Math.hypot(afterLiveRegion.segments[0].tangentStart.x, afterLiveRegion.segments[0].tangentStart.y) > 5,
     "uncommitted handle edit must survive region edit + exitNodeEdit",
   );
+  // Regression: corner edit on a rotated path produces no extra rounding undo step on exit.
+  const rotated = editor.graph.createNode("VECTOR", pageId, {
+    name: "RotatedCornerVector",
+    x: 160,
+    y: 40,
+    width: 80,
+    height: 80,
+    rotation: 30,
+    vectorNetwork: {
+      vertices: [{ x: 0, y: 0 }, { x: 80, y: 0 }, { x: 80, y: 80 }, { x: 0, y: 80 }],
+      segments: [
+        { start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+        { start: 1, end: 2, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+        { start: 2, end: 3, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+        { start: 3, end: 0, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+      ],
+      regions: [{ windingRule: "NONZERO", loops: [[0, 1, 2, 3]], fills: [solidPaint(0.2, 0.4, 0.8)] }],
+    },
+  });
+  vec.enterNodeEdit(rotated.id);
+  assert.equal(vec.setVertexCornerRadius(rotated.id, 1, 12), true);
+  vec.exitNodeEdit(true);
+  // First undo reopens node-edit mode; second undo immediately reverts cornerRadius (no extra rounding step).
+  editor.undoAction();
+  assert.notEqual(vec.nodeEditState(), null);
+  assert.equal(editor.graph.getNode(rotated.id).vectorNetwork.vertices[1].cornerRadius, 12);
+  editor.undoAction();
+  assert.equal(editor.graph.getNode(rotated.id).vectorNetwork.vertices[1].cornerRadius, undefined);
+  vec.exitNodeEdit(false);
+
+  // Regression: endpoint cap edit during node-edit mode survives exitNodeEdit(true).
+  const openCapCurve = editor.graph.createNode("VECTOR", pageId, {
+    name: "CapDuringNodeEdit",
+    x: 20,
+    y: 260,
+    width: 100,
+    height: 40,
+    strokes: [solidStroke(0.1, 0.1, 0.1, 4)],
+    vectorNetwork: {
+      vertices: [{ x: 0, y: 20 }, { x: 100, y: 20 }],
+      segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }],
+      regions: [],
+    },
+  });
+  vec.enterNodeEdit(openCapCurve.id);
+  assert.equal(vec.setStrokeEndpoint([openCapCurve.id], "end", "ARROW_EQUILATERAL"), true);
+  vec.exitNodeEdit(true);
+  assert.deepEqual(vec.inspectStrokeEndpoints([openCapCurve.id]), {
+    kind: "pair",
+    start: "NONE",
+    end: "ARROW_EQUILATERAL",
+    canSwap: true,
+  });
 });
 
 // 6. Editable line/path end caps, swapping, reverse open path, line->vector promotion, line-end drag.
