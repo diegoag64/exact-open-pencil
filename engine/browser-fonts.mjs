@@ -1,4 +1,4 @@
-import { fontManager } from "@open-pencil/core/text";
+import { facesFromStyles, fontManager } from "@open-pencil/core/text";
 import { readLocalFace } from "local-fonts";
 
 // Fonts installed on a visitor's computer, once the browser allows it. Only the
@@ -18,20 +18,28 @@ function ask(request) {
 }
 
 // The page counts its lists, so a read never mixes two of them.
-export function readBrowserFonts(list) {
-  let fonts;
+export async function readBrowserFonts(list) {
+  const found = list ? await ask({ list }) : [];
   local.ownNames.forget();
-  const query = async (family, style) => {
-    fonts ??= ask({ list }).then(found => found.map((font, index) => ({
+  // The page has already obtained permission. Keep the same metadata
+  // snapshot for menu choices and byte requests, including revocation.
+  const styles = new Map();
+  const fonts = found.map((font, index) => {
+    if (!styles.has(font.family)) styles.set(font.family, []);
+    styles.get(font.family).push(font.style);
+    return {
       ...font,
       async blob() {
         const data = await ask({ list, index });
         if (!data) throw Error("Cannot read " + font.fullName);
         return data;
       },
-    })));
+    };
+  });
+  fontManager.setHostFontCatalog(Array.from(styles, ([family, names]) => ({ family, faces: facesFromStyles(names) })));
+  const query = async (family, style) => {
     try {
-      return await readLocalFace(await fonts, family, style, local.ownNames);
+      return await readLocalFace(fonts, family, style, local.ownNames);
     } catch (error) {
       console.warn("Cannot read an installed font", error);
       return null;

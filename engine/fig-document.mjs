@@ -61,10 +61,10 @@ export function keepOnlineFonts() {
   keptFonts = keepFonts();
 }
 // A browser can allow its fonts while a document is open. Draw it again.
-export function useBrowserFonts(list) {
+export async function useBrowserFonts(list) {
   installedFonts = true;
   fontManager.setFallbackUserAgent(navigator.userAgent);
-  readBrowserFonts(list);
+  await readBrowserFonts(list);
   if (session && !chapters) forgetMissingFonts();
 }
 

@@ -20723,6 +20723,16 @@ async function paintSystemFonts(browser, engine) {
     await tab.getByTestId("font-status-banner").waitFor({ state: "hidden" });
     await tab.locator(idle).waitFor();
     assert.equal(await tab.evaluate(() => testFonts.calls), 1);
+    // The selected family uses the authorized list before the first weight edit.
+    tab = await start("granted", [], ["mono"]);
+    await openFile(tab, capture + "/overlap-font-menu.fig");
+    await tab.locator(".layers button").getByText("Quick Mono", { exact: true }).click();
+    const menu = tab.getByRole("combobox", { name: "Font weight", exact: true });
+    await menu.waitFor();
+    assert.deepEqual(await menu.locator("option").allTextContents(), ["Regular"]);
+    await tab.evaluate(() => { testFonts.listed = []; dispatchEvent(new Event("focus")); });
+    await menu.locator("option").filter({ hasText: "Black" }).waitFor({ state: "attached" });
+    console.log(engine, "installed style list refreshed after removal");
     // A browser without installed fonts says so.
     tab = await fontWindow(profile, asked, () => "offline");
     await tab.addInitScript(() => { delete Window.prototype.queryLocalFonts; delete window.queryLocalFonts; });

@@ -22,8 +22,8 @@ self.onmessage = ({ data }) => {
       waiting.delete(data);
       try {
         if ((data.fontList ?? 0) !== fontList) {
+          await module.useBrowserFonts(data.fontList ?? 0);
           fontList = data.fontList ?? 0;
-          module.useBrowserFonts(fontList);
         }
         self.postMessage({ result: await module.dispatch(data, pageRasterizer(data.effectInput)) });
       } catch (error) {
