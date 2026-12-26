@@ -19535,6 +19535,28 @@ async function labelPaintTracks(browser, engine) {
     await slider("Saturation").press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await trigger.click();
+    await choose("hsb");
+    const track = await brightness.boundingBox();
+    await tab.mouse.move(track.x + track.width * 0.8, track.y + track.height / 2);
+    await tab.mouse.down();
+    await tab.mouse.move(track.x + track.width * 0.25, track.y + track.height / 2);
+    await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await ready(13);
+    await tab.mouse.up();
+    await brightness.press("Escape");
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await tab.getByTestId("undo").click();
+    await ready(14);
+    const range = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const paint = n.styleRuns.find(run => run.start === 1).style.textDecorationFills[0];
+      return [paint.color.r, paint.color.g, paint.color.b].map(v => Math.round(v * 255));
+    });
+    assert.deepEqual(range, [64, 128, 128]);
     console.log(engine, "independent sliders through white and black, saturation through gray, Undo and held Escape");
   });
 }
@@ -19838,6 +19860,26 @@ async function labelPaintArea(browser, engine) {
     await area.press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await hex.fill("00FFFF");
+    await hex.press("Enter");
+    await ready(13);
+    await trigger.click();
+    await area.press("Shift+PageDown");
+    await ready(14);
+    assert.equal(await hex.inputValue(), "000000");
+    assert.equal(await area.getAttribute("aria-valuenow"), "100");
+    await area.press("Shift+PageUp");
+    await ready(15);
+    assert.equal(await hex.inputValue(), "00FFFF");
+    await hex.fill("000");
+    await hex.press("Enter");
+    await ready(16);
+    assert.equal(await area.getAttribute("aria-valuenow"), "0");
+    await area.press("Shift+PageUp");
+    await ready(17);
+    assert.equal(await hex.inputValue(), "FFFFFF");
     console.log(engine, "saturation and brightness, hue through gray and saturation through black, held Escape, range drag and keyboard steps");
   });
 }
@@ -19889,6 +19931,12 @@ async function labelPaintHue(browser, engine) {
       return [paint.color.r, paint.color.g, paint.color.b].map(v => Math.round(v * 255));
     });
     assert.deepEqual(range, [64, 128, 128]);
+    await trigger.click();
+    for (const [i, [key, expected]] of [["Shift+ArrowRight", "10"], ["Shift+ArrowLeft", "0"], ["PageUp", "10"], ["PageDown", "0"]].entries()) {
+      await hue.press(key);
+      await ready(8 + i);
+      assert.equal(await hue.inputValue(), expected);
+    }
     console.log(engine, "hue from black, retained saturation and brightness, wraparound, Undo");
   });
 }
@@ -19926,8 +19974,9 @@ async function labelPaintAlpha(browser, engine) {
     await tab.mouse.down();
     await move(0.3);
     await move(0.5);
-    await tab.mouse.up();
+    await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
     await ready(3);
+    await tab.mouse.up();
     assert.equal(await alpha.inputValue(), "50");
     await tab.keyboard.press("Escape");
     await tab.getByTestId("undo").click();
@@ -19965,6 +20014,14 @@ async function labelPaintAlpha(browser, engine) {
     await slider.press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await trigger.click();
+    for (const [i, [key, expected]] of [["Shift+ArrowDown", "99"], ["Shift+ArrowUp", "100"], ["PageDown", "99"], ["PageUp", "100"]].entries()) {
+      await slider.press(key);
+      await ready(16 + i);
+      assert.equal(await slider.inputValue(), expected);
+    }
     console.log(engine, "opacity drag, held Escape, single Undo, range and keyboard step");
   });
 }
@@ -19977,12 +20034,21 @@ async function labelPaintPicker(browser, engine) {
     });
     const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
     const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const dialog = tab.getByRole("dialog", { name: "Edit color", exact: true });
     const channel = name => tab.getByRole("textbox", { name, exact: true });
     await canvas.click({ position });
     await tab.getByRole("button", { name: "Underline", exact: true }).click();
     await ready(1);
     await tab.getByRole("button", { name: "Add decoration color" }).click();
     await ready(2);
+    await trigger.click();
+    await dialog.waitFor();
+    await trigger.click();
+    await dialog.waitFor({ state: "hidden" });
+    await trigger.click();
+    await dialog.waitFor();
+    await tab.locator(".decoration-color > span").click();
+    await dialog.waitFor({ state: "hidden" });
     await trigger.click();
     await channel("Red").fill("300");
     const red = () => canvas.evaluate(c => {
@@ -19996,6 +20062,7 @@ async function labelPaintPicker(browser, engine) {
     assert(await red() > 80);
     await ready(2);
     await tab.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     assert.equal(await red(), 0);
     await trigger.click();
     await channel("Red").fill("255");
@@ -20008,6 +20075,12 @@ async function labelPaintPicker(browser, engine) {
     const input = tab.locator("textarea.label-input:focus");
     await input.waitFor();
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    await dialog.waitFor();
+    await trigger.click();
+    await dialog.waitFor({ state: "hidden" });
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await trigger.click();
     assert.equal(await channel("Alpha").inputValue(), "50");
     await tab.screenshot({ path: capture + "/" + engine + "-picker.png" });
@@ -20042,6 +20115,21 @@ async function labelPaintPicker(browser, engine) {
     });
     await ready(11);
     assert.equal(await channel("Decoration color").inputValue(), "000000");
+    await tab.setViewportSize({ width: 640, height: 700 });
+    const design = tab.locator('.drawer button[aria-controls="design-panel"]');
+    if (await design.getAttribute("aria-expanded") !== "true") await design.click();
+    await trigger.click();
+    await dialog.waitFor();
+    await tab.getByTestId("color-format-select").focus();
+    await tab.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await design.getAttribute("aria-expanded"), "true");
+    assert(await trigger.evaluate(el => el.matches(":focus")));
+    await ready(11);
+    await tab.keyboard.press("Escape");
+    assert.equal(await design.getAttribute("aria-expanded"), "false");
+    assert(await design.evaluate(el => el.matches(":focus")));
+    await ready(11);
     console.log(engine, "RGB preview, Escape, layer alpha, range channel step, Undo and rapid edits");
   }, { persistent: true });
 }

@@ -975,9 +975,9 @@ class Workspace {
             <button type="button" role="switch" aria-checked="false" data-property="decoration-skip-ink"></button>
           </div>
           <div class="decoration-color" hidden>
-            <span></span><div><button type="button" class="paint-trigger" aria-haspopup="dialog"><i aria-hidden="true"></i></button><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
+            <span></span><div><button type="button" class="paint-trigger" popovertarget="decoration-picker" aria-haspopup="dialog"><i aria-hidden="true"></i></button><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
           </div>
-          <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
+          <div id="decoration-picker" class="paint-picker" popover="auto" role="dialog" dir="ltr">
             <strong></strong>
             <button type="button" data-test-id="color-eyedropper" aria-pressed="false"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6l6 6m-4-4 5-5a1.5 1.5 0 0 1 2 2l-5 5m-3-3-6 6-1 5 5-1 6-6"/></svg></button>
             <span class="sample-target" hidden></span>
@@ -1145,6 +1145,13 @@ class Workspace {
       }
       if (event.key !== "Escape" || !this.compact.matches || !shell.dataset.drawer ||
           !event.target.closest("aside,.drawer")) return;
+      if (this.picker.matches(":popover-open")) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.paintTrigger.focus({ preventScroll: true });
+        this.picker.hidePopover();
+        return;
+      }
       const opener = this.find('.drawer [aria-expanded="true"]');
       opener.focus();
       this.setDrawer("");
@@ -1448,8 +1455,12 @@ class Workspace {
         if (sampling === request) cancelSample();
       }
     };
-    trigger.onclick = () => {
-      if (picker.matches(":popover-open")) return picker.hidePopover();
+    trigger.onclick = event => {
+      event.preventDefault();
+      if (picker.matches(":popover-open")) {
+        this.textSelection?.input.focus({ preventScroll: true });
+        return picker.hidePopover();
+      }
       if (!this.shownPaint) return;
       for (const slider of this.modelSliders) slider.edit = null;
       this.areaPoint = null;
@@ -1466,8 +1477,12 @@ class Workspace {
       const s = Math.max(0, Math.min(100, x)), b = Math.max(0, Math.min(100, y));
       this.positionArea(s, b);
       const rgb = convertToRgb({ space: "hsb", h: this.areaHue, s, b, alpha: color.a });
-      return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+      const paint = rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+      this.areaHex = colorToHexRaw(paint);
+      return paint;
     };
+    this.commitPaintPress = () => this.styleDraft?.releaseSlider?.(true);
+    window.addEventListener("blur", this.commitPaintPress);
     for (const slider of [this.area, this.hue, this.alpha, ...this.modelSliders]) {
       const paintAt = color => {
         if (slider === this.hue) return paintWithHue(color, slider.valueAsNumber);
@@ -1509,6 +1524,7 @@ class Workspace {
         if (!commit) {
           this.areaHue = draft.areaHue;
           this.areaPoint = draft.areaPoint;
+          this.areaHex = draft.areaHex;
         }
         if (slider.hasPointerCapture(draft.pointer)) slider.releasePointerCapture(draft.pointer);
         draft.raster?.bitmap.close();
@@ -1524,7 +1540,7 @@ class Workspace {
         slider.focus({ preventScroll: true });
         if (root.activeElement !== slider || !this.shownPaint) return;
         this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint,
-          areaHue: this.areaHue, areaPoint: this.areaPoint,
+          areaHue: this.areaHue, areaPoint: this.areaPoint, areaHex: this.areaHex, releaseSlider,
           id: this.state.textTarget, tab: this.active, label: this.textSelection };
         slider.setPointerCapture(event.pointerId);
         moveSlider(event);
@@ -1534,7 +1550,11 @@ class Workspace {
         if (this.styleDraft?.pointer === event.pointerId) releaseSlider(event.type === "pointerup");
       };
       const leaveSlider = slider.onblur;
-      slider.onblur = event => { releaseSlider(false); leaveSlider(event); };
+      slider.onblur = event => {
+        if (!event.relatedTarget && !document.hasFocus()) return;
+        releaseSlider(false);
+        leaveSlider(event);
+      };
       picker.addEventListener("beforetoggle", event => { if (event.newState === "closed") releaseSlider(false); });
       slider.onkeydown = event => {
         if (event.key === "Escape") {
@@ -1555,6 +1575,16 @@ class Workspace {
           const { s, b } = this.areaPoint;
           const paint = areaPaint(this.shownPaint, s + delta[0] * step, b + delta[1] * step);
           if (this.areaPoint.s !== s || this.areaPoint.b !== b) applyStyle("decorationColor", paint, slider);
+        } else if (slider !== this.area && this.shownPaint) {
+          const page = { PageUp: 1, PageDown: -1 }[event.key];
+          const arrow = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+          const direction = page ?? (event.shiftKey ? arrow : undefined);
+          if (!direction) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const previous = slider.value;
+          slider.stepUp(direction * 10);
+          if (slider.value !== previous) slider.oninput();
         }
       };
       slider.oninput = () => {
@@ -4403,9 +4433,11 @@ class Workspace {
     const { h, s, b } = paintHSB(color);
     if (s > 0 && b > 0) this.areaHue = h;
     this.area.style.setProperty("--hue", String(this.areaHue ?? 0));
-    const point = this.areaPoint;
+    const hex = colorToHexRaw(color);
+    const point = this.areaHex === hex ? this.areaPoint : null;
+    this.areaHex = hex;
     const keep = (old, value) => Math.round(old) === Math.round(value) ? old : Math.round(value);
-    // Black has no recoverable saturation. Keep the active area coordinate.
+    // An area edit through black retains saturation that RGB cannot represent.
     this.positionArea(point && b === 0 ? point.s : keep(point?.s, s), keep(point?.b, b));
   }
   get inspectorInputs() {
@@ -6561,6 +6593,7 @@ class Workspace {
     window.removeEventListener("keydown", this.fileKeys);
     window.removeEventListener("keyup", this.refreshHover);
     window.removeEventListener("blur", this.cancelMove);
+    window.removeEventListener("blur", this.commitPaintPress);
     window.removeEventListener("focus", this.relistFonts);
     if (this.fontAccess) this.fontAccess.onchange = null;
     clearTimeout(this.fontCount);
