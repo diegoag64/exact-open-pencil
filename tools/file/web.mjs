@@ -19135,6 +19135,46 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelAlignment(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const button = name => tab.getByRole("button", { name, exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    const check = async (revision, x, y) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      for (const value of [x, y]) await tab.waitForFunction(el => el.getAttribute("aria-pressed") === "true",
+        await button(value).elementHandle());
+      assert.equal(await tab.locator('.text-alignment [aria-pressed="true"]').count(), 2);
+    };
+    assert.equal(await button("Align left").count(), 0);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
+      await tab.keyboard.press(key);
+    await check(0, "Align left", "Align top");
+    await button("Align right").click();
+    await check(1, "Align right", "Align top");
+    await button("Align bottom").click();
+    await check(2, "Align right", "Align bottom");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    await tab.screenshot({ path: capture + "/" + engine + "-alignment.png" });
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "hidden" });
+    await button("Align center horizontally").click();
+    await check(3, "Align center horizontally", "Align bottom");
+    await button("Align center vertically").click();
+    await check(4, "Align center horizontally", "Align center vertically");
+    await button("Text alignment").click();
+    await check(5, "Text alignment", "Align center vertically");
+    await tab.getByTestId("undo").click();
+    await check(6, "Align center horizontally", "Align center vertically");
+    console.log(engine, "box alignment, retained range, closed layer and Undo");
+  });
+}
+
 async function labelDecorations(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21633,6 +21673,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelAlignment(browser, engine);
   await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);

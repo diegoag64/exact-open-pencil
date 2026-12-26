@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, alignmentLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -903,6 +903,10 @@ class Workspace {
               </svg>
             </button>
           </div>
+          <div class="text-alignment" hidden>
+            <div role="group" data-property="textAlignHorizontal"></div>
+            <div role="group" data-property="textAlignVertical"></div>
+          </div>
           <label class="text-case" hidden><span></span><select data-property="text-case"></select></label>
           <div class="decorations" hidden>
             <button type="button" value="UNDERLINE" aria-pressed="false"><u>U</u></button>
@@ -1095,6 +1099,26 @@ class Workspace {
       }
     };
     this.file = this.find('[type="file"]');
+    this.alignment = this.find(".text-alignment");
+    const [horizontal, vertical] = this.alignment.children;
+    const alignButton = (group, value, path) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.value = value;
+      button.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+        stroke-width="1.5" aria-hidden="true"><path d="${path}"/></svg>`;
+      group.append(button);
+      return button;
+    };
+    this.alignButtons = [
+      alignButton(horizontal, "LEFT", "M1 2h14M1 6h9M1 10h14M1 14h9"),
+      alignButton(horizontal, "CENTER", "M1 2h14M4 6h8M1 10h14M4 14h8"),
+      alignButton(horizontal, "RIGHT", "M1 2h14M6 6h9M1 10h14M6 14h9"),
+      alignButton(horizontal, "JUSTIFIED", "M1 2h14M1 6h14M1 10h14M1 14h14"),
+      alignButton(vertical, "TOP", "M1 2h14M8 15V5M4 9l4-4 4 4"),
+      alignButton(vertical, "CENTER", "M1 8h14M8 0v5M5 2l3 3 3-3M8 16v-5M5 14l3-3 3 3"),
+      alignButton(vertical, "BOTTOM", "M1 14h14M8 1v10M4 7l4 4 4-4"),
+    ];
     this.caseGroup = this.find(".text-case");
     this.caseSelect = this.caseGroup.querySelector("select");
     this.decorations = this.find(".decorations");
@@ -1123,7 +1147,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.alignButtons, this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1165,6 +1189,8 @@ class Workspace {
       // Another relative entry can start before the worker replies.
       if (toggle === "decorationColor" || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
+    for (const button of this.alignButtons)
+      button.onclick = () => applyStyle(button.parentElement.dataset.property, button.value);
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
     for (const button of this.decorationButtons) button.onclick = () => applyStyle("decoration", button.value);
@@ -2053,7 +2079,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
+    this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2901,6 +2927,13 @@ class Workspace {
     });
     this.decorationButtons.forEach((button, i) => {
       button.title = decorationLabels[code][i];
+      button.setAttribute("aria-label", button.title);
+    });
+    const [xTitle, yTitle, left, center, right, top, middle, bottom] = alignmentLabels[code];
+    this.alignment.children[0].setAttribute("aria-label", xTitle);
+    this.alignment.children[1].setAttribute("aria-label", yTitle);
+    this.alignButtons.forEach((button, i) => {
+      button.title = [left, center, right, xTitle, top, middle, bottom][i];
       button.setAttribute("aria-label", button.title);
     });
     const [caseTitle, ...caseNames] = textCaseLabels[code];
@@ -4126,7 +4159,7 @@ class Workspace {
     const state = this.state;
     const label = this.textSelection;
     const style = label?.caseStyle ?? state;
-    this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
+    this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     for (const control of this.typography)
@@ -4184,6 +4217,10 @@ class Workspace {
     this.colorToggle.setAttribute("aria-label", this.colorToggle.title);
     for (const button of this.decorationButtons)
       button.setAttribute("aria-pressed", String(style.textDecoration === button.value));
+    for (const button of this.alignButtons) {
+      const key = button.parentElement.dataset.property;
+      button.setAttribute("aria-pressed", String((pending(key) ?? style[key]) === button.value));
+    }
     this.caseSelect.value = pending("case") ?? style.textCase;
     this.underlineStyle.value = pending("decorationStyle") ?? style.textDecorationStyle;
     for (const mode of this.lengthModes) {

@@ -509,6 +509,21 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const alignmentLabels = {
+  "en": ["Text alignment", "Vertical text alignment", "Align left", "Align center horizontally", "Align right", "Align top", "Align center vertically", "Align bottom"],
+  "ar": ["محاذاة النص", "المحاذاة العمودية للنص", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل"],
+  "de": ["Textausrichtung", "Vertikale Textausrichtung", "Links ausrichten", "Horizontal zentrieren", "Rechts ausrichten", "Oben ausrichten", "Vertikal zentrieren", "Unten ausrichten"],
+  "es": ["Alineación del texto", "Alineación vertical del texto", "Alinear a la izquierda", "Centrar horizontalmente", "Alinear a la derecha", "Alinear arriba", "Centrar verticalmente", "Alinear abajo"],
+  "fr": ["Alignement du texte", "Alignement vertical du texte", "Aligner à gauche", "Centrer horizontalement", "Aligner à droite", "Aligner en haut", "Centrer verticalement", "Aligner en bas"],
+  "it": ["Allineamento testo", "Allineamento verticale del testo", "Allinea a sinistra", "Centra orizzontalmente", "Allinea a destra", "Allinea in alto", "Centra verticalmente", "Allinea in basso"],
+  "ja": ["テキストの配置", "テキストの垂直配置", "左揃え", "水平方向の中央揃え", "右揃え", "上揃え", "垂直方向の中央揃え", "下揃え"],
+  "ko": ["텍스트 정렬", "세로 텍스트 정렬", "왼쪽 정렬", "가로 가운데 정렬", "오른쪽 정렬", "위쪽 정렬", "세로 가운데 정렬", "아래쪽 정렬"],
+  "pl": ["Wyrównanie tekstu", "Pionowe wyrównanie tekstu", "Wyrównaj do lewej", "Wyśrodkuj poziomo", "Wyrównaj do prawej", "Wyrównaj do góry", "Wyśrodkuj pionowo", "Wyrównaj do dołu"],
+  "pt-BR": ["Alinhamento do texto", "Alinhamento vertical do texto", "Alinhar à esquerda", "Centralizar horizontalmente", "Alinhar à direita", "Alinhar ao topo", "Centralizar verticalmente", "Alinhar à base"],
+  "ru": ["Выравнивание текста", "Вертикальное выравнивание текста", "Выровнять по левому краю", "Выровнять по центру по горизонтали", "Выровнять по правому краю", "Выровнять по верхнему краю", "Выровнять по центру по вертикали", "Выровнять по нижнему краю"],
+  "zh-CN": ["文本对齐", "文本垂直对齐", "左对齐", "水平居中", "右对齐", "顶部对齐", "垂直居中", "底部对齐"],
+};
+
 export const textCaseLabels = {
   "en": ["Text case", "Original", "Uppercase", "Lowercase", "Title case", "Small caps", "Forced small caps"],
   "ar": ["حالة الأحرف", "الأصلية", "أحرف كبيرة", "أحرف صغيرة", "أحرف أولى كبيرة", "أحرف كبيرة صغيرة", "أحرف كبيرة صغيرة إجبارية"],
