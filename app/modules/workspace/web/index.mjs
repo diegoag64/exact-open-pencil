@@ -247,6 +247,26 @@ function labelIntent(label, text) {
   if (text !== label.text) return { kind: "replaceText", id: label.id, start: 0, end: label.text.length, text };
 }
 
+function rebaseChecklistPresses(label, intent) {
+  const ticks = label.ticks?.map(press => press.tick).filter(tick => tick?.id === label.id);
+  if (!ticks?.length) return;
+  let value = label.text;
+  for (const { start, end, text } of intent.changes ?? [intent]) {
+    if (value.slice(start, end) === text) continue;
+    value = value.slice(0, start) + text + value.slice(end);
+    for (const tick of ticks) {
+      const offset = tick.start;
+      if (offset === null) continue;
+      // Follow the displayed item across an insertion at its start. If
+      // the preceding newline was deleted, its checkbox no longer exists.
+      if (offset === start && start === end) tick.start += text.lastIndexOf("\n") + 1;
+      else if (offset > end) tick.start += text.length - (end - start);
+      else if (offset > start) tick.start = null;
+      tick.end = tick.start;
+    }
+  }
+}
+
 function resetMinimap(pane) {
   const menu = pane.section.querySelector(".map-menu:popover-open");
   if (menu) menu.hidePopover();
@@ -2841,6 +2861,7 @@ class Workspace {
       }
       // Decoding can fail after the worker has committed the replacement.
       if (this.state !== before) {
+        rebaseChecklistPresses(label, intent);
         label.text = text;
         if (label.rich) {
           const draft = label.rich;
@@ -2989,6 +3010,7 @@ class Workspace {
     if (selection?.ticks?.length) {
       // A format command may still have owned the worker on mouse-down.
       // Drain any later typing first and keep each tick as a separate edit.
+      if (intent) rebaseChecklistPresses(selection, intent);
       this.tickingCanvas = selection.canvas;
       const first = intent || selection.ticks.shift();
       for (const tick of selection.ticks) this.pendingEdits.push({ tick });
@@ -4085,7 +4107,8 @@ class Workspace {
       if (!current() || index !== (this.state.activePane ?? 0) || this.state.page !== page ||
           !this.state.rows.some(row => row.id === tick.id)) return;
       this.activeCanvas().focus({ preventScroll: true });
-      return this.applyOnce(tick);
+      if (tick.start !== null) return this.applyOnce(tick);
+      return;
     }
     const guideVisibility = visibility;
     if (this.state.selection.length && ["addPageGuide", "addFrameGuide"].includes(intent?.kind)) {
