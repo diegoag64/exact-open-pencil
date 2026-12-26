@@ -17454,12 +17454,16 @@ async function replaceLabel(browser, engine, preview = false) {
             boxStyle.leadingTrim !== "CAP_HEIGHT") throw Error("Direction or vertical trim lost on reopen");
         // Imported names such as Bold and Italic must follow a range's
         // new weight and slant through both the renderer and FIG writer.
-        for (const [toggle, startAt, endAt] of [["bold", 0, 1], ["italic", 3, 7], ["bold", 3, 7]]) {
+        for (const [toggle, startAt, endAt, input] of [
+          ["bold", 0, 1], ["italic", 3, 7], ["bold", 3, 7],
+          ["face", 0, 2, "BOLD"], ["face", 3, 7, "ITALIC"], ["face", 0, 0, "ITALIC"],
+        ]) {
           worker.terminate();
           start();
           const source = await ask({ op: "open", name: "Runs.fig", data: new Uint8Array(runs).buffer });
-          const styled = await format(toggle, startAt, endAt);
-          const label = toggle + " at " + startAt;
+          const styled = input ? await ask({ intent: { kind: "formatText", id: target, toggle, input,
+            start: startAt, end: endAt, layer: endAt === 0 || undefined } }) : await format(toggle, startAt, endAt);
+          const label = (input ?? toggle) + " at " + startAt;
           if (same(pixels(source), pixels(styled))) throw Error("Unchanged imported face " + label);
           const archive = await ask({ op: "save" });
           await ask({ op: "ack", written: true });

@@ -735,6 +735,33 @@ test("list shortcuts toggle only the paragraphs touched by a selection or caret"
   doc.close();
 });
 
+test("inspector face toggles follow the first character and keep manual optical size", () => {
+  const graph = new SceneGraph(ids());
+  const opsz = { axis: "opsz", value: 18 };
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "ABC", textAutoResize: "NONE", fontWeight: 400, opticalSizeFromFontSize: false,
+    fontVariations: [opsz, { axis: "wght", value: 550 }],
+    styleRuns: [{ start: 0, length: 1, style: { fontWeight: 700, fontStyle: "Bold" } }],
+  });
+  const doc = bindDocument("faces", graph), writer = doc.attach("writer");
+  const command = (input, start, end, layer) => ({ kind: "formatText", toggle: "face", id: label.id, input, start, end, layer });
+  reject(writer, command("LIGHT", 0, 2), "invalid");
+  send(writer, command("BOLD", 0, 2));
+  for (const i of [0, 1]) {
+    const style = getStyleAt(label.styleRuns, i);
+    equal([style.fontWeight ?? label.fontWeight, style.fontStyle, style.fontVariations], [400, undefined, [opsz]]);
+  }
+  equal(label.fontVariations.length, 2);
+  equal(send(writer, undo).dirty, false);
+  send(writer, command("ITALIC", 0, 0, true));
+  equal([label.italic, label.fontVariations, getStyleAt(label.styleRuns, 0).fontWeight], [true, [opsz], 700]);
+  send(writer, command("BOLD", 0, 0, true));
+  equal([label.fontWeight, label.styleRuns], [400, []]);
+  send(writer, undo);
+  equal(getStyleAt(label.styleRuns, 0).fontWeight, 700);
+  doc.close();
+});
+
 test("text formatting toggles selected graphemes or the label default", () => {
   const graph = new SceneGraph(ids()), page = graph.getPages()[0].id;
   const link = { type: "URL", value: "https://example.invalid/" };
@@ -1505,6 +1532,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 42) throw Error("incomplete session suite");
+if (passed.length !== 43) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

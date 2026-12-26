@@ -162,7 +162,7 @@ const compositeModes = new Set([
 ]);
 const textRasterFields = [
   "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim",
-  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase",
+  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
 const rasterFields = new Set([
@@ -942,6 +942,7 @@ function caseAt(node, offset) {
   const smallCaps = !!tags?.includes("SMCP");
   return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
+    bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,
     textDecorationThickness: shown.textDecorationThickness, textUnderlineOffset: shown.textUnderlineOffset,
     automaticUnderline: automaticUnderline(shown),

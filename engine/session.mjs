@@ -23,6 +23,7 @@ const boxTitles = new Map([
   ["leadingTrim", "Change vertical trim"],
 ]);
 const panelChoices = new Map([
+  ["face", ["BOLD", "ITALIC"]],
   ["textDirection", ["AUTO", "LTR", "RTL"]],
   ["leadingTrim", ["NONE", "CAP_HEIGHT"]],
   ["textAlignHorizontal", ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]],
@@ -81,7 +82,17 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
-    if (toggle === "decoration") {
+    if (toggle === "face") {
+      const offset = start === end ? 0 : start;
+      const [shown] = characterStyles(node, offset, offset + 1);
+      const bold = input === "BOLD";
+      const weight = bold ? (shown.fontWeight >= 700 ? 400 : 700) : shown.fontWeight;
+      const italic = bold ? shown.italic : !shown.italic;
+      if (!fontManager.offersFace(shown.fontFamily, weight, italic)) return null;
+      // The named face supplies its own axes except a manually set optical size.
+      const fontVariations = shown.opticalSizeFromFontSize ? [] : shown.fontVariations.filter(v => v.axis === "opsz");
+      patch = bold ? { fontWeight: weight, fontVariations } : { italic, fontVariations };
+    } else if (toggle === "decoration") {
       const offset = start === end ? 0 : start;
       const [style] = characterStyles(node, offset, offset + 1);
       patch = { textDecoration: style.textDecoration === input ? "NONE" : input };
@@ -536,6 +547,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         break;
       case "formatText": {
         let title = "Toggle " + intent.toggle;
+        if (intent.toggle === "face") title = intent.input === "BOLD" ? "Change font weight" : "Toggle italic";
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
         if (intent.toggle === "decorationColor") title = "Change decoration color";
         if (intent.toggle === "decorationStyle") title = "Change underline style";
