@@ -622,6 +622,30 @@ test("workspace copy/paste preserves nested instance order, local coordinates, d
   assert.equal(targetStore.disposed, true);
 });
 
+test("workspace paste in place preserves page coordinates of a detached nested selection", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "source-page";
+  const source = workspaceDocument("source", [
+    node(pageId, 100, 200),
+    node("outer", 12, 30, { parentId: pageId }),
+    node("middle", 5, -8, { parentId: "outer" }),
+    node("selected", 2, 3, { parentId: "middle" }),
+    node("child", 4, 6, { parentId: "selected" }),
+  ], controller);
+  const target = workspaceDocument("target", [], controller);
+  await controller.copy({ doc: source, pageId, selectionIds: ["selected"] });
+  const { inserted: [root, child] } = await controller.paste({
+    doc: target, pageId: destination, pasteInPlace: true, clipboardData: clipboard,
+  });
+  assert.deepEqual([root.parentId, root.x, root.y], [destination, 19, 25]);
+  assert.deepEqual([child.parentId, child.x, child.y], [root.id, 4, 6]);
+  controller.dispose();
+});
+
 test("workspace cut publishes one undoable batch only after a successful, current clipboard write", async () => {
   let writes = 0, write = () => { throw new TransferError("PERMISSION_DENIED"); };
   const controller = new WorkspaceTransferController({ provider: { writeTransfer: async () => { writes++; return write(); } } });

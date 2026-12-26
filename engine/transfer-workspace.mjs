@@ -110,8 +110,22 @@ export class WorkspaceTransferController {
       });
       const portable = nodes => {
         const ids = new Set(nodes.map(node => node.id));
-        return nodes.map(node => node.parentId != null && !ids.has(node.parentId)
-          ? { ...node, parentId: pageId } : node);
+        const byId = new Map(doc.nodes.map(node => [node.id, node]));
+        return nodes.map(node => {
+          if (node.parentId == null || ids.has(node.parentId)) return node;
+          let { x, y, parentId } = node;
+          const seen = new Set([node.id]);
+          while (parentId != null && parentId !== pageId && !ids.has(parentId)) {
+            if (seen.has(parentId)) throw malformed();
+            seen.add(parentId);
+            const parent = byId.get(parentId);
+            if (!parent) break;
+            x += parent.x;
+            y += parent.y;
+            parentId = parent.parentId;
+          }
+          return { ...node, parentId: pageId, x, y };
+        });
       };
       const figmaHtml = encode(portable(nodes));
       const plainText = nodes.map(node => node.text || node.name).filter(Boolean).join("\n");
