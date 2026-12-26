@@ -14785,13 +14785,15 @@ async function pathLabel(browser, engine) {
     await tab.exposeFunction("sharedPath", (id, mode) => tab.workers().at(-1).evaluate(({ id, mode }) => {
       const graph = self.viewportTestGraph();
       const current = graph.getNode(id).derivedTextGlyphs;
-      if (mode === "lam-alef" || mode === "lam-clipped" || mode === "shin-clipped") {
-        const glyphs = [0, 24].map(advance => ({
-          ...current[0], firstCharacter: 0, x: 10, y: 20, advance, rotation: 0,
+      if (mode.rtlOffsets) {
+        const { text, family, rtlOffsets, start } = mode;
+        const glyphs = rtlOffsets.map((firstCharacter, i) => ({
+          ...current[0], firstCharacter, y: 20, rotation: 0,
+          x: firstCharacter === start ? 10 : firstCharacter > start ? 0 : 34,
+          advance: firstCharacter === rtlOffsets[i + 1] ? 0 : firstCharacter === start ? 24 : 10,
         }));
-        graph.updateNode(id, { text: mode === "shin-clipped" ? "שׁA" : "لَا",
-          fontFamily: mode === "lam-alef" ? "Path Arabic" : mode === "lam-clipped" ? "Noto Naskh Arabic" : "Inter",
-          fontWeight: 400, fontStyle: "Regular", italic: false, derivedTextGlyphs: glyphs });
+        graph.updateNode(id, { text, fontFamily: family, fontWeight: 400, fontStyle: "Regular",
+          italic: false, derivedTextGlyphs: glyphs });
         return;
       }
       if (mode === "lone-rtl" || mode === "latin-prefix" || mode === "zero-mark") {
@@ -15232,12 +15234,23 @@ async function pathLabel(browser, engine) {
           if (String(await window.savedPathOffsets(mixed)) !== offsets) throw Error("Changed descending offsets");
         }
         // The same stored mark and base can end before a clipped letter.
-        for (const mode of ["shin-clipped", "lam-clipped", "lam-alef"]) {
-          if (mode === "lam-alef" && !await window.loadPathArabic()) continue;
+        const sfArabic = await window.loadPathArabic();
+        for (const [family, text, rtlOffsets, start, end] of [
+          ["Inter", "שׁA", [0, 0], 0, 2],
+          ["Noto Naskh Arabic", "لَا", [0, 0], 0, 2],
+          ["Noto Naskh Arabic", "سلَا", [1, 1, 0], 1, 3],
+          ["Path Arabic", "لَا", [0, 0], 0, 3],
+          ["Path Arabic", "سلَا", [1, 1, 0], 1, 4],
+          ["Path Arabic", "سَلَا", [2, 2, 0, 0], 2, 5],
+          ["Path Arabic", "سلَاب", [1, 1, 0], 1, 4], // clipped beh
+          ["Path Arabic", "سلَاب", [4, 1, 1, 0], 1, 4],
+          ["Path Arabic", "لَاب", [3, 0, 0], 0, 3],
+          ["Path Arabic", "لَا", [2, 0, 0], 0, 2], // imported alef has its own box
+        ]) {
+          if (family === "Path Arabic" && !sfArabic) continue;
+          const mode = { family, text, rtlOffsets, start };
           await window.sharedPath(mixed, mode);
-          const text = mode === "shin-clipped" ? "שׁA" : "لَا";
-          const end = mode === "lam-alef" ? 3 : 2;
-          for (const [x, expected, edge] of [[32, 0, 34], [12, end, 10]]) {
+          for (const [x, expected, edge] of [[32, start, 34], [12, end, 10]]) {
             const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
             const range = await ask({ op: "selectText", id: mixed, point: { x, y: 19, word: false } });
             const click = await ask({ op: "draftPoint", id: mixed, text, x, y: 19 });
@@ -15245,10 +15258,14 @@ async function pathLabel(browser, engine) {
             if (![hit, range, click].every(r => r.offset === expected) ||
                 ![hit.top, range.pathCaret.from, click.top, redraw.pathCaret.from].every(p => Math.abs(p.x - edge) < 0.01))
               throw Error("Terminal RTL hit " + JSON.stringify([mode, x, hit, range.offset, click]));
-            if (expected === 3) {
-              const edit = await ask({ intent: { kind: "replaceText", id: mixed, start: click.offset, end: click.offset, text: "ب" } });
-              if (edit.revision !== 1 || (await ask({ op: "selectText", id: mixed })).text !== "لَاب")
-                throw Error("Insertion after alef " + JSON.stringify(edit).slice(0, 100));
+            if (String(await window.savedPathOffsets(mixed)) !== String(rtlOffsets)) throw Error("Changed Arabic indices");
+            if (expected === end && end > start + 2) {
+              const beforeEdit = revision;
+              const edit = await ask({ intent: { kind: "replaceText", id: mixed, start: click.offset, end: click.offset, text: "ت" } });
+              const wanted = text.slice(0, end) + "ت" + text.slice(end);
+              if (edit.revision !== beforeEdit + 1 || (await ask({ op: "selectText", id: mixed })).text !== wanted)
+                throw Error("Insertion after alef " + JSON.stringify([mode, edit.revision, wanted]));
+              await ask({ intent: { kind: "undo" } });
             }
           }
         }
