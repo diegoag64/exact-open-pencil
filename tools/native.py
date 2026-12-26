@@ -2713,6 +2713,7 @@ def verify_authoring(product, folder):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "authoring-rectangle", "wait:9000", "light")
     assert "Passed background rectangle authoring" in result, result
+    assert "Passed background ellipse authoring" in result, result
 
 
 def verify(product, folder, bun):
@@ -2949,7 +2950,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
-    mode.add_argument("--authoring", action="store_true", help="run only the background rectangle drawing test")
+    mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")

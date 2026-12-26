@@ -425,7 +425,7 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
-    mode.add_argument("--authoring", action="store_true", help="run only rectangle drawing tests on Chromium and WebKit")
+    mode.add_argument("--authoring", action="store_true", help="run only shape drawing tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
