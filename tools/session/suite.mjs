@@ -2,7 +2,7 @@ import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-ch
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { bindDocument, openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, openDocument, replay } from "../../engine/session.mjs";
 import { receive } from "../../engine/projection.mjs";
 
 const passed = [];
@@ -384,6 +384,50 @@ test("matching font metrics do not erase different bindings or links", () => {
     }
     session.close();
   }
+});
+
+test("decoration solids keep opacity separate and clear independently on a range", () => {
+  const graph = new SceneGraph(ids());
+  const paint = { type: "SOLID", visible: true, color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 0.4 };
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A😀g", textAutoResize: "NONE", textDecoration: "STRIKETHROUGH",
+    fills: [{ ...paint, visible: false, opacity: 1 }, paint],
+    styleRuns: [{ start: 1, length: 2, style: { italic: true } }],
+  });
+  const plain = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A", textAutoResize: "NONE", fills: [], textDecoration: "UNDERLINE",
+    textDecorationFills: [{ ...paint, blendMode: "MULTIPLY" }],
+  });
+  const doc = bindDocument("colors", graph), writer = doc.attach("writer");
+  const set = (input, start = 1, end = 3, layer) =>
+    ({ kind: "formatText", id: node.id, toggle: "decorationColor", input, start, end, layer });
+  const blue = { r: 0, g: 0.25, b: 1, a: 0 };
+  for (const value of [undefined, "blue", false, [], {}, { ...blue, a: null }, { ...blue, r: -1 },
+    { ...blue, g: 1.01 }, { ...blue, b: NaN }]) reject(writer, set(value), "invalid");
+  reject(writer, set(blue, 2, 3), "invalid");
+  reject(writer, set(blue, 1, 3, true), "invalid");
+  const selected = () => getStyleAt(node.styleRuns, 1);
+  send(writer, set("TEXT", 0, 0, true));
+  equal(decorationColor(node.textDecorationFills), { r: 1, g: 0, b: 0, a: 0.4 });
+  send(writer, set({ ...blue, unrelated: "discard" }));
+  equal(decorationColor(selected().textDecorationFills), blue);
+  equal(selected().textDecorationFills[0].color.a, 1);
+  equal(send(writer, set(blue)).revision, 2);
+  send(writer, set(null));
+  equal(selected().textDecorationFills, []);
+  send(writer, set(blue, 3, 3));
+  equal(decorationColor(node.textDecorationFills), blue);
+  equal(selected().textDecorationFills, []);
+  send(writer, set(null, 0, 0, true));
+  equal([node.textDecorationFills, selected()], [[], { italic: true }]);
+  for (let i = 0; i < 4; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  send(writer, redo);
+  equal(decorationColor(node.textDecorationFills).a, 0.4);
+  send(writer, { ...set("TEXT", 0, 0, true), id: plain.id });
+  equal(decorationColor(plain.textDecorationFills), { r: 0, g: 0, b: 0, a: 1 });
+  equal(plain.textDecorationFills[0].blendMode, "MULTIPLY");
+  doc.close();
 });
 
 test("fixed and automatic underline lengths keep independent range overrides", () => {
@@ -1405,6 +1449,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 40) throw Error("incomplete session suite");
+if (passed.length !== 41) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

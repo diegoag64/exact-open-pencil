@@ -27,6 +27,27 @@ export function validUnderlineLength(toggle, value) {
   return underlineLengths.has(toggle) && (value === null || (Number.isFinite(value) &&
     value >= underlineLengths.get(toggle) && Number.isFinite(Math.fround(value))));
 }
+function validDecorationColor(input) {
+  return input === null || input === "TEXT" || (!!input && typeof input === "object" && !Array.isArray(input) &&
+    ["r", "g", "b", "a"].every(key => Number.isFinite(input[key]) && input[key] >= 0 && input[key] <= 1));
+}
+const visibleSolid = fill => fill.visible && fill.type === "SOLID";
+
+export function decorationColor(fills) {
+  const fill = fills.find(visibleSolid);
+  return fill ? { ...fill.color, a: fill.opacity } : null;
+}
+
+// DecorationSettings.vue starts a custom paint from the layer's text
+// colour. Clearing it restores inheritance, including across styled runs.
+function decorationFills(node, offset, input) {
+  if (input === null) return [];
+  const [style] = characterStyles(node, offset, offset + 1);
+  const base = style.textDecorationFills.find(visibleSolid);
+  const { r, g, b, a } = input === "TEXT"
+    ? decorationColor(node.fills) ?? { r: 0, g: 0, b: 0, a: 1 } : input;
+  return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
+}
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
@@ -43,7 +64,7 @@ function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
-  if (panelChoices.has(toggle) || underlineLengths.has(toggle)) {
+  if (panelChoices.has(toggle) || underlineLengths.has(toggle) || toggle === "decorationColor") {
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
@@ -53,6 +74,8 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
       patch = { textDecoration: style.textDecoration === input ? "NONE" : input };
     } else if (toggle === "decorationStyle") patch = { textDecorationStyle: input };
     else if (toggle === "decorationSkipInk") patch = { textDecorationSkipInk: input };
+    else if (toggle === "decorationColor")
+      patch = { textDecorationFills: decorationFills(node, start === end ? 0 : start, input) };
     else if (underlineLengths.has(toggle)) patch = { [toggle]: input };
     else patch = { textCase: input };
     // An inspector change on a closed layer clears overrides for that field.
@@ -317,10 +340,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
-          if (panelChoices.has(toggle) || underlineLengths.has(toggle)) {
+          if (panelChoices.has(toggle) || underlineLengths.has(toggle) || toggle === "decorationColor") {
             const value = intent.input;
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
-              : validUnderlineLength(toggle, value);
+              : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
             return valid &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
               textRange(node.text, start, end) ? null : "invalid";
@@ -501,6 +524,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "formatText": {
         let title = "Toggle " + intent.toggle;
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
+        if (intent.toggle === "decorationColor") title = "Change decoration color";
         if (intent.toggle === "decorationStyle") title = "Change underline style";
         if (intent.toggle === "decorationSkipInk") title = "Change underline skip ink";
         if (underlineLengths.has(intent.toggle)) title = "Change " + intent.toggle;

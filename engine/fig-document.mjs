@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, editedContent, editableLabel, formattedContent, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -162,7 +162,7 @@ const compositeModes = new Set([
 ]);
 const textRasterFields = [
   "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase",
-  "textDecorationStyle", "textDecorationSkipInk", "textDecorationThickness", "textUnderlineOffset",
+  "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
 const rasterFields = new Set([
   ...textRasterFields, "derivedTextGlyphs", "derivedTextHeight",
@@ -935,6 +935,7 @@ function caseAt(node, offset) {
   return { textCase: shown.textCase, textDecoration: shown.textDecoration,
     textDecorationThickness: shown.textDecorationThickness, textUnderlineOffset: shown.textUnderlineOffset,
     automaticUnderline: automaticUnderline(shown),
+    decorationColor: decorationColor(shown.textDecorationFills),
     textDecorationStyle: shown.textDecorationStyle, textDecorationSkipInk: shown.textDecorationSkipInk,
     smallCaps, forcedSmallCaps: smallCaps && tags.includes("C2SC") };
 }
