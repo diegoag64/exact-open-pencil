@@ -2524,6 +2524,16 @@ extension Board {
             try await settle()
             guard selectedText?.text == "ABC", selectedText?.pathCaret != nil, state?.revision == 1
               else { throw Failure("Path commit") }
+            guard let engine else { throw Failure("Path engine") }
+            requestLabelSelection(row.id, engine: engine, edit: .move("all", false))
+            try await settle()
+            insertText("e\u{301}B")
+            try await settle()
+            requestLabelSelection(row.id, engine: engine, edit: .move("left", true))
+            try await settle()
+            guard selectedText?.selectedString == "B", selectedText?.start == 2,
+                  selectedText?.pathQuads?.count == 1 else { throw Failure("Path cluster selection") }
+            print("native path cluster selection passed")
           } else if state?.labelTarget != nil { throw Failure("Mirrored path editable") }
           print("native path selection passed")
           return

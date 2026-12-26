@@ -1,5 +1,7 @@
 // Core owns the original archive, page checkpoints, occurrence IDs and patch journal.
 // Keep that graph alive through saves and lazy loads. Never rebuild it from view rows.
+import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
+import { shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
@@ -228,6 +230,18 @@ function preserveLinkRemovals(graph) {
   });
 }
 
+// Core's path reflow keeps a prefix of the shaped run, but drops its
+// UTF-16 offsets. Without them the editor and FIG writer count glyphs.
+// Core's caret reader requires increasing offsets. Keep imported
+// positions, descending runs and multi-glyph clusters unchanged.
+export function indexedPathGlyphs(node, text, glyphs) {
+  if (glyphs.some(g => g.firstCharacter != null)) return glyphs;
+  const run = shapedAdvancesSync(node.fontFamily, faceStyleKey(node), text, node.fontSize);
+  if (!run || run.length < glyphs.length || run.some((g, i) => i && g.cluster <= run[i - 1].cluster) ||
+      glyphs.every((_, i) => run[i].cluster === i)) return glyphs;
+  return glyphs.map((g, i) => ({ ...g, firstCharacter: run[i].cluster }));
+}
+
 export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   signal?.throwIfAborted();
   if (!Number.isSafeInteger(budget) || budget <= 0) throw RangeError("Invalid FIG budget");
@@ -251,6 +265,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
     // Core otherwise drops vectorData, which stores the baseline path.
     if (node.textPathData && !node.strokes.length && !node.strokeGeometry.length &&
         "strokeGeometry" in changes && "text" in changes && node.derivedTextGlyphs?.length) {
+      node.derivedTextGlyphs = indexedPathGlyphs(node, node.text, node.derivedTextGlyphs);
       node.source.editedFields = node.source.editedFields.filter(key => key !== "strokeGeometry");
       // The reflowed glyphs are relative to the expanded import box.
       node.source.fig.rawTransform = null;

@@ -18,7 +18,7 @@ import { createStillPaint, paintShows, patternSourceIds } from "@open-pencil/sce
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints, shaderEffectChain, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
-import { openArchive } from "./archive.mjs";
+import { indexedPathGlyphs, openArchive } from "./archive.mjs";
 import { createDocumentGraph, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
@@ -916,6 +916,7 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   if (changed && original.textPathData) {
     const reflow = pathTextEditChanges(original, changed);
     if (!reflow.derivedTextGlyphs?.length) throw Error("Path lettering unavailable");
+    reflow.derivedTextGlyphs = indexedPathGlyphs(original, changed.text, reflow.derivedTextGlyphs);
     preview.updateNode(id, { ...changed, ...reflow });
   } else if (changed) preview.updateNode(id, changed);
   let patch;
@@ -1277,6 +1278,28 @@ function selectAdjacentFrame(page, selection, step) {
   return false;
 }
 
+const pathGraphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
+
+// Core divides each path advance into UTF-16 units. A click between
+// units of one grapheme must land on an editable boundary, even when
+// the following glyph turns a corner.
+function placeTextCursor(editor, label, local) {
+  editor.setCursorAt(local.x, local.y);
+  if (!label.textPathData || editor.caretIndex === label.text.length) return;
+  const part = pathGraphemes.segment(label.text).containing(editor.caretIndex);
+  if (!part || part.index === editor.caretIndex) return;
+  const start = part.index, end = start + part.segment.length;
+  editor.state.selectionAnchor = start;
+  editor.state.cursor = end;
+  const quads = editor.getPathSelectionQuads();
+  editor.state.selectionAnchor = null;
+  if (quads.length) {
+    const a = quads[0][0], b = quads.at(-1)[1];
+    const along = (local.x - (a.x + b.x) / 2) * (b.x - a.x) + (local.y - (a.y + b.y) / 2) * (b.y - a.y);
+    if (along < 0) editor.state.cursor = start;
+  }
+}
+
 // Measure against the live paragraph used during editing. Saved glyphs can
 // have different metrics when their original font is unavailable.
 async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
@@ -1307,7 +1330,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
         editor.selectWordAt(local.x, local.y);
         return { id, offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
       }
-      editor.setCursorAt(local.x, local.y);
+      placeTextCursor(editor, label, local);
       if (label.textPathData) {
         // Missing font metrics must never fall back to a flat paragraph.
         const path = editor.getPathCaret();
@@ -1408,7 +1431,7 @@ export async function dispatch(message, rasterizer) {
           if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
           if (word) editor.selectWordAt(local.x, local.y);
           else {
-            editor.setCursorAt(local.x, local.y);
+            placeTextCursor(editor, node, local);
             editor.state.selectionAnchor = anchor ?? editor.caretIndex;
           }
         } else if (message.position === undefined) editor.selectAll();

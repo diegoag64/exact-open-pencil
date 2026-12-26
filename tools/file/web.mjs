@@ -14879,6 +14879,54 @@ async function pathLabel(browser, engine) {
             second.images[0].data.length !== again.images[0].data.length ||
             !second.images[0].data.every((v, i) => v === again.images[0].data[i]))
           throw Error("Second path reopen " + JSON.stringify([origin(again), origin(second)]));
+        // The final B follows one shaped glyph with two UTF-16 units.
+        for (const text of ["A😀B", "e\u0301B"]) {
+          const original = await open(new Uint8Array(data).buffer);
+          const id = original.rows[0].id, offset = text.length, anchor = offset - 1;
+          await ask({ intent: { kind: "select", ids: [id] } });
+          const draft = await ask({ op: "draftText", id, text, start: anchor, end: offset });
+          if (draft.pathQuads?.length !== 1) throw Error("Missing final B in draft " + text);
+          const start = anchor - 2;
+          const cluster = await ask({ op: "draftText", id, text, start, end: anchor });
+          const [p, q] = cluster.pathQuads[0];
+          for (const t of [0.4, 0.6]) {
+            const at = await ask({ op: "draftPoint", id, text, x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) });
+            if (at.offset !== (t < 0.5 ? start : anchor)) throw Error("Split path cluster " + JSON.stringify([text, t, at]));
+          }
+          const [a, b] = draft.pathQuads[0];
+          const point = { x: a.x + 0.8 * (b.x - a.x), y: a.y + 0.8 * (b.y - a.y) };
+          if ((await ask({ op: "draftPoint", id, text, ...point })).offset !== offset)
+            throw Error("Draft final B hit " + text);
+          const edited = await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text } });
+          const check = async (state, expected = text) => {
+            const id = state.rows[0].id;
+            await ask({ intent: { kind: "select", ids: [id] } });
+            const range = await ask({ op: "selectText", id, position: { motion: "retain", extend: false, anchor, offset } });
+            const end = await ask({ op: "textPoint", id, ...point });
+            const inside = await ask({ op: "selectText", id, point: {
+              x: p.x + 0.6 * (q.x - p.x), y: p.y + 0.6 * (q.y - p.y), word: false,
+            } });
+            if (inside.offset !== anchor || inside.anchor !== anchor) throw Error("Split saved cluster " + text);
+            if (range.text !== expected || range.pathQuads?.length !== 1 || end.offset !== offset)
+              throw Error("Final B " + JSON.stringify([text, range.pathQuads, end]));
+          };
+          await check(edited);
+          await ask({ intent: { kind: "undo" } });
+          await check(await ask({ intent: { kind: "redo" } }));
+          const file = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          const restored = await open(file.data);
+          await check(restored);
+          if (edited.images[0].data.length !== restored.images[0].data.length ||
+              !edited.images[0].data.every((v, i) => v === restored.images[0].data[i]) ||
+              JSON.stringify(origin(edited)) !== JSON.stringify(origin(restored))) throw Error("Path cluster ink " + text);
+          const replaced = await ask({ intent: { kind: "replaceText", id: restored.rows[0].id, start: anchor, end: offset, text: "C" } });
+          if (replaced.revision !== 1 || (await ask({ op: "selectText", id: restored.rows[0].id })).text !== text.slice(0, anchor) + "C")
+            throw Error("Replace final B " + text);
+          const next = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          await check(await open(next.data), text.slice(0, anchor) + "C");
+        }
         const missing = await open(new Uint8Array(absent).buffer);
         if (!missing.images?.length || await ask({ op: "textPoint", id: missing.rows[0].id, x: 90, y: 10 }) !== "Invalid text point")
           throw Error("Missing path metrics");
