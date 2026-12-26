@@ -525,6 +525,32 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "preview-label" {
+          guard let engine, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard let original = state else { throw Failure("Missing preview document") }
+          let request: [String: Any] = ["op": "selectText", "id": id, "revision": original.revision, "visit": original.visit,
+            "position": ["motion": "retain", "offset": 1, "anchor": 2, "extend": false] as [String: Any]]
+          let base: LabelSelection = try await engine.request(request)
+          let first = try await engine.preview("ㅎ", in: base, selected: NSRange(location: 0, length: 1), state: original)
+          let last = try await engine.preview("한😀", in: base, selected: NSRange(location: 3, length: 0), state: original)
+          let unchanged: LabelSelection = try await engine.request(request)
+          guard first.selection.selectedString == "ㅎ", !first.selection.rects.isEmpty,
+                last.selection.text == "A한😀 test", last.selection.offset == 4, last.selection.caret != nil,
+                unchanged.text == "AB test", unchanged.selectedString == "B",
+                let pixels = last.image, first.image?.data != pixels.data else { throw Failure("Transient preview") }
+          try await submit(["kind": "replaceText", "id": id, "start": 1, "end": 2, "text": "한😀"])
+          guard state?.revision == 1, let committed = state?.images.first(where: { $0.id == id }),
+                pixels.data == committed.data, pixels.dx == committed.dx, pixels.dy == committed.dy
+            else { throw Failure("Preview pixels differ from commit") }
+          try pixels.data.write(to: folder.appendingPathComponent("preedit.png"))
+          history("undo")
+          try await settle()
+          guard state?.dirty == false, state?.revision == 2 else { throw Failure("Preview added history") }
+          print("native label preview passed")
+          return
+        }
         if trial == "point-label" {
           guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
           apply(["kind": "select", "ids": [id]])

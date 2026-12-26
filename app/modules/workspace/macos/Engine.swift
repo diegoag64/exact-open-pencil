@@ -481,6 +481,12 @@ struct Checklist: Decodable {
   }
 }
 
+struct LabelPreview {
+  let id: String
+  let selection: LabelSelection
+  let image: Raster?
+}
+
 struct Raster: Decodable {
   let checks: Checklist?
   let id: String
@@ -846,6 +852,30 @@ private final class Assets: NSObject, WKURLSchemeHandler {
   func stopOnlineFonts() {
     assets.stopDownloads()
     web.evaluateJavaScript("dispatchEvent(new Event('stoponlinefonts'))", completionHandler: nil)
+  }
+
+  // Each preedit replaces the original range. It never edits the graph
+  // and must not be based on pixels from the previous preedit.
+  func preview(_ replacement: String, in base: LabelSelection, selected: NSRange,
+               state: Snapshot) async throws -> LabelPreview {
+    struct Draft: Decodable {
+      let caret: LabelSelection.Caret?
+      let rects: [LabelSelection.Highlight]
+      let images: [Raster]
+    }
+    guard let id = state.textTarget, base.start >= 0, base.end <= base.text.utf16.count,
+          selected.location >= 0, selected.location <= replacement.utf16.count,
+          selected.length >= 0, selected.length <= replacement.utf16.count - selected.location
+      else { throw Failure("Invalid marked text range") }
+    let text = (base.text as NSString).replacingCharacters(
+      in: NSRange(location: base.start, length: base.end - base.start), with: replacement)
+    let change: [String: Any] = ["start": base.start, "end": base.end, "text": replacement]
+    let start = base.start + selected.location, end = start + selected.length
+    let draft: Draft = try await request(["op": "draftText", "id": id, "revision": state.revision,
+      "visit": state.visit, "text": text, "changes": [change], "start": start, "end": end])
+    let selection = LabelSelection(caret: draft.caret, offset: end, anchor: start,
+      text: text, axes: base.axes, rects: draft.rects)
+    return LabelPreview(id: id, selection: selection, image: draft.images.first)
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {
