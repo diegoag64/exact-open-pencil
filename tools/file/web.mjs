@@ -13673,8 +13673,8 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200, install, installArg } = {}) {
-  const options = { locale: "en", colorScheme: "light",
+async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200, hasTouch = false, install, installArg } = {}) {
+  const options = { locale: "en", colorScheme: "light", hasTouch,
     viewport: { width: 2000, height }, deviceScaleFactor };
   const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
   try {
@@ -16187,6 +16187,64 @@ async function labelIndentKeys(browser, engine) {
     await check(6, [2, 1, 1]);
     console.log(engine, "indent selection, outdent caret, indent typed line, leave plain paragraph");
   });
+  const results = [];
+  for (const action of ["keyboard Save", "toolbar Save", "toolbar Undo"]) {
+    await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
+      const position = await canvas.evaluate(c => {
+        const { e, f } = c.getContext("2d").getTransform();
+        return { x: e + 120, y: f + 305 };
+      });
+      const input = tab.locator("textarea.label-input");
+      const paragraphs = () => tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id).find(row => row.name === "loose 6")
+          .textParagraphs.map(p => p.listType);
+      });
+      await canvas.dblclick({ position });
+      await input.waitFor();
+      await tab.keyboard.press("ArrowRight");
+      await tab.keyboard.press("ControlOrMeta+Shift+8");
+      await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await paragraphs(), ["ORDERED"]);
+      await input.evaluate(el => el.setSelectionRange(el.value.length - 1, el.value.length - 1));
+      await tab.evaluate(() => {
+        window.tabCommands = [];
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.op === "draftMove" && message.motion === "end" && !window.releaseEnd) {
+            window.releaseEnd = () => post.call(this, message, ...args);
+            return;
+          }
+          const kind = message.intent?.kind ?? message.op;
+          if (["save", "ack", "undo"].includes(kind)) window.tabCommands.push(kind);
+          return post.call(this, message, ...args);
+        };
+      });
+      await tab.keyboard.press("End");
+      await tab.waitForFunction(() => !!window.releaseEnd);
+      await tab.keyboard.press("Shift+Tab");
+      if (action === "keyboard Save") await tab.keyboard.press("ControlOrMeta+s");
+      else await tab.getByTestId(action === "toolbar Save" ? "save" : "undo").click();
+      assert.deepEqual(await tab.evaluate(() => window.tabCommands), [], action + " must wait for End");
+      await tab.evaluate(() => window.releaseEnd());
+      await input.waitFor({ state: "hidden" });
+      const idle = tab.locator('[data-revision][aria-busy="false"]');
+      await idle.waitFor();
+      results.push({
+        action,
+        commands: await tab.evaluate(() => window.tabCommands),
+        revision: await idle.getAttribute("data-revision"),
+        dirty: await idle.getAttribute("data-dirty"),
+        ...(action === "toolbar Undo" ? { paragraphs: await paragraphs() } : {}),
+      });
+    }, { persistent: true });
+  }
+  assert.deepEqual(results, [
+    { action: "keyboard Save", commands: ["save", "ack"], revision: "1", dirty: "false" },
+    { action: "toolbar Save", commands: ["save", "ack"], revision: "1", dirty: "false" },
+    { action: "toolbar Undo", commands: ["undo"], revision: "2", dirty: "false", paragraphs: ["ORDERED", "UNORDERED"] },
+  ], "#39: commands deferred behind End and Shift+Tab");
+  console.log(engine, "#39: held End replays keyboard Save, toolbar Save and toolbar Undo");
 }
 
 async function labelListKeys(browser, engine) {
@@ -17681,6 +17739,60 @@ async function labelClicks(browser, engine) {
     assert.equal(await text(), "Go a Test");
     console.log(engine, "rotated clicks, Shift and delayed double Escape, Save, switch and close");
   });
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const { e, f } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { e, f };
+    });
+    const at = y => ({ x: e + 105, y: f + y });
+    const input = tab.locator("textarea.label-input");
+    await canvas.dblclick({ position: at(170) });
+    await input.waitFor();
+    await tab.evaluate(() => {
+      window.pointReplies = [];
+      window.saveCommands = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op === "draftPoint" && window.pointReplies.length < 2) {
+          window.pointReplies.push(() => post.call(this, message, ...args));
+          return;
+        }
+        if (["save", "ack"].includes(message.op)) window.saveCommands.push(message.op);
+        return post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position: at(138) });
+    await tab.waitForFunction(() => window.pointReplies.length === 1);
+    await tab.keyboard.type("X");
+    await canvas.click({ position: at(91), modifiers: ["Shift"] });
+    await tab.keyboard.press("ControlOrMeta+s");
+    await tab.evaluate(() => window.pointReplies[0]());
+    await tab.waitForFunction(() => window.pointReplies.length === 2);
+    assert.equal(await input.inputValue(), "TurXn 0");
+    await tab.keyboard.press("Escape");
+    assert.deepEqual(await tab.evaluate(() => window.saveCommands), [], "Save must wait for the second point");
+    await tab.evaluate(() => window.pointReplies[1]());
+    await input.waitFor({ state: "hidden" });
+    const idle = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await idle.waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.saveCommands), ["save", "ack"], "#33: Save after the second point");
+    assert.equal(await idle.getAttribute("data-saved"), "1");
+
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-deferred-point-save.fig";
+    await (await download).saveAs(copy);
+    await tab.getByTestId("close").click();
+    const picker = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await picker).setFiles(copy);
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    }), "TurXn 0");
+    console.log(engine, "#33: Save after Escape between points restores the edited text");
+  }, { persistent: true });
 }
 
 async function labelDeletion(browser, engine) {
@@ -17728,6 +17840,31 @@ async function labelDeletion(browser, engine) {
     await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.equal(await text(), "A\u0301 test");
     console.log(engine, "Backspace, undo and Delete across accents, joined emoji, flags and Hangul");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await input.fill("xน้ำy");
+    await input.evaluate(el => {
+      el.setSelectionRange(1, 1);
+      const clipboard = new DataTransfer();
+      clipboard.setData("text/plain", "unchanged");
+      const cut = event => {
+        if (event.key !== "Delete" || !event.shiftKey) return;
+        el.removeEventListener("keydown", cut);
+        const { selectionStart, selectionEnd, value } = el;
+        // Model the host's Cut default without touching the system clipboard.
+        if (!event.defaultPrevented && selectionStart !== selectionEnd)
+          clipboard.setData("text/plain", value.slice(selectionStart, selectionEnd));
+        event.preventDefault();
+        window.shiftDelete = { trusted: event.isTrusted, range: [selectionStart, selectionEnd],
+          clipboard: clipboard.getData("text/plain") };
+      };
+      el.addEventListener("keydown", cut);
+    });
+    await tab.keyboard.press("Shift+Delete");
+    assert.deepEqual(await tab.evaluate(() => window.shiftDelete),
+      { trusted: true, range: [1, 1], clipboard: "unchanged" }, "#36: Shift+Delete must not select text for Cut");
+    assert.equal(await input.inputValue(), "xน้ำy");
+    console.log(engine, "#36: Shift+Delete leaves the caret collapsed and the stub clipboard unchanged");
   });
 }
 
@@ -18292,11 +18429,49 @@ async function typeLabel(browser, engine) {
     await input.evaluate(el => el.blur());
     await wait(4, true);
     assert.equal(await contents(), "Fast");
-    const oversized = "中\n".repeat(600);
+    const keycap = "#\uFE0F\u20E3";
+    const oversized = "Alpha beta\nGamma delta\n" + keycap + " " + ("Correction text ".repeat(4).trimEnd() + "\n").repeat(88);
     for (const exit of ["Escape", "blur"]) {
       await canvas.press("Enter");
       await input.waitFor();
       await input.fill(oversized);
+      if (exit === "Escape") {
+        await tab.evaluate(() => {
+          window.oversizedMoves = [];
+          const post = Worker.prototype.postMessage;
+          Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op === "draftMove") this.addEventListener("message", ({ data }) => {
+              window.oversizedMoves.push([message.motion, data.error]);
+            }, { once: true });
+            return post.call(this, message, ...args);
+          };
+        });
+        await input.evaluate(el => el.setSelectionRange(8, 8));
+        const offsets = [];
+        for (const key of ["Shift+End", "ArrowDown", "Home", "Alt+ArrowRight"]) {
+          await tab.keyboard.press(key);
+          await tab.waitForFunction(count => window.oversizedMoves.length === count, offsets.length + 1);
+          offsets.push(await input.evaluate(el => [el.selectionStart, el.selectionEnd, el.selectionDirection === "backward"]));
+        }
+        assert.deepEqual(await tab.evaluate(() => window.oversizedMoves), [
+          ["end", "text-too-large"], ["down", "text-too-large"], ["start", "text-too-large"], ["wordRight", "text-too-large"],
+        ]);
+        assert.deepEqual(offsets, [
+          [8, 10, false], [21, 21, false], [11, 11, false], [17, 17, false],
+        ], "#34: hard-line and word movement in a rejected draft");
+        await input.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+        await tab.keyboard.press("ArrowDown");
+        await tab.waitForFunction(() => window.oversizedMoves.length === 5);
+        assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [oversized.length, oversized.length]);
+        const start = oversized.indexOf(keycap);
+        const end = start + keycap.length;
+        await input.evaluate((el, start) => el.setSelectionRange(start, start), start);
+        await tab.keyboard.press("Alt+ArrowRight");
+        await tab.waitForFunction(() => window.oversizedMoves.length === 6);
+        assert.deepEqual(await tab.evaluate(() => window.oversizedMoves.at(-1)), ["wordRight", "text-too-large"]);
+        assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [end, end],
+          "#34: forward word motion passes a keycap in a rejected draft");
+      }
       if (exit === "Escape") await tab.keyboard.press("Escape");
       else await input.evaluate(el => el.blur());
       await wait(4, true);
@@ -18309,6 +18484,7 @@ async function typeLabel(browser, engine) {
     }
     await wait(5, true);
     assert.equal(await contents(), "Short");
+    console.log(engine, "#34: moved in an oversized draft without relaxing the raster limit");
     console.log(engine, "typed, committed on Escape and blur, corrected rejected drafts");
   });
 }
@@ -20648,8 +20824,10 @@ async function labelPaintSample(browser, engine) {
     await trigger.click();
     await pick.click();
     assert.equal(await pick.getAttribute("aria-pressed"), "true");
+    const picker = tab.getByRole("dialog", { name: "Edit color" });
     await tab.keyboard.press("Escape");
     assert.equal(await pick.getAttribute("aria-pressed"), "false");
+    assert.equal(await picker.isVisible(), true);
     await pick.click();
     await pick.click();
     assert.equal(await pick.getAttribute("aria-pressed"), "false");
@@ -20660,6 +20838,12 @@ async function labelPaintSample(browser, engine) {
       const box = await canvas.boundingBox();
       const x = Math.floor(box.x + position.x + 40), y = Math.floor(box.y + position.y + 60);
       const loupe = tab.locator('[data-test-id="eyedropper-loupe"]');
+      const padding = await picker.evaluate(dialog => {
+        const { left, top, height } = dialog.getBoundingClientRect();
+        return { x: Math.ceil(left + 4), y: Math.floor(top + height / 2) };
+      });
+      assert.ok(padding.x > box.x && padding.x < box.x + box.width &&
+        padding.y > box.y && padding.y < box.y + box.height, "picker padding overlaps the canvas");
       if (waitForEdit) {
         // Leave synchronously before the first scheduled frame can run.
         await tab.locator(".sample-target").evaluate((target, [clientX, clientY]) => {
@@ -20681,8 +20865,23 @@ async function labelPaintSample(browser, engine) {
         assert.ok(rgb.every((value, i) => Math.abs(grid[i + 4] - value) <= 2), JSON.stringify(grid));
         assert.equal(grid[7], 255);
         await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + "-loupe.png" });
+        await tab.mouse.move(padding.x, padding.y);
+        await loupe.waitFor({ state: "hidden" });
+        assert.equal(await pick.getAttribute("aria-pressed"), "true");
         await tab.mouse.move(0, 0);
         await loupe.waitFor({ state: "hidden" });
+      } else {
+        const input = tab.locator("textarea.label-input");
+        assert.equal(await picker.evaluate((dialog, { x, y }) =>
+          dialog.getRootNode().elementFromPoint(x, y)?.matches(".paint-picker-surface"), padding), true);
+        assert.equal(await pick.evaluate(button => button.matches(":focus")), true);
+        await tab.mouse.click(padding.x, padding.y);
+        assert.deepEqual([
+          await pick.evaluate(button => button.matches(":focus")),
+          await pick.getAttribute("aria-pressed"),
+          await input.evaluateAll(inputs => inputs.map(el => [el.selectionStart, el.selectionEnd])),
+        ], [true, "true", [[1, 2]]], "padding keeps eyedropper focus, sampling and the text range");
+        await ready(6);
       }
       await tab.mouse.click(x, y);
       await loupe.waitFor({ state: "hidden" });
@@ -20732,6 +20931,7 @@ async function labelChannelScrub(browser, engine) {
     };
     const field = name => tab.getByRole("textbox", { name, exact: true });
     const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    const picker = tab.getByRole("dialog", { name: "Edit color" });
     await canvas.click({ position });
     await tab.getByRole("button", { name: "Underline", exact: true }).click();
     await ready(1);
@@ -20749,7 +20949,15 @@ async function labelChannelScrub(browser, engine) {
       assert.equal(await target.inputValue(), original);
       await tab.mouse.move(x + 2 + delta, y);
       assert.equal(await target.inputValue(), expected);
-      if (cancel) await tab.keyboard.press("Escape");
+      if (cancel) {
+        await tab.keyboard.down("Escape");
+        await tab.keyboard.down("Escape");
+        await tab.keyboard.up("Escape");
+        assert.equal(await picker.isVisible(), true, "held Escape keeps the picker open");
+        assert.equal(await target.inputValue(), original);
+        await tab.mouse.move(x + 2 + delta * 2, y);
+        assert.equal(await target.inputValue(), original, "cancelled capture ignores later moves");
+      }
       await tab.mouse.up();
     };
     await drag("Red", 300, "255");
@@ -20757,7 +20965,6 @@ async function labelChannelScrub(browser, engine) {
     assert.equal(await hex.inputValue(), "FF0000");
     await drag("Alpha", -50, "50", true);
     await ready(3);
-    await trigger.click();
     assert.equal(await field("Alpha").inputValue(), "100");
     await choose("hsl");
     await drag("Hue", 180, "180");
@@ -20770,6 +20977,10 @@ async function labelChannelScrub(browser, engine) {
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
     await trigger.click();
     await choose("hsb");
+    await drag("Alpha", -50, "50", true);
+    await ready(4);
+    assert.equal(await field("Alpha").inputValue(), "100");
+    assert.deepEqual(await tab.locator("textarea.label-input").evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await drag("Brightness", -50, "50");
     await ready(5);
     await input.waitFor();
@@ -20784,6 +20995,174 @@ async function labelChannelScrub(browser, engine) {
       return n.styleRuns.some(run => run.style.textDecorationFills?.length);
     }), false);
     console.log(engine, "channel drag threshold, first red, alpha Escape, hue and range brightness, Undo");
+  });
+}
+
+async function labelChannelPreview(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const field = name => tab.getByRole("textbox", { name, exact: true });
+    const slider = name => tab.getByRole("slider", { name, exact: true });
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const hex = field("Decoration color"), area = tab.locator(".paint-area");
+    const palette = async () => [await hex.inputValue(), await area.getAttribute("aria-valuetext"),
+      await slider("Saturation").inputValue(), await slider("Brightness").inputValue()];
+    const move = async (name, delta) => {
+      const box = await field(name).boundingBox();
+      const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+      await tab.mouse.move(x, y);
+      await tab.mouse.down();
+      await tab.mouse.move(x + delta, y);
+    };
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    await move("Red", 255);
+    assert.equal(await hex.inputValue(), "FF0000", "hex previews the held RGB drag");
+    assert.equal(await area.getAttribute("aria-valuetext"), "Saturation 100%, Brightness 100%");
+    await ready(2);
+    assert.equal(await field("Red").inputValue(), "255");
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const pixels = ctx.getImageData(e + 14, f + 45, 95, 12).data;
+      return pixels.some((value, i) => i % 4 === 0 && value - pixels[i + 2] > 90);
+    }, await canvas.elementHandle());
+    await tab.screenshot({ path: capture + "/" + engine + "-channel-preview.png" });
+    await tab.mouse.up();
+    await ready(3);
+    await tab.keyboard.press("Escape");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    const format = tab.getByRole("combobox", { name: "RGB / HSL / HSB" });
+    await format.focus();
+    await format.selectOption("hsb");
+    const original = await palette();
+    await move("Brightness", -110);
+    assert.deepEqual(await palette(), ["000000", "Saturation 100%, Brightness 0%", "100", "0"]);
+    await ready(3);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.deepEqual(await palette(), original);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await ready(3);
+    await move("Saturation", -100);
+    assert.deepEqual(await palette(), ["FFFFFF", "Saturation 0%, Brightness 100%", "0", "100"]);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.deepEqual(await palette(), original);
+    await ready(3);
+    console.log(engine, "held channel preview, neutral endpoints, range, and unchanged revision on Escape");
+  });
+}
+
+async function labelChannelTouch(browser, engine) {
+  if (engine !== "chromium") return;
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const red = tab.getByRole("textbox", { name: "Red", exact: true });
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    assert.equal(await red.evaluate(el => el.matches(":focus")), true);
+    const cdp = await tab.context().newCDPSession(tab);
+    const drag = async (field, end) => {
+      const box = await field.boundingBox();
+      const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+      const send = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await field.evaluate(el => {
+        el.touchEvents = [];
+        for (const type of ["gotpointercapture", "pointerup", "pointercancel", "lostpointercapture"])
+          el.addEventListener(type, event => {
+            el.touchPointer = event.pointerId;
+            el.touchEvents.push(type);
+          }, { once: true });
+      });
+      await send("touchStart", [{ x, y }]);
+      await send("touchMove", [{ x: x + 8, y }]);
+      await send("touchMove", [{ x: x + 44, y: y + 16 }]);
+      if (end === "lostpointercapture")
+        await field.evaluate(el => el.releasePointerCapture(el.touchPointer));
+      await send(end === "pointercancel" ? "touchCancel" : "touchEnd", []);
+      return field.evaluate(el => el.touchEvents);
+    };
+    assert.deepEqual(await drag(red, "pointerup"), ["gotpointercapture", "pointerup", "lostpointercapture"],
+      "the first touch drag on focused Red completes");
+    await ready(3);
+    assert.equal(await red.inputValue(), "44");
+    for (const [name, end] of [["Green", "pointercancel"], ["Blue", "lostpointercapture"]]) {
+      const field = tab.getByRole("textbox", { name, exact: true });
+      const events = await drag(field, end);
+      assert.ok(events.includes(end), events.join(", "));
+      await ready(3);
+      assert.equal(await field.inputValue(), "0");
+    }
+    await trigger.click();
+    await trigger.click();
+    await red.tap();
+    await red.click();
+    await red.press("Home");
+    await red.press("Shift+ArrowRight");
+    assert.deepEqual(await red.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 1]);
+    console.log(engine, "first touch drag, pointer cancellation, lost capture, and text selection");
+  }, { hasTouch: true });
+}
+
+async function labelChannelBlackEndpoint(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    const area = tab.locator(".paint-area");
+    const colorArea = () => area.getAttribute("aria-valuetext");
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await hex.fill("FF8080");
+    await hex.press("Enter");
+    await ready(3);
+    await tab.getByRole("button", { name: "Edit color", exact: true }).click();
+    await tab.getByRole("combobox", { name: "RGB / HSL / HSB" }).selectOption("hsl");
+    const box = await tab.getByRole("textbox", { name: "Lightness", exact: true }).boundingBox();
+    const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+    assert.equal(await colorArea(), "Saturation 50%, Brightness 100%");
+    await tab.mouse.move(x, y);
+    await tab.mouse.down();
+    await tab.mouse.move(x - 35, y);
+    assert.equal(await colorArea(), "Saturation 100%, Brightness 80%");
+    await tab.mouse.move(x - 80, y);
+    const blackPreview = await colorArea();
+    await tab.mouse.up();
+    await ready(4);
+    const blackCommit = await colorArea();
+    assert.equal(await hex.inputValue(), "000000");
+    await area.press("PageUp");
+    await ready(5);
+    assert.deepEqual([blackPreview, blackCommit, await hex.inputValue()],
+      ["Saturation 50%, Brightness 0%", "Saturation 50%, Brightness 0%", "1A0D0D"]);
+    console.log(engine, "HSL Lightness through a transient color to black, then area brightness");
   });
 }
 
@@ -25156,6 +25535,9 @@ async function paintOverlap(browser, engine) {
   await labelSkipInk(browser, engine);
   await labelPaintSample(browser, engine);
   await labelChannelScrub(browser, engine);
+  await labelChannelPreview(browser, engine);
+  await labelChannelBlackEndpoint(browser, engine);
+  await labelChannelTouch(browser, engine);
   await labelPaintTracks(browser, engine);
   await labelPaintFormats(browser, engine);
   await labelPaintProfile(browser, engine);

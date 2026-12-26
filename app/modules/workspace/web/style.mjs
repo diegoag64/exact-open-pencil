@@ -159,7 +159,8 @@ button:disabled {cursor:default;color:var(--muted)}
 .decorations {display:flex;gap:4px;margin-top:8px}
 .decorations button {width:32px;height:32px;text-align:center;font-weight:600}
 .decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
-.paint-picker {max-height:calc(100vh - 8px);overflow:auto;position:fixed;inset:auto;margin:0;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--surface);box-shadow:0 6px 24px #18244126;font-size:12px}
+.paint-picker {position:fixed;inset:auto;margin:0;padding:0;border:0;background:none;overflow:visible;color:var(--surface);font-size:12px}
+.paint-picker-surface {position:relative;z-index:0;max-height:calc(100vh - 8px);overflow:auto;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);box-shadow:0 6px 24px #18244126}
 .paint-picker [data-test-id="color-eyedropper"] {float:right;display:grid;place-items:center;height:22px;width:26px;padding:0;margin-top:-4px}
 .paint-picker [data-test-id="color-eyedropper"][aria-pressed=true] {background:var(--surface);color:var(--panel)}
 .sample-target {position:fixed;z-index:-1;cursor:crosshair;touch-action:none}
@@ -169,7 +170,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .sample-loupe i::after {content:"";position:absolute;top:32px;left:32px;width:8px;height:8px;box-shadow:0 0 0 1px black,0 0 0 2px white}
 .sample-loupe span {display:flex;align-items:center;gap:6px;margin-top:6px;font:11px/16px monospace}
 .sample-loupe span::before {content:"";width:12px;height:12px;background:var(--sample);border-radius:2px;box-shadow:inset 0 0 0 1px #0002}
-.paint-picker div {display:flex;gap:4px;margin-top:8px}
+.paint-picker-surface > div {display:flex;gap:4px;margin-top:8px}
 .paint-picker input[type="range"] {appearance:none;display:block;width:100%;height:12px;padding:0;margin:14px 0;touch-action:none;cursor:pointer;border-radius:8px;background:var(--fade,linear-gradient(to right,transparent,var(--paint))),repeating-conic-gradient(#ccc 0 25%,white 0 50%) 0/8px 8px}
 .paint-picker input[data-test-id="color-slider-hue"] {background:linear-gradient(to right,red,#ff0,#0f0,#0ff,blue,#f0f,red)}
 .paint-picker input[type="range"]::-webkit-slider-thumb {appearance:none;width:16px;height:16px;border:2px solid white;background:transparent;box-shadow:0 0 0 1px #0005;border-radius:50%}
@@ -194,7 +195,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .font-features .more-features::after {display:none}
 .font-features select, .underline-options select {margin-top:4px;color:var(--surface)}
 .underline-length {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:4px}
-.paint-picker [data-channel]:not(:focus), .truncation input:not(:focus), .font-size input:not(:focus), .font-axes input:not(:focus), .text-lengths input:not(:focus), .paragraph-lengths input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
+.paint-picker [data-channel]:is(:not(:focus), [data-scrub]), .truncation input:not(:focus), .font-size input:not(:focus), .font-axes input:not(:focus), .text-lengths input:not(:focus), .paragraph-lengths input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
 .underline-length span {overflow-wrap:anywhere}
 :is(.font-features,.underline-options) button {display:flex;align-items:center;justify-content:space-between;font-size:12px}
 :is(.font-features,.underline-options) button::after {content:"";flex:none;width:20px;height:12px;border-radius:6px;background:var(--muted);box-shadow:inset 8px 0 var(--surface)}
