@@ -1507,6 +1507,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       cell.isEditable = true
       cell.isBezeled = true
       cell.drawsBackground = true
+      cell.usesSingleLineMode = true
+      cell.wraps = false
+      cell.isScrollable = true
       cell.editor.step = { [weak self, weak editor = cell.editor] direction, modifiers in
         guard let self, let editor, let color = self.shownColor,
               let value = self.evaluateNumber?(editor.string, self.channelValue(color, i), 0, i == 3 ? 100 : 255,
@@ -1541,6 +1544,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorSwatch.action = #selector(showChannels(_:))
     colorSwatch.wantsLayer = true
     colorSwatch.layer?.cornerRadius = 3
+    // Keep the trigger visible even when the decoration is transparent.
+    colorSwatch.layer?.borderWidth = 1
+    colorSwatch.layer?.borderColor = NSColor.systemGray.cgColor
     colorToggle.target = self
     colorToggle.action = #selector(changeDecorationColor(_:))
     for view in [colorLabel, colorValue, colorSwatch, colorToggle] as [NSView] { addSubview(view) }

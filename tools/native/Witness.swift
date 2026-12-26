@@ -1830,6 +1830,15 @@ extension Board {
           try arrow(.shift, true, 35, in: alpha)
           try arrow(.option, false, 34.9, in: alpha)
           try arrow([], true, 35.9, in: alpha)
+          guard let manager = alpha.layoutManager, let container = alpha.textContainer,
+                channels[3].cell?.isScrollable == true else { throw Failure("Channel scroll") }
+          manager.ensureLayout(for: container)
+          var lines = 0
+          manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) {
+            _, _, _, _, _ in lines += 1
+          }
+          guard lines == 1 else { throw Failure("Wrapped alpha step") }
+          print("native single line alpha passed")
           alpha.doCommand(by: #selector(NSResponder.insertNewline(_:)))
           try await check(52, "TITLE", 3)
           guard abs((state?.decorationColor?.a ?? 0) - 0.359) < 0.00001 else { throw Failure("Alpha steps") }
@@ -1861,6 +1870,21 @@ extension Board {
           try await previewPaintField(channels[1], true)
           try await checkRange(52, 2, "TITLE")
           print("native decoration draft pixels passed")
+          clearSelectedText()
+          try await check(52, "TITLE", 3)
+          try enterChannel(3, "0")
+          try await check(53, "TITLE", 3)
+          colorSwatch.performClick(nil)
+          layoutSubtreeIfNeeded()
+          guard channels[3].isHidden, !colorSwatch.isHidden, colorSwatch.isEnabled,
+                let layer = colorSwatch.layer, layer.backgroundColor?.alpha == 0, layer.borderWidth > 0,
+                let border = layer.borderColor, border.alpha > 0 else { throw Failure("Transparent swatch") }
+          colorSwatch.performClick(nil)
+          layoutSubtreeIfNeeded()
+          try enterChannel(3, "50")
+          try await check(54, "TITLE", 3)
+          guard state?.decorationColor?.a == 0.5 else { throw Failure("Restore opacity") }
+          print("native transparent swatch passed")
           return
         }
         if trial == "small-caps-menu" {
