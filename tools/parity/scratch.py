@@ -40,15 +40,15 @@ def remove_run(path):
 def clean(root):
     removed = 0
     for path in workspace(root).iterdir():
-        if not re.fullmatch(r"run-[a-z0-9_]{8}", path.name) or path.is_symlink() or not path.is_dir():
-            continue
-        marker = path / MARK
-        if marker.is_symlink() or not marker.is_file():
-            continue
         try:
-            with marker.open() as lock:
+            if not re.fullmatch(r"run-[a-z0-9_]{8}", path.name) or path.is_symlink() or not path.is_dir():
+                continue
+            marker = path / MARK
+            if marker.is_symlink() or not marker.is_file():
+                continue
+            with marker.open("rb") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if lock.read() == path.name and path.exists():
+                if lock.read(len(path.name) + 1) == path.name.encode("ascii") and path.exists():
                     remove_run(path)
                     removed += 1
         except (FileNotFoundError, BlockingIOError):

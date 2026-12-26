@@ -34,7 +34,7 @@ class ScratchTests(unittest.TestCase):
             path = self.base / f"run-{i:08}"
             path.mkdir()
             if i == 2:
-                (path / MARK).write_text("unrelated")
+                (path / MARK).write_bytes(path.name.encode() + b"\xff")
             if i == 3:
                 (path / MARK).write_text(path.name)
                 (path / "source").symlink_to(target)
@@ -59,6 +59,24 @@ class ScratchTests(unittest.TestCase):
         with patch("scratch.remove_run", side_effect=PermissionError), patch("sys.stderr") as errors:
             self.assertEqual(clean(self.root), 0)
             self.assertIn(str(path), str(errors.write.call_args_list))
+        self.assertEqual(clean(self.root), 1)
+
+    def test_unreadable_marker_does_not_block_checkout(self):
+        path = self.base / "run-00000001"
+        path.mkdir()
+        marker = path / MARK
+        marker.write_text(path.name)
+        original = Path.lstat
+
+        def denied(file):
+            if file == marker:
+                raise PermissionError("marker inaccessible")
+            return original(file)
+
+        with patch.object(Path, "lstat", denied), patch("sys.stderr") as errors:
+            with checkout(self.root) as (other, _):
+                self.assertTrue(other.is_dir())
+            self.assertIn("marker inaccessible", str(errors.write.call_args_list))
         self.assertEqual(clean(self.root), 1)
 
     def test_redirected_scratch(self):

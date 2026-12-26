@@ -48,3 +48,5 @@ The [ledger](../tools/parity/ledger.json) has six entries. Verify executed two r
 [Disposable checks](../tools/parity/README.md#disposable-checks) keep per-step builds out of the shared inputs. On arm64 macOS the scratch tests cover failed checks, concurrent cleanup, abandoned runs and redirected storage. The session suite passed 38 checks in Bun and Chromium inside the copy. Cleanup left the pinned source and runtime in place.
 
 Cleanup keeps the ownership marker until all payloads are gone. Interrupting removal in the scratch suite leaves a marked run that the next sweep removes. An inaccessible old run emits a warning without blocking the next check.
+
+The permission check includes reading the marker metadata. A simulated denied lookup still allows a fresh checkout. All 11 runner tests passed on arm64 macOS.
