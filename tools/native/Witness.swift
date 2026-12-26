@@ -2780,6 +2780,48 @@ extension Board {
           try await check(11, "")
           history("undo")
           try await check(12, "https://one.invalid")
+
+          let invalid = "not a destination"
+          @MainActor func blurInvalidLink() throws {
+            try type(invalid, into: linkField)
+            guard window.makeFirstResponder(self) else { throw Failure("Invalid Link blur") }
+          }
+          try type("23", into: yField)
+          try blurInvalidLink()
+          guard busy, state?.revision == 12, linkField.textColor == .systemRed else {
+            throw Failure("Expected invalid Link draft before position reply")
+          }
+          try await settle()
+          guard state?.revision == 13, state?.selected?.y == 23,
+                state?.textLink?.value == "https://one.invalid", linkField.currentEditor() == nil else {
+            throw Failure("Expected position reply without a link mutation")
+          }
+          guard linkField.stringValue == invalid, linkField.textColor == .systemRed else {
+            throw Failure("Position reply discarded invalid Link draft")
+          }
+          guard window.makeFirstResponder(linkField), let draftEditor = linkField.currentEditor() as? NSTextView,
+                draftEditor.string == invalid else { throw Failure("Expected draft for Escape") }
+          draftEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+          try await check(13, "https://one.invalid")
+          guard linkField.textColor == .labelColor else { throw Failure("Escape left invalid Link color") }
+
+          try blurInvalidLink()
+          try type("corrected.invalid", into: linkField)
+          window.makeFirstResponder(self)
+          try await check(14, "https://corrected.invalid")
+          guard linkField.textColor == .labelColor else { throw Failure("Correction left invalid Link color") }
+
+          try blurInvalidLink()
+          afterInspector { [weak self] in self?.apply(["kind": "select", "ids": [rows[2].id]]) }
+          try await settle()
+          guard state?.textTarget == rows[2].id, linkField.stringValue.isEmpty,
+                linkField.textColor == .labelColor else { throw Failure("New layer inherited invalid Link draft") }
+          apply(["kind": "select", "ids": [id]])
+          try await check(14, "https://corrected.invalid")
+          try blurInvalidLink()
+          unlink.performClick(nil)
+          try await check(15, "")
+          guard linkField.textColor == .labelColor else { throw Failure("Remove left invalid Link color") }
           print("link inspector passed")
           return
         }
