@@ -1541,6 +1541,35 @@ extension Board {
           guard state?.textUnderlineOffset == 6.53, lengthModes[1].indexOfSelectedItem == 1
             else { throw Failure("Undo offset") }
           print("native underline lengths passed")
+          @MainActor func typeLength(_ i: Int, _ text: String, cancel: Bool = false, step: Bool = false) throws {
+            let field = lengthFields[i]
+            field.selectText(nil)
+            guard !field.isHidden, field.isEnabled, !field.frame.intersects(lengthModes[i].frame),
+                  let editor = field.currentEditor() as? NSTextView else { throw Failure("Length editor") }
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            if step { editor.doCommand(by: #selector(NSResponder.moveUp(_:))) }
+            editor.doCommand(by: cancel ? #selector(NSResponder.cancelOperation(_:)) : #selector(NSResponder.insertNewline(_:)))
+          }
+          try typeLength(0, "3 + 4")
+          try await check(21, "TITLE", 3)
+          guard state?.textDecorationThickness == 7 else { throw Failure("Length expression") }
+          try typeLength(0, "/2", step: true)
+          try await check(22, "TITLE", 3)
+          guard state?.textDecorationThickness == 4 else { throw Failure("Relative step") }
+          try typeLength(1, "1/0")
+          try typeLength(0, "9", cancel: true)
+          try await check(22, "TITLE", 3)
+          try typeLength(1, "-3.5")
+          try await check(23, "TITLE", 3)
+          guard state?.textUnderlineOffset == -3.5 else { throw Failure("Signed offset") }
+          history("undo")
+          try await check(24, "TITLE", 3)
+          guard state?.textUnderlineOffset == 6.53 else { throw Failure("Undo typed offset") }
+          try typeLength(0, "10")
+          try typeLength(0, "/2")
+          try await check(26, "TITLE", 3)
+          guard state?.textDecorationThickness == 5 else { throw Failure("Queued relative length") }
+          print("native typed lengths passed")
           return
         }
         if trial == "small-caps-menu" {

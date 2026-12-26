@@ -603,12 +603,43 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let underlineMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let underlineStyles = ["SOLID", "DOTTED", "WAVY"]
   private let skipInk = DecorationButton()
+  private let lengthFields = [NSTextField(), NSTextField()]
+  var evaluateLength: ((String, Double, Double, Int, NSEvent.ModifierFlags) -> Double?)?
+  private var changedLength: NSTextField?
+  private let lengthKeys = ["textDecorationThickness", "textUnderlineOffset"]
+  // A second expression can start before the first worker reply.
+  private var pendingLengths = [String: TypographyValue]()
+  private func layerLength(_ i: Int) -> Double? {
+    switch pendingLengths[lengthKeys[i]] {
+    case .fixed(let value): return value
+    case .automatic: return nil
+    default: return i == 0 ? state?.textDecorationThickness : state?.textUnderlineOffset
+    }
+  }
+  private func lengthNumber(_ i: Int, _ text: String, direction: Int = 0) -> Double? {
+    guard let metrics = state?.automaticUnderline else { return nil }
+    let fixed = layerLength(i)
+    let auto = i == 0 ? metrics.thickness : metrics.offset
+    return evaluateLength?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000,
+                           direction, NSApp.currentEvent?.modifierFlags ?? [])
+  }
+  func controlTextDidEndEditing(_ notification: Notification) {
+    guard let field = notification.object as? NSTextField,
+          let i = lengthFields.firstIndex(of: field) else { return }
+    defer { changedLength = nil; inspectTypography() }
+    guard changedLength === field, !closed, !busy || editingInspector, start == nil,
+          selectedText == nil, let id = state?.textTarget, let value = lengthNumber(i, field.stringValue),
+          value != layerLength(i) else { return }
+    applyTypography(lengthKeys[i], .fixed(value), id: id)
+  }
   private let lengthLabels = [NSTextField(labelWithString: "Thickness"), NSTextField(labelWithString: "Offset")]
   private let lengthModes = [CaseMenu(frame: .zero, pullsDown: false), CaseMenu(frame: .zero, pullsDown: false)]
   func configureLengthModes(_ labels: [String]) {
     guard labels.count == 6 else { return }
     for (i, menu) in lengthModes.enumerated() {
       lengthLabels[i].stringValue = labels[2 * i]
+      lengthFields[i].setAccessibilityLabel(labels[2 * i])
+      lengthFields[i].placeholderString = labels[4]
       menu.setAccessibilityLabel(labels[2 * i + 1])
       menu.removeAllItems()
       menu.addItems(withTitles: Array(labels.suffix(2)))
@@ -638,7 +669,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let value = i == 0 ? metrics.thickness : metrics.offset
       // JavaScript Math.round resolves negative ties toward positive infinity.
       let fixed = floor(value * 100 + 0.5) / 100
-      applyTypography(i == 0 ? "textDecorationThickness" : "textUnderlineOffset",
+      applyTypography(lengthKeys[i],
                       lengthModes[i].indexOfSelectedItem == 0 ? .automatic : .fixed(fixed), id: id)
     } else if underlineStyles.indices.contains(underlineMenu.indexOfSelectedItem) {
       applyTypography("decorationStyle", .choice(underlineStyles[underlineMenu.indexOfSelectedItem]), id: id)
@@ -669,8 +700,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     // A selected range can explicitly choose Auto over a fixed layer.
     let lengths = style.map { [$0.textDecorationThickness, $0.textUnderlineOffset] }
-      ?? [state?.textDecorationThickness, state?.textUnderlineOffset]
+      ?? [layerLength(0), layerLength(1)]
     for (i, menu) in lengthModes.enumerated() {
+      let field = lengthFields[i]
+      field.isEnabled = caseMenu.isEnabled && !caseMenu.keepsSelection
+      if field.currentEditor() == nil {
+        field.stringValue = lengths[i].map { String($0) } ?? ""
+      }
       menu.keepsSelection = caseMenu.keepsSelection
       menu.isEnabled = caseMenu.isEnabled
       if !measuringLabel, !editingInspector, menu.numberOfItems == 2 {
@@ -716,6 +752,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard window?.firstResponder === self, let engine else { inspectTypography(); return }
       requestLabelSelection(id, engine: engine, edit: .format(toggle, nil, value: input))
     } else {
+      if lengthKeys.contains(toggle) { pendingLengths[toggle] = input }
       queueInspector(.typography(toggle, input), id: id)
     }
   }
@@ -725,7 +762,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let unlink = NSButton()
   private var validLink: ((String) -> Bool)?
   private var inspectorFocused: Bool {
-    xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil
+    xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
+      lengthFields.contains { $0.currentEditor() != nil }
   }
   func configureLinks(_ labels: [String], validate: @escaping (String) -> Bool) {
     validLink = validate
@@ -1131,6 +1169,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       menu.action = #selector(changeUnderline(_:))
       addSubview(menu)
       addSubview(lengthLabels[i])
+      lengthFields[i].delegate = self
+      lengthFields[i].lineBreakMode = .byClipping
+      lengthFields[i].baseWritingDirection = .leftToRight
+      addSubview(lengthFields[i])
     }
     skipInk.setButtonType(.switch)
     for control in [skipInk, underlineMenu] as [NSControl] {
@@ -1191,8 +1233,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.nextKeyView = decorationButtons[0]
     decorationButtons[0].nextKeyView = decorationButtons[1]
     decorationButtons[1].nextKeyView = underlineMenu
-    underlineMenu.nextKeyView = lengthModes[0]
-    lengthModes[0].nextKeyView = lengthModes[1]
+    underlineMenu.nextKeyView = lengthFields[0]
+    lengthFields[0].nextKeyView = lengthModes[0]
+    lengthModes[0].nextKeyView = lengthFields[1]
+    lengthFields[1].nextKeyView = lengthModes[1]
     lengthModes[1].nextKeyView = skipInk
     setAccessibilityLabel("Drawing")
   }
@@ -1496,6 +1540,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let showUnderline = showCase && decorationButtons[0].state == .on
     for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
     for label in lengthLabels { label.isHidden = !showUnderline }
+    for field in lengthFields { field.isHidden = !showUnderline }
     for menu in lengthModes { menu.isHidden = !showUnderline }
     linkLabel.isHidden = !showLink
     linkField.isHidden = !showLink
@@ -1550,7 +1595,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       for (i, menu) in lengthModes.enumerated() {
         let y = 294 + shift + CGFloat(i) * 50
         lengthLabels[i].frame = CGRect(x: left, y: y, width: 172, height: 18)
-        menu.frame = CGRect(x: left - 3, y: y + 21, width: 176, height: 26)
+        let rtl = title.alignment == .right
+        lengthFields[i].frame = CGRect(x: left + (rtl ? 94 : 0), y: y + 22, width: 78, height: 22)
+        menu.frame = CGRect(x: left + (rtl ? -3 : 81), y: y + 21, width: 92, height: 26)
       }
       skipInk.frame = CGRect(x: left, y: 394 + shift, width: 172, height: 22)
       let noticeTop: CGFloat = showUnderline ? 424 : (showCase ? 244 : (showLink ? 156 : 98))
@@ -2124,6 +2171,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
+    if lengthFields.contains(field) { changedLength = field; return }
     if field === linkField {
       field.textColor = .labelColor
       rangeLink?.typed = true
@@ -2219,6 +2267,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       queuedDrill = nil
       inspectorEdits.removeAll()
       pendingPosition = nil
+      pendingLengths.removeAll()
       pendingLink = nil
       editingInspector = false
       applyingHistory = false
@@ -2602,6 +2651,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     apply(["kind": kind])
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if let i = lengthFields.firstIndex(where: { $0 === control }) {
+      switch selector {
+      case #selector(NSResponder.cancelOperation(_:)):
+        changedLength = nil
+        window?.makeFirstResponder(self)
+      case #selector(NSResponder.insertNewline(_:)):
+        window?.makeFirstResponder(self)
+      case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
+        let direction = selector == #selector(NSResponder.moveUp(_:)) ? 1 : -1
+        if let value = lengthNumber(i, textView.string, direction: direction) {
+          textView.string = String(value)
+          textView.selectAll(nil)
+          changedLength = lengthFields[i]
+        }
+      default: return false
+      }
+      return true
+    }
     guard control === linkField else { return false }
     if rangeLink != nil {
       switch selector {
