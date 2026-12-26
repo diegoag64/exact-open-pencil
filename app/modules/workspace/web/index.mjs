@@ -2291,7 +2291,10 @@ class Workspace {
       // history still owns any input typed after the most recent toggle.
       if (selection.formats && (!rich.steps.length || rich.steps.at(-1) === selection.formatTail)) {
         event.preventDefault();
-        if (event.type === "keydown" || !rich.undoing) selection.formats.push({ history: "undo" });
+        if (event.type === "keydown" || !rich.undoing) {
+          selection.formats.push({ history: "undo" });
+          selection.point ??= { history: true, edits: [] };
+        }
         return true;
       }
       if (rich.saving && rich.steps.length === rich.saving.length &&
@@ -2560,7 +2563,7 @@ class Workspace {
     if (!word) selection.press = check ? {} : null;
     const press = selection.press;
     if (word && press?.box) return true;
-    if (selection.point?.edits.length || selection.point?.check) {
+    if (selection.point?.edits.length || selection.point?.check || selection.point?.history) {
       const click = { x, y, word, check, press, shift: event.shiftKey };
       selection.point.edits.push({ click });
       if (!word && selection.drag?.pointer === event.pointerId) selection.drag.queued = click;
@@ -2711,6 +2714,11 @@ class Workspace {
   }
   async previewLabel(selection) {
     const { input, id } = selection;
+    if (selection.point?.history) {
+      if (!selection.point.ready || selection.preedit) return;
+      this.replayLabelEdits(selection, selection.point);
+      if (selection.finish && !selection.point && !this.retainingLabel) return this.finishLabelInput();
+    }
     const hit = selection.pathHit;
     if (hit && (selection.point || hit.text !== input.value ||
         hit.offset !== input.selectionStart || hit.offset !== input.selectionEnd)) delete selection.pathHit;
@@ -2892,6 +2900,7 @@ class Workspace {
   }
   async drainFormats(label) {
     let available = 0;
+    let checkpoint;
     try {
       while (label.formats.length && !this.closed) {
         const { toggle, start, end, value, steps, history, input } = label.formats.shift();
@@ -2904,18 +2913,37 @@ class Workspace {
           const revision = this.state.revision;
           await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
           committed = this.state.revision !== revision;
-          if (!history) available = Number(committed);
+          if (!history) {
+            available = Number(committed);
+            checkpoint = committed ? { text: before, changes } : null;
+          }
         }
         if (history) {
           // Never undo a different document action for a no-op toggle.
-          if (!committed && !available) continue;
-          await this.applyOnce({ kind: history });
-          if (committed) {
-            label.text = label.rich.value = before;
-            label.input.value = before;
-          } else available--;
+          const undone = committed || available > 0;
+          if (undone) {
+            await this.applyOnce({ kind: history });
+            if (!committed) available--;
+            const restored = committed ? { text: before, changes } : available === 0 ? checkpoint : null;
+            if (restored) {
+              if (!committed) checkpoint = null;
+              const { input, rich } = label;
+              let { selectionStart, selectionEnd, selectionDirection } = input;
+              for (const { start, end, text } of restored.changes.slice().reverse()) {
+                const offset = position => position <= start ? position
+                  : position < start + text.length ? Math.min(position, end) : position + end - start - text.length;
+                selectionStart = offset(selectionStart);
+                selectionEnd = offset(selectionEnd);
+              }
+              label.text = rich.value = input.value = restored.text;
+              input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+              rich.redo.length = 0;
+            }
+          }
+          // Input after Undo belongs to the range restored by history.
+          if (label.point?.history && !label.formats.some(action => action.history)) label.point.ready = true;
           this.previewLabel(label);
-          if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
+          if (undone && !label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
           continue;
         }
         if (this.closed || value !== label.text) break;
@@ -2956,6 +2984,7 @@ class Workspace {
         }
       }
     } finally {
+      if (label.point?.history) label.point.ready = true;
       delete label.pendingDirection;
       delete label.pendingList;
       delete label.formatTail;
@@ -3066,7 +3095,7 @@ class Workspace {
         await this.finishLabelInput();
         if (retained.traverse && this.host.shadowRoot.activeElement === retained.canvas)
           await retained.canvas.onkeydown(retained.traverse);
-      } else if (retained.next) this.previewLabel(retained);
+      } else if (retained.next || retained.point?.history) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
     this.openDrops(failure);
@@ -5792,7 +5821,7 @@ class Workspace {
         return;
       }
       if (e.detail < 3 || selection?.canvas !== c || !selection.changed || selection.preedit ||
-          selection.point?.edits.length || selection.input.hasAttribute("aria-invalid")) return;
+          selection.point?.edits.length || selection.point?.history || selection.input.hasAttribute("aria-invalid")) return;
       // The third press may still have a caret request in flight.
       delete selection.point;
       selection.input.select();

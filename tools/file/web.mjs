@@ -16452,7 +16452,7 @@ async function labelFormatKeys(browser, engine) {
   }, { persistent: true });
 }
 
-async function labelQueuedTypingUndo(browser, engine) {
+async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     await canvas.click({ position: await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
@@ -16478,7 +16478,12 @@ async function labelQueuedTypingUndo(browser, engine) {
     await tab.keyboard.type("X");
     for (const key of ["ControlOrMeta+i", "ControlOrMeta+z", "ControlOrMeta+z"])
       await tab.keyboard.press(key);
+    if (typeAfterUndo) {
+      await tab.keyboard.type("Z");
+      await tab.keyboard.press("Escape");
+    }
     await tab.evaluate(() => window.releaseFormat());
+    if (typeAfterUndo) await input.waitFor({ state: "detached" });
     const settled = tab.locator('[data-revision][aria-busy="false"]');
     await settled.waitFor();
     const content = await tab.workers()[0].evaluate(() => {
@@ -16489,14 +16494,15 @@ async function labelQueuedTypingUndo(browser, engine) {
         return style?.textDecoration ?? node.textDecoration;
       })];
     });
-    assert.deepEqual(content, ["AB test", false, Array(7).fill("UNDERLINE")]);
-    assert.equal(await settled.getAttribute("data-revision"), "5");
+    assert.deepEqual(content, [typeAfterUndo ? "AB testZ" : "AB test", false, Array(typeAfterUndo ? 8 : 7).fill("UNDERLINE")]);
+    assert.equal(await settled.getAttribute("data-revision"), typeAfterUndo ? "6" : "5");
     await tab.screenshot({ path: capture + "/" + engine + "-queued-typing-undo.png" });
-    console.log(engine, "two queued Undos restore underlined AB test");
+    console.log(engine, typeAfterUndo ? "typing after two queued Undos builds on restored text" :
+      "two queued Undos restore underlined AB test");
   });
 }
 
-async function labelEscapeFormatUndo(browser, engine, noChange = false) {
+async function labelEscapeFormatUndo(browser, engine, noChange = false, typing = false) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const revision = () => tab.locator('[data-revision][aria-busy="false"]');
     await canvas.click({ position: await canvas.evaluate(c => {
@@ -23874,6 +23880,7 @@ async function paintOverlap(browser, engine) {
     for (const command of ["Save", "New Tab"]) await labelNodeLink(browser, engine, op, command);
   await labelFormatKeys(browser, engine);
   await labelQueuedTypingUndo(browser, engine);
+  await labelQueuedTypingUndo(browser, engine, true);
   await labelEscapeFormatUndo(browser, engine);
   await labelEscapeFormatUndo(browser, engine, true);
   await labelEscapeFormatUndo(browser, engine, false, true);
