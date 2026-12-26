@@ -195,6 +195,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("underlineLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureUnderline(labels)
     }
+    if let labels = module.forProperty("faceLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureFaces(labels)
+    }
     if let labels = module.forProperty("decorationLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorations(labels)
     }

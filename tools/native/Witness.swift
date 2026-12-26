@@ -2056,6 +2056,28 @@ extension Board {
           guard boxMenus[0].titleOfSelectedItem == "RTL", boxMenus[1].titleOfSelectedItem == "Standard"
             else { throw Failure("Undo trim") }
           print("native box options passed")
+          history("undo")
+          try await check(71, "TITLE", 3)
+          guard faceButtons.allSatisfy({ !$0.isHidden && $0.image != nil && $0.toolTip != nil }),
+                !faceButtons[1].frame.intersects(line.frame) else { throw Failure("Face row") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(71, 2, "TITLE")
+          let wasBold = faceButtons[0].state
+          faceButtons[0].performClick(nil)
+          try await checkRange(72, 2, "TITLE")
+          guard faceButtons[0].state != wasBold, !faceButtons[0].acceptsFirstResponder else { throw Failure("Range weight") }
+          clearSelectedText()
+          try await check(72, "TITLE", 3)
+          let wasItalic = faceButtons[1].state
+          faceButtons[1].performClick(nil)
+          try await check(73, "TITLE", 3)
+          guard faceButtons[1].state != wasItalic else { throw Failure("Layer slant") }
+          history("undo")
+          try await check(74, "TITLE", 3)
+          guard faceButtons[1].state == wasItalic else { throw Failure("Undo slant") }
+          print("native face buttons passed")
           return
         }
         if trial == "small-caps-menu" {

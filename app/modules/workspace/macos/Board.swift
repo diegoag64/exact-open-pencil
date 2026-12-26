@@ -624,6 +624,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let id = state?.textTarget else { inspectTypography(); return }
     applyTypography(i < 4 ? "textAlignHorizontal" : "textAlignVertical", .choice(alignValues[i]), id: id)
   }
+  private let faceButtons = [DecorationButton(), DecorationButton()]
+  func configureFaces(_ labels: [String]) {
+    guard labels.count == faceButtons.count else { return }
+    for (i, button) in faceButtons.enumerated() {
+      button.toolTip = labels[i] + (i == 0 ? " (⌘B)" : " (⌘I)")
+      button.setAccessibilityLabel(labels[i])
+    }
+  }
   private let decorations = ["UNDERLINE", "STRIKETHROUGH"]
   private let decorationButtons = [DecorationButton(), DecorationButton()]
   func configureDecorations(_ labels: [String]) {
@@ -634,10 +642,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   @objc private func changeDecoration(_ sender: NSButton) {
-    guard let index = decorationButtons.firstIndex(where: { $0 === sender }), !sender.isHidden, sender.isEnabled,
+    guard !sender.isHidden, sender.isEnabled,
           !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
           let id = state?.textTarget else { inspectTypography(); return }
-    applyTypography("decoration", .choice(decorations[index]), id: id)
+    if let index = decorationButtons.firstIndex(where: { $0 === sender }) {
+      applyTypography("decoration", .choice(decorations[index]), id: id)
+    } else if let index = faceButtons.firstIndex(where: { $0 === sender }) {
+      applyTypography("face", .choice(index == 0 ? "BOLD" : "ITALIC"), id: id)
+    }
   }
   private let underlineLabel = NSTextField(labelWithString: "Underline style")
   private let underlineMenu = CaseMenu(frame: .zero, pullsDown: false)
@@ -1159,6 +1171,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.isEnabled = caseMenu.isEnabled && !measuringLabel
       let value = i < 4 ? state?.textAlignHorizontal : state?.textAlignVertical
       button.state = value == alignValues[i] ? .on : .off
+    }
+    for (i, button) in faceButtons.enumerated() {
+      button.keepsSelection = caseMenu.keepsSelection
+      button.isEnabled = caseMenu.isEnabled
+      if !measuringLabel {
+        let active = i == 0 ? (style?.bold ?? state?.bold) : (style?.italic ?? state?.italic)
+        button.state = active == true ? .on : .off
+      }
     }
     for (i, button) in decorationButtons.enumerated() {
       button.keepsSelection = caseMenu.keepsSelection
@@ -1685,10 +1705,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.action = #selector(changeAlignment(_:))
       addSubview(button)
     }
-    for (i, button) in decorationButtons.enumerated() {
+    let formattingSymbols = ["bold", "italic", "underline", "strikethrough"]
+    for (i, button) in (faceButtons + decorationButtons).enumerated() {
       button.setButtonType(.pushOnPushOff)
       button.bezelStyle = .accessoryBarAction
-      button.image = NSImage(systemSymbolName: i == 0 ? "underline" : "strikethrough", accessibilityDescription: nil)
+      button.image = NSImage(systemSymbolName: formattingSymbols[i], accessibilityDescription: nil)
       button.imagePosition = .imageOnly
       button.target = self
       button.action = #selector(changeDecoration(_:))
@@ -1860,7 +1881,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for (i, button) in alignButtons.enumerated() {
       button.nextKeyView = i + 1 < alignButtons.count ? alignButtons[i + 1] : caseMenu
     }
-    caseMenu.nextKeyView = decorationButtons[0]
+    caseMenu.nextKeyView = faceButtons[0]
+    faceButtons[0].nextKeyView = faceButtons[1]
+    faceButtons[1].nextKeyView = decorationButtons[0]
     decorationButtons[0].nextKeyView = decorationButtons[1]
     decorationButtons[1].nextKeyView = underlineMenu
     underlineMenu.nextKeyView = lengthFields[0]
@@ -2181,7 +2204,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for button in alignButtons { button.isHidden = !showCase }
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
-    for button in decorationButtons { button.isHidden = !showCase }
+    for button in faceButtons + decorationButtons { button.isHidden = !showCase }
     let showColor = showCase && decorationButtons.contains { $0.state == .on }
     for view in [colorLabel, colorValue, colorToggle] as [NSView] { view.isHidden = !showColor }
     colorSwatch.isHidden = !showColor || colorSwatch.layer?.backgroundColor == nil
@@ -2251,7 +2274,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let shift = shift + (showCase ? 56 : 0)
       caseLabel.frame = CGRect(x: left, y: 156 + shift, width: 172, height: 18)
       caseMenu.frame = CGRect(x: left - 3, y: 177 + shift, width: 176, height: 26)
-      for (i, button) in decorationButtons.enumerated() {
+      for (i, button) in (faceButtons + decorationButtons).enumerated() {
         let x = title.alignment == .right ? left + 140 - CGFloat(i) * 36 : left + CGFloat(i) * 36
         button.frame = CGRect(x: x, y: 208 + shift, width: 32, height: 28)
       }
