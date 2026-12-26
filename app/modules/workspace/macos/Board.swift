@@ -590,6 +590,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var keepsSelection = false
     override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
   }
+  private let boxMenus = (0..<2).map { _ in CaseMenu(frame: .zero, pullsDown: false) }
+  private let boxKeys = ["textDirection", "leadingTrim"]
+  private let boxChoices = [["AUTO", "LTR", "RTL"], ["NONE", "CAP_HEIGHT"]]
+  func configureTextBox(_ labels: [String]) {
+    guard labels.count == 5 else { return }
+    for (i, menu) in boxMenus.enumerated() {
+      menu.setAccessibilityLabel(labels[i * 2])
+      menu.removeAllItems()
+      menu.addItems(withTitles: i == 0 ? [labels[1], "LTR", "RTL"] : [labels[3], labels[4]])
+    }
+    inspectTypography()
+  }
+  @objc private func changeBoxOption(_ sender: NSPopUpButton) {
+    let choice = sender.indexOfSelectedItem
+    guard let i = boxMenus.firstIndex(where: { $0 === sender }), boxChoices[i].indices.contains(choice),
+          !sender.isHidden, sender.isEnabled, !closed, !busy || editingInspector, start == nil,
+          !measuringLabel, markedInput == nil, let id = state?.textTarget else { inspectTypography(); return }
+    applyTypography(boxKeys[i], .choice(boxChoices[i][choice]), id: id)
+  }
   private let alignValues = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED", "TOP", "CENTER", "BOTTOM"]
   private let alignButtons = (0..<7).map { _ in DecorationButton() }
   func configureAlignment(_ labels: [String]) {
@@ -1126,6 +1145,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.keepsSelection = selectedText != nil || measuringLabel || styleRange != nil
     let editable = (!busy || editingInspector) && state?.textTarget != nil && markedInput == nil
     caseMenu.isEnabled = editable && styleRange == nil
+    for (i, menu) in boxMenus.enumerated() {
+      menu.keepsSelection = caseMenu.keepsSelection
+      menu.isEnabled = caseMenu.isEnabled && !measuringLabel
+      if let value = i == 0 ? state?.textDirection : state?.leadingTrim,
+         let index = boxChoices[i].firstIndex(of: value), index < menu.numberOfItems {
+        menu.selectItem(at: index)
+        menu.toolTip = menu.titleOfSelectedItem
+      }
+    }
     for (i, button) in alignButtons.enumerated() {
       button.keepsSelection = caseMenu.keepsSelection
       button.isEnabled = caseMenu.isEnabled && !measuringLabel
@@ -1641,6 +1669,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     unlink.bezelStyle = .accessoryBarAction
     unlink.target = self
     unlink.action = #selector(editLink(_:))
+    for menu in boxMenus {
+      menu.target = self
+      menu.action = #selector(changeBoxOption(_:))
+      addSubview(menu)
+    }
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
     for (i, button) in alignButtons.enumerated() {
@@ -1821,7 +1854,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     addSubview(restorePanels)
     xField.nextKeyView = yField
     yField.nextKeyView = linkField
-    linkField.nextKeyView = alignButtons[0]
+    linkField.nextKeyView = boxMenus[0]
+    boxMenus[0].nextKeyView = boxMenus[1]
+    boxMenus[1].nextKeyView = alignButtons[0]
     for (i, button) in alignButtons.enumerated() {
       button.nextKeyView = i + 1 < alignButtons.count ? alignButtons[i + 1] : caseMenu
     }
@@ -2142,6 +2177,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false &&
       (rangeLink != nil || (selectedText == nil && !measuringLabel && styleRange == nil))
     let showCase = !panelsHidden && state?.tour == false && rangeLink == nil && state?.textCase != nil
+    for menu in boxMenus { menu.isHidden = !showCase }
     for button in alignButtons { button.isHidden = !showCase }
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
@@ -2205,11 +2241,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkLabel.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 18)
       linkField.frame = CGRect(x: left, y: 120 + shift, width: unlink.isHidden ? 170 : 140, height: 24)
       unlink.frame = CGRect(x: left + 143, y: 118 + shift, width: 28, height: 28)
+      let mirrored = title.alignment == .right
+      boxMenus[0].frame = CGRect(x: left + (mirrored ? 99 : -3), y: 150 + shift, width: 74, height: 26)
+      boxMenus[1].frame = CGRect(x: left + (mirrored ? -3 : 72), y: 150 + shift, width: 101, height: 26)
       for (i, button) in alignButtons.enumerated() {
         let x = left + CGFloat(i * 24 + (i < 4 ? 0 : 4))
-        button.frame = CGRect(x: x, y: 150 + shift, width: 23, height: 24)
+        button.frame = CGRect(x: x, y: 178 + shift, width: 23, height: 24)
       }
-      let shift = shift + (showCase ? 28 : 0)
+      let shift = shift + (showCase ? 56 : 0)
       caseLabel.frame = CGRect(x: left, y: 156 + shift, width: 172, height: 18)
       caseMenu.frame = CGRect(x: left - 3, y: 177 + shift, width: 176, height: 26)
       for (i, button) in decorationButtons.enumerated() {

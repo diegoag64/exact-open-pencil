@@ -2036,6 +2036,26 @@ extension Board {
           try await check(67, "TITLE", 3)
           guard alignButtons[2].state == .on, alignButtons[4].state == .on else { throw Failure("Undo alignment") }
           print("native box alignment passed")
+          guard boxMenus[0].titleOfSelectedItem == "Auto", boxMenus[1].titleOfSelectedItem == "Standard",
+                !boxMenus[0].frame.intersects(boxMenus[1].frame), !boxMenus[0].frame.intersects(alignButtons[0].frame)
+            else { throw Failure("Box options") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(67, 2, "TITLE")
+          for (i, menu) in boxMenus.enumerated() {
+            guard menu.isEnabled, !menu.isHidden, !menu.acceptsFirstResponder else { throw Failure("Box focus") }
+            menu.selectItem(at: 2 - i)
+            _ = menu.sendAction(menu.action, to: menu.target)
+            try await checkRange(68 + i, 2, "TITLE")
+          }
+          guard state?.textDirection == "RTL", state?.leadingTrim == "CAP_HEIGHT" else { throw Failure("Box changes") }
+          clearSelectedText()
+          history("undo")
+          try await check(70, "TITLE", 3)
+          guard boxMenus[0].titleOfSelectedItem == "RTL", boxMenus[1].titleOfSelectedItem == "Standard"
+            else { throw Failure("Undo trim") }
+          print("native box options passed")
           return
         }
         if trial == "small-caps-menu" {
