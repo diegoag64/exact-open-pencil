@@ -3831,7 +3831,8 @@ class Workspace {
     this.area.style.setProperty("--hue", String(this.areaHue ?? 0));
     const point = this.areaPoint;
     const keep = (old, value) => Math.round(old) === Math.round(value) ? old : Math.round(value);
-    this.positionArea(keep(point?.s, s), keep(point?.b, b));
+    // Black has no recoverable saturation. Keep the active area coordinate.
+    this.positionArea(point && b === 0 ? point.s : keep(point?.s, s), keep(point?.b, b));
   }
   inspectTypography() {
     const state = this.state;

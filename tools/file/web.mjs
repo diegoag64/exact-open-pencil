@@ -18217,6 +18217,12 @@ async function labelPaintArea(browser, engine) {
     await area.press("Shift+End");
     await ready(6);
     assert.equal(await hex.inputValue(), "008080");
+    await area.press("Shift+PageDown");
+    await ready(7);
+    assert.equal(await hex.inputValue(), "000000");
+    await area.press("Shift+PageUp");
+    await ready(8);
+    assert.equal(await hex.inputValue(), "00FFFF");
     await area.press("Escape");
     await canvas.dblclick({ position });
     const input = tab.locator("textarea.label-input:focus");
@@ -18228,15 +18234,24 @@ async function labelPaintArea(browser, engine) {
     await tab.mouse.down();
     await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await tab.mouse.up();
-    await ready(7);
+    await ready(9);
     assert.equal(await hex.inputValue(), "408080");
     await area.press("PageUp");
-    await ready(8);
+    await ready(10);
     assert.equal(await hex.inputValue(), "4D9999");
+    await tab.mouse.move(box.x + box.width / 2, box.y + 10);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + box.width * 0.6, box.y + box.height + 2);
+    await tab.mouse.up();
+    await ready(11);
+    assert.equal(await hex.inputValue(), "000000");
+    await area.press("ArrowUp");
+    await ready(12);
+    assert.equal(await hex.inputValue(), "010303");
     await area.press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
-    console.log(engine, "saturation and brightness, gray hue retention, range drag and keyboard steps");
+    console.log(engine, "saturation and brightness, hue through gray and saturation through black, range drag and keyboard steps");
   });
 }
 
