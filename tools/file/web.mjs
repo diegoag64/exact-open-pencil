@@ -17404,7 +17404,7 @@ async function replaceLabel(browser, engine, preview = false) {
         const allArrows = await ask({ intent: { ...alternates, start: 0, end: 0, layer: true } });
         if (allArrows.commonFeatures.CALT || same(boxes(allArrows), boxes(arrowCopy)) ||
             !same(boxes(arrowCopy), boxes(await ask({ intent: { kind: "undo" } })))) throw Error("Layer features or Undo");
-        const digits = await ask({ intent: { kind: "replaceText", id: tasksId, start: 0, end: 9, text: "101010101" } });
+        const digits = await ask({ intent: { kind: "replaceText", id: tasksId, start: 0, end: 9, text: "469101010" } });
         const figures = (toggle, input) => ask({ intent: { ...tick, toggle, input, layer: true } });
         if (!digits.numberStyles.includes("TNUM_LNUM") || !digits.numberPositions.includes("SUPS"))
           throw Error("Figure choices " + JSON.stringify([digits.numberStyles, digits.numberPositions]));
@@ -17422,6 +17422,24 @@ async function replaceLabel(browser, engine, preview = false) {
             !same(boxes(raised), boxes(reopenedDigits))) throw Error("Reopened figures changed");
         if (!same(boxes(tabular), boxes(await figures("numberPosition", "NORMAL"))) ||
             !same(boxes(digits), boxes(await figures("numberStyle", "DEFAULT")))) throw Error("Reset figures");
+        const named = (state, tag) => [...state.stylisticSets, ...state.characterVariants].find(item => item.tag === tag);
+        const openDigits = await figures("SS01", true);
+        if (!named(openDigits, "SS01")?.enabled || named(openDigits, "SS01").name !== "Open digits" ||
+            same(boxes(digits), boxes(openDigits))) throw Error("Open digits " + JSON.stringify(openDigits.stylisticSets));
+        const variant = openDigits.characterVariants[0];
+        if (!variant) throw Error("Missing Inter character variants");
+        const variantState = await figures(variant.tag, true);
+        const setFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const reopenedSets = await ask({ op: "open", name: "Sets.fig", data: setFile.data });
+        const appliedSets = await selectTasks();
+        if (!named(appliedSets, "SS01")?.enabled || !named(appliedSets, variant.tag)?.enabled ||
+            !same(boxes(reopenedSets), boxes(variantState))) throw Error("Saved stylistic sets or variants");
+        await figures("SS01", false);
+        const restoredSets = await ask({ intent: { kind: "undo" } });
+        if (!named(restoredSets, "SS01")?.enabled || !named(restoredSets, variant.tag)?.enabled) throw Error("Set Undo");
         worker.terminate();
         start();
         const short = await ask({ op: "open", name: "Short.fig", data: new Uint8Array(truncated).buffer });

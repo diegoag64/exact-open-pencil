@@ -30,6 +30,9 @@ const boxTitles = new Map([
   ["leadingTrim", "Change vertical trim"],
 ]);
 const commonFeatures = ["LIGA", "CALT", "KERN"];
+// OpenTypeFeature in the pinned FIG schema covers SS01–20 and CV01–99.
+const namedFeature = tag => typeof tag === "string" && /^(?:SS(?:0[1-9]|1[0-9]|20)|CV(?:0[1-9]|[1-9][0-9]))$/.test(tag);
+const featureToggle = tag => commonFeatures.includes(tag) || namedFeature(tag);
 export function featureStates(style) {
   return Object.fromEntries(commonFeatures.map(tag => [tag, featureEnabled(style.fontFeatures, tag)]));
 }
@@ -41,10 +44,13 @@ function offeredWith(options, current, fallback) {
 }
 
 export function figureProperties(features, available) {
-  if (!available) return { numberStyles: [], numberPositions: [] };
+  if (!available) return { numberStyles: [], numberPositions: [], stylisticSets: [], characterVariants: [] };
   const sections = fontFeatureSections(available);
   const numberStyle = numberStyleOf(features), numberPosition = numberPositionOf(features);
+  const choices = group => group.filter(item => namedFeature(item.tag))
+    .map(({ tag, name }) => ({ tag, name, enabled: featureEnabled(features, tag) }));
   return { numberStyle, numberPosition,
+    stylisticSets: choices(sections.stylisticSets), characterVariants: choices(sections.characterVariants),
     numberStyles: offeredWith(sections.numberStyles, numberStyle, "DEFAULT"),
     numberPositions: offeredWith(sections.numberPositions, numberPosition, "NORMAL") };
 }
@@ -69,7 +75,7 @@ const panelChoices = new Map([
 const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlineOffset", -1000]]);
 export const isParagraphLength = toggle => TEXT_PARAGRAPH_SPACING_FIELDS.includes(toggle);
 export const validParagraphLength = value => Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value));
-const panelProperty = toggle => isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+const panelProperty = toggle => namedFeature(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "maxLines";
 // The FIG schema stores the line limit as a signed int.
 export const validMaxLines = value => Number.isInteger(value) && value >= 1 && value <= 0x7fffffff;
@@ -157,7 +163,7 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
-    if (commonFeatures.includes(toggle) || toggle === "numberStyle" || toggle === "numberPosition") {
+    if (featureToggle(toggle) || toggle === "numberStyle" || toggle === "numberPosition") {
       const offset = start === end ? 0 : start;
       const [shown] = characterStyles(node, offset, offset + 1);
       const changes = toggle === "numberStyle" ? numberStyleChanges(input)
@@ -438,6 +444,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           if (panelProperty(toggle)) {
             const value = intent.input;
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
+              : namedFeature(toggle) ? typeof value === "boolean"
               : isParagraphLength(toggle) ? validParagraphLength(value)
               : toggle === "maxLines" ? validMaxLines(value)
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
@@ -622,7 +629,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         let title = "Toggle " + intent.toggle;
         if (intent.toggle === "numberStyle") title = "Change number style";
         if (intent.toggle === "numberPosition") title = "Change number position";
-        if (commonFeatures.includes(intent.toggle)) title = "Change " + intent.toggle + " feature";
+        if (featureToggle(intent.toggle)) title = "Change " + intent.toggle + " feature";
         if (intent.toggle === "listType") title = "Change list style";
         if (intent.toggle === "face") title = intent.input === "BOLD" ? "Change font weight" : "Toggle italic";
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();

@@ -512,6 +512,25 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("stylistic sets and character variants preserve names, order and FIG limits", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "012", textAutoResize: "NONE" });
+  const doc = bindDocument("sets", graph), writer = doc.attach("writer");
+  const set = (toggle, input) => ({ kind: "formatText", id: node.id, toggle, input, start: 0, end: 0, layer: true });
+  for (const tag of ["SS00", "SS21", "CV00", "CV100", "cv01", "SS1", "SS01\n"]) reject(writer, set(tag, true), "invalid");
+  reject(writer, set("SS01", 1), "invalid");
+  send(writer, set("SS20", true));
+  send(writer, set("CV99", true));
+  const available = [{ tag: "ss20", name: "Alternate" }, { tag: "ss01" }, { tag: "ss21" }, { tag: "cv99" }];
+  const detail = figureProperties(node.fontFeatures, available);
+  equal(detail.stylisticSets, [{ tag: "SS20", name: "Alternate", enabled: true }, { tag: "SS01", name: null, enabled: false }]);
+  equal(detail.characterVariants, [{ tag: "CV99", name: null, enabled: true }]);
+  send(writer, undo);
+  equal(node.fontFeatures, [{ tag: "SS20", enabled: true }]);
+  equal(send(writer, undo).dirty, false);
+  doc.close();
+});
+
 test("number styles and positions reset their own tags in a single edit", () => {
   const graph = new SceneGraph(ids());
   const on = tag => ({ tag, enabled: true });
@@ -1667,6 +1686,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 48) throw Error("incomplete session suite");
+if (passed.length !== 49) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
