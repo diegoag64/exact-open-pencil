@@ -19675,7 +19675,24 @@ async function labelTextLengths(browser, engine) {
     await tab.keyboard.press("ArrowRight");
     await tab.keyboard.press("Shift+ArrowLeft");
     await tab.waitForFunction(el => el.value === "0%" || el.value === "0px", await tracking.elementHandle());
-    console.log(engine, "range tracking, typed unit step, relative percent height, Undo and same-value reset");
+    const mode = tab.getByRole("combobox", { name: "Line height mode", exact: true });
+    await mode.selectOption("AUTO");
+    await ready(7);
+    await tab.waitForFunction(el => el.value === "Auto", await height.elementHandle());
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [13, 14]);
+    await mode.selectOption("FIXED");
+    await ready(8);
+    await tab.waitForFunction(el => el.value === "38px", await height.elementHandle());
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await height.inputValue(), "143%");
+    await mode.selectOption("AUTO");
+    await ready(9);
+    assert.equal(await height.inputValue(), "Auto");
+    await tab.getByTestId("undo").click();
+    await ready(10);
+    assert.equal(await height.inputValue(), "143%");
+    console.log(engine, "range tracking, typed units, same-value reset, automatic and fixed height, Undo");
   });
 }
 

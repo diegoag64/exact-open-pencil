@@ -905,6 +905,7 @@ class Workspace {
           </div>
           <label class="font-size" hidden><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="fontSize"></label>
           <div class="text-lengths fields" hidden>
+            <label class="height-mode"><span></span><select data-property="lineHeightMode"></select></label>
             <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="lineHeight"></label>
             <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="letterSpacing"></label>
           </div>
@@ -1138,6 +1139,7 @@ class Workspace {
     this.file = this.find('[type="file"]');
     this.boxOptions = this.find(".text-box-options");
     this.textLengths = this.find(".text-lengths");
+    this.heightMode = this.textLengths.querySelector("select");
     this.textLengthInputs = [...this.textLengths.querySelectorAll("input")];
     this.fontSize = this.find(".font-size input");
     this.truncation = this.find(".truncation");
@@ -1212,7 +1214,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, this.maxLines, this.fontSize, ...this.textLengthInputs, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, this.moreFeatures, ...this.figureMenus, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, this.heightMode, this.maxLines, this.fontSize, ...this.textLengthInputs, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, this.moreFeatures, ...this.figureMenus, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     const bindControl = control => {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1255,7 +1257,7 @@ class Workspace {
       // Another relative entry can start before the worker replies.
       if (toggle === "decorationColor" || toggle === "maxLines" || toggle === "fontSize" || [...this.textLengthInputs, ...this.spacingInputs].some(field => field.dataset.property === toggle) || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
-    for (const menu of [...this.boxMenus, ...this.figureMenus]) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
+    for (const menu of [...this.boxMenus, this.heightMode, ...this.figureMenus]) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
     this.hangingList.onclick = () => {
       const on = this.hangingList.getAttribute("aria-pressed") !== "true";
       applyStyle("hangingList", on);
@@ -3059,6 +3061,9 @@ class Workspace {
     const [truncationTitle, disabledText, ending, lineLimit] = truncationLabels[code];
     truncationMenu.previousElementSibling.textContent = truncationTitle;
     truncationMenu.replaceChildren(new Option(disabledText, "DISABLED"), new Option(ending, "ENDING"));
+    const [, , autoHeight, modeLabel, fixedHeight] = textLengthLabels[code];
+    this.heightMode.previousElementSibling.textContent = modeLabel;
+    this.heightMode.replaceChildren(new Option(autoHeight, "AUTO"), new Option(fixedHeight, "FIXED"));
     this.textLengthInputs.forEach((field, i) => {
       field.previousElementSibling.textContent = textLengthLabels[code][i];
     });
@@ -4379,6 +4384,8 @@ class Workspace {
     this.maxLines.parentElement.hidden = this.boxMenus[2].value !== "ENDING";
     this.maxLines.lengthValue = pending("maxLines") ?? style.maxLines;
     if (this.styleDraft?.field !== this.maxLines) this.maxLines.value = String(this.maxLines.lengthValue ?? 1);
+    this.heightMode.value = pending("lineHeightMode") ??
+      (!style.lineHeight && style.lineHeightBinding === "unbound" ? "AUTO" : "FIXED");
     for (const field of [this.fontSize, ...this.textLengthInputs, ...this.spacingInputs]) {
       const key = field.dataset.property;
       field.lengthValue = pending(key) ?? style[key];

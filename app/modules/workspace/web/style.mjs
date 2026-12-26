@@ -210,6 +210,8 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-buttons button {display:grid;place-items:center;flex:1;min-width:0;padding:0;height:28px}
 .text-buttons button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 .text-lengths {margin-top:8px;align-items:end}
+.height-mode {grid-column:1/-1;display:flex;align-items:center;gap:6px}
+.height-mode select {min-width:0;width:50%;margin-inline-start:auto;color:var(--surface)}
 .text-lengths label {min-width:0;overflow-wrap:anywhere}
 .font-size, .text-case {display:block;margin-top:12px}
 .text-case select {display:block;margin-top:4px;color:var(--surface)}
