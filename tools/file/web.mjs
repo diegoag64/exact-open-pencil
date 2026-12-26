@@ -18342,7 +18342,8 @@ async function paintCardInputs(browser, engine) {
       assert.equal(card[1], 0.5);
       assert.deepEqual(card[2], upright ? ["SHADER"] : ["DROP_SHADOW", "SHADER"]);
       if (!upright) assert.equal(card[3], 8);
-      if (!await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()))) return;
+      if (!await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter())))
+        return console.log(engine, "skipped wave pixels without adapter", fixture);
       const inputs = await waveSamples(tab, upright ? [[0, 0], [79, 39]] : [[10, 10], [10, 30]]);
       console.log(engine, fixture, JSON.stringify(inputs));
       const red = [255, 0, 0, 255];
@@ -18351,9 +18352,42 @@ async function paintCardInputs(browser, engine) {
   }
 }
 
+async function paintCardRedraw(browser, engine) {
+  await withPaintFixture(browser, engine, "redraw", async (canvas, tab) => {
+    if (!await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter())))
+      return console.log(engine, "skipped card redraw without adapter");
+    const worker = tab.workers()[0];
+    const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const first = { ...waveRequest, samples: [red, red] };
+    assert.deepEqual(await waveSamples(tab, [[10, 10], [70, 30]]), [first]);
+    for (const recolor of [false, true]) {
+      await canvas.press("PageDown");
+      await tab.locator('[data-page="' + pages[1] + '"][aria-busy="false"]').waitFor();
+      const placement = await worker.evaluate(recolor => {
+        const graph = self.viewportTestGraph();
+        const [board] = graph.getChildren(graph.getPages()[0].id);
+        const [card] = graph.getChildren(board.id);
+        const [child] = graph.getChildren(card.id);
+        if (recolor) graph.updateNode(child.id, { fills: [{ ...child.fills[0], color: { r: 0, g: 1, b: 0, a: 1 } }] });
+        else graph.updateNode(card.id, { x: 90, rotation: 0, opacity: 1 });
+        const moved = graph.getNode(card.id);
+        return [moved.x, moved.rotation, moved.opacity];
+      }, recolor);
+      assert.deepEqual(placement, [90, 0, 1]);
+      await canvas.press("PageUp");
+      await tab.locator('[data-page="' + pages[0] + '"][aria-busy="false"]').waitFor();
+      const inputs = await waveSamples(tab, [[10, 10], [70, 30]]);
+      console.log(engine, "card redraw", recolor, JSON.stringify(inputs));
+      assert.deepEqual(inputs, recolor ? [first, { ...waveRequest, samples: [green, red] }] : [first],
+        engine + (recolor ? " redraw after child edit" : " reuse on placement"));
+    }
+  }, { install: captureWaveInputs });
+}
+
 async function paintPathClip(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
-    if (!await tab.evaluate(() => !!navigator.gpu)) return;
+    if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped path clip without GPU interface");
     const worker = tab.workers()[0];
     // Materialize the lazy page, then leave it before changing the path.
     const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
@@ -19672,6 +19706,7 @@ async function paintOverlap(browser, engine) {
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintCardInputs(browser, engine);
+  await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);

@@ -498,9 +498,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::draws again when the layer’s content changes, not when it moves",
       "owner": "0205",
-      "expected": "draws again when the layer’s content changes, not when it moves",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "On page return with WebGPU the card reuses its frame after placement changes and requests a new frame after a child changes color",
+      "evidence": "evidence/0205.md#redraw-a-wave-after-a-child-changes",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.inside-shadow",

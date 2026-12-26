@@ -1048,6 +1048,10 @@ for (const filled of [true, false]) {
   cards.createNode("RECTANGLE", card.id, { width: 10, height: 10, fills: [ink(1, 0, 0)] });
   cards.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, [shader], card.effects) });
   await Bun.write(path + (filled ? "-upright.fig" : "-inside-shadow.fig"), (await figFormat.writeDocument(cards)).data);
+  if (filled) {
+    cards.createNode("RECTANGLE", cards.addPage("Away").id, { width: 40, height: 20, fills: [ink(1, 1, 1)] });
+    await Bun.write(path + "-redraw.fig", (await figFormat.writeDocument(cards)).data);
+  }
 }
 
 // After import this hidden photo and its effect's saved frame share one image.
