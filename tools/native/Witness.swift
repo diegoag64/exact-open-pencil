@@ -2544,6 +2544,19 @@ extension Board {
           try await settle()
           guard state?.revision == 4, resizeMenu.titleOfSelectedItem == "Auto width" else { throw Failure("Resize Undo") }
           print("native text resizing passed")
+          let height = lengthFields[heightField]
+          height.selectText(nil)
+          guard let editor = height.currentEditor() as? NSTextView else { throw Failure("Height focus") }
+          editor.insertText("48", replacementRange: editor.selectedRange())
+          for _ in 0..<250 where drawingDecoration || nextDecorationPreview != nil {
+            try await Task.sleep(for: .milliseconds(10))
+          }
+          guard let box = previewBox(row.id), box.height == 144, state?.selected?.height == 96,
+                state?.revision == 4, row.axes == nil || (box.axes != state?.selected?.axes && box.sizeAnchor != nil)
+            else { throw Failure("Height preview") }
+          editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+          guard previewBox(row.id) == nil, state?.revision == 4 else { throw Failure("Cancel height") }
+          print("native line height preview passed")
           return
         }
         if trial == "bound-size" {

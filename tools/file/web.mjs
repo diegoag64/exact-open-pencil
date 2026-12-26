@@ -18041,6 +18041,44 @@ async function labelGrowth(browser, engine) {
     await tab.waitForFunction(el => el.value === "WIDTH_AND_HEIGHT", await menu.elementHandle());
     console.log(engine, "resizing choices and Undo");
   });
+  await withPaintFixture(browser, engine, "grow-turned", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), fill = ctx.fillRect, stroke = ctx.strokeRect;
+      const { e, f, a } = ctx.getTransform();
+      ctx.fillRect = function(x, y, w, h) {
+        if (Math.abs(this.globalAlpha - 0.3) < 0.001) c.highlightX = this.getTransform().e;
+        return fill.apply(this, arguments);
+      };
+      ctx.strokeRect = function(x, y, w, h) {
+        if (w === 160) c.highlight = [h, c.highlightX, this.getTransform().e];
+        return stroke.apply(this, arguments);
+      };
+      return { x: e + 260 * a, y: f + 146 * a };
+    });
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    const canvasHandle = await canvas.elementHandle();
+    const aligned = h => tab.waitForFunction(([c, h]) => c.highlight?.[0] === h &&
+      Math.abs(c.highlight[1] - c.highlight[2]) < 0.01, [canvasHandle, h]);
+    const height = tab.getByRole("textbox", { name: "Line height", exact: true });
+    await aligned(32);
+    for (const initialized of [false, true]) {
+      if (initialized) {
+        await tab.keyboard.press("ArrowLeft");
+        await tab.keyboard.press("Shift+ArrowRight");
+        await tab.waitForFunction(el => el.selectionStart === 0 && el.selectionEnd === 1, await input.elementHandle());
+      }
+      await height.click();
+      await tab.keyboard.type("48");
+      await aligned(48);
+      await height.press("Escape");
+      await aligned(32);
+      await input.waitFor();
+    }
+    await tab.locator('[data-revision="0"][data-dirty="false"]').waitFor();
+    console.log(engine, "rotated range follows line height preview and Escape");
+  });
 }
 
 async function labelCarets(browser, engine) {

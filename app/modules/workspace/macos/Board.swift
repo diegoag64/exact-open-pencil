@@ -1287,7 +1287,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var changedLength: NSTextField? {
     didSet { if changedLength == nil { workingSize = nil; workingUnit = nil; clearDecorationPreview() } }
   }
-  private var decorationPicture: (id: String, picture: (NSImage, CGPoint)?)?
+  private var decorationPicture: (id: String, picture: (NSImage, CGPoint)?, box: LabelDraft.Box, selection: LabelSelection?)?
+  private func previewBox(_ id: String) -> LabelDraft.Box? {
+    if decorationPicture?.id == id { return decorationPicture?.box }
+    return markedPreview?.id == id ? markedPreview?.box : nil
+  }
   private var nextDecorationPreview: (toggle: String, value: TypographyValue)?
   private var drawingDecoration = false
   private var decorationGeneration = 0
@@ -1325,9 +1329,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         var request: [String: Any] = ["op": "draftText", "id": id, "revision": state.revision,
           "visit": state.visit, "start": range?.start ?? 0, "end": range?.end ?? 0, key: preview]
         if let range { request["text"] = range.text }
-        struct Draft: Decodable { let images: [Raster] }
         do {
-          let draft: Draft = try await engine.request(request)
+          let draft: LabelDraft = try await engine.request(request)
           guard generation == self.decorationGeneration, self.nextDecorationPreview == nil, !self.closed, !self.busy,
                 self.engine === engine, self.state?.revision == state.revision, self.state?.textTarget == id else { continue }
           var picture: (NSImage, CGPoint)?
@@ -1335,7 +1338,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             guard let pixels = NSImage(data: image.data) else { throw Failure("Invalid decoration preview") }
             picture = (pixels, CGPoint(x: image.dx, y: image.dy))
           }
-          self.decorationPicture = (id, picture)
+          let selection = range.map {
+            LabelSelection(caseStyle: $0.caseStyle, textLink: $0.textLink, caret: draft.caret,
+              offset: $0.offset, anchor: $0.anchor, text: $0.text, axes: draft.box.axes ?? $0.axes, rects: draft.rects)
+          }
+          self.decorationPicture = (id, picture, draft.box, selection)
           self.needsDisplay = true
         } catch {
           if generation == self.decorationGeneration, self.nextDecorationPreview == nil, !self.closed { self.showNotice(error.localizedDescription) }
@@ -3184,7 +3191,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let width = text.size(withAttributes: attributes).width + 12
     var at = CGPoint(x: projected.midX, y: projected.maxY)
     var angle: CGFloat = 0
-    let anchor = markedPreview?.id == layer?.id ? markedPreview?.sizeAnchor : layer?.sizeAnchor
+    let anchor = layer.flatMap { previewBox($0.id)?.sizeAnchor ?? $0.sizeAnchor }
     if let anchor, anchor.count == 3 {
       at = CGPoint(x: projected.minX + anchor[0] * pane.scale, y: projected.minY + anchor[1] * pane.scale)
       angle = anchor[2] * .pi / 180
@@ -3338,7 +3345,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for i in overviewFits.keys where i >= max(1, panes.count) { resetOverview(i) }
     let moving = Set(movable)
     func displayedBox(_ row: Layer) -> CGRect {
-      if let mark = markedPreview, mark.id == row.id { return CGRect(origin: row.box.origin, size: mark.size) }
+      if let box = previewBox(row.id) { return CGRect(origin: row.box.origin, size: box.size) }
       guard let preview, let target = moveTarget, moving.contains(row.id) else { return row.box }
       return row.box.offsetBy(dx: preview.minX - target.x, dy: preview.minY - target.y)
     }
@@ -3368,7 +3375,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
-      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? rangeLink?.selection ?? styleRange ?? selectedText,
+      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = decorationPicture?.selection ?? markedPreview?.selection ?? rangeLink?.selection ?? styleRange ?? selectedText,
          selectedText.axes.count == 6, let context = NSGraphicsContext.current?.cgContext {
         let axes = selectedText.axes
         context.saveGState()
@@ -3395,7 +3402,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let highlighted = hover?.index == index && hover?.id == row.id
           guard highlighted || selection.contains(row.id) else { continue }
           let box = displayedBox(row)
-          let axes = markedPreview?.id == row.id ? markedPreview?.selection.axes : nil
+          let axes = previewBox(row.id)?.axes
           let placement = row.transform(at: box.origin, using: axes)
           if selection.contains(row.id) {
             if selection.count == 1 { sizeLayer = row }

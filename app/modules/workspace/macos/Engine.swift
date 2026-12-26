@@ -528,9 +528,21 @@ struct Checklist: Decodable {
   }
 }
 
+struct LabelDraft: Decodable {
+  struct Box: Decodable {
+    let width, height: CGFloat
+    let axes, sizeAnchor: [CGFloat]?
+    var size: CGSize { CGSize(width: width, height: height) }
+  }
+  let box: Box
+  let caret: LabelSelection.Caret?
+  let rects: [LabelSelection.Highlight]
+  let images: [Raster]
+}
+
 struct LabelPreview {
-  let size: CGSize
-  let sizeAnchor: [CGFloat]?
+  let box: LabelDraft.Box
+  var size: CGSize { box.size }
   let id: String
   let selection: LabelSelection
   let image: Raster?
@@ -941,16 +953,6 @@ private final class Assets: NSObject, WKURLSchemeHandler {
   // and must not be based on pixels from the previous preedit.
   func preview(_ replacement: String, in base: LabelSelection, selected: NSRange,
                state: Snapshot, textSession: String) async throws -> LabelPreview {
-    struct Draft: Decodable {
-      struct Box: Decodable {
-        let width, height: CGFloat
-        let axes, sizeAnchor: [CGFloat]?
-      }
-      let box: Box
-      let caret: LabelSelection.Caret?
-      let rects: [LabelSelection.Highlight]
-      let images: [Raster]
-    }
     guard let id = state.textTarget, base.start >= 0, base.end <= base.text.utf16.count,
           selected.location >= 0, selected.location <= replacement.utf16.count,
           selected.length >= 0, selected.length <= replacement.utf16.count - selected.location
@@ -959,12 +961,11 @@ private final class Assets: NSObject, WKURLSchemeHandler {
       in: NSRange(location: base.start, length: base.end - base.start), with: replacement)
     let change: [String: Any] = ["start": base.start, "end": base.end, "text": replacement]
     let start = base.start + selected.location, end = start + selected.length
-    let draft: Draft = try await request(["op": "draftText", "id": id, "revision": state.revision,
+    let draft: LabelDraft = try await request(["op": "draftText", "id": id, "revision": state.revision,
       "visit": state.visit, "textSession": textSession, "text": text, "changes": [change], "start": start, "end": end])
     let selection = LabelSelection(caseStyle: nil, textLink: nil, caret: draft.caret, offset: end, anchor: start,
       text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects)
-    return LabelPreview(size: CGSize(width: draft.box.width, height: draft.box.height),
-                        sizeAnchor: draft.box.sizeAnchor, id: id, selection: selection, image: draft.images.first)
+    return LabelPreview(box: draft.box, id: id, selection: selection, image: draft.images.first)
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

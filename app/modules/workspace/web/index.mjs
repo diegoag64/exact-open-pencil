@@ -2668,10 +2668,13 @@ class Workspace {
       while (current() && draft.next !== undefined) {
         const input = draft.next;
         delete draft.next;
-        const text = label?.input.value;
+        // Before the first keystroke the textarea is empty while
+        // the full original text is selected on the canvas.
+        const original = label && !label.changed;
+        const text = original ? label.text : label?.input.value;
         const result = await this.ask(worker, { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
-          text, changes: label && labelChanges(label, text), start: label?.input.selectionStart ?? 0,
-          end: label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
+          text, changes: original ? undefined : label && labelChanges(label, text), start: original ? 0 : label?.input.selectionStart ?? 0,
+          end: original ? text.length : label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
         if (!current() || draft.next !== undefined) continue;
         const raster = (await this.decode(result, true)).get(id);
         if (!current() || draft.next !== undefined) {
@@ -2679,7 +2682,7 @@ class Workspace {
           continue;
         }
         draft.raster?.bitmap.close();
-        Object.assign(draft, { ready: true, raster, box: result.box });
+        Object.assign(draft, { ready: true, raster, box: result.box, caret: result.caret, rects: result.rects });
         this.paint();
       }
     } catch (error) {
@@ -4931,12 +4934,12 @@ class Workspace {
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
+    const draft = this.styleDraft?.ready && this.styleDraft.tab === this.active && this.styleDraft.id === this.state.textTarget &&
+      canvas === this.activeCanvas() ? this.styleDraft : this.textSelection?.canvas === canvas ? this.textSelection : null;
     let outlines = [];
     if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
-      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide,
-        this.styleDraft?.ready && this.styleDraft.tab === this.active && this.styleDraft.id === this.state.textTarget &&
-          canvas === this.activeCanvas() ? this.styleDraft : this.textSelection?.canvas === canvas ? this.textSelection : null);
+      outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide, draft);
     }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
@@ -4961,13 +4964,14 @@ class Workspace {
       const row = this.selected();
       ctx.save();
       ctx.translate(row.x, row.y);
-      const draftAxes = this.textSelection.ready && this.textSelection.box?.axes;
+      const range = draft?.label === this.textSelection ? draft : this.textSelection;
+      const draftAxes = range.ready && range.box?.axes;
       ctx.transform(...(draftAxes || this.textSelection.axes));
       ctx.fillStyle = selectionColor;
-      const caret = this.textSelection.caret;
+      const caret = range.caret;
       if (caret && !this.textSelection.caretHidden) ctx.fillRect(caret.x, caret.y0, 1.5 / displayScale, caret.y1 - caret.y0);
       ctx.globalAlpha = 0.3;
-      for (const r of this.textSelection.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
+      for (const r of range.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
     }
     drawSelectionOutlines(ctx, outlines, displayScale, selection.length === 1);

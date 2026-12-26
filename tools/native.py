@@ -1437,6 +1437,7 @@ def verify_case_inspector(product, work):
         result = launch(product, target, "grow-label", "wait:5500", "light")
         assert "native third line caret" in result, result
         assert "native text resizing passed" in result, result
+        assert "native line height preview passed" in result, result
 
     target = work / "bound-size"
     target.mkdir()
