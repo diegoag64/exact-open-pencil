@@ -512,6 +512,33 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("list inspector sets paragraph styles without toggling existing items", () => {
+  const graph = new SceneGraph(ids());
+  const item = { listType: "CHECKLIST", indentation: 2, checked: true };
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A\nB\nC", textAutoResize: "NONE", textParagraphs: [structuredClone(item)],
+  });
+  const doc = bindDocument("lists", graph), writer = doc.attach("writer");
+  const command = (input, start, end) => ({ kind: "formatText", id: node.id, toggle: "listType", input, start, end });
+  reject(writer, command("BULLETS", 0, 2), "invalid");
+  reject(writer, { ...command(1, 0, 0), toggle: "hangingList" }, "invalid");
+  equal(send(writer, command("CHECKLIST", 0, 2)).revision, 0);
+  send(writer, command("ORDERED", 0, 2));
+  equal(node.textParagraphs, [{ listType: "ORDERED", indentation: 2 }]);
+  send(writer, command("UNORDERED", 2, 2));
+  equal(node.textParagraphs[1], { listType: "UNORDERED", indentation: 1 });
+  send(writer, { ...command("CHECKLIST", 0, 0), layer: true });
+  equal(node.textParagraphs.map(p => p.indentation), [2, 1, 1]);
+  send(writer, { ...command(true, 2, 3), toggle: "hangingList" });
+  equal(node.hangingList, true);
+  send(writer, { ...command("NONE", 0, 0), layer: true });
+  equal(node.textParagraphs, []);
+  for (let i = 0; i < 4; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal([node.textParagraphs, node.hangingList], [[item], false]);
+  doc.close();
+});
+
 test("truncation keeps the full text, character styles and explicit line limit", () => {
   const graph = new SceneGraph(ids());
   const runs = [{ start: 1, length: 2, style: { italic: true } }];
@@ -1558,6 +1585,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 44) throw Error("incomplete session suite");
+if (passed.length !== 45) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

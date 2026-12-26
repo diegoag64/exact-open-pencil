@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, listTypeInRange, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -161,7 +161,7 @@ const compositeModes = new Set([
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const textRasterFields = [
-  "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines",
+  "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
   "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
@@ -939,11 +939,12 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
 
 // The panel follows the first selected character. A collapsed range
 // shows the first character of the layer, as in selection-style.ts.
-function caseAt(node, offset) {
+function caseAt(node, offset, start = 0, end = node.text.length) {
   const [shown] = characterStyles(node, offset, offset + 1);
   const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
   const smallCaps = !!tags?.includes("SMCP");
   return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
+    listType: listTypeInRange(node, start, end), hangingList: node.hangingList,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
     textTruncation: node.textTruncation, maxLines: node.maxLines,
     bold: shown.fontWeight >= 700, italic: shown.italic,
@@ -1028,7 +1029,7 @@ async function draftLabel(node, request) {
       const rects = editor.getSelectionRects();
       const offset = start === end ? 0 : start;
       const textLink = textLinkAt(label, offset);
-      const caseStyle = caseAt(label, offset);
+      const caseStyle = caseAt(label, offset, start, end);
       if (!bounds) return { caret, rects, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
@@ -1315,10 +1316,12 @@ export async function dispatch(message, rasterizer) {
         // Replacing the whole buffer after a partial edit must not flatten
         // existing style runs, paragraph overrides or CRLF offsets.
         const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
-        const offset = editor.hasSelection() ? Math.min(editor.caretIndex, editor.state.selectionAnchor) : 0;
+        const anchorIndex = editor.state.selectionAnchor ?? editor.caretIndex;
+        const start = Math.min(editor.caretIndex, anchorIndex);
+        const offset = editor.hasSelection() ? start : 0;
         return { text: node.text, plain, direction: node.textDirection,
-          textLink: textLinkAt(node, offset), caseStyle: caseAt(node, offset),
-          offset: editor.caretIndex, anchor: editor.state.selectionAnchor ?? editor.caretIndex,
+          textLink: textLinkAt(node, offset), caseStyle: caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
+          offset: editor.caretIndex, anchor: anchorIndex,
           caret: editor.hasSelection() ? null : editor.getCaretRect(),
           rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };
       } finally {

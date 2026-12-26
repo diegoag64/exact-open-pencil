@@ -17342,6 +17342,25 @@ async function replaceLabel(browser, engine, preview = false) {
         start();
         const reopenedTasks = await ask({ op: "open", name: "Done.fig", data: checked.data });
         if (!same(boxes(done), boxes(reopenedTasks))) throw Error("Reopened checkbox changed");
+        const selectTasks = () => ask({ intent: { kind: "select", ids: [tasksId] } });
+        const paragraph = async (start, end) => (await ask({ op: "selectText", id: tasksId,
+          position: { motion: "retain", anchor: end, offset: start, extend: true } })).caseStyle.listType;
+        if ((await selectTasks()).listType !== null || await paragraph(0, 9) !== "CHECKLIST" ||
+            await paragraph(9, 9) !== "NONE") throw Error("Mixed paragraphs or newline boundary");
+        const number = { ...tick, toggle: "listType", input: "ORDERED", layer: true };
+        const numbered = await ask({ intent: number });
+        if (numbered.listType !== "ORDERED" || same(boxes(numbered), boxes(done)))
+          throw Error("Numbered list did not repaint");
+        const hanging = await ask({ intent: { ...tick, toggle: "hangingList", input: true } });
+        if (!hanging.hangingList || same(boxes(numbered), boxes(hanging))) throw Error("Hanging list did not repaint");
+        const savedTasks = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const reopenedList = await ask({ op: "open", name: "List.fig", data: savedTasks.data });
+        const listState = await selectTasks();
+        if (!listState.hangingList || listState.listType !== "ORDERED" || !same(boxes(hanging), boxes(reopenedList)))
+          throw Error("Reopened list mismatch " + JSON.stringify([listState.listType, listState.hangingList]));
         worker.terminate();
         start();
         const short = await ask({ op: "open", name: "Short.fig", data: new Uint8Array(truncated).buffer });

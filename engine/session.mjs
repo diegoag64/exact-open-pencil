@@ -17,6 +17,7 @@ export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTA
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
+  ["hangingList", "Change hanging lists"],
   ["textTruncation", "Change text truncation"],
   ["maxLines", "Change maxLines"],
   ["textAlignHorizontal", "Change text alignment"],
@@ -25,6 +26,8 @@ const boxTitles = new Map([
   ["leadingTrim", "Change vertical trim"],
 ]);
 const panelChoices = new Map([
+  ["hangingList", [true, false]],
+  ["listType", ["NONE", "UNORDERED", "ORDERED", "CHECKLIST"]],
   ["textTruncation", ["DISABLED", "ENDING"]],
   ["face", ["BOLD", "ITALIC"]],
   ["textDirection", ["AUTO", "LTR", "RTL"]],
@@ -79,10 +82,26 @@ export function textRange(value, start, end) {
   return [start, end].every(i => i === value.length || segments.containing(i)?.index === i);
 }
 
+// A selected newline belongs to the preceding paragraph. A caret
+// just after it belongs to the next (Vue text-edit/paragraphs.ts).
+export function listTypeInRange({ text, textParagraphs }, start, end) {
+  const first = paragraphIndexAt(text, start);
+  const last = end > start ? paragraphIndexAt(text, end - 1) : first;
+  const type = paragraphStyleAt(textParagraphs, first).listType;
+  for (let i = first + 1; i <= last; i++)
+    if (paragraphStyleAt(textParagraphs, i).listType !== type) return null;
+  return type;
+}
+
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
   if (panelProperty(toggle)) {
+    if (toggle === "listType") {
+      const textParagraphs = paragraphStylesInRange(node.textParagraphs, node.text,
+        layer ? 0 : start, layer ? node.text.length : end, style => withListType(style, input));
+      return isEqual(node.textParagraphs, textParagraphs) ? null : { textParagraphs };
+    }
     // Box properties apply to the whole layer even when text is selected.
     if (boxTitles.has(toggle))
       return node[toggle] === input ? null : { [toggle]: input };
@@ -138,17 +157,7 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
   if (toggle === "numbers" || toggle === "bullets") {
     const { text, textParagraphs } = node;
     const type = toggle === "numbers" ? "ORDERED" : "UNORDERED";
-    // As in Vue text-edit/paragraphs.ts, a selected newline belongs to
-    // the preceding paragraph. A caret just after it belongs to the next.
-    const first = paragraphIndexAt(text, start);
-    const last = end > start ? paragraphIndexAt(text, end - 1) : first;
-    let target = "NONE";
-    for (let i = first; i <= last; i++) {
-      if (paragraphStyleAt(textParagraphs, i).listType !== type) {
-        target = type;
-        break;
-      }
-    }
+    const target = listTypeInRange(node, start, end) === type ? "NONE" : type;
     return { textParagraphs: paragraphStylesInRange(textParagraphs, text, start, end, style => withListType(style, target)) };
   }
   const offers = (weight, italic) => fontManager.offersFace(node.fontFamily, weight, italic);
@@ -378,7 +387,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
             return valid &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
-              textRange(node.text, start, end) ? null : "invalid";
+              (toggle === "listType" ? validOffsets : textRange)(node.text, start, end) ? null : "invalid";
           }
           if (toggle === "link")
             // The FIG writer cannot encode embedded NULs. Check that the
@@ -555,6 +564,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         break;
       case "formatText": {
         let title = "Toggle " + intent.toggle;
+        if (intent.toggle === "listType") title = "Change list style";
         if (intent.toggle === "face") title = intent.input === "BOLD" ? "Change font weight" : "Toggle italic";
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
         if (intent.toggle === "decorationColor") title = "Change decoration color";
