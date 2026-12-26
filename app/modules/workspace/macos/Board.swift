@@ -2527,7 +2527,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
 
   override func keyDown(with event: NSEvent) {
-    if moveLabel(event) { return }
+    if editLabelKey(event) || moveLabel(event) { return }
     if event.keyCode == 53, requestingText || selectedText != nil {
       clearSelectedText()
       if let state { showRevision(state) }
@@ -2617,6 +2617,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     case history(String)
   }
   private var labelEdits = [LabelEdit]()
+  private func editLabelKey(_ event: NSEvent) -> Bool {
+    guard canReplaceText, let id = state?.textTarget, let engine else { return false }
+    let flags = event.modifierFlags
+    switch event.keyCode {
+    case 36, 76:
+      guard flags.isDisjoint(with: [.command, .control, .option]) else { return false }
+      requestLabelSelection(id, engine: engine, edit: .replace("\n"))
+    case 51, 117:
+      let forward = event.keyCode == 117
+      if !flags.isDisjoint(with: [.command, .control]) {
+        requestLabelSelection(id, engine: engine, edit: .move(forward ? "end" : "start", true))
+      } else if flags.contains(.option) {
+        requestLabelSelection(id, engine: engine, edit: .move(forward ? "wordRight" : "wordLeft", true))
+      }
+      requestLabelSelection(id, engine: engine, edit: .move(forward ? "forward" : "backward", true))
+      requestLabelSelection(id, engine: engine, edit: .replace(""))
+    default: return false
+    }
+    return true
+  }
   private func moveLabel(_ event: NSEvent) -> Bool {
     guard requestingText || selectedText != nil, !closed, window?.firstResponder === self,
           window?.attachedSheet == nil, let id = state?.textTarget, let engine else { return false }
@@ -2669,6 +2689,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         guard state.textTarget == id else { return }
         if let range = current, case .replace(let replacement) = labelEdits.first {
           labelEdits.removeFirst()
+          if range.start == range.end && replacement.isEmpty { continue }
           try await submit(["kind": "replaceText", "id": id, "start": range.start,
                             "end": range.end, "text": replacement])
           guard !closed, let updated = self.state, updated.textTarget == id else { return }

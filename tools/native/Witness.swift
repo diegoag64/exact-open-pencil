@@ -525,6 +525,47 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "delete-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Keycap" })?.id else { throw Failure("No keycap") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Delete focus") }
+          @MainActor func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func check(_ text: String, _ offset: Int, _ revision: Int) async throws {
+            try await settle()
+            guard selectedText?.text == text, selectedText?.offset == offset, selectedText?.anchor == offset,
+                  state?.revision == revision else { throw Failure("Delete revision \(revision) got \(selectedText?.text ?? "-")") }
+          }
+          key(36)
+          key(123)
+          key(51)
+          try await check("1️⃣ Step", 0, 0)
+          key(117)
+          try await check(" Step", 0, 1)
+          history("undo")
+          try await settle()
+          key(36)
+          key(123)
+          key(124)
+          key(51)
+          try await check(" Step", 0, 3)
+          key(119)
+          key(51, .option)
+          try await check(" ", 1, 4)
+          key(36)
+          try await check(" \n", 2, 5)
+          key(51)
+          try await check(" ", 1, 6)
+          key(123, .shift)
+          key(117)
+          try await check("", 0, 7)
+          print("native label deletion passed")
+          return
+        }
         if trial == "clipboard-label" {
           guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("No label") }
           apply(["kind": "select", "ids": [id]])

@@ -922,6 +922,14 @@ function moveText(editor, text, position, allowRange = false) {
   editor.state.cursor = offset;
   editor.state.selectionAnchor = anchor;
   if (allowRange && motion === "retain") return;
+  if (allowRange && (motion === "backward" || motion === "forward")) {
+    // Deletion follows logical order even in right-to-left paragraphs.
+    if (offset === anchor) {
+      if ((motion === "forward") === (editor.state.textDirection === "RTL")) editor.moveLeft(true);
+      else editor.moveRight(true);
+    }
+    return;
+  }
   switch (motion) {
     case "left": editor.moveLeft(extend); break;
     case "right": editor.moveRight(extend); break;
