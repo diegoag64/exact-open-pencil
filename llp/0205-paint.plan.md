@@ -279,7 +279,7 @@
 
 [Distort frames and groups with their contents](../evidence/0205.md#distort-frames-and-groups-with-their-contents) checks outlines, nesting and contents that cannot be drawn.
 
-[Distort text and auto layout](../evidence/0205.md#distort-text-and-auto-layout) checks missing fonts and that other layers stay in place.
+[Distort text and auto layout](../evidence/0205.md#distort-text-and-auto-layout) checks missing fonts and that other layers stay in place, including saved text heights after visiting a page with another font weight.
 
 [Draw 69 layer effects with default settings](../evidence/0205.md#draw-69-layer-effects-with-default-settings) checks known colors, order and that every listed effect draws.
 
