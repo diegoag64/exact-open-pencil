@@ -1933,6 +1933,38 @@ extension Board {
                 abs(layerPaint.b - 1) < 0.000001 else { throw Failure("HSB changed layer \(String(describing: state?.decorationColor))") }
           guard selectedText?.caseStyle?.decorationColor?.a == 0.5 else { throw Failure("HSB opacity") }
           print("native decoration formats passed")
+          guard !sampleButton.isHidden, sampleButton.isEnabled, sampleButton.image != nil,
+                sampleButton.toolTip == "Pick a color from the canvas" else { throw Failure("Sample control") }
+          sampleButton.performClick(nil)
+          guard sampleToken != nil else { throw Failure("Sample activation") }
+          cancelOperation(nil)
+          try await checkRange(60, 2, "TITLE")
+          guard sampleToken == nil else { throw Failure("Cancel sample") }
+          @MainActor func sampleWhite() async throws {
+            sampleButton.performClick(nil)
+            let pane = panes.isEmpty ? singlePane : panes[state?.activePane ?? 0]
+            let point = CGPoint(x: pane.origin.x + 80 * pane.scale, y: pane.origin.y + 90 * pane.scale)
+            guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+              modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+              eventNumber: 0, clickCount: 1, pressure: 1) else { throw Failure("Sample event") }
+            mouseDown(with: event)
+            for _ in 0..<200 where samplingPoint { try await Task.sleep(nanoseconds: 10_000_000) }
+            guard sampleToken == nil else { throw Failure("Sample timeout") }
+          }
+          try await sampleWhite()
+          try await checkRange(61, 2, "TITLE")
+          guard colorHex.stringValue == "FFFFFF", selectedText?.caseStyle?.decorationColor?.a == 0.5,
+                state?.decorationColor?.r == 0 else { throw Failure("Sample range") }
+          clearSelectedText()
+          try await check(61, "TITLE", 3)
+          if sampleButton.isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+          try await sampleWhite()
+          try await check(62, "TITLE", 3)
+          guard colorHex.stringValue == "FFFFFF", state?.decorationColor?.a == 0.5 else { throw Failure("Sample layer") }
+          history("undo")
+          try await check(63, "TITLE", 3)
+          guard colorHex.stringValue == "00FFFF" else { throw Failure("Undo sample") }
+          print("native decoration sample passed")
           return
         }
         if trial == "small-caps-menu" {

@@ -40,6 +40,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     themedContent?.appearance = scheme
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
+    cancelPaintSample()
     resetCaretBlink()
     clearHover()
     hand = false
@@ -388,6 +389,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
+      cancelPaintSample()
       // A selection or camera reply invalidates the outline, but the
       // pointer can stay in place until the next modifier change.
       clearHover(resetPointer: oldValue?.page != state?.page || oldValue?.visit != state?.visit ||
@@ -400,6 +402,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var requestingText = false
   private var selectedText: LabelSelection? {
     didSet {
+      cancelPaintSample()
       if (oldValue == nil) != (selectedText == nil) { needsLayout = true }
       inspectTypography()
       resetCaretBlink()
@@ -611,6 +614,52 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let colorSwatch = DecorationButton()
   private let channels = (0..<4).map { _ in StyleField() }
   private let channelLabels = ["R", "G", "B", "%"].map { NSTextField(labelWithString: $0) }
+  private let sampleButton = DecorationButton()
+  private var sampleToken: UUID?
+  private var samplingPoint = false
+  private func cancelPaintSample() {
+    guard sampleToken != nil else { return }
+    sampleToken = nil
+    samplingPoint = false
+    sampleButton.state = .off
+    window?.invalidateCursorRects(for: self)
+  }
+  @objc private func togglePaintSample(_ sender: NSButton) {
+    if sampleToken != nil { cancelPaintSample(); return }
+    guard !sender.isHidden, sender.isEnabled, !busy, shownColor != nil,
+          window?.makeFirstResponder(self) == true else { sender.state = .off; return }
+    clearHover()
+    sampleToken = UUID()
+    sender.state = .on
+    window?.invalidateCursorRects(for: self)
+  }
+  private func samplePaint(at point: CGPoint) -> Bool {
+    guard let token = sampleToken, let state, let engine, let id = state.textTarget,
+          let color = shownColor else { return false }
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    let index = state.activePane ?? 0
+    guard surfaces.indices.contains(index), surfaces[index].bounds.contains(point) else {
+      cancelPaintSample()
+      return false
+    }
+    if samplingPoint || busy { return true }
+    let pane = surfaces[index], delta = displayedPan(in: index)
+    let x = (point.x - pane.origin.x - delta.x) / pane.scale
+    let y = (point.y - pane.origin.y - delta.y) / pane.scale
+    samplingPoint = true
+    Task { @MainActor [weak self] in
+      struct Sample: Decodable { let color: DecorationColor? }
+      let result: Sample? = try? await engine.request(["op": "sampleColor", "revision": state.revision,
+        "page": state.page, "visit": state.visit, "x": x, "y": y, "scale": pane.scale])
+      guard let self, self.sampleToken == token else { return }
+      self.cancelPaintSample()
+      guard !self.closed, !self.busy, self.engine === engine, self.window?.firstResponder === self,
+            let pixel = result?.color, self.shownColor == color else { return }
+      let paint = DecorationColor(r: pixel.r, g: pixel.g, b: pixel.b, a: color.a)
+      if paint != color { self.applyTypography("decorationColor", .color(paint), id: id) }
+    }
+    return true
+  }
   private let channelMenu = CaseMenu(frame: .zero, pullsDown: false)
   private var channelFormat = "rgb"
   private var pickerNames: [String] = []
@@ -621,6 +670,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func configurePicker(_ names: [String]) {
     guard names.count >= 9 else { return }
     pickerNames = names
+    if names.count > 11 {
+      sampleButton.toolTip = names[11]
+      sampleButton.setAccessibilityLabel(names[11])
+    }
     colorSwatch.setAccessibilityLabel(names[0])
     colorSwatch.toolTip = names[0]
     updateChannelLabels()
@@ -643,6 +696,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   @objc private func showChannels(_ sender: NSButton) {
     guard sender.isEnabled, !sender.isHidden, let id = state?.textTarget, shownColor != nil else { return }
+    cancelPaintSample()
     channelTarget = channelTarget == id ? nil : id
     needsLayout = true
   }
@@ -1002,6 +1056,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       field.keepsSelection = selectedText != nil || measuringLabel
       field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeColorField === field) && pendingColor == nil
     }
+    sampleButton.keepsSelection = caseMenu.keepsSelection
+    sampleButton.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil && !busy
+    if !sampleButton.isEnabled { cancelPaintSample() }
     channelMenu.keepsSelection = caseMenu.keepsSelection
     channelMenu.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil
     colorSwatch.keepsSelection = caseMenu.keepsSelection
@@ -1528,6 +1585,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].baseWritingDirection = .leftToRight
       addSubview(lengthFields[i])
     }
+    sampleButton.setButtonType(.toggle)
+    sampleButton.bezelStyle = .regularSquare
+    sampleButton.title = ""
+    sampleButton.image = NSImage(systemSymbolName: "eyedropper", accessibilityDescription: nil)
+    sampleButton.target = self
+    sampleButton.action = #selector(togglePaintSample(_:))
+    addSubview(sampleButton)
     channelMenu.addItems(withTitles: ["RGB", "HSL", "HSB"])
     channelMenu.setAccessibilityLabel("RGB / HSL / HSB")
     channelMenu.target = self
@@ -1655,7 +1719,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     skipInk.nextKeyView = colorSwatch
     colorSwatch.nextKeyView = colorHex
     colorHex.nextKeyView = channelMenu
-    channelMenu.nextKeyView = channels[0]
+    channelMenu.nextKeyView = sampleButton
+    sampleButton.nextKeyView = channels[0]
     for (i, field) in channels.enumerated() {
       field.nextKeyView = i < 3 ? channels[i + 1] : colorToggle
     }
@@ -1910,7 +1975,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    if let cursor = navigationCursor {
+    if sampleToken != nil {
+      let surfaces = panes.isEmpty ? [singlePane] : panes
+      let index = state?.activePane ?? 0
+      if surfaces.indices.contains(index) { addCursorRect(surfaces[index].bounds, cursor: .crosshair) }
+    } else if let cursor = navigationCursor {
       for pane in panes.isEmpty ? [singlePane] : panes {
         addCursorRect(pane.bounds, cursor: cursor)
       }
@@ -1963,6 +2032,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorSwatch.isHidden = !showColor || colorSwatch.layer?.backgroundColor == nil
     colorHex.isHidden = colorSwatch.isHidden
     if colorSwatch.isHidden || channelTarget != state?.textTarget { channelTarget = nil }
+    sampleButton.isHidden = channelTarget == nil
     channelMenu.isHidden = channelTarget == nil
     for i in channels.indices {
       channels[i].isHidden = channelTarget == nil
@@ -2040,7 +2110,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                 width: colorSwatch.isHidden ? 136 : 112, height: 22)
       colorHex.frame = colorValue.frame
       colorToggle.frame = CGRect(x: left + (rtl ? 0 : 142), y: colorTop + shift + 19, width: 28, height: 28)
-      channelMenu.frame = CGRect(x: left - 3, y: colorTop + shift + 47, width: 176, height: 26)
+      channelMenu.frame = CGRect(x: left + (rtl ? 29 : -3), y: colorTop + shift + 47, width: 144, height: 26)
+      sampleButton.frame = CGRect(x: left + (rtl ? 0 : 144), y: colorTop + shift + 48, width: 26, height: 24)
       for i in channels.indices {
         let x = left + CGFloat(i * 44)
         channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 74, width: 40, height: 16)
@@ -3634,6 +3705,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func keyDown(with event: NSEvent) {
+    if sampleToken != nil {
+      cancelPaintSample()
+      if event.keyCode == 53 { return }
+    }
     if hasMarkedText() {
       if event.keyCode == 53 {
         discardPreview()
@@ -4479,6 +4554,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    if !secondary && samplePaint(at: convert(event.locationInWindow, from: nil)) { return }
+    cancelPaintSample()
     labelDrag = nil
     finishMarkedInput()
     if !secondary, placeLabelCaret(event) { return }
@@ -5047,6 +5124,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    if sampleToken != nil { cancelPaintSample(); return }
     labelDrag = nil
     let endingZoom = toolZoom != nil
     if endingZoom {
