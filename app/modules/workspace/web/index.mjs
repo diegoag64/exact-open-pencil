@@ -12,7 +12,7 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
@@ -861,8 +861,8 @@ class Workspace {
           </div>
           <div class="underline-options" hidden>
             <label><span></span><select data-property="decoration-style"></select></label>
-            <div class="underline-length"><span></span><select data-property="textDecorationThickness"></select></div>
-            <div class="underline-length"><span></span><select data-property="textUnderlineOffset"></select></div>
+            <div class="underline-length"><label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false"></label><select data-property="textDecorationThickness"></select></div>
+            <div class="underline-length"><label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false"></label><select data-property="textUnderlineOffset"></select></div>
             <button type="button" role="switch" aria-checked="false" data-property="decoration-skip-ink"></button>
           </div>
           <output role="status"></output>
@@ -1034,13 +1034,14 @@ class Workspace {
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthModes, this.skipInk];
+    this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
         // WebKit blurs a button on mouse down. Keep the editor active
         // until the click, but let a native popup take focus.
-        if (control.matches("select")) control.focus({ preventScroll: true });
+        if (control.matches("select,input")) control.focus({ preventScroll: true });
         else event.preventDefault();
       };
       control.onkeydown = event => {
@@ -1072,6 +1073,8 @@ class Workspace {
       const format = { kind: "formatText", id, toggle, layer: true, start: 0, end: 0, input };
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
+      // Another relative entry can start before the worker replies.
+      if (this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
@@ -1083,6 +1086,54 @@ class Workspace {
       const fixed = Math.round(style.automaticUnderline[metric] * 100) / 100;
       applyStyle(mode.dataset.property, mode.value === "AUTO" ? null : fixed);
     };
+    this.lengthInputs.forEach((field, i) => {
+      const key = this.lengthModes[i].dataset.property;
+      const min = i ? -1000 : 0;
+      field.onfocus = () => {
+        const style = this.textSelection?.caseStyle ?? this.state;
+        const current = field.lengthValue ?? Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100;
+        this.lengthDraft = { field, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        field.value = String(current);
+        field.select();
+      };
+      field.oninput = () => {
+        if (this.lengthDraft?.field === field) this.lengthDraft.changed = true;
+      };
+      field.onkeydown = event => {
+        const draft = this.lengthDraft;
+        if (draft?.field !== field || event.isComposing) return;
+        if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          const parsed = evaluateNumberExpression(field.value, draft);
+          field.value = String(stepNumberValue(parsed.ok ? parsed.value : draft.current,
+            event.key === "ArrowUp" ? 1 : -1, 0.5, event, min));
+          draft.changed = true;
+        } else if (event.key === "Escape" || event.key === "Enter") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") draft.changed = false;
+          else if (this.textSelection) this.textSelection.decorationEnter = true;
+          if (this.textSelection) this.textSelection.input.focus({ preventScroll: true });
+          else field.blur();
+        }
+      };
+      const leave = field.onblur;
+      field.onblur = event => {
+        const draft = this.lengthDraft;
+        if (draft?.field === field) {
+          this.lengthDraft = null;
+          const parsed = evaluateNumberExpression(field.value, draft);
+          if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
+              draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
+            const value = normalizeNumberValue(Math.max(min, parsed.value));
+            if (value !== draft.current) applyStyle(key, value);
+          }
+          this.inspectTypography();
+        }
+        leave(event);
+      };
+    });
     this.skipInk.onclick = () => {
       const checked = this.skipInk.getAttribute("aria-checked") !== "true";
       applyStyle("decorationSkipInk", checked);
@@ -2196,6 +2247,7 @@ class Workspace {
       if (this.afterEdit?.[0] === "tour") followUp = this.afterEdit;
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
+      this.activeFormat = null;
       this.pendingEdits.length = 0;
       this.tickingCanvas = null;
       this.queuedMove = false;
@@ -2302,7 +2354,7 @@ class Workspace {
     this.skipInk.textContent = skipInk;
     const lengths = underlineLengthLabels[code];
     this.lengthModes.forEach((mode, i) => {
-      mode.previousElementSibling.textContent = lengths[i * 2];
+      mode.previousElementSibling.querySelector("span").textContent = lengths[i * 2];
       mode.setAttribute("aria-label", lengths[i * 2 + 1]);
       mode.replaceChildren(new Option(lengths[4], "AUTO"), new Option(lengths[5], "FIXED"));
     });
@@ -2571,6 +2623,7 @@ class Workspace {
     }
     const endsText = ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
       "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name);
+    if ((name === "saveCopy" || endsText) && this.lengthDraft) this.lengthDraft.field.blur();
     if ((name === "saveCopy" || endsText) && this.textSelection?.linking) {
       this.endRangeLink();
       if (this.textSelection?.linking) return;
@@ -3173,6 +3226,7 @@ class Workspace {
       intent,
     };
     if (tab.missingImages) message.missingImages = tab.missingImages;
+    if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
     const state = await this.ask(this.worker, message);
     delete tab.missingImages;
     let images, decodeError;
@@ -3206,6 +3260,7 @@ class Workspace {
         delete tab.anchors[this.state.activePane ?? 0];
     }
     if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
+    this.activeFormat = null;
     if (intent === this.pendingMove?.move) this.pendingMove = null;
     // A new or transferred guide is appended. A move within its owner
     // retains the same index, even if its coordinate did not change.
@@ -3441,8 +3496,11 @@ class Workspace {
     if (this.caseGroup.hidden) return;
     for (const button of this.decorationButtons)
       button.setAttribute("aria-pressed", String(style.textDecoration === button.value));
-    const pending = toggle => this.pendingEdits.findLast(edit =>
-      edit.format?.toggle === toggle && edit.format.id === state.textTarget)?.format.input;
+    const pending = toggle => {
+      const matches = format => format?.toggle === toggle && format.id === state.textTarget;
+      const last = this.pendingEdits.findLast(edit => matches(edit.format))?.format;
+      return last ? last.input : matches(this.activeFormat) ? this.activeFormat.input : undefined;
+    };
     this.caseSelect.value = pending("case") ?? style.textCase;
     this.underlineStyle.value = pending("decorationStyle") ?? style.textDecorationStyle;
     for (const mode of this.lengthModes) {
@@ -3450,6 +3508,10 @@ class Workspace {
       const queued = pending(key);
       const value = queued === undefined ? style[key] : queued;
       mode.value = value == null ? "AUTO" : "FIXED";
+      const field = mode.previousElementSibling.querySelector("input");
+      field.lengthValue = value;
+      if (this.lengthDraft?.field !== field)
+        field.value = value == null ? mode.options[0].text : normalizeNumberValue(value) + " px";
     }
     this.skipInk.setAttribute("aria-checked", String(pending("decorationSkipInk") ?? style.textDecorationSkipInk));
     for (const option of this.caseSelect.options) {
@@ -4155,7 +4217,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field);
+    return this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;

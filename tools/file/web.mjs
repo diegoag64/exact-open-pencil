@@ -17851,6 +17851,93 @@ async function saveDecoration(tab, engine, revision, name) {
   await (await pending).saveAs(capture + "/overlap-" + engine + "-" + name + ".fig");
 }
 
+async function labelUnderlineNumbers(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const thickness = tab.getByRole("textbox", { name: "Thickness", exact: true });
+    const offset = tab.getByRole("textbox", { name: "Offset", exact: true });
+    const ink = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      return Array.from({ length: 19 }, (_, row) =>
+        ctx.getImageData(e + 14, f + 39 + row, 95, 1).data.filter((v, i) => i % 4 === 0 && v < 128).length);
+    });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    assert.equal(await thickness.inputValue(), "Auto");
+    await thickness.focus();
+    assert.equal(await thickness.inputValue(), "2.19");
+    await thickness.fill("7");
+    await thickness.press("Escape");
+    await ready(1);
+    assert.equal(await thickness.inputValue(), "Auto");
+    await thickness.fill("1/0");
+    await thickness.press("Enter");
+    await ready(1);
+    assert.equal(await thickness.inputValue(), "Auto");
+    await thickness.fill("2*3");
+    await thickness.press("Enter");
+    await ready(2);
+    assert.equal(await thickness.inputValue(), "6 px");
+    const thick = await ink();
+    await offset.fill("-1");
+    await offset.press("ArrowDown");
+    await offset.press("Tab");
+    await ready(3);
+    assert.equal(await offset.inputValue(), "-1.5 px");
+    const moved = await ink();
+    assert.deepEqual(thick.slice(9, 15), [95, 95, 95, 95, 95, 93]);
+    assert.deepEqual(moved.slice(9, 15), [0, 0, 0, 0, 0, 0]);
+    console.log(engine, "custom underline", thick.slice(9, 15), moved.slice(9, 15));
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    assert.deepEqual(await ink(), thick);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await thickness.focus();
+    await thickness.fill("/2");
+    await tab.keyboard.down("Enter");
+    await ready(5);
+    await tab.keyboard.down("Enter");
+    await tab.keyboard.up("Enter");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.waitForFunction(el => el.value === "3 px", await thickness.elementHandle());
+    await offset.focus();
+    await offset.fill("5");
+    await offset.press("Escape");
+    await input.waitFor();
+    await tab.keyboard.press("Escape");
+    await ready(5);
+    assert.equal(await thickness.inputValue(), "6 px");
+    assert.equal(await offset.inputValue(), "Auto");
+    await thickness.fill("-2");
+    await thickness.press("Enter");
+    await ready(6);
+    assert.equal(await thickness.inputValue(), "0 px");
+    await offset.fill("3.5");
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="7"][aria-busy="false"]').waitFor();
+    assert.equal(await offset.inputValue(), "3.5 px");
+    await thickness.evaluate(field => {
+      for (const value of ["4", "*2"]) {
+        field.focus();
+        field.value = value;
+        field.dispatchEvent(new Event("input"));
+        field.blur();
+      }
+    });
+    await ready(9);
+    assert.equal(await thickness.inputValue(), "8 px");
+    console.log(engine, "typed thickness and offset, cancel, step, undo, range, save and queued expression");
+  }, { persistent: true });
+}
+
 async function labelUnderlineLengths(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20481,6 +20568,7 @@ async function paintOverlap(browser, engine) {
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
   await labelUnderlineLengths(browser, engine);
+  await labelUnderlineNumbers(browser, engine);
   await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);

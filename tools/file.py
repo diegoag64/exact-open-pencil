@@ -37,6 +37,7 @@ def bundle_web_helpers(folder):
                     "--outfile=" + str(folder / "text-input.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { nextGraphemeBoundary, previousGraphemeBoundary } from "./packages/core/src/text/graphemes.ts";'
                           b'export { paragraphIndexAt, paragraphStylesAfterEdit } from "./packages/scene-graph/src/text/paragraphs.ts";'
+                          b'export { evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./packages/vue/src/controls/number-expression/evaluate.ts";'
                           b'export { linkFromInput } from "./packages/core/src/text/links.ts";'
                           b'export { resolveTextDirection } from "./packages/scene-graph/src/text/direction.ts";'))
     # Settings counts and clears the fonts that the document workers keep.
