@@ -18281,6 +18281,7 @@ async function labelPaintTracks(browser, engine) {
     await slider("Lightness").press("End");
     await ready(4);
     assert.equal(await hex.inputValue(), "FFFFFF");
+    await slider("Saturation").press("End");
     await slider("Lightness").click();
     await ready(5);
     assert.equal(await hex.inputValue(), "00FFFF");
@@ -18313,6 +18314,7 @@ async function labelPaintTracks(browser, engine) {
     await tab.keyboard.press("Escape");
     await tab.mouse.up();
     assert.equal(await brightness.inputValue(), "0");
+    await slider("Saturation").press("End");
     await brightness.click();
     await ready(9);
     assert.equal(await hex.inputValue(), "008080");
@@ -18329,7 +18331,7 @@ async function labelPaintTracks(browser, engine) {
     await slider("Saturation").press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
-    console.log(engine, "lightness through white, brightness through black, saturation through gray, Undo and held Escape");
+    console.log(engine, "independent sliders through white and black, saturation through gray, Undo and held Escape");
   });
 }
 

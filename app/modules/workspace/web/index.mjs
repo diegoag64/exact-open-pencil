@@ -1121,7 +1121,7 @@ class Workspace {
     this.paintFormat.onchange = () => {
       // End the old channel draft before relabeling its input.
       this.paintFormat.focus({ preventScroll: true });
-      this.trackEdit = null;
+      for (const slider of this.modelSliders) slider.edit = null;
       this.inspectTypography();
       this.placePicker();
     };
@@ -1188,7 +1188,7 @@ class Workspace {
     trigger.onclick = () => {
       if (picker.matches(":popover-open")) return picker.hidePopover();
       if (!this.shownPaint) return;
-      this.trackEdit = null;
+      for (const slider of this.modelSliders) slider.edit = null;
       this.areaPoint = null;
       this.areaHue = paintHSB(this.shownPaint).h;
       this.syncArea(this.shownPaint);
@@ -1209,13 +1209,13 @@ class Workspace {
         if (slider === this.alpha) return { ...color, a: slider.valueAsNumber / 100 };
         // Reka retains the native channel values on a slider's own
         // updates. RGB loses hue at gray and saturation at black.
-        const base = this.trackEdit?.slider === slider ? this.trackEdit.model : paintChannels(color, this.paintFormat.value);
+        const base = slider.edit?.model ?? paintChannels(color, this.paintFormat.value);
         const model = { ...base, [slider.dataset.axis]: slider.valueAsNumber, alpha: color.a };
         const rgb = convertToRgb(model);
         const paint = rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
         const edit = { slider, model, hex: colorToHexRaw(paint) };
         if (this.styleDraft?.field === slider) this.styleDraft.track = edit;
-        else this.trackEdit = edit;
+        else slider.edit = edit;
         return paint;
       };
       // Keep a press out of history until release. Own the pointer so
@@ -1240,7 +1240,7 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== slider) return;
         this.styleDraft = null;
-        if (commit && draft.track) this.trackEdit = draft.track;
+        if (commit && draft.track) slider.edit = draft.track;
         if (!commit) {
           this.areaHue = draft.areaHue;
           this.areaPoint = draft.areaPoint;
@@ -3921,11 +3921,12 @@ class Workspace {
     if (this.paintTracks.hidden || !color) return;
     const [, , , , , , saturation, brightness, lightness, hslHint, hsbHint] = labels;
     this.paintTracks.lastElementChild.textContent = format === "hsl" ? hslHint : hsbHint;
-    const retained = this.trackEdit?.hex === colorToHexRaw(color) ? this.trackEdit : null;
-    if (this.styleDraft?.pointer == null) this.trackEdit = retained;
-    const edit = this.styleDraft?.track ?? retained;
+    const hex = colorToHexRaw(color);
     this.modelSliders.forEach((slider, i) => {
-      const native = edit?.slider === slider ? edit.model : model;
+      const retained = slider.edit?.hex === hex ? slider.edit : null;
+      if (this.styleDraft?.pointer == null) slider.edit = retained;
+      const draft = this.styleDraft?.track;
+      const native = draft?.slider === slider ? draft.model : retained?.model ?? model;
       const axis = format[i + 1];
       const channel = axis === "s" ? "saturation" : axis === "l" ? "lightness" : "brightness";
       slider.dataset.axis = axis;
