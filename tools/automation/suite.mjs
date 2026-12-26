@@ -264,6 +264,8 @@ test("live HTTP rejects bad framing and credentials without side effects", () =>
     rpcRefusal(await http(url, create, { auth }), 403, create.id, "invalid_credential", -32000);
   }
   rpcRefusal(await http(url, create, { auth: "Bearer read" }), 403, create.id, "forbidden", -32000);
+  rpcRefusal(await http(url, { ...create, method: "tools/unknown" }), 200, create.id, "invalid_usage", -32601);
+  rpcRefusal(await http(url, rpc("tools/call", {})), 200, "witness", "invalid_usage", -32602);
   rpcRefusal(await http(url, "{"), 400, null, "invalid_json", -32700);
   for (const [body, id] of [[{ ...create, jsonrpc: "1.0" }, create.id], [{ ...create, id: undefined }, null],
     [{ ...create, id: {} }, null], [{ ...create, params: "bad" }, create.id]]) {

@@ -53,7 +53,11 @@ async function handle(request, response, host, target) {
   const code = error.code;
   if (["wrong_origin", "invalid_credential", "forbidden", "wrong_session"].includes(code))
     return refuse(response, 403, id, -32000, code);
-  return refuse(response, 200, id, code === "invalid_usage" ? -32602 : -32000, code);
+  if (code === "invalid_usage") {
+    const knownMethod = ["tools/list", "tools/call"].includes(envelope.method);
+    return refuse(response, 200, id, knownMethod ? -32602 : -32601, code);
+  }
+  return refuse(response, 200, id, -32000, code);
 }
 
 export async function startMcpHttpServer({ host, target, hostname = "127.0.0.1", port = 0 }) {
