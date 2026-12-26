@@ -30,12 +30,15 @@ function checkedText(data, maxBytes) {
 
 function mapDocument(document, mapAsset) {
   if (!isObject(document) || !Array.isArray(document.nodes) ||
-      (document.sourcePageId !== undefined && typeof document.sourcePageId !== "string")) throw malformed();
+      (document.sourcePageId !== undefined && typeof document.sourcePageId !== "string") ||
+      (document.sourceDocId != null && typeof document.sourceDocId !== "string")) throw malformed();
   const nodes = document.nodes.map(node => {
     if (!isObject(node) || (node.assets !== undefined && !Array.isArray(node.assets))) throw malformed();
     return node.assets === undefined ? node : { ...node, assets: node.assets.map(mapAsset) };
   });
-  return { sourcePageId: document.sourcePageId, nodes };
+  const result = { sourcePageId: document.sourcePageId, nodes };
+  if (document.sourceDocId != null) result.sourceDocId = document.sourceDocId;
+  return result;
 }
 
 export function encodeTransferDocument(document, { handleStore, maxBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
@@ -106,7 +109,7 @@ function blobBytes(blob, maxBytes, signal) {
   });
 }
 
-function eventFiles(dataTransfer) {
+export function eventFiles(dataTransfer) {
   const files = Array.from(dataTransfer.files ?? []);
   return files.length ? files : Array.from(dataTransfer.items ?? [])
     .filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
@@ -200,6 +203,12 @@ export class BrowserTransferProvider extends HostTransferProvider {
   requestPermission(kind) {
     return kind === "read" ? Boolean(this.eventEntries || this.clipboard?.read || this.clipboard?.readText) :
       kind === "write" && Boolean(this.clipboard?.write);
+  }
+
+  withClipboardData(clipboardData) {
+    return new BrowserTransferProvider({
+      clipboardData, clipboard: this.clipboard, maxBytes: this.maxBytes, decodeFigma: this.decodeForeignFigma,
+    });
   }
 
   async readFlavors({ signal } = {}) {
