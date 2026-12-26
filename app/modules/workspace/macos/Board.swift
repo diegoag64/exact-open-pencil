@@ -2816,6 +2816,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard canReplaceText else { return super.insertText(value) }
     insertText(value, replacementRange: NSRange(location: NSNotFound, length: 0))
   }
+  private func labelInputKey(_ event: NSEvent) -> Bool {
+    let printable = event.modifierFlags.isDisjoint(with: [.command, .control]) &&
+      event.characters?.unicodeScalars.first.map { $0.value >= 32 && $0.value != 127 &&
+        !(0xF700...0xF8FF).contains($0.value) } == true
+    let deadKey = event.characters == "" && event.modifierFlags.isDisjoint(with: [.command, .control, .function]) &&
+      ![48, 53, 116, 121].contains(event.keyCode)
+    return printable || deadKey
+  }
+
   override func keyDown(with event: NSEvent) {
     if hasMarkedText() {
       if event.keyCode == 53 {
@@ -2827,19 +2836,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if editLabelKey(event) || moveLabel(event) { return }
     // Let AppKit interpret printable keys, including Space and the
     // canvas tool letters. Marked text has a separate input protocol.
-    let printable = event.modifierFlags.isDisjoint(with: [.command, .control]) &&
-      event.characters?.unicodeScalars.first.map { $0.value >= 32 && $0.value != 127 &&
-        !(0xF700...0xF8FF).contains($0.value) } == true
+    let input = labelInputKey(event)
     // A matching second press may still be waiting on layer selection.
     // Replay only editing keys, and only after the label is confirmed.
     if openingKeys != nil, window?.firstResponder === self, window?.attachedSheet == nil,
-       printable || [36, 76, 51, 117, 123, 124, 125, 126, 115, 119].contains(event.keyCode) {
+       input || [36, 76, 51, 117, 123, 124, 125, 126, 115, 119].contains(event.keyCode) {
       openingKeys?.append(event)
       return
     }
-    let deadKey = event.characters == "" && event.modifierFlags.isDisjoint(with: [.command, .control, .function]) &&
-      ![48, 53, 116, 121].contains(event.keyCode)
-    if canReplaceText, printable || deadKey {
+    if canReplaceText, input {
       interpretKeyEvents([event])
       return
     }
@@ -3316,6 +3321,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       runShortcut?(command)
       return true
     }
+    // Let keyDown interpret the character or composition starter before
+    // a Shift shortcut on the same physical key can change the canvas.
+    if (canReplaceText || openingKeys != nil), labelInputKey(event) { return false }
     if viewShortcut(event) { return true }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     guard window?.firstResponder === self, state?.tour == false,

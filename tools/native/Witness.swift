@@ -863,6 +863,17 @@ extension Board {
           press(7, "x")
           try await settle()
           guard selectedText?.text == "AxB test", selectedText?.offset == 2 else { throw Failure("Queued typing Undo") }
+          let grids = hiddenGrids, level = scale
+          for code: UInt16 in [39, 24] {
+            let dead = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+            guard !performKeyEquivalent(with: dead) else { throw Failure("Dead key became a shortcut") }
+            keyDown(with: dead)
+          }
+          try await settle()
+          guard hiddenGrids == grids, scale == level, selectedText?.text == "AxB test"
+            else { throw Failure("Canvas intercepted dead key") }
           print("native label typing passed")
           return
         }
