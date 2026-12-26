@@ -1660,6 +1660,40 @@ extension Board {
           try await check(35, "TITLE", 3)
           guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo preview commit") }
           print("native length previews passed")
+          @MainActor func dragLength(_ i: Int, _ dx: CGFloat, cancel: Bool = false) throws {
+            let field = lengthFields[i]
+            let origin = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+            @MainActor func pointer(_ type: NSEvent.EventType, _ delta: CGFloat) -> NSEvent {
+              NSEvent.mouseEvent(with: type, location: CGPoint(x: origin.x + delta, y: origin.y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            field.mouseDown(with: pointer(.leftMouseDown, 0))
+            guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Drag focus") }
+            field.mouseDragged(with: pointer(.leftMouseDragged, 2))
+            guard changedLength == nil else { throw Failure("Drag threshold") }
+            field.mouseDragged(with: pointer(.leftMouseDragged, dx + 2))
+            guard changedLength === field else { throw Failure("Drag start") }
+            if cancel { editor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+            field.mouseUp(with: pointer(.leftMouseUp, dx + 2))
+          }
+          try dragLength(0, 12, cancel: true)
+          try await check(35, "TITLE", 3)
+          try dragLength(0, 12)
+          try await check(36, "TITLE", 3)
+          guard state?.textDecorationThickness == 16.45 else { throw Failure("Layer drag") }
+          history("undo")
+          try await check(37, "TITLE", 3)
+          guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo drag") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(37, 2, "TITLE")
+          try dragLength(1, -20)
+          try await checkRange(38, 2, "TITLE")
+          guard selectedText?.caseStyle?.textUnderlineOffset == -3.47, state?.textUnderlineOffset == 6.53
+            else { throw Failure("Range offset drag") }
+          print("native length drags passed")
           return
         }
         if trial == "small-caps-menu" {

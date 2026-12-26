@@ -44,6 +44,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     clearHover()
     hand = false
     zoomKey = nil
+    for field in lengthFields { field.cancelDrag() }
     wheelSteps.removeAll()
     if start != nil { cancelOperation(nil) }
   }
@@ -609,9 +610,49 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var keepsSelection = false
     var beginRange: (() -> Void)?
     override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
+    var scrub: ((Double) -> Void)?
+    private var drag: (start: CGFloat, last: CGFloat, distance: CGFloat?)?
+    override func resetCursorRects() {
+      if isEnabled && currentEditor() == nil { addCursorRect(bounds, cursor: .resizeLeftRight) }
+      else { super.resetCursorRects() }
+    }
     override func mouseDown(with event: NSEvent) {
-      if keepsSelection && isEnabled { selectText(nil) }
-      else { super.mouseDown(with: event) }
+      guard isEnabled else { return }
+      if currentEditor() != nil { super.mouseDown(with: event); return }
+      selectText(nil)
+      if currentEditor() != nil {
+        let x = event.locationInWindow.x
+        drag = (x, x, nil)
+      }
+    }
+    override func mouseDragged(with event: NSEvent) {
+      guard var tracking = drag, currentEditor() != nil else { return }
+      let x = event.locationInWindow.x
+      let dx = x - tracking.last
+      tracking.last = x
+      if tracking.distance != nil || abs(x - tracking.start) > 2 {
+        tracking.distance = (tracking.distance ?? 0) + dx
+      }
+      drag = tracking
+      if let distance = tracking.distance { scrub?(floor(Double(distance) + 0.5) * 0.5) }
+    }
+    override func mouseUp(with event: NSEvent) {
+      let moved = drag?.distance != nil
+      drag = nil
+      if moved { (currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+    }
+    func cancelDrag() {
+      guard drag != nil else { return }
+      drag = nil
+      (currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    }
+    override func textDidEndEditing(_ notification: Notification) {
+      drag = nil
+      super.textDidEndEditing(notification)
+    }
+    override func abortEditing() -> Bool {
+      drag = nil
+      return super.abortEditing()
     }
     override func selectText(_ sender: Any?) {
       if keepsSelection && isEnabled { beginRange?() }
@@ -1286,6 +1327,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       menu.action = #selector(changeUnderline(_:))
       addSubview(menu)
       addSubview(lengthLabels[i])
+      lengthFields[i].scrub = { [weak self] delta in
+        guard let self, let editor = self.lengthFields[i].currentEditor(),
+              let base = self.lengthNumber(i, "*1"),
+              let value = self.lengthNumber(i, String(base + delta)) else { return }
+        editor.string = String(value)
+        self.changedLength = self.lengthFields[i]
+        self.previewLength(i, value)
+      }
       lengthFields[i].beginRange = { [weak self] in
         guard let self, let range = self.selectedText else { return }
         self.rangeField = i

@@ -1387,6 +1387,7 @@ def verify_case_inspector(product, work):
     assert "native typed lengths passed" in result, result
     assert "native typed range lengths passed" in result, result
     assert "native length previews passed" in result, result
+    assert "native length drags passed" in result, result
 
 
 def verify_link_inspector(product, work):
