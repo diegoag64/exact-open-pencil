@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createEditor } from "@open-pencil/core";
 import { computeAllLayouts, computeLayout } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { fitEnclosingGroups } from "@open-pencil/scene-graph/group-bounds";
@@ -340,7 +341,219 @@ for (const [label, build, size] of [
   console.log("Grouped frame resize: both enclosing groups refit and the outer flow sibling moved");
 }
 
-function visual(panels) {
+const { bindDocument, openDocument, replay } = await import("../../engine/session.mjs");
+const { withTextMeasurer } = await import("../../node_modules/@open-pencil/core/dist/layout/text/measurement.js");
+
+function toolbar(frame, add, page) {
+  const root = frame("Toolbar", page, { width: 180, height: 90 });
+  add("Back", root, { x: 12, y: 14, width: 30, height: 20 });
+  add("Name", root, { x: 58, y: 30, width: 56, height: 16 });
+  add("Share", root, { x: 130, y: 52, width: 36, height: 24 });
+  return root;
+}
+
+const layoutFields = ["x", "y", "width", "height", "layoutMode", "primaryAxisSizing", "counterAxisSizing",
+  "itemSpacing", "gridColumnGap", "gridRowGap", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+  "boundVariables"];
+const state = ({ graph, nodes }) => Object.fromEntries(Object.entries(nodes).map(([name, { id }]) => {
+  const node = graph.getNode(id);
+  return [name, structuredClone(Object.fromEntries(layoutFields.map((field) => [field, node[field]])))];
+}));
+
+// The session writes one document. The same edits run through Core's editor on another.
+function transaction(build, prepare = () => {}) {
+  const target = fixture(build), reference = fixture(build);
+  for (const document of [target, reference]) {
+    prepare(document);
+    computeAllLayouts(document.graph);
+  }
+  const session = bindDocument("layout", target.graph);
+  const view = session.attach("main");
+  const core = createEditor({ graph: reference.graph });
+  const send = (intent) => view.apply(view.request(intent));
+  const edit = (field, value, name) => send({ kind: "layout", id: (name ? target.nodes[name] : target.root).id, field, value });
+  const settled = (label) => {
+    assert.deepEqual(state(target), state(reference), label);
+    assert.deepEqual(engine.computeDirty(target.graph, [target.root.id]).changedIds, [], label);
+  };
+  return { target, reference, session, view, core, send, edit, settled };
+}
+
+const step2 = [];
+const panel = (label, document) => step2.push([label, document, bounds(document)]);
+function settledFixture(build, changes) {
+  const document = fixture(build);
+  computeAllLayouts(document.graph);
+  const editor = createEditor({ graph: document.graph });
+  for (const [field, value] of changes ?? [])
+    field === "layoutMode" ? editor.setLayoutMode(document.root.id, value)
+      : editor.updateNodeWithUndo(document.root.id, { [field]: value });
+  return document;
+}
+
+{
+  const { target, reference, view, core, send, edit, settled, session } = transaction(toolbar);
+  const id = reference.root.id;
+  const history = [state(target)];
+  panel("Loose frame · before", settledFixture(toolbar));
+  const steps = [
+    ["Add auto layout", "layoutMode", "HORIZONTAL", () => core.setLayoutMode(id, "HORIZONTAL")],
+    ["Change itemSpacing", "itemSpacing", 12, () => core.updateNodeWithUndo(id, { itemSpacing: 12 })],
+    ["Change paddingLeft", "paddingLeft", 16, () => core.updateNodeWithUndo(id, { paddingLeft: 16 })],
+    ["Change paddingTop", "paddingTop", 9, () => core.updateNodeWithUndo(id, { paddingTop: 9 })],
+    ["Remove auto layout", "layoutMode", "NONE", () => core.setLayoutMode(id, "NONE")],
+  ];
+  for (const [title, field, value, direct] of steps) {
+    const revision = view.snapshot().revision;
+    const reply = edit(field, value);
+    direct();
+    assert.equal(reply.reason, undefined, title);
+    assert.equal(reply.revision, revision + 1, title);
+    assert.equal(reply.undo, title);
+    assert.equal(reply.dirty, true);
+    settled(title);
+    history.push(state(target));
+  }
+  assert.notDeepEqual(history.at(-1).Share, history[0].Share);
+  const shown = view.snapshot().rows.find((row) => row.id === target.root.id);
+  assert.deepEqual(box(shown), box(target.root));
+  panel("Auto layout · gap and padding",
+    settledFixture(toolbar, steps.slice(0, -1).map(([, field, value]) => [field, value])));
+  for (let index = history.length - 2; index >= 0; index--) {
+    assert.equal(send({ kind: "undo" }).reason, undefined);
+    core.undo.undo();
+    settled("undo " + index);
+    assert.deepEqual(state(target), history[index], "undo " + index);
+  }
+  assert.equal(view.snapshot().undo, null);
+  assert.equal(view.snapshot().dirty, false);
+  panel("After five undos", target);
+  for (let index = 1; index < history.length; index++) {
+    assert.equal(send({ kind: "redo" }).reason, undefined);
+    assert.deepEqual(state(target), history[index], "redo " + index);
+  }
+  session.close();
+  console.log("Layout transaction: add, gap, padding and remove matched Core; each undo and redo restored every box");
+}
+
+{
+  const { target, reference, core, send, edit, settled, session } = transaction(nested);
+  const before = state(target);
+  panel("Hug column · before", settledFixture(nested));
+  edit("paddingTop", 30);
+  edit("itemSpacing", 24);
+  core.updateNodeWithUndo(reference.root.id, { paddingTop: 30 });
+  core.updateNodeWithUndo(reference.root.id, { itemSpacing: 24 });
+  settled("hug column");
+  assert.equal(target.root.height, before.Column.height + 36);
+  assert.equal(target.nodes.Footer.y, before.Footer.y + 36);
+  panel("Top 30 · gap 24 · hug grows", settledFixture(nested, [["paddingTop", 30], ["itemSpacing", 24]]));
+  send({ kind: "undo" });
+  send({ kind: "undo" });
+  assert.deepEqual(state(target), before);
+  panel("After two undos", target);
+  session.close();
+  console.log("Hug column: padding and gap resized the frame and moved nested layers; undo restored them");
+}
+
+{
+  const { target, reference, core, send, edit, settled, session } = transaction(grid);
+  const before = state(target);
+  for (const [field, value] of [["gridColumnGap", 30], ["gridRowGap", 2]]) {
+    assert.equal(edit(field, value).reason, undefined);
+    core.updateNodeWithUndo(reference.root.id, { [field]: value });
+    settled(field);
+  }
+  assert.equal(target.nodes["Cell 2"].x, before["Cell 2"].x + 18);
+  send({ kind: "undo" });
+  send({ kind: "undo" });
+  assert.deepEqual(state(target), before);
+  session.close();
+  console.log("Grid gaps: column and row edits matched Core and undid");
+}
+
+{
+  let variable;
+  const bind = ({ graph, root }) => {
+    const collection = graph.createCollection("Spacing");
+    variable = graph.createVariable("gap", "FLOAT", collection.id, 18);
+    graph.bindVariable(root.id, "itemSpacing", variable.id);
+  };
+  const { target, view, edit, send, session } = transaction(nested, bind);
+  target.graph.updateNode(target.root.id, { itemSpacing: 18 });
+  computeAllLayouts(target.graph);
+  const before = state(target);
+  assert.ok(before.Column.boundVariables.itemSpacing);
+  assert.equal(edit("itemSpacing", 18).revision, 0);
+  assert.ok(target.root.boundVariables.itemSpacing);
+  assert.equal(edit("itemSpacing", 4).reason, undefined);
+  assert.equal(target.root.itemSpacing, 4);
+  assert.equal(target.root.boundVariables.itemSpacing, undefined);
+  assert.equal(target.nodes.Footer.y, before.Footer.y - 14);
+  assert.equal(view.snapshot().undo, "Change itemSpacing");
+  send({ kind: "undo" });
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  send({ kind: "redo" });
+  assert.equal(target.root.boundVariables.itemSpacing, undefined);
+  assert.equal(target.root.itemSpacing, 4);
+  session.close();
+  console.log("Variable-backed gap: detached and resized in one step; undo restored the binding");
+}
+
+{
+  const { target, view, edit, send, session } = transaction((frame, add, page) => {
+    const root = toolbar(frame, add, page);
+    add("Loose", page, { width: 10, height: 10 });
+    return root;
+  });
+  const before = state(target);
+  const refused = (reason, field, value, name) => assert.equal(edit(field, value, name).reason, reason, `${name} ${field} ${value}`);
+  refused("unknown-layer", "layoutMode", "VERTICAL", "Back");
+  refused("invalid", "layoutMode", "VERTICAL", "Loose");
+  refused("invalid", "layoutMode", "DIAGONAL");
+  refused("invalid", "itemSpacing", 4);
+  refused("invalid", "paddingTop", 4);
+  refused("invalid", "width", 4);
+  assert.equal(edit("layoutMode", "NONE").revision, 0);
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  assert.equal(view.snapshot().dirty, false);
+  edit("layoutMode", "VERTICAL");
+  for (const value of [-1, NaN, Infinity, 1e39, "4", null]) refused("invalid", "itemSpacing", value);
+  refused("invalid", "gridRowGap", 4);
+  assert.equal(edit("itemSpacing", 0).revision, 1);
+  for (const access of ["move", "read"]) {
+    const guest = session.attach(access, access);
+    const reply = guest.apply(guest.request({ kind: "layout", id: target.root.id, field: "itemSpacing", value: 4 }));
+    assert.equal(reply.reason, "forbidden", access);
+  }
+  assert.equal(target.root.itemSpacing, 0);
+  send({ kind: "undo" });
+  assert.deepEqual(state(target), before);
+  session.close();
+  console.log("Refusals: nested, non-frame, wrong flow, bad values and limited access left no delta or history");
+}
+
+{
+  const label = (frame, add, page) => {
+    const root = frame("Chip", page, { layoutMode: "HORIZONTAL", primaryAxisSizing: "HUG" });
+    add("Caption", root, { text: "Measured", textAutoResize: "WIDTH_AND_HEIGHT", width: 40, height: 17 }, "TEXT");
+    return root;
+  };
+  const { target, view, edit, session } = withTextMeasurer(() => ({ width: 81, height: 21 }), () => transaction(label));
+  const before = state(target);
+  assert.equal(edit("paddingLeft", 8).reason, "unmeasured-text");
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  assert.equal(withTextMeasurer(() => ({ width: 81, height: 21 }), () => edit("paddingLeft", 8)).reason, undefined);
+  assert.equal(target.nodes.Caption.x, 8);
+  assert.equal(target.root.width, 89);
+  session.close();
+  console.log("Auto-resizing text: refused without a measurer, laid out with one");
+}
+
+function visual(panels, heading = "OpenPencil layout parity", step = 1) {
   const palette = ["#a5d6ff", "#89e6cb", "#c9bcff", "#ffda9d", "#fbb8cf"];
   const elements = panels.map(([title, { root, nodes }, boxes], index) => {
     const origin = [30 + 270 * (index % 3), 83 + 200 * Math.floor(index / 3)];
@@ -363,14 +576,16 @@ function visual(panels) {
   </g>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="820" height="465" viewBox="0 0 820 465" role="img" aria-labelledby="title">
-  <title id="title">LLP 0207 Step 1: OpenPencil layout parity</title>
+  <title id="title">LLP 0207 Step ${step}: ${heading}</title>
   <style>text{font-family:system-ui,sans-serif;fill:#18324c}.label{font-size:16px;font-weight:600}.meta{font-size:12px;fill:#3a536b}</style>
   <rect width="820" height="465" fill="#fff"/>
-  <text x="30" y="35" font-size="24" font-weight="700">LLP 0207 · Document layout</text>
+  <text x="30" y="35" font-size="24" font-weight="700">LLP 0207 · ${step === 1 ? "Document layout" : heading}</text>
   ${elements.join("\n  ")}
   <text x="30" y="443" class="meta">Verified against pinned OpenPencil · 1 SVG unit = 1 document unit · Hover for exact parent-local bounds</text>
 </svg>\n`;
 }
 
-if (process.argv[2]) await Bun.write(process.argv[2], visual(verified));
+if (process.argv[2]) await Bun.write(process.argv[2],
+  process.argv[3] === "2" ? visual(step2, "Layout transactions and undo", 2) : visual(verified));
 console.log("LLP 0207 Step 1 layout parity passed");
+console.log("LLP 0207 Step 2 layout transaction and undo passed");

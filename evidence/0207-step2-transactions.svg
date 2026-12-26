@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="465" viewBox="0 0 820 465" role="img" aria-labelledby="title">
+  <title id="title">LLP 0207 Step 2: Layout transactions and undo</title>
+  <style>text{font-family:system-ui,sans-serif;fill:#18324c}.label{font-size:16px;font-weight:600}.meta{font-size:12px;fill:#3a536b}</style>
+  <rect width="820" height="465" fill="#fff"/>
+  <text x="30" y="35" font-size="24" font-weight="700">LLP 0207 · Layout transactions and undo</text>
+  <g transform="translate(30 83)">
+    <text y="-13" class="label">Loose frame · before</text>
+    <rect width="180" height="90" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="12" y="14" width="30" height="20" rx="2" fill="#a5d6ff" stroke="#466783"><title>Back: x=12, y=14, w=30, h=20 (parent-local)</title></rect>
+    <rect x="58" y="30" width="56" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Name: x=58, y=30, w=56, h=16 (parent-local)</title></rect>
+    <rect x="130" y="52" width="36" height="24" rx="2" fill="#c9bcff" stroke="#466783"><title>Share: x=130, y=52, w=36, h=24 (parent-local)</title></rect>
+    <text y="109" class="meta">180 × 90 document units</text>
+  </g>
+  <g transform="translate(300 83)">
+    <text y="-13" class="label">Auto layout · gap and padding</text>
+    <rect width="162" height="33" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="16" y="9" width="30" height="20" rx="2" fill="#a5d6ff" stroke="#466783"><title>Back: x=16, y=9, w=30, h=20 (parent-local)</title></rect>
+    <rect x="58" y="9" width="56" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Name: x=58, y=9, w=56, h=16 (parent-local)</title></rect>
+    <rect x="126" y="9" width="36" height="24" rx="2" fill="#c9bcff" stroke="#466783"><title>Share: x=126, y=9, w=36, h=24 (parent-local)</title></rect>
+    <text y="52" class="meta">162 × 33 document units</text>
+  </g>
+  <g transform="translate(570 83)">
+    <text y="-13" class="label">After five undos</text>
+    <rect width="180" height="90" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="12" y="14" width="30" height="20" rx="2" fill="#a5d6ff" stroke="#466783"><title>Back: x=12, y=14, w=30, h=20 (parent-local)</title></rect>
+    <rect x="58" y="30" width="56" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Name: x=58, y=30, w=56, h=16 (parent-local)</title></rect>
+    <rect x="130" y="52" width="36" height="24" rx="2" fill="#c9bcff" stroke="#466783"><title>Share: x=130, y=52, w=36, h=24 (parent-local)</title></rect>
+    <text y="109" class="meta">180 × 90 document units</text>
+  </g>
+  <g transform="translate(30 283)">
+    <text y="-13" class="label">Hug column · before</text>
+    <rect width="132" height="74" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="12" y="10" width="108" height="32" rx="2" fill="none" stroke="#466783"><title>Row: x=12, y=10, w=108, h=32 (parent-local)</title></rect>
+    <rect x="20" y="18" width="16" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Icon: x=8, y=8, w=16, h=16 (parent-local)</title></rect>
+    <rect x="42" y="20" width="70" height="12" rx="2" fill="#c9bcff" stroke="#466783"><title>Title: x=30, y=10, w=70, h=12 (parent-local)</title></rect>
+    <rect x="32" y="50" width="68" height="14" rx="2" fill="#ffda9d" stroke="#466783"><title>Footer: x=32, y=50, w=68, h=14 (parent-local)</title></rect>
+    <text y="93" class="meta">132 × 74 document units</text>
+  </g>
+  <g transform="translate(300 283)">
+    <text y="-13" class="label">Top 30 · gap 24 · hug grows</text>
+    <rect width="132" height="110" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="12" y="30" width="108" height="32" rx="2" fill="none" stroke="#466783"><title>Row: x=12, y=30, w=108, h=32 (parent-local)</title></rect>
+    <rect x="20" y="38" width="16" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Icon: x=8, y=8, w=16, h=16 (parent-local)</title></rect>
+    <rect x="42" y="40" width="70" height="12" rx="2" fill="#c9bcff" stroke="#466783"><title>Title: x=30, y=10, w=70, h=12 (parent-local)</title></rect>
+    <rect x="32" y="86" width="68" height="14" rx="2" fill="#ffda9d" stroke="#466783"><title>Footer: x=32, y=86, w=68, h=14 (parent-local)</title></rect>
+    <text y="129" class="meta">132 × 110 document units</text>
+  </g>
+  <g transform="translate(570 283)">
+    <text y="-13" class="label">After two undos</text>
+    <rect width="132" height="74" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="12" y="10" width="108" height="32" rx="2" fill="none" stroke="#466783"><title>Row: x=12, y=10, w=108, h=32 (parent-local)</title></rect>
+    <rect x="20" y="18" width="16" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Icon: x=8, y=8, w=16, h=16 (parent-local)</title></rect>
+    <rect x="42" y="20" width="70" height="12" rx="2" fill="#c9bcff" stroke="#466783"><title>Title: x=30, y=10, w=70, h=12 (parent-local)</title></rect>
+    <rect x="32" y="50" width="68" height="14" rx="2" fill="#ffda9d" stroke="#466783"><title>Footer: x=32, y=50, w=68, h=14 (parent-local)</title></rect>
+    <text y="93" class="meta">132 × 74 document units</text>
+  </g>
+  <text x="30" y="443" class="meta">Verified against pinned OpenPencil · 1 SVG unit = 1 document unit · Hover for exact parent-local bounds</text>
+</svg>

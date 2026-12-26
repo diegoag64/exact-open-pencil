@@ -16,6 +16,7 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-visual", type=Path, metavar="SVG")
+    parser.add_argument("--step", choices=("1", "2"), default="1", help="step shown by --write-visual")
     args = parser.parse_args()
     bun = runtime()
     taffy = SOURCE / "packages/taffy"
@@ -35,7 +36,7 @@ def main():
         (work / "node_modules").symlink_to(SOURCE / "node_modules")
         command = [bun, "tools/layout/suite.mjs"]
         if args.write_visual:
-            command.append(str((work / "layout.svg").resolve()))
+            command.extend([str((work / "layout.svg").resolve()), args.step])
         subprocess.run(command, cwd=work, check=True)
         if args.write_visual:
             shutil.copyfile(work / "layout.svg", args.write_visual)
