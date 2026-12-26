@@ -950,7 +950,7 @@ class Workspace {
             <label class="text-resize"><span></span><select data-property="textAutoResize"></select></label>
           </div>
           <div class="text-alignment text-buttons" hidden>
-            <div role="group" data-property="textAlignHorizontal"></div>
+            <div role="group" dir="ltr" data-property="textAlignHorizontal"></div>
             <div role="group" data-property="textAlignVertical"></div>
           </div>
           <div class="text-lists text-buttons" hidden>
@@ -1204,6 +1204,28 @@ class Workspace {
       styleButton(vertical, "CENTER", "M1 8h14M8 0v5M5 2l3 3 3-3M8 16v-5M5 14l3-3 3 3"),
       styleButton(vertical, "BOTTOM", "M1 14h14M8 1v10M4 7l4 4 4-4"),
     ];
+    for (const group of [horizontal, vertical]) {
+      this.alignmentTabStop(group);
+      group.addEventListener("focusin", event => this.alignmentTabStop(group, event.target));
+      group.addEventListener("focusout", event => {
+        if (!group.contains(event.relatedTarget)) this.alignmentTabStop(group);
+      });
+      group.addEventListener("keydown", event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const choices = [...group.querySelectorAll("button:enabled")];
+        const index = choices.indexOf(event.target);
+        if (index < 0) return;
+        let next;
+        if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = choices.length - 1;
+        else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          const forward = (event.key === "ArrowRight") !== (getComputedStyle(group).direction === "rtl");
+          next = (index + (forward ? 1 : -1) + choices.length) % choices.length;
+        } else return;
+        event.preventDefault();
+        choices[next].focus({ preventScroll: true });
+      });
+    }
     this.lists = this.find(".text-lists");
     const group = this.lists.firstElementChild;
     this.listButtons = [
@@ -1300,7 +1322,9 @@ class Workspace {
       applyStyle("hangingList", on);
       if (this.editing) this.hangingList.setAttribute("aria-pressed", String(on));
     };
-    for (const button of [...this.alignButtons, ...this.listButtons])
+    for (const button of this.alignButtons)
+      button.onclick = event => applyStyle(button.parentElement.dataset.property, button.value, event.detail === 0 ? button : null);
+    for (const button of this.listButtons)
       button.onclick = () => applyStyle(button.parentElement.dataset.property, button.value);
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
@@ -2493,13 +2517,37 @@ class Workspace {
     if (rejected !== undefined) input.select();
     this.paint();
   }
+  labelDirection(label) {
+    return (this.state?.textTarget === label.id ? this.state.textDirection : label.direction) ?? "AUTO";
+  }
+  queuedLabelDirection(label) {
+    let direction = this.labelDirection(label);
+    if (!label.formats) return direction;
+    const history = label.formatHistory.slice();
+    const pending = new Set(label.rich?.steps);
+    // The caret can move before either a format or its Undo is acknowledged.
+    for (const action of [label.formatAction, ...label.formats]) {
+      if (!action) continue;
+      if (action.history) {
+        direction = history.pop() ?? direction;
+        continue;
+      }
+      for (const step of action.steps) {
+        if (pending.delete(step)) history.length = 0;
+      }
+      if (action.toggle !== "textDirection" || action.input !== direction) {
+        history.push(direction);
+        if (action.toggle === "textDirection") direction = action.input;
+      }
+    }
+    return direction;
+  }
   moveLabelCaret(selection, left, extend) {
     const { input } = selection;
     const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
     const reverse = selectionDirection === "backward";
     const cursor = reverse ? start : end;
-    const direction = this.state?.textTarget === selection.id ? this.state.textDirection : selection.direction;
-    const forward = left === (resolveTextDirection(selection.pendingDirection ?? direction ?? "AUTO", value) === "RTL");
+    const forward = left === (resolveTextDirection(this.queuedLabelDirection(selection), value) === "RTL");
     const next = !extend && start !== end ? (left ? start : end)
       : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
     const anchor = extend ? (reverse ? end : start) : next;
@@ -2864,26 +2912,25 @@ class Workspace {
       label.pendingPaint = { start: action.start, end: action.end, value, input };
       this.inspectTypography();
     }
-    // Horizontal arrows can arrive as soon as the menu restores focus,
-    // while the worker is still measuring the previous layout.
-    if (toggle === "textDirection") label.pendingDirection = input;
     if (toggle === "numbers" || toggle === "bullets" || toggle === "listType") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
     label.formats = [action];
+    label.formatHistory = [];
     // A retained Save drains shortcuts after writing its own snapshot.
     if (!this.busy) return this.run(() => this.drainFormats(label), false, false, true);
   }
   async drainFormats(label) {
-    let available = 0;
     try {
       while (label.formats.length && !this.closed) {
-        const { toggle, start, end, value, steps, history, input } = label.formats.shift();
+        label.formatAction = label.formats.shift();
+        const { toggle, start, end, value, steps, history, input } = label.formatAction;
         if (history) {
           // Never undo a different document action for a no-op toggle.
-          if (!available) continue;
+          if (!label.formatHistory.length) continue;
           await this.applyOnce({ kind: history });
-          available--;
+          label.formatHistory.pop();
+          delete label.formatAction;
           this.previewLabel(label);
           if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
           continue;
@@ -2893,8 +2940,8 @@ class Workspace {
         const pending = new Set(label.rich.steps);
         const changes = steps.filter(step => pending.has(step)).map(step => step.change);
         if (changes.length) {
+          label.formatHistory.length = 0;
           await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
-          available = 0;
         }
         if (this.closed || value !== label.text) break;
         // Check the committed range after preceding typing, even if the
@@ -2922,11 +2969,13 @@ class Workspace {
           continue;
         }
         const revision = this.state.revision;
+        const direction = this.labelDirection(label);
         try {
           await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end, input });
         } finally {
+          delete label.formatAction;
           if (!this.closed && this.state.revision !== revision) {
-            available++;
+            label.formatHistory.push(direction);
             label.rich.saved = label.startedFromText = true;
             label.rich.redo.length = 0;
             this.previewLabel(label);
@@ -2934,7 +2983,8 @@ class Workspace {
         }
       }
     } finally {
-      delete label.pendingDirection;
+      delete label.formatAction;
+      delete label.formatHistory;
       delete label.pendingList;
       delete label.formatTail;
       delete label.formats;
@@ -4411,6 +4461,9 @@ class Workspace {
   get inspectorInputs() {
     return [...this.fields, this.linkInput, ...this.typography];
   }
+  alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
+    for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
+  }
   inspectTypography() {
     const state = this.state;
     const label = this.textSelection;
@@ -4555,6 +4608,9 @@ class Workspace {
       const key = button.parentElement.dataset.property;
       button.setAttribute("aria-pressed", String((pending(key) ?? style[key]) === button.value));
     }
+    const focused = this.host.shadowRoot.activeElement;
+    for (const group of this.alignment.children)
+      this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     this.caseSelect.value = pending("case") ?? style.textCase;
     this.underlineStyle.value = pending("decorationStyle") ?? style.textDecorationStyle;
     for (const mode of this.lengthModes) {

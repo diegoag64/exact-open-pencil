@@ -204,7 +204,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-box-options select {display:block;margin-top:4px;color:var(--surface);text-overflow:ellipsis}
 .paragraph-lengths {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px;align-items:end}
 .paragraph-lengths label {min-width:0;overflow-wrap:anywhere}
-.text-buttons {display:flex;gap:8px;margin-top:12px;direction:ltr}
+.text-buttons {display:flex;gap:8px;margin-top:12px}
+.mirrored .text-alignment {direction:rtl}
+.text-lists {direction:ltr}
 .text-buttons div {display:flex;flex:4;min-width:0}
 .text-buttons div+div {flex:3}
 .text-buttons button {display:grid;place-items:center;flex:1;min-width:0;padding:0;height:28px}
