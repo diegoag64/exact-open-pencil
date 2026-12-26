@@ -354,7 +354,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var tabs = [String: Document]()
   private var order = [String]()
   private var paths = [String: URL]()
-  private var active = ""
+  private var active = "" {
+    didSet { if active != oldValue { invalidLinkDraft = nil } }
+  }
   private var hiddenGuides = Set<String>()
   private var hiddenRulers = Set<String>()
   private var hiddenGrids = Set<String>()
@@ -394,6 +396,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
+      if oldValue?.selection != state?.selection || oldValue?.textTarget != state?.textTarget ||
+         oldValue?.page != state?.page || oldValue?.activePane != state?.activePane ||
+         oldValue?.textLink?.value != state?.textLink?.value || oldValue?.textLink?.type != state?.textLink?.type {
+        invalidLinkDraft = nil
+      }
       cancelPaintSample()
       // A selection or camera reply invalidates the outline, but the
       // pointer can stay in place until the next modifier change.
@@ -482,6 +489,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var inspectorEdits = [InspectorEdit]()
   private var pendingPosition: CGPoint?
   private var pendingLink: String?
+  private var invalidLinkDraft: String?
   // The field takes focus immediately, even before the queued caret
   // arrives. Never substitute the layer's first link for a missing one.
   private struct RangeLink {
@@ -3558,8 +3566,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
-      linkField.stringValue = inspectedLink?.value ?? ""
-      linkField.textColor = .labelColor
+      let draft = rangeLink == nil ? invalidLinkDraft : nil
+      linkField.stringValue = draft ?? inspectedLink?.value ?? ""
+      linkField.textColor = draft == nil ? .labelColor : .systemRed
     }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
       field.isEnabled = !busy && row?.nested != true && row?.frame != true && row?.locked != true && row != nil
@@ -4184,6 +4193,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return true
     }
     guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+    invalidLinkDraft = nil
     textView.string = state?.textLink?.value ?? ""
     linkField.textColor = .labelColor
     window?.makeFirstResponder(self)
@@ -4252,6 +4262,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     guard !closed, start == nil, !busy || editingInspector, let state, let id = state.textTarget else { return }
     let removing = sender === unlink
+    if removing { invalidLinkDraft = nil }
     if removing, linkField.currentEditor() != nil {
       // A button press need not end field editing. Discard even an
       // unsent draft so a later blur cannot put back the removed link.
@@ -4259,12 +4270,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       window?.makeFirstResponder(self)
     }
     let input = removing ? "" : linkField.stringValue
-    guard removing || (state.textLink?.type != "NODE" && input != (pendingLink ?? state.textLink?.value ?? "")) else { return }
+    guard removing || state.textLink?.type != "NODE" else { return }
+    if !removing, input == (pendingLink ?? state.textLink?.value ?? "") {
+      invalidLinkDraft = nil
+      return
+    }
     guard removing || validLink?(input) == true else {
+      invalidLinkDraft = input
       linkField.textColor = .systemRed
       publishHistory(state)
       return
     }
+    invalidLinkDraft = nil
     pendingLink = input
     queueInspector(.link(input), id: id)
   }
