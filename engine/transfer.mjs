@@ -225,7 +225,10 @@ export function planPastePlacement({
       x: move ? node.x + offset.x : node.x, y: move ? node.y + offset.y : node.y,
     };
     if (!Number.isFinite(placed.x) || !Number.isFinite(placed.y)) throw malformed();
-    if ("parentId" in node) placed.parentId = remap(node.parentId);
+    if ("parentId" in node) {
+      placed.parentId = sourcePageId != null && targetPageId != null && node.parentId === sourcePageId
+        ? targetPageId : remap(node.parentId);
+    }
     for (const key of ["childIds", "dependencyIds", "dependencies"]) {
       if (node[key] !== undefined) placed[key] = node[key].map(remap);
     }

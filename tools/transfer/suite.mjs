@@ -198,7 +198,9 @@ test("one-pass ID remap, paste-in-place, same-page collision, cross-page paste a
     const target = document([node("existing", 12, 30, { pageId: pageOfExisting })], handleStore);
     const before = target.snapshot();
     const session = new TransferSession({
-      handleStore, provider: provider("com.bohemiancoding.sketch.v3", { sourcePageId, nodes: selection }),
+      handleStore, provider: provider("com.bohemiancoding.sketch.v3", {
+        sourcePageId, nodes: [{ ...selection[0], parentId: sourcePageId }, selection[1]],
+      }),
     });
     const pasted = await pasteInto(session, target, { pasteInPlace });
     assert.equal(pasted.bypassed, false);
@@ -209,6 +211,7 @@ test("one-pass ID remap, paste-in-place, same-page collision, cross-page paste a
     assert.deepEqual([parent.id, child.id], ["inserted:1", "inserted:2"]);
     assert.deepEqual([parent.childIds, child.parentId, child.dependencyIds], [[child.id], parent.id, [parent.id, "external"]]);
     assert.deepEqual([parent.pageId, child.pageId], [destination, destination]);
+    assert.equal(parent.parentId, destination);
     assert.deepEqual([parent.x, parent.y, child.x, child.y], [12 + offset, 30 + offset, 5 + offset, 8 + offset]);
     assert.equal(parent.assets[0].handleId, child.assets[0].handleId);
     assert.deepEqual(handleStore.read(parent.assets[0].handleId), bytes("abc"));
