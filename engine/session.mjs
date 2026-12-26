@@ -96,6 +96,8 @@ export function validTextLength(key, input) {
     (key !== "lineHeight" || input.value >= 0);
 }
 const faceEdit = toggle => toggle === "face" || toggle === "fontFace" || toggle === "fontFamily";
+let faceCatalogVersion = 0;
+fontManager.onFamilyFacesReset(() => { faceCatalogVersion++; });
 const panelProperty = toggle => faceEdit(toggle) || toggle === "fontAxis" || isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "fontSize" || toggle === "maxLines";
 export const validFontSize = value => Number.isFinite(value) && value >= 1 && value <= 1000;
@@ -1011,19 +1013,29 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         // Check the displayed character's family before measuring a face
         // change, then revalidate the attachment and revision after the wait.
         const { kind, id, toggle, start, end } = request.intent;
+        let family;
         if (kind === "formatText" && faceEdit(toggle)) {
           const offset = start === end ? 0 : start;
           const [shown] = characterStyles(graph.getNode(id), offset, offset + 1);
-          const family = toggle === "fontFamily" ? request.intent.input : shown.fontFamily;
-          await fontManager.familyFaces(family);
-          // A catalog arriving during lookup can invalidate the first answer.
-          if (toggle === "fontFamily") await fontManager.familyFaces(family);
-          const checked = apply(view, request, measureText);
-          if (checked !== measureText) return checked;
+          family = toggle === "fontFamily" ? request.intent.input : shown.fontFamily;
         }
-        const accepted = await fits(structuredClone(request.intent), structuredClone(insertionStyle(view, request.intent)));
-        const commit = () => apply(view, request, accepted === true);
-        return measure ? withTextMeasurer(measure, commit) : commit();
+        while (true) {
+          const catalog = faceCatalogVersion;
+          if (family !== undefined) {
+            await fontManager.familyFaces(family);
+            const checked = apply(view, request, measureText);
+            if (checked !== measureText) return checked;
+            if (catalog !== faceCatalogVersion) continue;
+          }
+          const accepted = await fits(structuredClone(request.intent), structuredClone(insertionStyle(view, request.intent)));
+          if (family !== undefined && catalog !== faceCatalogVersion) {
+            const checked = apply(view, request, measureText);
+            if (checked !== measureText) return checked;
+            continue;
+          }
+          const commit = () => apply(view, request, accepted === true);
+          return measure ? withTextMeasurer(measure, commit) : commit();
+        }
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
       // The layer itself, or the closest one around it that can be selected.

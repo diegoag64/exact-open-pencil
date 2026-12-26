@@ -23,6 +23,8 @@
 
 ## Proof
 
+[Canvas letter shortcuts and closed-section Tab](../evidence/0201.md#canvas-letter-shortcuts-and-closed-section-tab) covers typed Latin shortcuts, non-Latin fallback and sibling navigation without opening the section to pointer selection on web.
+
 [Local tab and command evidence](../evidence/0201.md) covers the first part of step 1. Home starts a blank design, opens local files and lists recent entries. The browser tracks saved copies across windows and macOS distinguishes matching names by folder. Both hosts default to ten recent files and keep distant rectangles in view on unframed pages. Home and local FIG tabs share the Exact toolbar. The providers retain each document’s engine, history and selection. The browser checks active-tab visibility during overflow. Both host tests exercise toolbar Undo during the first coordinate edit. Step 3 and the overall property remain unmeasured.
 
 [Offline tour evidence](../evidence/0201.md#offline-tour) covers the local eight-chapter preview on both hosts and direct web launch. [Narrow web checks](../evidence/0201.md#narrow-web-tour) cover both sides of the 900 px breakpoint and returning to the editor. [Direct WebKit launch](../evidence/0201.md#direct-webkit-launch) covers the nested entry and return to editing. Full tour editing, continuous navigation and theme following remain open.
@@ -338,6 +340,8 @@
 [Home keyboard access](../evidence/0201.md#home-keyboard-access) covers keyboard navigation from search through Home and recent actions.
 
 [Dialog keyboard access](../evidence/0201.md#dialog-keyboard-access) covers Welcome, shortcut help, unsaved choices and failed demo focus.
+
+[Missing-font notice focus](../evidence/0201.md#missing-font-notice-focus) covers returning to the canvas when the notice disappears behind Settings.
 
 [Workspace menu availability](../evidence/0201.md#workspace-menu-availability) checks File and Edit through split, undo, cancel and discard.
 
