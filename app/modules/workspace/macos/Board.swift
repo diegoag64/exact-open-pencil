@@ -1081,6 +1081,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let spacingIcons = (0..<3).map { _ in NSImageView() }
   func configureSpacing(_ labels: [String]) {
     guard labels.count == 4 else { return }
+    lengthFields[sizeField].placeholderString = labels[3]
     for (n, i) in spacingFields.enumerated() {
       spacingIcons[n].toolTip = labels[n]
       lengthFields[i].toolTip = labels[n]
@@ -1213,8 +1214,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let initial = inspectedLength(i)
       // Relative expressions keep the initial base. Only an invalid draft
       // steps from the last valid preview instead.
-      if direction != 0, let workingSize, evaluateNumber?(text, initial, 1, 1000, 1, 0, []) == nil {
-        return evaluateNumber?(String(workingSize), initial, 1, 1000, 1, direction, modifiers)
+      if direction != 0, let base = workingSize ?? (styleRange ?? selectedText)?.caseStyle?.fontSize,
+         evaluateNumber?(text, initial, 1, 1000, 1, 0, []) == nil {
+        return evaluateNumber?(String(base), initial, 1, 1000, 1, direction, modifiers)
       }
       return evaluateNumber?(text, initial, 1, 1000, 1, direction, modifiers)
     }
@@ -1229,6 +1231,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return evaluateNumber?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000, nil, 0.5,
                            direction, modifiers)
   }
+  private func scrubBase(_ i: Int) -> Double? {
+    if i == sizeField { return (styleRange ?? selectedText)?.caseStyle?.fontSize ?? layerLength(i) }
+    if spacingFields.contains(i) { return inspectedLength(i) ?? 0 }
+    return lengthNumber(i, "*1")
+  }
   private func inspectedLength(_ i: Int) -> Double? {
     if spacingFields.contains(i) {
       if let style = (styleRange ?? selectedText)?.caseStyle {
@@ -1236,7 +1243,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return layerLength(i)
     }
-    if i == sizeField { return (styleRange ?? selectedText)?.caseStyle?.fontSize ?? layerLength(i) }
+    if i == sizeField {
+      if let style = (styleRange ?? selectedText)?.caseStyle {
+        return style.sizeBinding == "mixed" ? nil : style.fontSize
+      }
+      return layerLength(i)
+    }
     if i == lineLimit { return layerLength(i) }
     if let style = styleRange?.caseStyle { return i == 0 ? style.textDecorationThickness : style.textUnderlineOffset }
     return layerLength(i)
@@ -1252,7 +1264,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       window?.makeFirstResponder(self)
     }
     selectedText = range
-    if let value, value != previous, let id = state?.textTarget, let engine {
+    if let value, value != previous || (i == sizeField && range.caseStyle?.sizeBinding == "bound"), let id = state?.textTarget, let engine {
       requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: .fixed(value)))
     }
     if !resume { clearSelectedText() }
@@ -1268,7 +1280,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     defer { changedLength = nil; inspectTypography() }
     guard changedLength === field, !closed, !busy || editingInspector, start == nil,
           selectedText == nil, let id = state?.textTarget, let value = lengthNumber(i, field.stringValue),
-          value != layerLength(i) else { return }
+          value != layerLength(i) || (i == sizeField && state?.sizeBinding == "bound") else { return }
     applyTypography(lengthKeys[i], .fixed(value), id: id)
   }
   private let lengthLabels = [NSTextField(labelWithString: "Thickness"), NSTextField(labelWithString: "Offset")]
@@ -1409,7 +1421,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       field.keepsSelection = selectedText != nil
       field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == i) &&
         (i != spacingFields.lowerBound || listType != "NONE")
-      if field.currentEditor() == nil {
+      if i == sizeField && (style?.sizeBinding ?? state?.sizeBinding) == "unresolved" {
+        field.isEnabled = false
+        field.stringValue = "—"
+      } else if field.currentEditor() == nil {
         field.stringValue = inspectedLength(i).map { NSNumber(value: $0).stringValue } ?? ""
       }
     }
@@ -1971,7 +1986,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].scrubStep = i >= lineLimit ? 1 : 0.5
       lengthFields[i].scrub = { [weak self] delta in
         guard let self, let editor = self.lengthFields[i].currentEditor(),
-              let base = self.spacingFields.contains(i) ? (self.inspectedLength(i) ?? 0) : self.lengthNumber(i, "*1"),
+              let base = self.scrubBase(i),
               let value = self.lengthNumber(i, String(base + delta)) else { return }
         editor.string = self.lengthDraft(i, value)
         self.changedLength = self.lengthFields[i]

@@ -1413,6 +1413,13 @@ def verify_case_inspector(product, work):
     assert "native size bounds passed" in result, result
     assert "native single line alpha passed" in result, result
 
+    target = work / "bound-size"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-bound-size.fig", target / "gold-preview.fig")
+    result = launch(product, target, "bound-size", "wait:5500", "light")
+    assert "native bound size passed" in result, result
+
     target = work / "p3-swatch"
     target.mkdir()
     (target / "welcome.done").touch()

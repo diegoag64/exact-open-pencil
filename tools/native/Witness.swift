@@ -2286,6 +2286,37 @@ extension Board {
           print("native size bounds passed")
           return
         }
+        if trial == "bound-size" {
+          guard let id = state?.rows.first?.id else { throw Failure("Bound size fixture") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          let field = lengthFields[sizeField]
+          guard state?.sizeBinding == "bound", field.isEnabled, Double(field.stringValue) == 32
+            else { throw Failure("Bound size readout") }
+          field.selectText(nil)
+          guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Bound size focus") }
+          editor.insertText("32", replacementRange: editor.selectedRange())
+          editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          try await settle()
+          guard state?.sizeBinding == "unbound", state?.revision == 1 else { throw Failure("Bound size detach") }
+          history("undo")
+          try await settle()
+          guard state?.sizeBinding == "bound", state?.dirty == false else { throw Failure("Bound size Undo") }
+          guard let engine = self.engine, state?.textTarget == id else { throw Failure("Bound target") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          requestLabelSelection(id, engine: engine, edit: .move("left", true))
+          try await settle()
+          requestLabelSelection(id, engine: engine, edit: .format("fontSize", nil, value: .fixed(20)))
+          try await settle()
+          requestLabelSelection(id, engine: engine, edit: .move("left", true))
+          try await settle()
+          guard selectedText?.caseStyle?.sizeBinding == "mixed", field.stringValue.isEmpty,
+                scrubBase(sizeField) == 32, lengthNumber(sizeField, "*2") == nil,
+                lengthNumber(sizeField, "", direction: 1) == 33 else { throw Failure("Mixed size baseline") }
+          print("native bound size passed")
+          return
+        }
         if trial == "small-caps-menu" {
           guard let rows = state?.rows, rows.count == 5 else { throw Failure("Small caps layers") }
           apply(["kind": "select", "ids": [rows[4].id]])
