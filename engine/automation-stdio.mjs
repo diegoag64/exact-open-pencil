@@ -37,14 +37,11 @@ async function answer(request, method, params) {
   return { result: { content: [{ type: "text", text: JSON.stringify({ error: code }) }], isError: true } };
 }
 
-async function reply(request, line) {
-  let message;
-  try {
-    message = JSON.parse(line);
-  } catch {
-    return { id: null, ...failure(-32700, "invalid_json") };
-  }
-  const invalid = { id: validId(message?.id) ? message.id : null, ...failure(-32600, "invalid_request") };
+const invalidRequest = message =>
+  ({ id: validId(message?.id) ? message.id : null, ...failure(-32600, "invalid_request") });
+
+async function reply(request, message) {
+  const invalid = invalidRequest(message);
   if (!record(message) || message.jsonrpc !== "2.0") return invalid;
   const { id, method, params } = message;
   if (method === undefined && (Object.hasOwn(message, "result") || Object.hasOwn(message, "error"))) return;
@@ -86,12 +83,35 @@ async function* lines(input) {
 // Messages run one at a time in arrival order. A final unterminated line is dropped.
 export async function serveMcpStdio({ request, input, output }) {
   const send = message => new Promise((done, fail) => {
-    output.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n", error => error ? fail(error) : done());
+    output.write(JSON.stringify(message) + "\n", error => error ? fail(error) : done());
   });
+  const envelope = message => message && { jsonrpc: "2.0", ...message };
+  // Only 2025-03-26 has JSON-RPC batches, and initialize may not be in one.
+  let batches = false;
+  async function respond(line) {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return envelope({ id: null, ...failure(-32700, "invalid_json") });
+    }
+    if (batches && Array.isArray(message) && message.length) {
+      const answers = [];
+      for (const entry of message) {
+        const answered = entry?.method === "initialize" ? invalidRequest(entry) : await reply(request, entry);
+        if (answered) answers.push(envelope(answered));
+      }
+      return answers.length ? answers : undefined;
+    }
+    const answered = await reply(request, message);
+    if (message?.method === "initialize" && answered?.result)
+      batches = answered.result.protocolVersion === "2025-03-26";
+    return envelope(answered);
+  }
   for await (const line of lines(input)) {
-    if (line === null) await send({ id: null, ...failure(-32600, "request_too_large") });
+    if (line === null) await send(envelope({ id: null, ...failure(-32600, "request_too_large") }));
     else if (line.trim()) {
-      const message = await reply(request, line);
+      const message = await respond(line);
       if (message) await send(message);
     }
   }

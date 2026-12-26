@@ -365,6 +365,31 @@ test("stdio MCP refusals and malformed messages have no side effects", () => usi
   assert.deepEqual(await f.state(), before);
 }));
 
+test("stdio MCP accepts batches only after negotiating 2025-03-26", () => using({}, async f => {
+  const negotiate = version => ({ ...handshake, params: { ...handshake.params, protocolVersion: version } });
+  const [, rejected] = await stdioExchange(f, "edit", [negotiate("2025-06-18"), [create]]);
+  assert.deepEqual(rejected, stdioError(null, -32600, "invalid_request"));
+
+  const before = await f.state();
+  const { id, ...notification } = create;
+  const [, empty, mixed, pong, ...rest] = await stdioExchange(f, "edit", [
+    negotiate("2025-03-26"), [], [notification, { jsonrpc: "2.0", id: 9, result: {} }, 1, negotiate("2025-06-18")],
+    rpc("ping", {}, 2), [notification],
+  ]);
+  assert.deepEqual(empty, stdioError(null, -32600, "invalid_request"));
+  assert.deepEqual(mixed,
+    [stdioError(null, -32600, "invalid_request"), stdioError("init", -32600, "invalid_request")]);
+  assert.deepEqual(pong, { jsonrpc: "2.0", id: 2, result: {} });
+  assert.deepEqual(rest, []);
+  assert.deepEqual(await f.state(), before);
+
+  const [, batch] = await stdioExchange(f, "edit", [
+    negotiate("2025-03-26"), [create, rpc("ping", {}, 3)],
+  ]);
+  assert.deepEqual(batch.map(entry => entry.id), [create.id, 3]);
+  assert.deepEqual((await f.state()).rows.map(row => row.name), [shape.name]);
+}));
+
 test("stdio MCP subprocess bridges discovery and edits to the live session", () => using({}, async f => {
   const before = await f.state();
   let live;
