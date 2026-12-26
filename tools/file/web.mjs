@@ -17151,6 +17151,7 @@ async function replaceLabel(browser, engine, preview = false) {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
+    const wide = preview ? [] : [...await readFile(capture + "/overlap-grow-width.fig")];
     const grow = preview ? [] : [...await readFile(capture + "/overlap-grow.fig")];
     const boundSize = preview ? [] : [...await readFile(capture + "/overlap-bound-size.fig")];
     const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
@@ -17158,7 +17159,7 @@ async function replaceLabel(browser, engine, preview = false) {
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
     const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, boundSize, narrow, mixed: samples, truncated }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, wide, boundSize, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17386,6 +17387,32 @@ async function replaceLabel(browser, engine, preview = false) {
           start();
           const reopenedLimit = await ask({ op: "open", name: "Limit.fig", data: savedLimit.data });
           if (reopenedLimit.rows?.[0].height !== 4096) throw Error("Auto height limit reopen");
+          worker.terminate();
+          start();
+        }
+        {
+          const one = await ask({ op: "open", name: "Wide.fig", data: new Uint8Array(wide).buffer });
+          const id = one.rows[0].id;
+          await ask({ intent: { kind: "select", ids: [id] } });
+          const replace = text => ask({ intent: { kind: "replaceText", id, start: 0, end: 3, text } });
+          const overflow = "W".repeat(240);
+          if (await ask({ op: "draftText", id, text: overflow }) !== "text-too-large" ||
+              await replace(overflow) !== "text-too-large" || revision !== 0) throw Error("Auto width overflow");
+          const text = "One two three four five";
+          const draft = await ask({ op: "draftText", id, text });
+          const changed = await replace(text);
+          const width = changed.rows?.[0].width;
+          if (!(width > 160) || changed.rows[0].height !== 32 || draft.box.width !== width ||
+              !same(draft.images[0], changed.images[0])) throw Error("Auto width " + JSON.stringify([draft.box, width]));
+          const back = await ask({ intent: { kind: "undo" } });
+          if (back.rows[0].width !== one.rows[0].width || !same(one.images[0], back.images[0])) throw Error("Auto width Undo");
+          await ask({ intent: { kind: "redo" } });
+          const saved = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const copy = await ask({ op: "open", name: "Wide.fig", data: saved.data });
+          if (copy.rows[0].width !== width || !same(copy.images[0], changed.images[0])) throw Error("Auto width reopen " + JSON.stringify([width, copy.rows[0].width]));
           worker.terminate();
           start();
         }
@@ -17836,7 +17863,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, grow, boundSize, narrow, mixed, truncated });
+    }, { data: [...bytes], preview, runs, tasks, grow, wide, boundSize, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {

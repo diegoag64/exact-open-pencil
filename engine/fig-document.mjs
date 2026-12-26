@@ -915,7 +915,7 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   await renderer.prepareForExport(preview, label.parentId, [id]);
   // Compute the box after loading fonts, before measuring ink and carets.
   const resize = () => {
-    if (label.textAutoResize !== "HEIGHT" || !(changed || patch)) return true;
+    if (label.textAutoResize === "NONE" || !(changed || patch)) return true;
     const size = withTextMeasurer((node, width) => renderer.measureTextNode(node, width),
       () => textAutoResizeChanges(preview, label, { ...changed, ...patch }));
     preview.updateNode(id, size);

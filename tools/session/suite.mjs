@@ -1907,6 +1907,25 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("auto height requires a scoped measurer and preserves box history");
 }
 
-if (passed.length !== 58) throw Error("incomplete session suite");
+{
+  const graph = new SceneGraph(ids());
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A", width: 30, height: 30, textAutoResize: "WIDTH_AND_HEIGHT",
+  });
+  const doc = bindDocument("auto-width", graph), writer = doc.attach("writer");
+  const edit = { kind: "replaceText", id: label.id, start: 0, end: 1, text: "ABC" };
+  reject(writer, edit, "unmeasured-text");
+  const measure = node => ({ width: node.text.length * 30, height: 30 });
+  equal((await writer.applyText(writer.request(edit), async () => true, measure)).revision, 1);
+  equal([label.width, label.height], [90, 30]);
+  send(writer, undo);
+  equal([label.text, label.width], ["A", 30]);
+  send(writer, redo);
+  equal([label.text, label.width], ["ABC", 90]);
+  doc.close();
+  passed.push("auto width requires a scoped measurer and preserves box history");
+}
+
+if (passed.length !== 59) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

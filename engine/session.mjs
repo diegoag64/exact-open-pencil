@@ -453,7 +453,8 @@ export function editedContent(node, changes, emptied = {}) {
 export function editableLabel(node, page) {
   return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
     !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
-      (node.textAutoResize === "HEIGHT" && node.width > 0 && !node.rotation && !node.skew && !node.flipX && !node.flipY));
+      ((node.textAutoResize === "HEIGHT" || node.textAutoResize === "WIDTH_AND_HEIGHT") &&
+        node.width > 0 && !node.rotation && !node.skew && !node.flipX && !node.flipY));
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -729,7 +730,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       if (textBudget === measureText) return measureText;
       if (textBudget === false) return refuse("text-too-large");
       // Never commit estimated dimensions in a session without a renderer.
-      if (graph.getNode(id).textAutoResize === "HEIGHT" && !getTextMeasurer()) return refuse("unmeasured-text");
+      if (graph.getNode(id).textAutoResize !== "NONE" && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     sequence++;
