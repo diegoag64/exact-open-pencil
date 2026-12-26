@@ -17865,13 +17865,30 @@ async function labelCaseField(browser, engine) {
         return [n.text, n.textCase];
       }), ["AB test", value]);
     };
+    await field.focus();
     await field.selectOption("UPPER");
     await check(1, "UPPER");
+    assert(await field.evaluate(el => el.matches(":focus")));
     await tab.getByTestId("undo").click();
     await check(2, "ORIGINAL");
     await tab.getByTestId("redo").click();
     await check(3, "UPPER");
-    console.log(engine, "whole label case and unsupported features");
+    const link = tab.getByRole("textbox", { name: "Link", exact: true });
+    await link.fill("example.invalid/case");
+    await link.press("Tab");
+    await check(4, "UPPER");
+    assert(await field.evaluate(el => el.matches(":focus")));
+    await field.evaluate(el => {
+      for (const value of ["TITLE", "LOWER", "ORIGINAL"]) {
+        el.value = value;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    await check(7, "ORIGINAL");
+    assert(await field.evaluate(el => el.matches(":focus")));
+    await tab.getByTestId("undo").click();
+    await check(8, "LOWER");
+    console.log(engine, "whole label case, unsupported features, focus and queued edits");
   });
 }
 

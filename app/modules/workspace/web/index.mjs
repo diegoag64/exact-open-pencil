@@ -1020,9 +1020,11 @@ class Workspace {
     this.caseSelect = this.caseGroup.querySelector("select");
     this.caseSelect.onchange = () => {
       const id = this.state?.textTarget, input = this.caseSelect.value;
-      if (!id || this.busy || this.textSelection || this.caseSelect.selectedOptions[0]?.disabled)
+      if (!id || (this.busy && !this.editing) || this.textSelection || this.caseSelect.selectedOptions[0]?.disabled)
         return this.inspectCase();
-      this.apply({ kind: "formatText", id, toggle: "case", layer: true, start: 0, end: 0, input });
+      const format = { kind: "formatText", id, toggle: "case", layer: true, start: 0, end: 0, input };
+      if (this.editing) this.pendingEdits.push({ format });
+      else this.apply(format);
     };
     this.linkGroup = this.find(".text-link");
     this.linkInput = this.linkGroup.querySelector("input");
@@ -2097,9 +2099,9 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
-    this.caseSelect.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
+      this.caseSelect.disabled = true;
       for (const field of this.fields) field.disabled = true;
     }
     this.navigating = navigating;
@@ -3029,9 +3031,9 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, link } = this.pendingEdits.shift();
-        if (link) {
-          if (this.state.textTarget === link.id) await this.applyOnce(link);
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format } = this.pendingEdits.shift();
+        if (format) {
+          if (this.state.textTarget === format.id) await this.applyOnce(format);
           continue;
         }
         if (tick) {
@@ -3340,9 +3342,10 @@ class Workspace {
   inspectCase() {
     const state = this.state;
     this.caseGroup.hidden = !state?.textTarget || !!this.textSelection;
-    this.caseSelect.disabled = this.busy || this.caseGroup.hidden;
+    this.caseSelect.disabled = (this.busy && !this.editing) || this.caseGroup.hidden;
     if (this.caseGroup.hidden) return;
-    this.caseSelect.value = state.textCase;
+    const pending = this.pendingEdits.findLast(edit => edit.format?.toggle === "case" && edit.format.id === state.textTarget);
+    this.caseSelect.value = pending?.format.input ?? state.textCase;
     for (const option of this.caseSelect.options) {
       option.disabled = (option.value === "SMALL_CAPS" && !state.smallCaps) ||
         (option.value === "SMALL_CAPS_FORCED" && !state.forcedSmallCaps);
@@ -3391,7 +3394,7 @@ class Workspace {
     this.linkDraft = null;
     if (!remove && input === (current?.value ?? "")) return this.inspectLink();
     const link = { kind: "formatText", id, toggle: "link", start: 0, end: 0, input };
-    if (this.editing) this.pendingEdits.push({ link });
+    if (this.editing) this.pendingEdits.push({ format: link });
     else this.apply(link);
   }
   inspect() {
