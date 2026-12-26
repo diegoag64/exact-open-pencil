@@ -609,7 +609,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private final class LengthField: NSTextField {
     var keepsSelection = false
     var beginRange: (() -> Void)?
-    override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
+    // A routed mouse press normally installs the editor before mouseDown.
+    // Let mouseDown select the value itself. Tab still uses AppKit focus.
+    private var selecting = false
+    override var acceptsFirstResponder: Bool {
+      (selecting || (!keepsSelection && NSApp.currentEvent?.type != .leftMouseDown)) && super.acceptsFirstResponder
+    }
     var scrub: ((Double) -> Void)?
     private var drag: (start: CGFloat, last: CGFloat, distance: CGFloat?)?
     override func resetCursorRects() {
@@ -656,6 +661,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     override func selectText(_ sender: Any?) {
       if keepsSelection && isEnabled { beginRange?() }
+      selecting = true
+      defer { selecting = false }
       super.selectText(sender)
     }
   }

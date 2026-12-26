@@ -1668,14 +1668,31 @@ extension Board {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             }
-            field.mouseDown(with: pointer(.leftMouseDown, 0))
+            @MainActor func route(_ type: NSEvent.EventType, _ delta: CGFloat) throws {
+              let event = pointer(type, delta)
+              // A hidden probe window need not deliver clicks. Reproduce
+              // AppKit's focus decision before dispatch to the field.
+              let mask = NSEvent.EventTypeMask(rawValue: 1 << type.rawValue)
+              NSApp.postEvent(event, atStart: true)
+              guard let routed = NSApp.nextEvent(matching: mask, until: Date(timeIntervalSinceNow: 0.1),
+                                                  inMode: .default, dequeue: true),
+                    NSApp.currentEvent?.type == type else { throw Failure("Drag event routing") }
+              switch type {
+              case .leftMouseDown:
+                guard !field.acceptsFirstResponder else { throw Failure("Field stole press before drag") }
+                field.mouseDown(with: routed)
+              case .leftMouseDragged: field.mouseDragged(with: routed)
+              default: field.mouseUp(with: routed)
+              }
+            }
+            try route(.leftMouseDown, 0)
             guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Drag focus") }
-            field.mouseDragged(with: pointer(.leftMouseDragged, 2))
+            try route(.leftMouseDragged, 2)
             guard changedLength == nil else { throw Failure("Drag threshold") }
-            field.mouseDragged(with: pointer(.leftMouseDragged, dx + 2))
+            try route(.leftMouseDragged, dx + 2)
             guard changedLength === field else { throw Failure("Drag start") }
             if cancel { editor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
-            field.mouseUp(with: pointer(.leftMouseUp, dx + 2))
+            try route(.leftMouseUp, dx + 2)
           }
           try dragLength(0, 12, cancel: true)
           try await check(35, "TITLE", 3)
