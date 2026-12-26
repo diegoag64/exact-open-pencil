@@ -8,7 +8,7 @@ import { resolve, extname } from "node:path";
 import { fontsource, split } from "./fontsource.mjs";
 
 const [source, dist, fixture, capture] = process.argv.slice(2);
-const { chromium, webkit } = await import(source + "/node_modules/@playwright/test/index.mjs");
+const { chromium, webkit, expect } = await import(source + "/node_modules/@playwright/test/index.mjs");
 const fontRequests = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
@@ -1942,6 +1942,8 @@ async function fileMenu(browser, engine) {
     await ready(1);
     await choose("save-copy");
     await tab.getByText("Copy saved · revision 1").waitFor();
+    await choose("save-as");
+    await tab.getByRole("combobox", { name: "Saved copies" }).getByRole("option", { name: "Copy 2" }).waitFor({ state: "attached" });
     await choose("next-tab");
     await ready(0);
     await choose("new-tab");
@@ -2221,21 +2223,32 @@ async function fileShortcuts(browser, engine) {
       assert.equal(await x.inputValue(), "91");
       await tab.locator("canvas:focus").waitFor();
       // Russian and Arabic layouts type other letters on the same keys.
-      const typed = (key, code, repeat = false) => tab.evaluate(({ key, code, repeat, meta }) => {
-        const event = new KeyboardEvent("keydown", { key, code, repeat, metaKey: meta, ctrlKey: !meta,
+      const typed = (key, code, repeat = false, shiftKey = false) => tab.evaluate(({ key, code, repeat, shiftKey, meta }) => {
+        const event = new KeyboardEvent("keydown", { key, code, repeat, shiftKey, metaKey: meta, ctrlKey: !meta,
           bubbles: true, cancelable: true, composed: true });
         document.activeElement.dispatchEvent(event);
         return event.defaultPrevented;
-      }, { key, code, repeat, meta: mod === "Meta" });
+      }, { key, code, repeat, shiftKey, meta: mod === "Meta" });
       await x.fill("92");
       assert(await typed("ы", "KeyS"));
       await tab.locator('[data-revision="3"][data-saved="3"][aria-busy="false"]').waitFor();
+      await x.fill("93");
+      await press("Shift+s");
+      await tab.locator('[data-revision="4"][data-saved="4"][aria-busy="false"]').waitFor();
+      await x.fill("94");
+      assert(!await typed("Ś", "KeyS", false, true));
+      assert(await typed("Ы", "KeyS", false, true));
+      await tab.locator('[data-revision="5"][data-saved="5"][aria-busy="false"]').waitFor();
       assert(await typed("б", "Comma"));
       await byId("settings").waitFor();
       assert(await typed("س", "KeyS"));
+      assert(await typed("س", "KeyS", false, true));
+      await press("Shift+s");
       assert(!await typed("т", "KeyN"));
       await tab.keyboard.press("Escape");
       await byId("settings").waitFor({ state: "hidden" });
+      const copies = tab.getByRole("combobox", { name: "Saved copies" });
+      assert.equal(await copies.getByRole("option").count(), 4);
       assert(await typed("т", "KeyN", true));
       // Accented Latin letters are not W.
       assert(!await typed("é", "KeyW"));
@@ -2245,6 +2258,9 @@ async function fileShortcuts(browser, engine) {
       await byId("file-menu").click();
       await byId("file-new-tab").waitFor();
       assert.equal(await byId("file-new-tab").innerText().then(text => text.replace(/\s+/g, " ").trim()), "New tab");
+      assert.equal(await byId("file-save-as").getByText("Save as…", { exact: true }).count(), 1);
+      await byId("file-save-as").getByText(platform === "MacIntel" ? "Cmd + Shift + S" : "Ctrl + Shift + S").waitFor();
+      if (platform === "MacIntel") await tab.screenshot({ path: capture + "/" + engine + "-save-as-menu.png" });
       await tab.keyboard.down(mod);
       await tab.keyboard.down("t");
       await tab.keyboard.down("t");
@@ -2258,14 +2274,29 @@ async function fileShortcuts(browser, engine) {
       for (const index of [0, 1, 2]) await reaches("Control+Tab", index);
       for (const index of [1, 0, 2]) await reaches("Control+Shift+Tab", index);
       await press("w");
-      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+      await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+      await tab.locator("canvas:focus").waitFor();
       assert.equal(await tabs.count(), 1);
       const chosen = tab.waitForEvent("filechooser");
       await press("o");
-      await (await chosen).setFiles({ name: "opened.fig", mimeType: "application/octet-stream", buffer: await readFile(fixture) });
+      const original = await readFile(fixture);
+      await (await chosen).setFiles(fixture);
       await tab.locator('[data-nodes="2369"][aria-busy="false"]').waitFor();
       await byId("insert").click();
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await x.fill("95");
+      await press("Shift+s");
+      await tab.locator('[data-revision="2"][data-saved="2"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await readFile(fixture), original);
+      const download = tab.getByRole("link", { name: "Download FIG" });
+      assert.equal(await download.getAttribute("download"), "gold-preview copy.fig");
+      const pending = tab.waitForEvent("download");
+      await download.click();
+      const copy = capture + "/" + engine + "-" + platform.split(" ")[0] + "-save-as.fig";
+      await (await pending).saveAs(copy);
+      await x.fill("96");
+      await x.press("Enter");
+      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
       await press(",");
       await byId("settings").waitFor();
       await tab.keyboard.press("Escape");
@@ -2279,8 +2310,14 @@ async function fileShortcuts(browser, engine) {
       assert.equal(await tabs.count(), 2);
       assert(await byId("unsaved").isVisible());
       await byId("close-discard").click();
-      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+      await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
       assert.equal(await tabs.count(), 1);
+      const reopen = tab.waitForEvent("filechooser");
+      await byId("open").click();
+      await (await reopen).setFiles(copy);
+      await byId("document").filter({ hasText: copy.split("/").at(-1) }).waitFor();
+      await tab.getByRole("button", { name: "Port witness" }).click();
+      await expect(x).toHaveValue("95");
     } catch (error) {
       throw new Error(`${platform}: ${error.message}`, { cause: error });
     } finally {
@@ -5487,9 +5524,10 @@ async function localizedFiles(browser, engine) {
     await byId("home-new-design").click();
     await byId("commands").click();
     assert.equal(await byId("save").textContent(), "Enregistrer une copie");
-    assert.deepEqual((await palette.getByRole("option").allTextContents()).slice(0, 8),
+    assert.deepEqual((await palette.getByRole("option").allTextContents()).slice(0, 9),
       ["Nouveau designCmd + N", "Nouvel ongletCmd + T", "Ouvrir…Cmd + O", "Enregistrer une copieCmd + S",
-       "Fermer l’ongletCmd + W", "Onglet précédentCtrl + Shift + Tab", "Onglet suivantCtrl + Tab", "Paramètres…Cmd + ,"]);
+       "Enregistrer sous…Cmd + Shift + S", "Fermer l’ongletCmd + W", "Onglet précédentCtrl + Shift + Tab",
+       "Onglet suivantCtrl + Tab", "Paramètres…Cmd + ,"]);
     for (const heading of ["Fichier", "Édition"])
       assert(await palette.getByText(heading, { exact: true }).isVisible());
     await palette.screenshot({ path: capture + "/" + engine + "-files-fr.png" });
@@ -24099,10 +24137,32 @@ async function paintLostWave(browser, engine) {
 }
 
 async function paintPendingWave(browser, engine) {
+  const install = () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.shaderEvents = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          if (event.data?.progress?.phase === "drawing-shaders" || event.data?.procedural)
+            window.shaderEvents.push(event.data.progress?.phase ?? "render");
+          if (!event.data?.procedural?.input) return;
+          event.stopImmediatePropagation();
+          window.pendingWave = event.ports[0];
+          window.failPendingWave = () => this.dispatchEvent(new MessageEvent("message", {
+            data: { error: "Test page preparation failed" },
+          }));
+        });
+      }
+    };
+  };
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
-    if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped pending wave without GPU interface");
     const worker = tab.workers()[0];
     const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+    const board = tab.locator("[data-page][aria-busy]");
+    await tab.waitForTimeout(200);
+    assert.deepEqual(await tab.evaluate(() => window.shaderEvents), [], engine + " background shader work");
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " phase before page navigation");
     await canvas.press("PageDown");
     await tab.waitForFunction(() => !!window.pendingWave);
     // Like Core's delayed rasterizer, keep the drawing in progress
@@ -24112,6 +24172,10 @@ async function paintPendingWave(browser, engine) {
       [node.getAttribute("data-page"), node.getAttribute("aria-busy")]);
     console.log(engine, "pending wave", pending, pages);
     assert.deepEqual(pending, [pages[0], "true"], engine + " page settled before wave reply");
+    const phase = await board.getAttribute("data-phase");
+    console.log(engine, "pending wave phase", phase);
+    assert.equal(phase, "drawing-shaders", engine + " missing drawing-shaders phase");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-page-pending.png" });
     const reply = await tab.evaluate(() => {
       const surface = document.createElement("canvas");
       surface.width = 80;
@@ -24125,6 +24189,7 @@ async function paintPendingWave(browser, engine) {
       return [...bytes];
     });
     await tab.locator('[data-page="' + pages[1] + '"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " stale phase after navigation");
     const stored = await worker.evaluate(page => {
       const graph = self.viewportTestGraph();
       const card = graph.getChildren(page).find(node => node.effects.length);
@@ -24134,18 +24199,25 @@ async function paintPendingWave(browser, engine) {
     const samples = (await shaderSamples(canvas)).slice(0, 2);
     console.log(engine, "settled wave", stored.length, JSON.stringify(samples));
     assert.deepEqual(samples, Array(2).fill([0, 0, 255, 255]));
-  }, { install: () => {
-    window.Worker = class extends Worker {
-      constructor(...args) {
-        super(...args);
-        this.addEventListener("message", event => {
-          if (!event.data?.procedural?.input) return;
-          event.stopImmediatePropagation();
-          window.pendingWave = event.ports[0];
-        });
-      }
-    };
-  } });
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-page-settled.png" });
+
+    await tab.evaluate(() => { window.shaderEvents.length = 0; });
+    await canvas.press("PageUp");
+    await tab.locator('[data-page="' + pages[0] + '"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.shaderEvents), [], engine + " shader work on a plain page");
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " phase on a plain page");
+  }, { install });
+  await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
+    const board = tab.locator("[data-page][aria-busy]");
+    const start = await board.getAttribute("data-page");
+    await canvas.press("PageDown");
+    await tab.waitForFunction(() => !!window.pendingWave);
+    assert.equal(await board.getAttribute("data-phase"), "drawing-shaders");
+    await tab.evaluate(() => window.failPendingWave());
+    await tab.locator('[data-page="' + start + '"][aria-busy="false"]').waitFor();
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " stale phase after request error");
+    console.log(engine, "failed page request cleared shader phase");
+  }, { install });
 }
 
 async function paintPathClip(browser, engine) {
@@ -26583,7 +26655,8 @@ async function unsavedTheme(tab, engine) {
 }
 
 const commandHints = [
-  ["New design", "Cmd + N"], ["New tab", "Cmd + T"], ["Open…", "Cmd + O"], ["Save Copy", "Cmd + S"], ["Close tab", "Cmd + W"],
+  ["New design", "Cmd + N"], ["New tab", "Cmd + T"], ["Open…", "Cmd + O"], ["Save Copy", "Cmd + S"],
+  ["Save as…", "Cmd + Shift + S"], ["Close tab", "Cmd + W"],
   ["Select previous tab", "Ctrl + Shift + Tab"], ["Select next tab", "Ctrl + Tab"], ["Settings…", "Cmd + ,"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Select all", "Cmd + A"], ["Select inverse", "Cmd + Shift + A"],
@@ -26651,9 +26724,9 @@ async function checkRanking(tab, engine) {
   const options = tab.getByTestId("palette").getByRole("option");
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
-    ["new", [0, 1]], ["  ZoOm ", [15, 16, 12, 13, 14, 17, 18]], ["zoom ot", [16, 12, 13, 14, 17, 18]], ["zoomout", [16]],
-    ["zoon", []], ["splti", [25, 26]], ["hotkys", [27]], ["help", [27]], ["select", [5, 6, 10, 11, 14]],
-    ["o", [2, 3, 4, 8, 9, 15, 16, 19, 21, 23, 26, 27]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [28]], ["help", [28]], ["select", [6, 7, 11, 12, 15]],
+    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 22, 24, 27, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -26719,7 +26792,7 @@ async function keyboardHelp() {
   await dialog.waitFor();
   await page.locator('[data-testid="shortcuts-done"]:focus').waitFor();
   const list = page.getByTestId("shortcut-list");
-  for (const key of ["Cmd + S", "Cmd + W", "Ctrl + Tab", "Cmd + ,", "Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
+  for (const key of ["Cmd + S", "Cmd + Shift + S", "Cmd + W", "Ctrl + Tab", "Cmd + ,", "Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
     assert(await list.getByText(key, { exact: true }).isVisible(), key);
   await page.screenshot({ path: capture + "/shortcuts.png" });
   await page.keyboard.press("Control+k");
@@ -26760,7 +26833,7 @@ async function commandPalette() {
   assert(await search.evaluate(el => el === document.activeElement));
   assert.equal(await options.count(), 12);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), [15, 16, 12, 13, 14, 17, 18].map(i => commandHints[i].join("")));
+  assert.deepEqual(await options.allTextContents(), [16, 17, 13, 14, 15, 18, 19].map(i => commandHints[i].join("")));
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-in");
   await search.press("ArrowUp");
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-next-frame");
@@ -27266,19 +27339,23 @@ async function wideZoom() {
 
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
-if (paintOnly || authoringOnly || process.argv[6] === "--viewport") {
+const preparePageOnly = process.argv[6] === "--paint-prepare-page";
+const viewportOnly = process.argv[6] === "--viewport";
+if (paintOnly || preparePageOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (paintOnly) await paintOverlap(client, engine);
+        if (preparePageOnly) await paintPendingWave(client, engine);
+        else if (paintOnly) await paintOverlap(client, engine);
         else if (authoringOnly) await drawRectangle(client, engine);
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly) console.log(paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
+        if (!authoringOnly) console.log(preparePageOnly ? "Passed paint prepare-page" :
+          paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
-      if (!paintOnly && !authoringOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+      if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
       await wk.close();
     }

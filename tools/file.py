@@ -365,38 +365,41 @@ def verify_aurora_photo(capture):
             print(name, "Aurora photo bytes preserved:", len(png))
 
 
-def verify(dist, bun, native=None, *, viewport=False, paint=False, authoring=False):
-    if (viewport or paint or authoring) and native is not None:
+def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False, authoring=False):
+    if (viewport or paint or prepare_page or authoring) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
-    if not viewport and not authoring:
+    if not (viewport or prepare_page or authoring):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
+    if not (viewport or authoring):
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap"),
                                                "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
-    if not paint and not authoring:
+    if not (paint or prepare_page or authoring):
         subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
                        env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
+    mode = ("--paint-prepare-page" if prepare_page else "--paint" if paint
+            else "--viewport" if viewport else "--authoring" if authoring else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
-                    *(["--paint"] if paint else ["--viewport"] if viewport else ["--authoring"] if authoring else
-                      [native] if native else [])],
-                   check=True)
+                    *([mode] if mode else [])], check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
-    if not viewport and not authoring and native is None:
+    if prepare_page or authoring:
+        return capture
+    if not viewport and native is None:
         verify_aurora_photo(capture)
         verify_photo_archive(capture)
         subprocess.run([bun, "-e", (ROOT / "tools/file/read-shared.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "CAPTURE": str(capture)})
-    if viewport or paint or authoring:
+    if viewport or paint:
         return capture
     subprocess.run([bun, "-e", (ROOT / "tools/file/read.mjs").read_text()], cwd=SOURCE, check=True,
                    env={**os.environ, "COPY": str(capture / "copy.fig"),
@@ -410,6 +413,7 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
     mode.add_argument("--authoring", action="store_true", help="run only rectangle drawing tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
+    mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -425,4 +429,5 @@ if __name__ == "__main__":
         if out:
             print(dist)
         else:
-            verify(dist, bun, viewport=options.viewport, paint=options.paint, authoring=options.authoring)
+            verify(dist, bun, viewport=options.viewport, paint=options.paint,
+                   prepare_page=options.paint_prepare_page, authoring=options.authoring)

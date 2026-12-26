@@ -932,14 +932,14 @@ function separateEffectFrames() {
   }
 }
 
-async function drawPageFrames(page, rasterizer, changedTextIds = []) {
+async function drawPageFrames(page, rasterizer, { changedTextIds = [], onProgress } = {}) {
   if (!rasterizer) return;
   separateEffectPosters(page);
   const release = protectPosters(page);
   try {
     // Fills need no layer pixels. Draw them first, since an effect over a fill
     // that could not be drawn would replace its saved frame with a blank one.
-    await session.drawPageFrames(page, rasterizer);
+    await session.drawPageFrames(page, rasterizer, { onProgress });
     const texts = [];
     if (!rasterizer.effectInput || !canDrawEffects(page, texts)) return;
     await withHeadlessExport(async (renderer, ck) => {
@@ -958,7 +958,7 @@ async function drawPageFrames(page, rasterizer, changedTextIds = []) {
       withTextMeasurer((node, width) => renderer.nodeFontReadiness(node) === "substituted"
         ? { width: node.width, height: node.height }
         : renderer.measureTextNode(node, width), () => {
-        drawing = session.drawPageFrames(page, rasterizer, renderer, ck);
+        drawing = session.drawPageFrames(page, rasterizer, { renderer, ck, onProgress });
       });
       await drawing;
       for (const [id, before] of previous) {
@@ -1660,7 +1660,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   });
 }
 
-export async function dispatch(message, rasterizer) {
+export async function dispatch(message, rasterizer, onProgress) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
   await keptFonts?.();
@@ -1783,7 +1783,7 @@ export async function dispatch(message, rasterizer) {
     // Prepare the destination before giving up the current selection and camera.
     archive?.load(target.id);
     if (!supported(target)) throw new UnsupportedPage();
-    await drawPageFrames(target.id, rasterizer);
+    await drawPageFrames(target.id, rasterizer, { onProgress });
     const prepared = await render(graph.getChildren(target.id));
     visit(view, target.id);
     return projection(chapter, prepared);
@@ -1904,7 +1904,7 @@ export async function dispatch(message, rasterizer) {
   for (const [page, changedTextIds] of redraw) {
     // The edit has already committed. A renderer failure must not hide
     // its new revision from the host.
-    try { await drawPageFrames(page, rasterizer, [...changedTextIds]); }
+    try { await drawPageFrames(page, rasterizer, { changedTextIds: [...changedTextIds] }); }
     catch (error) { console.warn("Could not refresh text effects", error); }
   }
   return projection();

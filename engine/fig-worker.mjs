@@ -27,7 +27,9 @@ self.onmessage = ({ data }) => {
         // An opt-out can arrive while the page supplies its installed list.
         // Keep this request cancellable until dispatch consumes the setting.
         waiting.delete(data);
-        self.postMessage({ result: await module.dispatch(data, pageRasterizer(data.effectInput)) });
+        const result = await module.dispatch(data, pageRasterizer(data.effectInput),
+          progress => self.postMessage({ progress }));
+        self.postMessage({ result });
       } catch (error) {
         waiting.delete(data);
         self.postMessage({ error: error.message, unsupportedPage: error instanceof module.UnsupportedPage });
