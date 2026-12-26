@@ -1092,6 +1092,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var styleRange: LabelSelection? {
     didSet { if styleRange == nil { rangeField = nil; rangeColorField = nil } }
   }
+  private let fontFamilyMenu = CaseMenu(frame: .zero, pullsDown: false)
+  func configureFontFamily(_ label: String) { fontFamilyMenu.setAccessibilityLabel(label) }
   private let fontFaceMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let fontFaceLabel = NSTextField(labelWithString: "")
   func configureFontFace(_ label: String) {
@@ -1104,7 +1106,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard !sender.isHidden, sender.isEnabled, !closed, !busy || editingInspector,
           start == nil, !measuringLabel, markedInput == nil, let id = state?.textTarget,
           let face = sender.titleOfSelectedItem else { inspectTypography(); return }
-    applyTypography("fontFace", .choice(face), id: id)
+    applyTypography(sender === fontFamilyMenu ? "fontFamily" : "fontFace", .choice(face), id: id)
   }
   private let sizeField = 6
   private let sizeIcon = NSImageView()
@@ -1605,17 +1607,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         button.state = (style?.textDecoration ?? state?.textDecoration) == decorations[i] ? .on : .off
       }
     }
-    let faces = style?.faceNames ?? state?.faceNames ?? []
-    fontFaceMenu.keepsSelection = caseMenu.keepsSelection
-    fontFaceMenu.isEnabled = caseMenu.isEnabled && !measuringLabel && !faces.isEmpty
-    if fontFaceMenu.itemTitles != faces {
-      fontFaceMenu.removeAllItems()
-      fontFaceMenu.addItems(withTitles: faces)
+    func populate(_ menu: CaseMenu, _ names: [String], _ current: String?) {
+      menu.keepsSelection = caseMenu.keepsSelection
+      menu.isEnabled = caseMenu.isEnabled && !measuringLabel && !names.isEmpty
+      if menu.itemTitles != names {
+        menu.removeAllItems()
+        menu.addItems(withTitles: names)
+      }
+      if let current {
+        menu.selectItem(withTitle: current)
+        menu.toolTip = current
+      }
     }
-    if let face = style?.faceName ?? state?.faceName {
-      fontFaceMenu.selectItem(withTitle: face)
-      fontFaceMenu.toolTip = face
-    }
+    let family = style?.fontFamily ?? state?.fontFamily
+    var families = state?.fontFamilies ?? []
+    if let family, !families.contains(family) { families.append(family) }
+    populate(fontFamilyMenu, families, family)
+    populate(fontFaceMenu, style?.faceNames ?? state?.faceNames ?? [], style?.faceName ?? state?.faceName)
     inspectAxes()
     heightMenu.keepsSelection = caseMenu.keepsSelection
     heightMenu.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == heightField)
@@ -2202,6 +2210,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       addSubview(menu)
       addSubview(lengthLabels[i])
     }
+    fontFamilyMenu.target = self
+    fontFamilyMenu.action = #selector(changeFontFace(_:))
+    addSubview(fontFamilyMenu)
     fontFaceMenu.target = self
     fontFaceMenu.action = #selector(changeFontFace(_:))
     addSubview(fontFaceMenu)
@@ -2389,7 +2400,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     restorePanels.isHidden = true
     addSubview(restorePanels)
     xField.nextKeyView = yField
-    yField.nextKeyView = fontFaceMenu
+    yField.nextKeyView = fontFamilyMenu
+    fontFamilyMenu.nextKeyView = fontFaceMenu
     fontFaceMenu.nextKeyView = lengthFields[sizeField]
     lengthFields[sizeField].nextKeyView = linkField
     linkField.nextKeyView = boxMenus[0]
@@ -2736,6 +2748,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for button in alignButtons + listButtons { button.isHidden = !showCase }
     for i in spacingFields { lengthFields[i].isHidden = !showCase }
     for icon in spacingIcons { icon.isHidden = !showCase }
+    fontFamilyMenu.isHidden = !showCase
     fontFaceMenu.isHidden = !showCase
     fontFaceLabel.isHidden = !showCase
     sizeIcon.isHidden = !showCase
@@ -2810,9 +2823,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       notice.frame = CGRect(x: x, y: max(0, bounds.height - height - 12), width: width, height: height)
     } else {
       let mirrored = title.alignment == .right
-      fontFaceLabel.frame = CGRect(x: left + (mirrored ? 100 : 0), y: 98 + paneShift, width: 72, height: 18)
-      fontFaceMenu.frame = CGRect(x: left + (mirrored ? -3 : 73), y: 94 + paneShift, width: 102, height: 26)
-      var shift = paneShift + (showCase ? 28 : 0)
+      fontFamilyMenu.frame = CGRect(x: left - 3, y: 94 + paneShift, width: 176, height: 26)
+      fontFaceLabel.frame = CGRect(x: left + (mirrored ? 100 : 0), y: 126 + paneShift, width: 72, height: 18)
+      fontFaceMenu.frame = CGRect(x: left + (mirrored ? -3 : 73), y: 122 + paneShift, width: 102, height: 26)
+      var shift = paneShift + (showCase ? 56 : 0)
       linkLabel.frame = CGRect(x: left + (mirrored && showCase ? 84 : 0), y: 98 + shift, width: showCase ? 88 : 172, height: 18)
       linkLabel.toolTip = linkLabel.stringValue
       linkLabel.lineBreakMode = .byTruncatingTail

@@ -445,6 +445,7 @@ struct LabelSelection: Decodable {
     let lineHeightBinding: String
     let lineHeightMode: String
     let fontAxes: [PanelFontAxis]
+    let fontFamily: String
     let faceName: String
     let faceNames: [String]
     let opticalSizeAuto: Bool
@@ -583,6 +584,8 @@ struct Snapshot: Decodable {
   let lineHeightBinding: String?
   let lineHeightMode: String?
   let fontAxes: [PanelFontAxis]?
+  let fontFamilies: [String]?
+  let fontFamily: String?
   let faceName: String?
   let faceNames: [String]?
   let opticalSizeAuto: Bool?

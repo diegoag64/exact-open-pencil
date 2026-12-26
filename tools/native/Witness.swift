@@ -2416,6 +2416,28 @@ extension Board {
           try await check(115, "TITLE", 3)
           guard state?.faceName == originalFace else { throw Failure("Face Undo") }
           print("native named font face passed")
+          let family = "Noto Naskh Arabic"
+          guard state?.fontFamily == "Inter", !fontFamilyMenu.isHidden,
+                fontFamilyMenu.itemTitles.contains(family), !fontFamilyMenu.frame.intersects(fontFaceMenu.frame)
+            else { throw Failure("Font families") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(115, 2, "TITLE")
+          fontFamilyMenu.selectItem(withTitle: family)
+          _ = fontFamilyMenu.sendAction(fontFamilyMenu.action, to: fontFamilyMenu.target)
+          try await checkRange(116, 2, "TITLE")
+          guard selectedText?.caseStyle?.fontFamily == family, state?.fontFamily == "Inter"
+            else { throw Failure("Range family") }
+          clearSelectedText()
+          fontFamilyMenu.selectItem(withTitle: family)
+          _ = fontFamilyMenu.sendAction(fontFamilyMenu.action, to: fontFamilyMenu.target)
+          try await check(117, "TITLE", 3)
+          guard state?.fontFamily == family else { throw Failure("Layer family") }
+          history("undo")
+          try await check(118, "TITLE", 3)
+          guard state?.fontFamily == "Inter" else { throw Failure("Family Undo") }
+          print("native font family passed")
           return
         }
         if trial == "bound-size" {
