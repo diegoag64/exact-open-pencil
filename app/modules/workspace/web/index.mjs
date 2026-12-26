@@ -4298,6 +4298,9 @@ class Workspace {
       try {
         const state = await this.ask(worker, { op: "open", name, data: bytes.buffer, recovered: true });
         const images = await this.decode(state);
+        // Like a person's tab switch, this waits for the work on the active document.
+        while (!this.closed && (this.busy || this.drag || this.resizing))
+          await new Promise(resolve => setTimeout(resolve, 100));
         if (this.closed) {
           for (const { bitmap } of images.values()) bitmap.close();
           return worker.terminate();

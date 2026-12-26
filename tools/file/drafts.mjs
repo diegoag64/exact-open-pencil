@@ -29,23 +29,37 @@ async function check(engine) {
   const profile = await mkdtemp(join(tmpdir(), "drafts-" + engine + "-"));
   let context, page;
   const errors = [];
-  async function visit() {
+  async function visit(prepare) {
     page = await context.newPage();
     page.setDefaultTimeout(15000);
     page.on("pageerror", error => errors.push(error.message));
     page.on("dialog", dialog => dialog.accept());
+    await prepare?.(page);
     await page.goto(origin);
     await page.getByTestId("open").waitFor();
   }
-  async function launch() {
+  async function launch(prepare) {
     context = await playwright[engine].launchPersistentContext(profile, { viewport: { width: 1600, height: 960 } });
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await context.addInitScript(() => localStorage.setItem("pencil.welcome.v1", "done"));
-    await visit();
+    await visit(prepare);
   }
-  async function restart() {
+  async function restart(prepare) {
     await context.close();
-    await launch();
+    await launch(prepare);
+  }
+  // Holds the recovery and Save requests until the check releases them, to order the two.
+  const hold = tab => tab.addInitScript(() => {
+    const post = Worker.prototype.postMessage, held = window.held = {};
+    Worker.prototype.postMessage = function (message, ...rest) {
+      const name = message?.recovered ? "recovery" : message?.op === "save" ? "save" : null;
+      if (!name) return post.call(this, message, ...rest);
+      held[name] = () => post.call(this, message, ...rest);
+    };
+  });
+  async function release(name) {
+    await page.waitForFunction(name => window.held[name], name);
+    await page.evaluate(name => window.held[name](), name);
   }
   const board = () => page.locator("[data-page]");
   const tabs = () => page.getByTestId(/^tab-/);
@@ -74,10 +88,10 @@ async function check(engine) {
     await x().press("Enter");
     await page.locator('[aria-busy="true"]').waitFor({ state: "detached" });
   }
-  async function restored(name, value) {
+  async function restored(name, value, count = 1) {
     await ready(true);
-    assert.equal(await tabs().count(), 1);
-    assert.match(await tabs().first().innerText(), name);
+    assert.equal(await tabs().count(), count);
+    assert.match(await tabs().filter({ hasText: name }).innerText(), name);
     await page.locator(".layers button").filter({ hasText: "Port witness" }).last().click();
     await page.locator('[data-page]:not([data-selection=""]):not([aria-busy="true"])').waitFor();
     assert.equal(await x().inputValue(), String(value), engine + ": restored X");
@@ -123,6 +137,22 @@ async function check(engine) {
     console.log("PASS", engine, "a second window leaves an open draft alone");
     await page.close();
     page = first;
+
+    await restart(hold);
+    await page.getByTestId("home-new-design").click();
+    await ready(false);
+    await page.getByRole("button", { name: /rectangle/i }).first().click();
+    await ready(true);
+    await page.getByTestId("commands").click();
+    await page.getByTestId("palette-save-copy").click();
+    await release("recovery");
+    await page.waitForTimeout(2000);
+    await release("save");
+    await page.waitForTimeout(2500);
+    await restored(/gold-preview/, 131, 2);
+    await until(1, "a draft recovered during Save Copy stays unsaved");
+    await restart();
+    await restored(/gold-preview/, 131);
 
     await saveCopy();
     await until(0, "Save Copy removes the draft");
