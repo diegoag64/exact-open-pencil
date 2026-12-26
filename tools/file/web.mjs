@@ -18385,6 +18385,56 @@ async function paintCardRedraw(browser, engine) {
   }, { install: captureWaveInputs });
 }
 
+async function paintPendingWave(browser, engine) {
+  await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
+    if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped pending wave without GPU interface");
+    const worker = tab.workers()[0];
+    const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+    await canvas.press("PageDown");
+    await tab.waitForFunction(() => !!window.pendingWave);
+    // Like Core's delayed rasterizer, keep the drawing in progress
+    // beyond a task turn. The old page must still be visible and busy.
+    await tab.waitForTimeout(100);
+    const pending = await tab.locator("[data-page][aria-busy]").evaluate(node =>
+      [node.getAttribute("data-page"), node.getAttribute("aria-busy")]);
+    console.log(engine, "pending wave", pending, pages);
+    assert.deepEqual(pending, [pages[0], "true"], engine + " page settled before wave reply");
+    const reply = await tab.evaluate(() => {
+      const surface = document.createElement("canvas");
+      surface.width = 80;
+      surface.height = 40;
+      const ctx = surface.getContext("2d");
+      ctx.fillStyle = "blue";
+      ctx.fillRect(0, 0, 80, 40);
+      const bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+      window.pendingWave.postMessage(bytes);
+      window.pendingWave.close();
+      return [...bytes];
+    });
+    await tab.locator('[data-page="' + pages[1] + '"][data-dirty="false"][aria-busy="false"]').waitFor();
+    const stored = await worker.evaluate(page => {
+      const graph = self.viewportTestGraph();
+      const card = graph.getChildren(page).find(node => node.effects.length);
+      return [...graph.images.get(self.testShaderOfEffect(card, card.effects[0]).image)];
+    }, pages[1]);
+    assert.deepEqual(stored, reply, engine + " stored delayed wave");
+    const samples = (await shaderSamples(canvas)).slice(0, 2);
+    console.log(engine, "settled wave", stored.length, JSON.stringify(samples));
+    assert.deepEqual(samples, Array(2).fill([0, 0, 255, 255]));
+  }, { install: () => {
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          if (!event.data?.procedural?.input) return;
+          event.stopImmediatePropagation();
+          window.pendingWave = event.ports[0];
+        });
+      }
+    };
+  } });
+}
+
 async function paintPathClip(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped path clip without GPU interface");
@@ -19708,6 +19758,7 @@ async function paintOverlap(browser, engine) {
   await paintCardInputs(browser, engine);
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
+  await paintPendingWave(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);

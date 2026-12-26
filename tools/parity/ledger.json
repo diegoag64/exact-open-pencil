@@ -477,9 +477,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::settling waits for a frame whose drawing has started",
       "owner": "0205",
-      "expected": "settling waits for a frame whose drawing has started",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Web page navigation stays busy on the old page while the Wave reply is held and then shows the stored reply on the destination",
+      "evidence": "evidence/0205.md#wait-for-a-wave-already-drawing",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.upright-input",
