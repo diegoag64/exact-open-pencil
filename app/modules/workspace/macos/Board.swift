@@ -443,12 +443,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func clearSelectedText(keepMark: Bool = false) {
     if !keepMark { discardPreview() }
-    if !measuringLabel { typingGroup = nil }
-    if resumeWheelLabel != nil {
-      resumeWheelLabel = nil
-      labelEdits.removeAll()
-      destinationLabel = nil
-    }
+    if !measuringLabel && resumeWheelLabel == nil { typingGroup = nil }
     labelDrag = nil
     openingKeys = nil
     requestingText = false
@@ -4850,14 +4845,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       (sendingWheel && selectedText != nil && edit != nil) else { return }
     if let edit {
       if sendingWheel && resumeWheelLabel == nil {
-        guard afterEdit == nil else { return }
+        guard afterEdit == nil, let selection = selectedText else { return }
         resumeWheelLabel = { [weak self] in
-          guard let self, self.canReplaceText, self.selectedText != nil,
+          guard let self, !self.closed,
                 self.state?.labelTarget == id, !self.labelEdits.isEmpty else {
             self?.labelEdits.removeAll()
+            self?.typingGroup = nil
+            self?.destinationLabel = nil
             return false
           }
-          self.measureLabel(id, engine: engine)
+          self.measureLabel(id, engine: engine, selection: selection,
+                            keepEditing: self.selectedText != nil && self.canReplaceText)
           return true
         }
       }
@@ -4868,12 +4866,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       labelSession = UUID().uuidString
       typingGroup = nil
     }
-    if !measuringLabel && !sendingWheel { measureLabel(id, engine: engine) }
+    if !measuringLabel && !sendingWheel { measureLabel(id, engine: engine, selection: selectedText) }
   }
 
-  private func measureLabel(_ id: String, engine: Engine) {
+  private func measureLabel(_ id: String, engine: Engine, selection: LabelSelection?, keepEditing: Bool = true) {
     measuringLabel = true
-    var current = selectedText
+    var current = selection
     var beforeHistory: LabelSelection?
     run { [self] in
       // A positionless measurement selects everything. Keep the exact
@@ -5079,7 +5077,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         return
       }
     }
-    requestingText = true
+    requestingText = keepEditing
   }
   private func finishLabelMeasurement(_ selection: LabelSelection, _ state: Snapshot) {
     showRevision(state)
@@ -5374,6 +5372,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if !labelEdits.isEmpty {
           labelEdits.removeAll()
           destinationLabel = nil
+          if selectedText == nil { typingGroup = nil }
           discardPreview()
         }
         throw error
@@ -6170,6 +6169,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   func dispose() {
     clearDecorationPreview()
+    resumeWheelLabel = nil
     clearSelectedText()
     removeCaretObservers()
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)

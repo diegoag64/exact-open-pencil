@@ -929,6 +929,25 @@ extension Board {
                 FileManager.default.fileExists(atPath: folder.appendingPathComponent("closed.fig").path) else {
             throw Failure("Pan dropped Save Copy queued after typing")
           }
+          guard window.makeFirstResponder(self) else { throw Failure("Focus after Save Copy") }
+          key(36, "\r")
+          try await settle()
+          key(119)
+          try await settle()
+          guard let savedText = selectedText?.text else { throw Failure("Missing label before Escape") }
+          let paneAfterSave = panes[other].bounds
+          wheelInput(at: CGPoint(x: paneAfterSave.midX, y: paneAfterSave.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Escape") }
+          key(2, "d")
+          key(53, "\u{1b}")
+          guard selectedText == nil else { throw Failure("Escape did not close the label") }
+          try await settle()
+          guard selectedText == nil, state?.revision == 6, state?.dirty == true else {
+            throw Failure("Escape lost queued typing or reopened the label")
+          }
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == savedText + "d" else { throw Failure("Queued typing did not survive reopening") }
           print("native label navigation passed; changing panes closed the editor")
           return
         }
