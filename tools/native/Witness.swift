@@ -1180,6 +1180,18 @@ extension Board {
             try await settle()
             guard state?.revision == 0, selectedText?.selectedString == "B ",
                   selectedText?.textLink?.type == "NODE" else { throw Failure("Layer link revision \(state?.revision ?? -1), selection \(selectedText?.selectedString ?? "-"), type \(selectedText?.textLink?.type ?? "-")") }
+            key(124)
+            key(123, .shift)
+            key(123, .shift)
+            let cleared = try openLink()
+            cleared.insertText("x", replacementRange: cleared.selectedRange())
+            cleared.deleteBackward(nil)
+            guard cleared.string.isEmpty, rangeLink?.typed == true, rangeLink?.selection == nil
+              else { throw Failure("Expected pending empty field") }
+            cleared.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            try await settle()
+            guard state?.revision == 0, selectedText?.textLink?.type == "NODE",
+                  selectedText?.textLink?.value == "Destination" else { throw Failure("Cleared layer link") }
             let field = try openLink()
             guard field.string == "Destination", !field.isEditable, !unlink.isHidden
               else { throw Failure("Layer link field") }
@@ -1209,9 +1221,17 @@ extension Board {
           editor.insertText("not a link", replacementRange: editor.selectedRange())
           editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
           guard linkField.textColor == .systemRed, linkField.currentEditor() != nil else { throw Failure("Invalid URL") }
+          editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+          guard rangeLink != nil, editor.string == "not a link", linkField.textColor == .systemRed
+            else { throw Failure("Tab lost invalid range draft") }
           editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
           try await check(1, url)
           guard selectedText?.selectedString == "test" else { throw Failure("Escape lost range") }
+          let unchanged = try openLink()
+          unchanged.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+          try await check(1, url)
+          guard selectedText?.selectedString == "test", window.firstResponder === self, rangeLink == nil
+            else { throw Failure("Shift Tab switched link scope") }
           _ = try openLink()
           unlink.performClick(nil)
           try await check(2, "")

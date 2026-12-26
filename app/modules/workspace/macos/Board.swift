@@ -2386,10 +2386,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       switch selector {
       case #selector(NSResponder.cancelOperation(_:)):
         endRangeLink(nil, resume: true)
-      case #selector(NSResponder.insertNewline(_:)):
+      // AppKit can tab straight back into the same inspector field.
+      // Finish on the board so the field never silently changes scope.
+      case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)),
+           #selector(NSResponder.insertBacktab(_:)):
         let input = textView.string
         if inspectedLink?.type == "NODE" { endRangeLink(nil, resume: true) }
-        else if validLink?(input) == true { endRangeLink(input, resume: true) }
+        else if validLink?(input) == true { endRangeLink(.field(input), resume: true) }
         else { linkField.textColor = .systemRed }
       default: return false
       }
@@ -2417,7 +2420,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func endRangeLink(_ input: String?, resume: Bool) {
+  private enum LinkEdit {
+    case field(String)
+    case remove
+  }
+
+  private func endRangeLink(_ edit: LinkEdit?, resume: Bool) {
     guard let draft = rangeLink, let id = state?.textTarget, let engine else { return }
     linkField.currentEditor()?.isEditable = true
     if resume {
@@ -2431,19 +2439,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     selectedText = draft.selection
     requestingText = measuringLabel && resume
     needsDisplay = true
-    if let input, draft.selection.map({ input != ($0.textLink?.value ?? "") }) ?? draft.typed {
-      requestLabelSelection(id, engine: engine, edit: .format("link", nil, input))
+    if let edit, draft.selection != nil || draft.typed {
+      requestLabelSelection(id, engine: engine, edit: .format("link", nil, edit))
     }
     // Blur can move focus back to the board before the submission
-    // returns. Only Return, Escape and Remove resume text editing.
+    // returns. Field commands and Remove resume text editing.
     if !resume { clearSelectedText() }
   }
 
   @objc private func editLink(_ sender: NSControl) {
     if rangeLink != nil {
       let removing = sender === unlink
-      let input = removing ? "" : linkField.stringValue
-      endRangeLink(removing || validLink?(input) == true ? input : nil, resume: removing)
+      let input = linkField.stringValue
+      let edit: LinkEdit? = removing ? .remove : validLink?(input) == true ? .field(input) : nil
+      endRangeLink(edit, resume: removing)
       return
     }
     guard !closed, start == nil, !busy || editingInspector, let state, let id = state.textTarget else { return }
@@ -2940,7 +2949,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case switchTo(String, CGPoint)
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
-    case format(String, NSEvent?, String? = nil)
+    case format(String, NSEvent?, LinkEdit? = nil)
     case history(String)
 
     var isPreview: Bool {
@@ -3143,7 +3152,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           finishLabelMeasurement(result, updated)
           return
         }
-        if let current, case .format(let toggle, let tab, let input) = labelEdits.first {
+        if let current, case .format(let toggle, let tab, let link) = labelEdits.first {
           labelEdits.removeFirst()
           if let tab {
             // A pending list toggle can turn every line plain. Decide
@@ -3162,9 +3171,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
           var intent: [String: Any] = ["kind": "formatText", "id": id, "toggle": toggle,
                                        "start": current.start, "end": current.end]
-          if let input {
-            if !input.isEmpty && current.textLink?.type == "NODE" { continue }
+          // Only Remove can clear a layer destination. An early field
+          // submission may arrive before its destination is known.
+          switch link {
+          case .field(let input):
+            guard current.textLink?.type != "NODE", input != (current.textLink?.value ?? "") else { continue }
             intent["input"] = input
+          case .remove: intent["input"] = ""
+          case nil: break
           }
           try await submit(intent)
           if state.revision != self.state?.revision {
