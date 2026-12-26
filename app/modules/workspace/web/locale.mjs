@@ -599,6 +599,21 @@ export const featureLabels = {
   "zh-CN": ["标准连字", "上下文替代字形", "字距调整"],
 };
 
+export const axisLabels = {
+  "en": {"wght":"Weight","wdth":"Width","slnt":"Slant","ital":"Italic","opsz":"Optical size","FILL":"Fill","GRAD":"Grade","mode":"Optical size mode"},
+  "ar": {"wght":"السماكة","wdth":"العرض","slnt":"الإمالة","ital":"مائل","opsz":"الحجم البصري","FILL":"التعبئة","GRAD":"الدرجة","mode":"وضع الحجم البصري"},
+  "de": {"wght":"Stärke","wdth":"Breite","slnt":"Neigung","ital":"Kursiv","opsz":"Optische Größe","FILL":"Füllung","GRAD":"Grad","mode":"Modus der optischen Größe"},
+  "es": {"wght":"Peso","wdth":"Anchura","slnt":"Inclinación","ital":"Cursiva","opsz":"Tamaño óptico","FILL":"Relleno","GRAD":"Grado","mode":"Modo del tamaño óptico"},
+  "fr": {"wght":"Graisse","wdth":"Largeur","slnt":"Inclinaison","ital":"Italique","opsz":"Taille optique","FILL":"Remplissage","GRAD":"Grade","mode":"Mode de taille optique"},
+  "it": {"wght":"Peso","wdth":"Larghezza","slnt":"Inclinazione","ital":"Corsivo","opsz":"Dimensione ottica","FILL":"Riempimento","GRAD":"Grado","mode":"Modalità della dimensione ottica"},
+  "ja": {"wght":"太さ","wdth":"字幅","slnt":"傾斜","ital":"イタリック","opsz":"オプティカルサイズ","FILL":"塗り","GRAD":"グレード","mode":"オプティカルサイズのモード"},
+  "ko": {"wght":"굵기","wdth":"너비","slnt":"기울기","ital":"이탤릭","opsz":"옵티컬 크기","FILL":"채우기","GRAD":"그레이드","mode":"옵티컬 크기 모드"},
+  "pl": {"wght":"Grubość","wdth":"Szerokość","slnt":"Pochylenie","ital":"Kursywa","opsz":"Rozmiar optyczny","FILL":"Wypełnienie","GRAD":"Stopień","mode":"Tryb rozmiaru optycznego"},
+  "pt-BR": {"wght":"Peso","wdth":"Largura","slnt":"Inclinação","ital":"Itálico","opsz":"Tamanho óptico","FILL":"Preenchimento","GRAD":"Grau","mode":"Modo de tamanho óptico"},
+  "ru": {"wght":"Насыщенность","wdth":"Ширина","slnt":"Наклон","ital":"Курсив","opsz":"Оптический размер","FILL":"Заливка","GRAD":"Градация","mode":"Режим оптического размера"},
+  "zh-CN": {"wght":"字重","wdth":"字宽","slnt":"倾斜","ital":"斜体","opsz":"光学尺寸","FILL":"填充","GRAD":"等级","mode":"光学尺寸模式"},
+};
+
 export const textLengthLabels = {
   "en": ["Line height","Letter spacing","Auto","Line height mode","Fixed"],
   "ar": ["ارتفاع السطر","تباعد الأحرف","تلقائي","وضع ارتفاع السطر","ثابت"],

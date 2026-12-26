@@ -19673,6 +19673,56 @@ async function labelSize(browser, engine) {
   });
 }
 
+async function labelFontAxes(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const weight = tab.getByRole("textbox", { name: "Weight", exact: true });
+    const optical = tab.getByRole("textbox", { name: "Optical size", exact: true });
+    const mode = tab.getByRole("combobox", { name: "Optical size mode", exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    await weight.click();
+    await tab.keyboard.type("849");
+    await tab.keyboard.press("ArrowUp");
+    await tab.keyboard.press("Enter");
+    await ready(1);
+    await tab.waitForFunction(el => el.value === "850", await weight.elementHandle());
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [11, 14]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await weight.inputValue(), "400");
+    assert.equal(await optical.inputValue(), "Auto");
+    await optical.click();
+    await tab.keyboard.type("10");
+    await tab.keyboard.press("Enter");
+    await ready(2);
+    assert.equal(await optical.inputValue(), "14");
+    assert.equal(await mode.inputValue(), "FIXED");
+    await tab.screenshot({ path: capture + "/" + engine + "-axes.png" });
+    await mode.selectOption("AUTO");
+    await ready(3);
+    assert.equal(await optical.inputValue(), "Auto");
+    await mode.selectOption("FIXED");
+    await ready(4);
+    assert.equal(await optical.inputValue(), "32");
+    await weight.click();
+    await tab.keyboard.type("*2");
+    await tab.keyboard.press("Escape");
+    assert.equal(await weight.inputValue(), "400");
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    assert.equal(await optical.inputValue(), "Auto");
+    console.log(engine, "axis step on retained range, optical bounds and modes, cancel and Undo");
+  });
+}
+
 async function labelTextLengths(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22577,6 +22627,7 @@ async function paintOverlap(browser, engine) {
   await labelFeatures(browser, engine);
   await labelBoundSize(browser, engine);
   await labelSize(browser, engine);
+  await labelFontAxes(browser, engine);
   await labelTextLengths(browser, engine);
   await labelSpacing(browser, engine);
   await labelLists(browser, engine);

@@ -194,7 +194,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .font-features .more-features::after {display:none}
 .font-features select, .underline-options select {margin-top:4px;color:var(--surface)}
 .underline-length {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:4px}
-.paint-picker [data-channel]:not(:focus), .truncation input:not(:focus), .font-size input:not(:focus), .text-lengths input:not(:focus), .paragraph-lengths input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
+.paint-picker [data-channel]:not(:focus), .truncation input:not(:focus), .font-size input:not(:focus), .font-axes input:not(:focus), .text-lengths input:not(:focus), .paragraph-lengths input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
 .underline-length span {overflow-wrap:anywhere}
 :is(.font-features,.underline-options) button {display:flex;align-items:center;justify-content:space-between;font-size:12px}
 :is(.font-features,.underline-options) button::after {content:"";flex:none;width:20px;height:12px;border-radius:6px;background:var(--muted);box-shadow:inset 8px 0 var(--surface)}
@@ -209,10 +209,10 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-buttons div+div {flex:3}
 .text-buttons button {display:grid;place-items:center;flex:1;min-width:0;padding:0;height:28px}
 .text-buttons button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
-.text-lengths {margin-top:8px;align-items:end}
+.font-axes, .text-lengths {margin-top:8px;align-items:end}
 .height-mode {grid-column:1/-1;display:flex;align-items:center;gap:6px}
 .height-mode select {min-width:0;width:50%;margin-inline-start:auto;color:var(--surface)}
-.text-lengths label {min-width:0;overflow-wrap:anywhere}
+.font-axes label, .text-lengths label {min-width:0;overflow-wrap:anywhere}
 .font-size, .text-case {display:block;margin-top:12px}
 .text-case select {display:block;margin-top:4px;color:var(--surface)}
 .text-link {display:flex;align-items:end;gap:6px;margin-top:12px}

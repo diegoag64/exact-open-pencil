@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -904,6 +904,7 @@ class Workspace {
             </button>
           </div>
           <label class="font-size" hidden><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="fontSize"></label>
+          <div class="font-axes fields" hidden></div>
           <div class="text-lengths fields" hidden>
             <label class="height-mode"><span></span><select data-property="lineHeightMode"></select></label>
             <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="lineHeight"></label>
@@ -1138,6 +1139,7 @@ class Workspace {
     };
     this.file = this.find('[type="file"]');
     this.boxOptions = this.find(".text-box-options");
+    this.axisGroup = this.find(".font-axes");
     this.textLengths = this.find(".text-lengths");
     this.heightMode = this.textLengths.querySelector("select");
     this.textLengthInputs = [...this.textLengths.querySelectorAll("input")];
@@ -1255,7 +1257,7 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
       // Another relative entry can start before the worker replies.
-      if (toggle === "decorationColor" || toggle === "maxLines" || toggle === "fontSize" || [...this.textLengthInputs, ...this.spacingInputs].some(field => field.dataset.property === toggle) || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
+      if (toggle === "fontAxis" || toggle === "decorationColor" || toggle === "maxLines" || toggle === "fontSize" || [...this.textLengthInputs, ...this.spacingInputs].some(field => field.dataset.property === toggle) || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
     for (const menu of [...this.boxMenus, this.heightMode, ...this.figureMenus]) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
     this.hangingList.onclick = () => {
@@ -1670,29 +1672,29 @@ class Workspace {
       if (this.textSelection) this.textSelection.input.focus({ preventScroll: true });
       else hexField.blur();
     };
-    [...this.lengthInputs, this.maxLines, this.fontSize, ...this.textLengthInputs, ...this.spacingInputs].forEach((field, i) => {
+    const wireNumber = (field, i, axis) => {
       const length = this.textLengthInputs.includes(field);
       const size = field === this.fontSize;
       const lines = field === this.maxLines;
       const spacing = this.spacingInputs.includes(field);
-      const key = field.dataset.property ?? this.lengthModes[i].dataset.property;
-      const min = lines || size ? 1 : key === "letterSpacing" ? -Infinity : key === "textUnderlineOffset" ? -1000 : 0;
-      const max = lines ? 0x7fffffff : size ? 1000 : undefined;
-      const step = lines || size || length || spacing ? 1 : 0.5;
+      const key = axis ? "fontAxis" : field.dataset.property ?? this.lengthModes[i].dataset.property;
+      const min = axis ? axis.min : lines || size ? 1 : key === "letterSpacing" ? -Infinity : key === "textUnderlineOffset" ? -1000 : 0;
+      const max = lines ? 0x7fffffff : size ? 1000 : axis?.max;
+      const step = lines || size || length || spacing || axis ? 1 : 0.5;
       const normalize = value => lines ? Math.min(max, Math.max(1, Math.round(value))) :
         normalizeNumberValue(Math.min(max ?? Infinity, Math.max(min, value)));
       const parse = draft => {
         const text = field.value.trim();
         const suffix = length ? (text.match(/(?:px|%)$/i)?.[0].toLowerCase() ?? "") : "";
         const source = text.slice(0, text.length - suffix.length);
-        return { ...evaluateNumberExpression(source, { current: draft.current, mixed: draft.mixed, max: size ? max : undefined }), suffix };
+        return { ...evaluateNumberExpression(source, { current: draft.current, mixed: draft.mixed, max: size || axis ? max : undefined }), suffix };
       };
       wireScrub(field, min, step);
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
         const current = field.lengthValue ?? (lines ? 1 : size || length || spacing ? 0 : Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100);
         const mixed = field.dataset.binding === "mixed" || (spacing && field.lengthValue == null);
-        this.styleDraft = { field, key, current, max, mixed, unit: field.lengthUnit, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        this.styleDraft = { field, key, current, max, mixed, axis: axis?.tag, unit: field.lengthUnit, id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.value = mixed ? "" : String(current);
         field.select();
       };
@@ -1736,14 +1738,49 @@ class Workspace {
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
-            if (length || size || draft.mixed || value !== draft.current || field.lengthValue == null)
+            if (axis || length || size || draft.mixed || value !== draft.current || field.lengthValue == null)
               draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget);
           }
           this.inspectTypography();
         }
         leave(event);
       };
-    });
+    };
+    [...this.lengthInputs, this.maxLines, this.fontSize, ...this.textLengthInputs, ...this.spacingInputs].forEach(
+      (field, i) => wireNumber(field, i));
+    this.buildAxes = axes => {
+      const group = this.axisGroup;
+      this.typography = this.typography.filter(control => !group.contains(control));
+      group.replaceChildren();
+      const add = control => {
+        const label = document.createElement("label");
+        label.append(document.createElement("span"), control);
+        group.append(label);
+        bindControl(control);
+        this.typography.push(control);
+      };
+      this.axisMode = null;
+      this.axisFields = axes.map(axis => {
+        const field = document.createElement("input");
+        field.type = "text";
+        field.dir = "ltr";
+        field.autocomplete = "off";
+        field.spellcheck = false;
+        field.dataset.property = "font-axis-" + axis.tag;
+        add(field);
+        wireNumber(field, null, axis);
+        if (axis.tag === "opsz") {
+          const mode = this.axisMode = document.createElement("select");
+          mode.dataset.property = "optical-size-mode";
+          mode.onchange = () => applyStyle("fontAxis", { tag: "opsz", value: mode.value });
+        }
+        return field;
+      });
+      if (this.axisMode) {
+        add(this.axisMode);
+        this.axisMode.parentElement.className = "height-mode";
+      }
+    };
     const toggleFeature = ({ currentTarget: button }) => {
       const enabled = button.getAttribute("aria-checked") !== "true";
       applyStyle(button.dataset.feature, enabled);
@@ -2185,7 +2222,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.textLengths.hidden = this.fontSize.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
+    this.axisGroup.hidden = this.textLengths.hidden = this.fontSize.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2575,6 +2612,7 @@ class Workspace {
     });
   }
   lengthInput(draft, value, suffix) {
+    if (draft.axis) return { tag: draft.axis, value };
     if (!draft.unit) return value;
     return { value, unit: suffix === "%" ? "PERCENT" : suffix === "px" ? "PIXELS" : draft.unit };
   }
@@ -4320,7 +4358,7 @@ class Workspace {
     const state = this.state;
     const label = this.textSelection;
     const style = label?.caseStyle ?? state;
-    this.textLengths.hidden = this.fontSize.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
+    this.axisGroup.hidden = this.textLengths.hidden = this.fontSize.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     for (const control of this.typography)
@@ -4329,11 +4367,38 @@ class Workspace {
     this.colorGroup.hidden = this.caseGroup.hidden || !["UNDERLINE", "STRIKETHROUGH"].includes(style.textDecoration);
     if (this.colorGroup.hidden && this.picker.matches(":popover-open")) this.picker.hidePopover();
     if (this.caseGroup.hidden) return;
-    const pending = toggle => {
-      const matches = format => format?.toggle === toggle && format.id === state.textTarget;
+    const pending = (toggle, tag) => {
+      const matches = format => format?.toggle === toggle && format.id === state.textTarget &&
+        (!tag || format.input?.tag === tag);
       const last = this.pendingEdits.findLast(edit => matches(edit.format))?.format;
       return last ? last.input : matches(this.activeFormat) ? this.activeFormat.input : undefined;
     };
+    const axes = style.fontAxes ?? [];
+    this.axisGroup.hidden = !axes.length;
+    const signature = JSON.stringify(axes.map(({ tag, min, max }) => [tag, min, max]));
+    if (this.axisGroup.dataset.axes !== signature) {
+      this.buildAxes(axes);
+      this.axisGroup.dataset.axes = signature;
+    }
+    const axisNames = axisLabels[this.language];
+    const [, , auto, , fixed] = textLengthLabels[this.language];
+    const optical = pending("fontAxis", "opsz")?.value;
+    const automatic = optical === undefined ? style.opticalSizeAuto : optical === "AUTO";
+    if (this.axisMode) {
+      this.axisMode.previousElementSibling.textContent = axisNames.mode;
+      this.axisMode.replaceChildren(new Option(auto, "AUTO"), new Option(fixed, "FIXED"));
+      this.axisMode.value = automatic ? "AUTO" : "FIXED";
+      this.axisMode.disabled = disabled;
+    }
+    axes.forEach(({ tag, name, value }, index) => {
+      const field = this.axisFields[index];
+      const queued = pending("fontAxis", tag)?.value;
+      field.lengthValue = typeof queued === "number" ? queued : value;
+      field.previousElementSibling.textContent = tag !== "mode" && Object.hasOwn(axisNames, tag) ? axisNames[tag] : name || tag;
+      field.disabled = disabled && !(this.retainingLabel && field === this.formatDestination && label?.formats);
+      if (this.styleDraft?.field !== field)
+        field.value = tag === "opsz" && automatic ? auto : String(normalizeNumberValue(field.lengthValue));
+    });
     const [colorLabel, inherited, add, remove] = decorationColorLabels[this.language];
     const range = label?.pendingPaint;
     const queuedPaint = range && range.start === label.input.selectionStart && range.end === label.input.selectionEnd &&
@@ -5173,7 +5238,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.area || field === this.hue || field === this.alpha || this.modelSliders.includes(field) || this.channels.includes(field) || field === this.colorHex || field === this.maxLines || field === this.fontSize || this.textLengthInputs.includes(field) || this.spacingInputs.includes(field) || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return field === this.area || field === this.hue || field === this.alpha || this.modelSliders.includes(field) || this.channels.includes(field) || field === this.colorHex || field === this.maxLines || field === this.fontSize || this.axisFields?.includes(field) || this.textLengthInputs.includes(field) || this.spacingInputs.includes(field) || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;
