@@ -1129,14 +1129,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let axes = shownAxes
     return axes.first { $0.tag == selectedAxisTag } ?? axes.first
   }
+  private var pendingOpticalAuto: Bool?
   private var followsSize: Bool {
-    (styleRange ?? selectedText)?.caseStyle?.opticalSizeAuto ?? state?.opticalSizeAuto ?? false
+    if let pendingOpticalAuto { return pendingOpticalAuto }
+    return (styleRange ?? selectedText)?.caseStyle?.opticalSizeAuto ?? state?.opticalSizeAuto ?? false
   }
   private func inspectAxes() {
     let field = lengthFields[axisField]
     axisMenu.keepsSelection = caseMenu.keepsSelection
     opticalToggle.keepsSelection = caseMenu.keepsSelection
-    axisMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
+    axisMenu.isEnabled = !measuringLabel && (caseMenu.isEnabled || rangeField == axisField)
     opticalToggle.isEnabled = axisMenu.isEnabled
     field.keepsSelection = selectedText != nil
     field.isEnabled = !measuringLabel && (caseMenu.isEnabled || rangeField == axisField)
@@ -1166,8 +1168,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   @objc private func changeAxis(_ sender: NSPopUpButton) {
     let index = sender.indexOfSelectedItem
     guard !sender.isHidden, sender.isEnabled, shownAxes.indices.contains(index) else { return }
-    discardLengthDraft(axisField)
-    selectedAxisTag = shownAxes[index].tag
+    // Switching fields commits the old coordinate just like Tab. Capture
+    // the destination before ending editing refreshes the popup.
+    let next = shownAxes[index].tag
+    let field = lengthFields[axisField]
+    if let editor = field.currentEditor() {
+      if styleRange != nil {
+        finishRangeLength(axisField, text: editor.string, resume: true)
+      } else if window?.makeFirstResponder(self) != true {
+        inspectAxes()
+        return
+      }
+    }
+    selectedAxisTag = next
     inspectAxes()
     needsLayout = true
   }
@@ -1764,6 +1777,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard window?.firstResponder === self, let engine else { inspectTypography(); return }
       requestLabelSelection(id, engine: engine, edit: .format(toggle, nil, value: input))
     } else {
+      if toggle == "fontAxis" {
+        switch input {
+        case .optical(let auto): pendingOpticalAuto = auto
+        case .axis("opsz", _): pendingOpticalAuto = false
+        default: break
+        }
+      }
       if lengthKeys.contains(toggle) { pendingLengths[toggle] = input }
       queueInspector(.typography(toggle, input), id: id)
     }
@@ -3596,6 +3616,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspectorEdits.removeAll()
       pendingPosition = nil
       pendingLengths.removeAll()
+      pendingOpticalAuto = nil
       pendingColor = nil
       queuedPaint = nil
       pendingLink = nil

@@ -1416,6 +1416,7 @@ def verify_case_inspector(product, work):
     assert "native font axes passed" in result, result
     assert "native named font face passed" in result, result
     assert "native font family passed" in result, result
+    assert "native axis switch committed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "bound-size"

@@ -2374,8 +2374,6 @@ extension Board {
           guard currentAxis?.value != 850 else { throw Failure("Layer weight") }
           let axisControl = lengthFields[axisField]
           axisControl.selectText(nil)
-          guard let axisEditor = axisControl.currentEditor() as? NSTextView else { throw Failure("Weight draft") }
-          axisEditor.insertText("800", replacementRange: axisEditor.selectedRange())
           axisMenu.selectItem(at: opticalIndex)
           _ = axisMenu.sendAction(axisMenu.action, to: axisMenu.target)
           layoutSubtreeIfNeeded()
@@ -2438,6 +2436,36 @@ extension Board {
           try await check(118, "TITLE", 3)
           guard state?.fontFamily == "Inter" else { throw Failure("Family Undo") }
           print("native font family passed")
+          history("undo")
+          try await check(119, "TITLE", 3)
+          axisMenu.selectItem(at: weightIndex)
+          _ = axisMenu.sendAction(axisMenu.action, to: axisMenu.target)
+          axisControl.selectText(nil)
+          guard let axisEditor = axisControl.currentEditor() as? NSTextView else { throw Failure("Weight draft") }
+          axisEditor.insertText("800", replacementRange: axisEditor.selectedRange())
+          axisMenu.selectItem(at: opticalIndex)
+          _ = axisMenu.sendAction(axisMenu.action, to: axisMenu.target)
+          try await check(120, "TITLE", 3)
+          guard currentAxis?.tag == "opsz", shownAxes.first(where: { $0.tag == "wght" })?.value == 800,
+                !followsSize else { throw Failure("Commit prior axis") }
+          _ = opticalToggle.sendAction(opticalToggle.action, to: opticalToggle.target)
+          _ = opticalToggle.sendAction(opticalToggle.action, to: opticalToggle.target)
+          try await check(122, "TITLE", 3)
+          guard !followsSize else { throw Failure("Pending optical size") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(122, 2, "TITLE")
+          axisControl.selectText(nil)
+          guard let rangeEditor = axisControl.currentEditor() as? NSTextView, axisMenu.isEnabled, opticalToggle.isEnabled
+            else { throw Failure("Range axis popup") }
+          rangeEditor.insertText("19", replacementRange: rangeEditor.selectedRange())
+          axisMenu.selectItem(at: weightIndex)
+          _ = axisMenu.sendAction(axisMenu.action, to: axisMenu.target)
+          try await checkRange(123, 2, "TITLE")
+          guard currentAxis?.tag == "wght", shownAxes.first(where: { $0.tag == "opsz" })?.value == 19
+            else { throw Failure("Commit prior range axis") }
+          print("native axis switch committed")
           return
         }
         if trial == "bound-size" {
