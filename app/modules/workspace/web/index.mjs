@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -861,6 +861,8 @@ class Workspace {
           </div>
           <div class="underline-options" hidden>
             <label><span></span><select data-property="decoration-style"></select></label>
+            <div class="underline-length"><span></span><select data-property="textDecorationThickness"></select></div>
+            <div class="underline-length"><span></span><select data-property="textUnderlineOffset"></select></div>
             <button type="button" role="switch" aria-checked="false" data-property="decoration-skip-ink"></button>
           </div>
           <output role="status"></output>
@@ -1031,7 +1033,8 @@ class Workspace {
     this.underlineOptions = this.find(".underline-options");
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.skipInk = this.underlineOptions.querySelector("button");
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, this.skipInk];
+    this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthModes, this.skipInk];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1074,6 +1077,12 @@ class Workspace {
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
     for (const button of this.decorationButtons) button.onclick = () => applyStyle("decoration", button.value);
     this.underlineStyle.onchange = () => applyStyle("decorationStyle", this.underlineStyle.value);
+    for (const mode of this.lengthModes) mode.onchange = () => {
+      const style = this.textSelection?.caseStyle ?? this.state;
+      const metric = mode.dataset.property === "textDecorationThickness" ? "thickness" : "offset";
+      const fixed = Math.round(style.automaticUnderline[metric] * 100) / 100;
+      applyStyle(mode.dataset.property, mode.value === "AUTO" ? null : fixed);
+    };
     this.skipInk.onclick = () => {
       const checked = this.skipInk.getAttribute("aria-checked") !== "true";
       applyStyle("decorationSkipInk", checked);
@@ -2291,6 +2300,12 @@ class Workspace {
     this.underlineOptions.querySelector("span").textContent = styleLabel;
     this.underlineStyle.replaceChildren(new Option(solid, "SOLID"), new Option(dotted, "DOTTED"), new Option(wavy, "WAVY"));
     this.skipInk.textContent = skipInk;
+    const lengths = underlineLengthLabels[code];
+    this.lengthModes.forEach((mode, i) => {
+      mode.previousElementSibling.textContent = lengths[i * 2];
+      mode.setAttribute("aria-label", lengths[i * 2 + 1]);
+      mode.replaceChildren(new Option(lengths[4], "AUTO"), new Option(lengths[5], "FIXED"));
+    });
     this.decorationButtons.forEach((button, i) => {
       button.title = decorationLabels[code][i];
       button.setAttribute("aria-label", button.title);
@@ -3430,6 +3445,12 @@ class Workspace {
       edit.format?.toggle === toggle && edit.format.id === state.textTarget)?.format.input;
     this.caseSelect.value = pending("case") ?? style.textCase;
     this.underlineStyle.value = pending("decorationStyle") ?? style.textDecorationStyle;
+    for (const mode of this.lengthModes) {
+      const key = mode.dataset.property;
+      const queued = pending(key);
+      const value = queued === undefined ? style[key] : queued;
+      mode.value = value == null ? "AUTO" : "FIXED";
+    }
     this.skipInk.setAttribute("aria-checked", String(pending("decorationSkipInk") ?? style.textDecorationSkipInk));
     for (const option of this.caseSelect.options) {
       option.disabled = (option.value === "SMALL_CAPS" && !style.smallCaps) ||

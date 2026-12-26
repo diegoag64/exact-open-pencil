@@ -18,7 +18,7 @@ import { typographyPanelMessageDefaults } from "./packages/vue/src/i18n/messages
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -141,6 +141,8 @@ for (const code of AVAILABLE_LOCALES) {
   assert.deepEqual(textLinkLabels[code], [typography.link, typography.linkPlaceholder, typography.removeLink]);
   const panels = code === "en" ? panelMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels.json`).json();
+  assert.deepEqual(underlineLengthLabels[code], [typography.decorationThickness, typography.decorationThicknessMode,
+    typography.decorationOffset, typography.decorationOffsetMode, panels.auto, panels.sizingFixed]);
   assert.deepEqual(underlineLabels[code], [typography.decorationStyle, typography.decorationSolid,
     typography.decorationDotted, typography.decorationWavy, typography.skipInk]);
   assert.deepEqual(decorationLabels[code], [menu.underline, menu.strikethrough]);

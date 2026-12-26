@@ -17851,6 +17851,57 @@ async function saveDecoration(tab, engine, revision, name) {
   await (await pending).saveAs(capture + "/overlap-" + engine + "-" + name + ".fig");
 }
 
+async function labelUnderlineLengths(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const thickness = tab.getByRole("combobox", { name: "Thickness mode" });
+    const offset = tab.getByRole("combobox", { name: "Offset mode" });
+    const values = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const run = n.styleRuns.find(r => r.start === 1);
+      return [n.textDecorationThickness, n.textUnderlineOffset, run?.style.textDecorationThickness, run?.style.textUnderlineOffset];
+    });
+    await canvas.click({ position });
+    assert.equal(await thickness.count(), 0);
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    assert.equal(await thickness.inputValue(), "AUTO");
+    assert.equal(await offset.inputValue(), "AUTO");
+    await thickness.selectOption("FIXED");
+    await ready(2);
+    await offset.selectOption("FIXED");
+    await ready(3);
+    // The first shown character of the runs fixture is Inter Bold.
+    assert.deepEqual(await values(), [2.19, 6.53, undefined, undefined]);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await thickness.focus();
+    await thickness.selectOption("AUTO");
+    await ready(4);
+    await tab.waitForFunction(el => el.value === "AUTO", await thickness.elementHandle());
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    assert.deepEqual(await values(), [2.19, 6.53, null, undefined]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await thickness.inputValue(), "FIXED");
+    await offset.selectOption("AUTO");
+    await ready(5);
+    assert.deepEqual(await values(), [2.19, null, null, undefined]);
+    await tab.getByTestId("undo").click();
+    await ready(6);
+    assert.equal(await offset.inputValue(), "FIXED");
+    assert.deepEqual(await values(), [2.19, 6.53, null, undefined]);
+    await saveDecoration(tab, engine, 6, "underline-lengths");
+    console.log(engine, "fixed underline metrics, range Auto and layer Undo");
+  }, { persistent: true });
+}
+
 async function labelSkipInk(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20429,6 +20480,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelUnderlineLengths(browser, engine);
   await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);

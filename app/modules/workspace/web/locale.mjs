@@ -434,6 +434,21 @@ const revisionLabels = {
   "zh-CN": ["版本", { other: "个节点" }],
 };
 
+export const underlineLengthLabels = {
+  "en": ["Thickness", "Thickness mode", "Offset", "Offset mode", "Auto", "Fixed"],
+  "ar": ["السماكة", "وضع السماكة", "الإزاحة", "وضع الإزاحة", "تلقائي", "ثابت"],
+  "de": ["Stärke", "Stärkemodus", "Abstand", "Abstandsmodus", "Automatisch", "Fest"],
+  "es": ["Grosor", "Modo de grosor", "Desplazamiento", "Modo de desplazamiento", "Auto", "Fijo"],
+  "fr": ["Épaisseur", "Mode d’épaisseur", "Décalage", "Mode de décalage", "Auto", "Fixe"],
+  "it": ["Spessore", "Modalità spessore", "Distanza", "Modalità distanza", "Auto", "Fisso"],
+  "ja": ["太さ", "太さのモード", "オフセット", "オフセットのモード", "自動", "固定"],
+  "ko": ["두께", "두께 모드", "오프셋", "오프셋 모드", "자동", "고정"],
+  "pl": ["Grubość", "Tryb grubości", "Przesunięcie", "Tryb przesunięcia", "Auto", "Stały"],
+  "pt-BR": ["Espessura", "Modo de espessura", "Deslocamento", "Modo de deslocamento", "Automático", "Fixo"],
+  "ru": ["Толщина", "Режим толщины", "Смещение", "Режим смещения", "Авто", "Фиксированный"],
+  "zh-CN": ["粗细", "粗细模式", "偏移", "偏移模式", "自动", "固定"],
+};
+
 export const underlineLabels = {
   "en": ["Underline style", "Solid", "Dotted", "Wavy", "Skip ink"],
   "ar": ["نمط التسطير", "متصل", "منقط", "متموج", "تجنب الأجزاء النازلة"],
