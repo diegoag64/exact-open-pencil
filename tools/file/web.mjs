@@ -20640,7 +20640,9 @@ async function labelCaseField(browser, engine) {
     await link.fill("example.invalid/case");
     await link.press("Tab");
     await check(4, "UPPER");
-    assert(await field.evaluate(el => el.matches(":focus")));
+    const family = tab.getByRole("combobox", { name: "Font family", exact: true });
+    assert(await family.evaluate(el => el.matches(":focus")));
+    await field.focus();
     await field.evaluate(el => {
       for (const value of ["TITLE", "LOWER", "ORIGINAL"]) {
         el.value = value;
