@@ -1251,10 +1251,11 @@ class Workspace {
     // At most one grid request in flight. Skip intermediate pointer moves
     // and discard replies after leaving the canvas or committing a pick.
     const drawLoupe = async request => {
-      if (request.ready) await request.ready;
-      if (!currentSample(request) || !request.hover || request.pending) return;
-      const point = request.hover;
+      let point;
       try {
+        if (request.ready) await request.ready;
+        if (!currentSample(request) || !request.hover || request.pending) return;
+        point = request.hover;
         const result = await sampleAt(request, point, "sampleLoupe");
         if (!currentSample(request) || !request.hover || request.pending) return;
         if (!result?.pixels) return hideLoupe();

@@ -18397,6 +18397,13 @@ async function labelPaintSample(browser, engine) {
       const x = Math.floor(box.x + position.x + 40), y = Math.floor(box.y + position.y + 60);
       const loupe = tab.locator('[data-test-id="eyedropper-loupe"]');
       if (waitForEdit) {
+        // Leave synchronously before the first scheduled frame can run.
+        await tab.locator(".sample-target").evaluate((target, [clientX, clientY]) => {
+          target.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY }));
+          target.dispatchEvent(new PointerEvent("pointerleave"));
+          return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        }, [x, y]);
+        assert.equal(await loupe.isVisible(), false);
         await tab.mouse.move(x, y);
         await loupe.waitFor();
         assert.equal(await tab.locator('[data-test-id="eyedropper-loupe-value"]').textContent(), expected);
