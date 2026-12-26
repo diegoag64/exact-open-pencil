@@ -14772,10 +14772,28 @@ async function pathLabel(browser, engine) {
     await tab.goto(origin);
     await tab.exposeFunction("savedPathOffsets", id => tab.workers().at(-1).evaluate(id =>
       self.viewportTestGraph().getNode(id).derivedTextGlyphs.map(g => g.firstCharacter), id));
+    const arabic = "/System/Library/Fonts/SFArabic.ttf";
+    if (!existsSync(arabic)) console.log(engine, "skip SF Arabic path ligature (font unavailable)");
+    await tab.exposeFunction("loadPathArabic", async () => {
+      if (!existsSync(arabic)) return false;
+      await tab.workers().at(-1).evaluate(encoded =>
+        self.testPathFont(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer),
+        (await readFile(arabic)).toString("base64"));
+      return true;
+    });
     // Model imported shaping independently of the bundled font's coverage.
     await tab.exposeFunction("sharedPath", (id, mode) => tab.workers().at(-1).evaluate(({ id, mode }) => {
       const graph = self.viewportTestGraph();
       const current = graph.getNode(id).derivedTextGlyphs;
+      if (mode === "lam-alef" || mode === "lam-clipped" || mode === "shin-clipped") {
+        const glyphs = [0, 24].map(advance => ({
+          ...current[0], firstCharacter: 0, x: 10, y: 20, advance, rotation: 0,
+        }));
+        graph.updateNode(id, { text: mode === "shin-clipped" ? "שׁA" : "لَا",
+          fontFamily: mode === "lam-alef" ? "Path Arabic" : mode === "lam-clipped" ? "Noto Naskh Arabic" : "Inter",
+          fontWeight: 400, fontStyle: "Regular", italic: false, derivedTextGlyphs: glyphs });
+        return;
+      }
       if (mode === "lone-rtl" || mode === "latin-prefix" || mode === "zero-mark") {
         const prefix = mode === "latin-prefix" ? "AAA" : "";
         const glyphs = [...prefix].map((_, i) => ({
@@ -15212,6 +15230,27 @@ async function pathLabel(browser, engine) {
               throw Error("Descending path click " + JSON.stringify([mode, along, hit, range]));
           }
           if (String(await window.savedPathOffsets(mixed)) !== offsets) throw Error("Changed descending offsets");
+        }
+        // The same stored mark and base can end before a clipped letter.
+        for (const mode of ["shin-clipped", "lam-clipped", "lam-alef"]) {
+          if (mode === "lam-alef" && !await window.loadPathArabic()) continue;
+          await window.sharedPath(mixed, mode);
+          const text = mode === "shin-clipped" ? "שׁA" : "لَا";
+          const end = mode === "lam-alef" ? 3 : 2;
+          for (const [x, expected, edge] of [[32, 0, 34], [12, end, 10]]) {
+            const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
+            const range = await ask({ op: "selectText", id: mixed, point: { x, y: 19, word: false } });
+            const click = await ask({ op: "draftPoint", id: mixed, text, x, y: 19 });
+            const redraw = await ask({ op: "draftText", id: mixed, text, start: click.offset, pathHit: click.pathHit });
+            if (![hit, range, click].every(r => r.offset === expected) ||
+                ![hit.top, range.pathCaret.from, click.top, redraw.pathCaret.from].every(p => Math.abs(p.x - edge) < 0.01))
+              throw Error("Terminal RTL hit " + JSON.stringify([mode, x, hit, range.offset, click]));
+            if (expected === 3) {
+              const edit = await ask({ intent: { kind: "replaceText", id: mixed, start: click.offset, end: click.offset, text: "ب" } });
+              if (edit.revision !== 1 || (await ask({ op: "selectText", id: mixed })).text !== "لَاب")
+                throw Error("Insertion after alef " + JSON.stringify(edit).slice(0, 100));
+            }
+          }
         }
         const missing = await open(new Uint8Array(absent).buffer);
         if (!missing.images?.length || await ask({ op: "textPoint", id: missing.rows[0].id, x: 90, y: 10 }) !== "Invalid text point")

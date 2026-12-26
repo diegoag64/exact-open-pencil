@@ -1,5 +1,5 @@
 import { pathTextSelectionQuads } from "../node_modules/@open-pencil/core/dist/text/path/caret.js";
-import { fontVerticalMetricsSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
+import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
@@ -1467,7 +1467,21 @@ function sharedPathHit(label, local) {
   if (!descending && moving[j] && moving[j].firstCharacter !== end) return;
   const { trailing } = measurePathHit(quads.slice(i, j), local);
   const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
-  return { offset: trailing === rtl ? start : end, caret: { from, to } };
+  if (trailing === rtl) return { offset: start, caret: { from, to } };
+  // A terminal mark and base can share a ligature across graphemes.
+  // Confirm it with the loaded face before crossing an unseen character:
+  // the path may simply have clipped a separate glyph.
+  if (rtl && sharedMark && !moving[j] && end < label.text.length &&
+      !glyphs.some(g => g.firstCharacter > start)) {
+    const run = shapedAdvancesSync(label.fontFamily, faceStyleKey(label), label.text, label.fontSize);
+    const group = run?.filter(g => g.cluster === start);
+    if (group?.length === glyphs.filter(g => g.firstCharacter === start).length &&
+        group.filter(g => g.advance > 0).length === 1) {
+      const limit = run.reduce((min, g) => g.cluster > start ? Math.min(min, g.cluster) : min, label.text.length);
+      if (limit > end) return { offset: limit, caret: { from, to } };
+    }
+  }
+  return { offset: end, caret: { from, to } };
 }
 
 function measurePathHit(quads, local) {

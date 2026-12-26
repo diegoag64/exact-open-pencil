@@ -220,7 +220,8 @@ def bundle(work, engine, fixed, entry, output):
             module.write("\nself.viewportTestGraph = () => graph;\n")
             if entry == "fig-worker.mjs":
                 module.write('import { shaderOfEffect as testShader } from "@open-pencil/scene-graph/shaders";\n'
-                             'self.testShaderOfEffect = testShader;\n')
+                             'self.testShaderOfEffect = testShader;\n'
+                             'self.testPathFont = data => fontManager.markLoaded("Path Arabic", "Regular", data);\n')
     demo = "public/demo.fig"
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
