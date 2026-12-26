@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, setLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -962,6 +962,9 @@ class Workspace {
             <button type="button" role="switch" data-feature="KERN"></button>
             <label hidden><span></span><select data-property="numberStyle"></select></label>
             <label hidden><span></span><select data-property="numberPosition"></select></label>
+            <button type="button" class="more-features" aria-expanded="false" hidden></button>
+            <div class="named-features" role="group" hidden></div>
+            <div class="named-features" role="group" hidden></div>
           </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -1187,12 +1190,18 @@ class Workspace {
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.features = this.find(".font-features");
     this.figureMenus = [...this.features.querySelectorAll("select")];
-    this.featureButtons = [...this.features.querySelectorAll("button")];
+    this.featureButtons = [...this.features.querySelectorAll("[data-feature]")];
+    this.moreFeatures = this.find(".more-features");
+    this.namedGroups = [...this.features.querySelectorAll(".named-features")];
+    this.moreFeatures.onclick = () => {
+      this.moreFeatures.setAttribute("aria-expanded", String(this.moreFeatures.getAttribute("aria-expanded") !== "true"));
+      this.inspectTypography();
+    };
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, this.maxLines, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, ...this.figureMenus, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
-    for (const control of this.typography) {
+    this.typography = [...this.boxMenus, this.maxLines, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, this.moreFeatures, ...this.figureMenus, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    const bindControl = control => {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
         // WebKit blurs a button on mouse down. Keep the editor active
@@ -1215,7 +1224,8 @@ class Workspace {
         const label = this.textSelection;
         if (label && event.relatedTarget !== label.input) this.finishLabelInput();
       };
-    }
+    };
+    this.typography.forEach(bindControl);
     const applyStyle = (toggle, input, destination) => {
       const id = this.state?.textTarget;
       if (!id || (this.busy && !this.editing && !this.retainingLabel)) return this.inspectTypography();
@@ -1711,10 +1721,21 @@ class Workspace {
         leave(event);
       };
     });
-    for (const button of this.featureButtons) button.onclick = () => {
+    const toggleFeature = ({ currentTarget: button }) => {
       const enabled = button.getAttribute("aria-checked") !== "true";
       applyStyle(button.dataset.feature, enabled);
       if (this.editing) button.setAttribute("aria-checked", String(enabled));
+    };
+    this.featureButtons.forEach(button => { button.onclick = toggleFeature; });
+    this.namedButton = tag => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "switch");
+      button.dataset.feature = tag;
+      bindControl(button);
+      button.onclick = toggleFeature;
+      this.typography.push(button);
+      return button;
     };
     this.skipInk.onclick = () => {
       const checked = this.skipInk.getAttribute("aria-checked") !== "true";
@@ -1760,7 +1781,6 @@ class Workspace {
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
     this.fields = [...root.querySelectorAll('[type="number"]')];
-    this.inspectorInputs = [...this.fields, this.linkInput, ...this.typography];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -4254,6 +4274,9 @@ class Workspace {
     // Black has no recoverable saturation. Keep the active area coordinate.
     this.positionArea(point && b === 0 ? point.s : keep(point?.s, s), keep(point?.b, b));
   }
+  get inspectorInputs() {
+    return [...this.fields, this.linkInput, ...this.typography];
+  }
   inspectTypography() {
     const state = this.state;
     const label = this.textSelection;
@@ -4362,6 +4385,29 @@ class Workspace {
       const tag = button.dataset.feature;
       button.setAttribute("aria-checked", String(pending(tag) ?? style.commonFeatures[tag]));
     }
+    const labels = setLabels[this.language];
+    this.moreFeatures.textContent = labels[0];
+    this.moreFeatures.hidden = !style.stylisticSets.length && !style.characterVariants.length;
+    this.namedGroups.forEach((group, i) => {
+      const choices = i ? style.characterVariants : style.stylisticSets;
+      group.hidden = !choices.length || this.moreFeatures.getAttribute("aria-expanded") !== "true";
+      if (group.hidden) return;
+      const title = labels[1 + 2 * i];
+      group.setAttribute("aria-label", title);
+      const tags = choices.map(item => item.tag).join(" ");
+      if (group.dataset.tags !== tags) {
+        this.typography = this.typography.filter(control => !group.contains(control));
+        group.replaceChildren(document.createElement("strong"), ...choices.map(item => this.namedButton(item.tag)));
+        group.dataset.tags = tags;
+      }
+      group.firstChild.textContent = title;
+      choices.forEach(({ tag, name, enabled }, j) => {
+        const button = group.children[j + 1];
+        button.textContent = name || labels[2 + 2 * i].replace("{number}", String(Number(tag.slice(2))));
+        button.disabled = disabled;
+        button.setAttribute("aria-checked", String(pending(tag) ?? enabled));
+      });
+    });
     this.skipInk.setAttribute("aria-checked", String(pending("decorationSkipInk") ?? style.textDecorationSkipInk));
     for (const option of this.caseSelect.options) {
       option.disabled = (option.value === "SMALL_CAPS" && !style.smallCaps) ||

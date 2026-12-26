@@ -19294,6 +19294,45 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelSets(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const input = tab.locator("textarea.label-input:focus");
+    const group = tab.getByRole("group", { name: "Font features", exact: true });
+    const more = group.getByRole("button", { name: "More features" });
+    const digits = group.getByRole("switch", { name: "Open digits", exact: true });
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.type("469101010");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    await more.click();
+    await digits.click();
+    await ready(2);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [6, 9]);
+    await group.getByRole("switch", { name: "Open digits", exact: true, checked: true }).waitFor();
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await digits.getAttribute("aria-checked"), "false");
+    const variants = group.getByRole("group", { name: "Character variants" });
+    const variant = variants.getByRole("switch").first();
+    await variant.click();
+    await ready(3);
+    assert.equal(await variant.getAttribute("aria-checked"), "true");
+    await tab.screenshot({ path: capture + "/" + engine + "-sets.png" });
+    await more.click();
+    await digits.waitFor({ state: "hidden" });
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    await more.click();
+    assert.equal(await variant.getAttribute("aria-checked"), "false");
+    console.log(engine, "named stylistic set range, character variant, collapse and Undo");
+  });
+}
+
 async function labelFigures(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22168,6 +22207,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelSets(browser, engine);
   await labelFigures(browser, engine);
   await labelFeatures(browser, engine);
   await labelSpacing(browser, engine);

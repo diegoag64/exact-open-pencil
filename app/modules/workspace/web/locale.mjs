@@ -524,6 +524,21 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const setLabels = {
+  "en": ["More features","Stylistic sets","Stylistic set {number}","Character variants","Character variant {number}"],
+  "ar": ["ميزات أخرى","مجموعات أسلوبية","مجموعة أسلوبية {number}","أشكال بديلة للأحرف","شكل بديل للحرف {number}"],
+  "de": ["Weitere Funktionen","Stilsätze","Stilsatz {number}","Zeichenvarianten","Zeichenvariante {number}"],
+  "es": ["Más funciones","Conjuntos estilísticos","Conjunto estilístico {number}","Variantes de carácter","Variante de carácter {number}"],
+  "fr": ["Plus de fonctionnalités","Jeux stylistiques","Jeu stylistique {number}","Variantes de caractères","Variante de caractère {number}"],
+  "it": ["Altre funzioni","Set stilistici","Set stilistico {number}","Varianti di carattere","Variante di carattere {number}"],
+  "ja": ["その他の機能","スタイルセット","スタイルセット {number}","字形バリアント","字形バリアント {number}"],
+  "ko": ["추가 기능","스타일 세트","스타일 세트 {number}","문자 배리언트","문자 배리언트 {number}"],
+  "pl": ["Więcej funkcji","Zestawy stylistyczne","Zestaw stylistyczny {number}","Warianty znaków","Wariant znaku {number}"],
+  "pt-BR": ["Mais recursos","Conjuntos estilísticos","Conjunto estilístico {number}","Variantes de caractere","Variante de caractere {number}"],
+  "ru": ["Ещё возможности","Стилистические наборы","Стилистический набор {number}","Варианты знаков","Вариант знака {number}"],
+  "zh-CN": ["更多功能","风格集","风格集 {number}","字符变体","字符变体 {number}"],
+};
+
 export const figureLabels = {
   "en": {"numberStyle":"Number style","numberPosition":"Position","DEFAULT":"Font default","PNUM_LNUM":"Proportional lining","TNUM_LNUM":"Tabular lining","PNUM_ONUM":"Proportional old-style","TNUM_ONUM":"Tabular old-style","NORMAL":"Normal","SUPS":"Superscript","SUBS":"Subscript"},
   "ar": {"numberStyle":"نمط الأرقام","numberPosition":"الموضع","DEFAULT":"الافتراضي للخط","PNUM_LNUM":"أرقام متناسبة على السطر","TNUM_LNUM":"أرقام جدولية على السطر","PNUM_ONUM":"أرقام متناسبة قديمة الطراز","TNUM_ONUM":"أرقام جدولية قديمة الطراز","NORMAL":"عادي","SUPS":"مرتفع","SUBS":"منخفض"},
