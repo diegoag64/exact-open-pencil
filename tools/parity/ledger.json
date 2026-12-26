@@ -487,9 +487,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::takes in the layer upright, opaque, without its shadow, at the frame’s size",
       "owner": "0205",
-      "expected": "takes in the layer upright, opaque, without its shadow, at the frame’s size",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A rotated half-opacity card sends one 80 × 40 Wave input with opaque red opposite corners on WebGPU",
+      "evidence": "evidence/0205.md#check-a-rotated-card-before-the-wave",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.content-redraw",
@@ -507,9 +508,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::the input leaves out a drop shadow that falls inside the layer’s box",
       "owner": "0205",
-      "expected": "the input leaves out a drop shadow that falls inside the layer’s box",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "The card keeps its drop shadow while the Wave input shows the red child and clear pixels below it on WebGPU",
+      "evidence": "evidence/0205.md#check-a-rotated-card-before-the-wave",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.copy-image",

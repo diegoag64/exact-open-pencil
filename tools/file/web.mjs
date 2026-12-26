@@ -18298,6 +18298,59 @@ async function paintWavePages(browser, engine) {
   });
 }
 
+function captureWaveInputs() {
+  window.waveInputs = [];
+  window.Worker = class extends Worker {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener("message", ({ data }) => {
+        if (data?.procedural?.input) window.waveInputs.push(structuredClone(data.procedural));
+      });
+    }
+  };
+}
+
+async function waveSamples(tab, points) {
+  return tab.evaluate(points => Promise.all(window.waveInputs.map(async ({ input, components, width, height }) => {
+    const bitmap = await createImageBitmap(new Blob([input]));
+    try {
+      const surface = document.createElement("canvas");
+      surface.width = bitmap.width;
+      surface.height = bitmap.height;
+      const ctx = surface.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      return { components, size: [width, height], png: [bitmap.width, bitmap.height],
+        samples: points.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]) };
+    } finally { bitmap.close(); }
+  })), points);
+}
+
+const waveRequest = { components: [{ type: "WaveDistortion" }], size: [80, 40], png: [80, 40] };
+
+async function paintCardInputs(browser, engine) {
+  for (const fixture of ["upright", "inside-shadow"]) {
+    await withPaintFixture(browser, engine, fixture, async (_, tab) => {
+      const upright = fixture === "upright";
+      const card = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [board] = graph.getChildren(graph.getPages()[0].id);
+        const [node] = graph.getChildren(board.id);
+        return [node.rotation, node.opacity, node.effects.map(e => e.type), node.effects[0].offset?.y];
+      });
+      console.log(engine, fixture, card);
+      assert.ok(Math.abs(card[0] - 30) < 0.001);
+      assert.equal(card[1], 0.5);
+      assert.deepEqual(card[2], upright ? ["SHADER"] : ["DROP_SHADOW", "SHADER"]);
+      if (!upright) assert.equal(card[3], 8);
+      if (!await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()))) return;
+      const inputs = await waveSamples(tab, upright ? [[0, 0], [79, 39]] : [[10, 10], [10, 30]]);
+      console.log(engine, fixture, JSON.stringify(inputs));
+      const red = [255, 0, 0, 255];
+      assert.deepEqual(inputs, [{ ...waveRequest, samples: [red, upright ? red : [0, 0, 0, 0]] }], engine + " " + fixture);
+    }, { install: captureWaveInputs });
+  }
+}
+
 async function paintWave(browser, engine) {
   function captureWave() {
     // The fixture has one raster request. Keep its reply before the
@@ -18367,19 +18420,9 @@ async function paintWave(browser, engine) {
     // Both cards are red. Only the first has a saved green/blue
     // effect frame. Neither input may contain that previous result.
     if (gpu) {
-      const inputs = await tab.evaluate(() => Promise.all(window.waveInputs.map(async bytes => {
-        const bitmap = await createImageBitmap(new Blob([bytes]));
-        try {
-          const surface = document.createElement("canvas");
-          surface.width = bitmap.width;
-          surface.height = bitmap.height;
-          const ctx = surface.getContext("2d");
-          ctx.drawImage(bitmap, 0, 0);
-          return [bitmap.width, bitmap.height, ...ctx.getImageData(40, 20, 1, 1).data];
-        } finally { bitmap.close(); }
-      })));
+      const inputs = await waveSamples(tab, [[40, 20]]);
       console.log(engine, "wave inputs", inputs);
-      assert.deepEqual(inputs, Array(2).fill([80, 40, 255, 0, 0, 255]), engine + " shader excluded from input");
+      assert.deepEqual(inputs, Array(2).fill({ ...waveRequest, samples: [[255, 0, 0, 255]] }), engine + " shader excluded from input");
     }
     const sizes = await tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
@@ -18399,17 +18442,7 @@ async function paintWave(browser, engine) {
       assert.ok(sizes[0] && !sizes[1]);
       assert.deepEqual(pixels.slice(0, 2), [[0, 255, 0, 255], [0, 0, 255, 255]]);
     }
-  }, { install: () => {
-    window.waveInputs = [];
-    window.Worker = class extends Worker {
-      constructor(...args) {
-        super(...args);
-        this.addEventListener("message", ({ data }) => {
-          if (data?.procedural?.input) window.waveInputs.push(data.procedural.input.slice());
-        });
-      }
-    };
-  } });
+  }, { install: captureWaveInputs });
 }
 
 async function paintShader(browser, engine) {
@@ -19562,6 +19595,7 @@ async function paintOverlap(browser, engine) {
   await paintFillKinds(browser, engine);
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
+  await paintCardInputs(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);

@@ -1036,6 +1036,20 @@ for (const [i, [name, fills, strokes, effects, shaders]] of [
 }
 await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).data);
 
+// In the unfilled card the child's shadow would land inside the input.
+for (const filled of [true, false]) {
+  const cards = new SceneGraph(), { effect, shader } = waveOf();
+  const board = cards.createNode("FRAME", cards.getPages()[0].id, { width: 100, height: 60, fills: [] });
+  const card = cards.createNode("FRAME", board.id, {
+    name: "Card", x: 30, y: 10, rotation: 30, width: 40, height: 20, opacity: 0.5,
+    fills: filled ? [ink(1, 0, 0)] : [],
+    effects: filled ? [effect] : [{ ...soft("DROP_SHADOW", 8), radius: 0 }, effect],
+  });
+  cards.createNode("RECTANGLE", card.id, { width: 10, height: 10, fills: [ink(1, 0, 0)] });
+  cards.updateNode(card.id, { pluginData: withShaderPaints(card, card.fills, [shader], card.effects) });
+  await Bun.write(path + (filled ? "-upright.fig" : "-inside-shadow.fig"), (await figFormat.writeDocument(cards)).data);
+}
+
 // After import this hidden photo and its effect's saved frame share one image.
 const veiled = new SceneGraph(), veil = waveOf();
 for (const image of [posterHash, veil.shader.image]) veiled.images.set(image, posterBytes);
