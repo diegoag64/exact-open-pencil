@@ -574,6 +574,33 @@ extension Board {
           unmarkText()
           try await settle()
           guard selectedText?.text == "한글", state?.revision == 2 else { throw Failure("Unmark commit") }
+          key(53)
+          history("undo")
+          try await settle()
+          key(36)
+          try await settle()
+          guard selectedText?.text == "AB test", state?.dirty == false else { throw Failure("Composition split Undo") }
+          insertText("한", replacementRange: automatic)
+          mark("ㄱ")
+          insertText("글", replacementRange: NSRange(location: 1, length: 1))
+          try await settle()
+          guard selectedText?.text == "한글", !hasMarkedText() else { throw Failure("Early explicit commit") }
+          mark("ㄱ")
+          insertText("X", replacementRange: NSRange(location: 0, length: 1))
+          try await settle()
+          guard hasMarkedText(), selectedText?.text == "한글" else { throw Failure("Wrong range accepted") }
+          key(53)
+          guard shortcut("a", code: 0), shortcut("b", code: 11) else { throw Failure("Bold composition") }
+          try await settle()
+          key(51)
+          try await settle()
+          mark("A")
+          try await settle()
+          guard let draft = markedPreview?.image else { throw Failure("Empty preview") }
+          unmarkText()
+          try await settle()
+          guard let committed = state?.images.first(where: { $0.id == id }), draft.data == committed.data,
+                draft.dx == committed.dx, draft.dy == committed.dy else { throw Failure("Empty style preview") }
           print("native label composition passed")
           return
         }
@@ -585,8 +612,8 @@ extension Board {
           let request: [String: Any] = ["op": "selectText", "id": id, "revision": original.revision, "visit": original.visit,
             "position": ["motion": "retain", "offset": 1, "anchor": 2, "extend": false] as [String: Any]]
           let base: LabelSelection = try await engine.request(request)
-          let first = try await engine.preview("ㅎ", in: base, selected: NSRange(location: 0, length: 1), state: original)
-          let last = try await engine.preview("한😀", in: base, selected: NSRange(location: 3, length: 0), state: original)
+          let first = try await engine.preview("ㅎ", in: base, selected: NSRange(location: 0, length: 1), state: original, textSession: labelSession)
+          let last = try await engine.preview("한😀", in: base, selected: NSRange(location: 3, length: 0), state: original, textSession: labelSession)
           let unchanged: LabelSelection = try await engine.request(request)
           guard first.selection.selectedString == "ㅎ", !first.selection.rects.isEmpty,
                 last.selection.text == "A한😀 test", last.selection.offset == 4, last.selection.caret != nil,

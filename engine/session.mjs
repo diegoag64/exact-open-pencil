@@ -600,6 +600,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return {
       request,
       apply: message => apply(view, message),
+      previewStyle(id, textSession) {
+        if (!active() || !key(textSession)) return;
+        return structuredClone(insertionStyle(view, { kind: "replaceText", id, textSession }));
+      },
       // Only valid, new text edits need fonts. Recheck the attachment,
       // visit and revision after the asynchronous measurement.
       async applyText(message, fits) {

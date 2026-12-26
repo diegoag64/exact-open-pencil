@@ -208,6 +208,9 @@ test("empty-label styles stay within one editing session and view", () => {
     start: 0, end: label.text.length, text, textSession });
   for (const [view, session, weight] of [[writer, "same", 700], [other, "same", undefined], [writer, "new", undefined]]) {
     send(writer, replace(""));
+    const preview = view.previewStyle(label.id, session);
+    equal(preview?.fontWeight, weight);
+    if (preview) preview.fontWeight = 400;
     send(view, replace("xy", session));
     equal(label.text, "xy");
     equal(getStyleAt(label.styleRuns, 1).fontWeight, weight);

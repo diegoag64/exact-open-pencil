@@ -901,9 +901,9 @@ async function prepareReplacement(renderer, intent, insertionStyle) {
   return { preview, bounds, label };
 }
 
-function prepareDraft(renderer, node, { text, changes }) {
+function prepareDraft(renderer, node, { text, changes, textSession }) {
   return prepareReplacement(renderer, { id: node.id, start: 0, end: node.text.length, text, changes,
-    kind: changes === undefined ? "replaceText" : "editText" });
+    kind: changes === undefined ? "replaceText" : "editText" }, view.previewStyle(node.id, textSession));
 }
 
 function textLinkAt(node, offset) {

@@ -857,7 +857,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
   // Each preedit replaces the original range. It never edits the graph
   // and must not be based on pixels from the previous preedit.
   func preview(_ replacement: String, in base: LabelSelection, selected: NSRange,
-               state: Snapshot) async throws -> LabelPreview {
+               state: Snapshot, textSession: String) async throws -> LabelPreview {
     struct Draft: Decodable {
       let caret: LabelSelection.Caret?
       let rects: [LabelSelection.Highlight]
@@ -872,7 +872,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     let change: [String: Any] = ["start": base.start, "end": base.end, "text": replacement]
     let start = base.start + selected.location, end = start + selected.length
     let draft: Draft = try await request(["op": "draftText", "id": id, "revision": state.revision,
-      "visit": state.visit, "text": text, "changes": [change], "start": start, "end": end])
+      "visit": state.visit, "textSession": textSession, "text": text, "changes": [change], "start": start, "end": end])
     let selection = LabelSelection(caret: draft.caret, offset: end, anchor: start,
       text: text, axes: base.axes, rects: draft.rects)
     return LabelPreview(id: id, selection: selection, image: draft.images.first)

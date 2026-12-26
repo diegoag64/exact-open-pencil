@@ -2586,7 +2586,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     super.keyUp(with: event)
   }
 
+  // AppKit can give a range for the next syllable before the preceding
+  // insertion has returned. Check it against the range at execution.
+  private struct InputRange {
+    var start: Int?
+    var length: Int?
+    func matches(_ base: LabelSelection) -> Bool {
+      (start == nil || start == base.start) && (length == nil || length == base.end - base.start)
+    }
+  }
   private struct MarkedInput {
+    let expected: InputRange
     let token = UUID()
     let text: String
     let selected: NSRange
@@ -2649,16 +2659,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return window.convertToScreen(convert(box.offsetBy(dx: delta.x, dy: delta.y), to: nil))
   }
   func characterIndex(for point: NSPoint) -> Int { NSNotFound }
-  private func acceptsReplacement(_ range: NSRange) -> Bool {
-    range.location == NSNotFound || range == (hasMarkedText() ? markedRange() : selectedRange())
+  private func inputRange(_ range: NSRange) -> InputRange? {
+    var expected = markedInput?.expected ?? InputRange()
+    guard range.location != NSNotFound else { return expected }
+    guard range.location >= 0, range.length >= 0,
+          expected.start == nil || expected.start == range.location else { return nil }
+    expected.start = range.location
+    if let mark = markedInput {
+      guard range.length == mark.text.utf16.count else { return nil }
+    } else { expected.length = range.length }
+    if let base = markedInput?.base ?? selectedText, !expected.matches(base) { return nil }
+    return expected
   }
   func setMarkedText(_ value: Any, selectedRange selected: NSRange, replacementRange: NSRange) {
-    guard canReplaceText, let id = state?.textTarget, let engine, acceptsReplacement(replacementRange),
+    guard canReplaceText, let id = state?.textTarget, let engine, let expected = inputRange(replacementRange),
           let text = (value as? NSAttributedString)?.string ?? (value as? String) else { return }
     guard !text.isEmpty else { discardPreview(); return }
     guard !text.utf8.contains(0), selected.location >= 0, selected.location <= text.utf16.count,
           selected.length >= 0, selected.length <= text.utf16.count - selected.location else { return }
-    let mark = MarkedInput(text: text, selected: selected, base: markedInput?.base ?? selectedText)
+    let mark = MarkedInput(expected: expected, text: text, selected: selected, base: markedInput?.base ?? selectedText)
     markedInput = mark
     if case .mark = labelEdits.last { labelEdits.removeLast() }
     requestLabelSelection(id, engine: engine, edit: .mark(mark.token))
@@ -2668,12 +2687,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     insertText(mark.text, replacementRange: NSRange(location: NSNotFound, length: 0))
   }
   func insertText(_ value: Any, replacementRange: NSRange) {
-    guard canReplaceText, acceptsReplacement(replacementRange),
+    guard canReplaceText, let expected = inputRange(replacementRange),
           let text = (value as? NSAttributedString)?.string ?? (value as? String),
           !text.utf8.contains(0) else { return }
     discardPreview()
     guard !text.isEmpty, let id = state?.textTarget, let engine else { return }
-    requestLabelSelection(id, engine: engine, edit: .replace(text, typed: true))
+    requestLabelSelection(id, engine: engine, edit: .replace(text, typed: true, expected: expected))
   }
   override func insertText(_ value: Any) {
     guard canReplaceText else { return super.insertText(value) }
@@ -2794,16 +2813,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case mark(UUID)
     case paste(() -> String?)
     case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
-    case replace(String, typed: Bool = false)
+    case replace(String, typed: Bool = false, expected: InputRange? = nil)
     case switchTo(String, CGPoint)
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
     case format(String, NSEvent?)
     case history(String)
 
-    var isTyping: Bool {
-      if case .replace(_, true) = self { return true }
+    var isPreview: Bool {
+      if case .mark = self { return true }
       return false
+    }
+    var continuesTyping: Bool {
+      if case .replace(_, true, _) = self { return true }
+      return isPreview
     }
   }
   private var labelEdits = [LabelEdit]()
@@ -2857,7 +2880,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // Never create a queue unless run can actually start its consumer.
     guard !closed, measuringLabel || (!busy && start == nil) else { return }
     if let edit {
-      if case .mark = edit {} else { discardPreview() }
+      if !edit.isPreview { discardPreview() }
       labelEdits.append(edit)
     }
     else {
@@ -2885,7 +2908,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       // Rebuild the selection after layout changes. Commands received while
       // waiting for Enter or an earlier format keep their own Undo steps.
       while !closed, let state {
-        if labelEdits.first?.isTyping == false { typingGroup = nil }
+        if labelEdits.first?.continuesTyping == false { typingGroup = nil }
         if case .history(let kind) = labelEdits.first {
           labelEdits.removeFirst()
           if (kind == "undo" ? state.undo : state.redo) != nil {
@@ -2909,9 +2932,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let range = current, case .mark(let token) = labelEdits.first {
           labelEdits.removeFirst()
           guard markedInput?.token == token else { continue }
+          guard markedInput?.expected.matches(range) == true else { discardPreview(); continue }
           markedInput?.base = range
           guard let mark = markedInput else { continue }
-          let preview = try await engine.preview(mark.text, in: range, selected: mark.selected, state: state)
+          let preview = try await engine.preview(mark.text, in: range, selected: mark.selected, state: state, textSession: labelSession)
           guard !closed else { return }
           if markedInput?.token == token, requestingText {
             markedPicture = nil
@@ -2959,8 +2983,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
           continue
         }
-        if let range = current, case .replace(let replacement, let typed) = labelEdits.first {
+        if let range = current, case .replace(let replacement, let typed, let expected) = labelEdits.first {
           labelEdits.removeFirst()
+          guard expected?.matches(range) != false else { continue }
           if range.start == range.end && replacement.isEmpty { continue }
           var intent: [String: Any] = ["kind": "replaceText", "id": id, "start": range.start,
                                        "end": range.end, "text": replacement, "textSession": labelSession]
