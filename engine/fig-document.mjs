@@ -12,6 +12,7 @@ import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/
 import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "@open-pencil/core/geometry";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
+import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
@@ -1392,7 +1393,8 @@ function descendingPathHit(label, local) {
   while (j < moving.length && moving[j].firstCharacter === start) j++;
   if (j - i < 2 || !(moving[i - 1]?.firstCharacter > start || moving[j]?.firstCharacter < start)) return;
   const part = pathGraphemes.segment(label.text).containing(start);
-  if (part?.index !== start) return;
+  // A descending neighbour may be the end of a different run.
+  if (part?.index !== start || detectTextDirection(part.segment) !== "RTL") return;
   const end = start + part.segment.length;
   if (glyphs.some(g => g.firstCharacter > start && g.firstCharacter < end)) return;
   const { trailing } = measurePathHit(quads.slice(i, j), local);

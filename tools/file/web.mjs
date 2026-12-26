@@ -14789,12 +14789,19 @@ async function pathLabel(browser, engine) {
         graph.updateNode(id, { text: prefix + "שׁב", derivedTextGlyphs: glyphs });
         return;
       }
-      if (mode === "wide-first" || mode === "wide-last" || mode === "prefixed") {
+      if (mode === "wide-first" || mode === "wide-last" || mode === "prefixed" || mode === "mixed-ltr") {
         const advances = mode === "wide-last" ? [2, 2, 20, 10] : [20, 2, 2, 10];
         const glyphs = advances.map((advance, i) => ({
           ...current[0], advance, firstCharacter: i === 3 ? 2 : 0,
           x: advances.slice(0, i).reduce((a, b) => a + b, 0), y: 20,
         }));
+        if (mode === "mixed-ltr") {
+          glyphs.unshift(...[4, 3].map((firstCharacter, i) => ({
+            ...current[0], firstCharacter, x: i * 10 - 20, y: 20, advance: 10,
+          })));
+          graph.updateNode(id, { text: "கொBאב", textDirection: "RTL", derivedTextGlyphs: glyphs });
+          return;
+        }
         if (mode === "prefixed") {
           for (const g of glyphs) g.firstCharacter++;
           glyphs.unshift({ ...glyphs[0], x: -10, advance: 10, firstCharacter: 0 });
@@ -15005,7 +15012,7 @@ async function pathLabel(browser, engine) {
         const trailing = await ask({ op: "textPoint", id: mixed, x: 31, y: 19 });
         if (emoji.pathQuads?.length !== 2 || trailing.offset !== 4 ||
             String(await window.savedPathOffsets(mixed)) !== "0,0,4,6,5") throw Error("Mixed direction path cluster");
-        for (const mode of ["wide-first", "wide-last"]) {
+        for (const mode of ["wide-first", "wide-last", "mixed-ltr"]) {
           await window.sharedPath(mixed, mode);
           for (const [x, expected] of [[10.5, 0], [13.5, 2], [25, 2], [31, 3]]) {
             const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
@@ -15013,7 +15020,8 @@ async function pathLabel(browser, engine) {
             if (hit.offset !== expected || range.offset !== expected || range.anchor !== expected)
               throw Error("Uneven path click " + JSON.stringify([mode, x, hit, range.offset]));
           }
-          if (String(await window.savedPathOffsets(mixed)) !== "0,0,0,2") throw Error("Changed uneven offsets");
+          const offsets = mode === "mixed-ltr" ? "4,3,0,0,0,2" : "0,0,0,2";
+          if (String(await window.savedPathOffsets(mixed)) !== offsets) throw Error("Changed uneven offsets");
         }
         await window.sharedPath(mixed, "prefixed");
         for (const [x, expected] of [[-2, 1], [10.5, 1], [13.5, 3]]) {
