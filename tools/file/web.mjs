@@ -16995,6 +16995,57 @@ async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false, sel
   });
 }
 
+async function labelMoveDuringFormatUndo(browser, engine, command) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    await canvas.dblclick({ position: await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    }) });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.press("ArrowLeft");
+    await input.evaluate(el => el.select());
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const { text, styleRuns } = graph.getChildren(graph.getPages()[0].id)[1];
+      return { text, styleRuns };
+    });
+    const original = await content();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle === "italic") {
+          window.releaseItalic = () => post.call(this, message, ...args);
+          return;
+        }
+        if (message.intent?.kind !== "undo") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseUndo = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.type("X");
+    await input.evaluate(el => el.select());
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.waitForFunction(() => !!window.releaseItalic);
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseItalic());
+    await tab.waitForFunction(() => !!window.releaseUndo);
+    await tab.keyboard.press("ArrowLeft");
+    await tab.keyboard.press(command === "Cut" ? "ControlOrMeta+x" : "ControlOrMeta+z");
+    if (command === "Cut") assert.equal(await input.inputValue(), "X");
+    await tab.evaluate(() => window.releaseUndo());
+    const settled = tab.locator('[data-revision][aria-busy="false"]');
+    await settled.waitFor();
+    if (command === "Cut") {
+      assert.equal((await content()).text, "X");
+      assert.equal(await settled.getAttribute("data-revision"), "3");
+    } else {
+      assert.deepEqual(await content(), original);
+      assert.equal(await settled.getAttribute("data-revision"), "4");
+    }
+    console.log(engine, command, "after moving the caret during a formatting-only Undo");
+  });
+}
+
 async function labelEscapeFormatUndo(browser, engine, noChange = false, typing = false, twice = false) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const revision = () => tab.locator('[data-revision][aria-busy="false"]');
@@ -25528,6 +25579,8 @@ async function paintOverlap(browser, engine) {
   await labelQueuedTypingUndo(browser, engine, true);
   await labelQueuedTypingUndo(browser, engine, true, true);
   await labelQueuedTypingUndo(browser, engine, true, true, true);
+  await labelMoveDuringFormatUndo(browser, engine, "Cut");
+  await labelMoveDuringFormatUndo(browser, engine, "Undo");
   await labelEscapeFormatUndo(browser, engine);
   await labelEscapeFormatUndo(browser, engine, true);
   await labelEscapeFormatUndo(browser, engine, false, true);

@@ -2696,6 +2696,7 @@ class Workspace {
   queuedLabelHistory(label) {
     let direction = this.labelDirection(label);
     let restoresText = false;
+    let pendingFormat = false;
     if (!label.formats) return { direction, restoresText };
     const { undo, redo } = label.formatHistory;
     const history = { undo: undo.slice(), redo: redo.slice() };
@@ -2704,22 +2705,27 @@ class Workspace {
     for (const action of [label.formatAction, ...label.formats]) {
       if (!action) continue;
       if (action.steps?.filter(step => pending.delete(step)).length) {
-        if (!action.history) history.undo.length = 0;
+        if (!action.history) {
+          history.undo.length = 0;
+          pendingFormat = false;
+        }
         history.undo.push({ direction, typing: true });
         history.redo.length = 0;
       }
       if (action.history) {
         const stack = history[action.history];
         // An unacknowledged format can be a no-op, exposing an earlier typing entry.
-        restoresText ||= stack.some(entry => entry.typing);
+        restoresText ||= pendingFormat && stack.some(entry => entry.typing);
         const entry = stack.pop();
         if (entry) {
+          restoresText ||= !!entry.typing;
           history[action.history === "undo" ? "redo" : "undo"].push({ ...entry, direction });
           direction = entry.direction;
         }
         continue;
       }
       if (action.toggle !== "textDirection" || action.input !== direction) {
+        pendingFormat = true;
         history.undo.push({ direction });
         history.redo.length = 0;
         if (action.toggle === "textDirection") direction = action.input;
