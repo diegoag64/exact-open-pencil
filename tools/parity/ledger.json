@@ -612,9 +612,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a layer filling its box keeps the frame as drawn",
       "owner": "0205",
-      "expected": "a layer filling its box keeps the frame as drawn",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "The Wave rectangle stores the rasterizer reply byte-for-byte and retains it after saving and reopening without WebGPU",
+      "evidence": "evidence/0205.md#keep-the-original-frame-for-a-filled-rectangle",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.store-ellipse",

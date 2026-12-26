@@ -18299,6 +18299,16 @@ async function paintWavePages(browser, engine) {
 }
 
 async function paintWave(browser, engine) {
+  function captureWave() {
+    // The fixture has one raster request. Keep its reply before the
+    // worker clips the frame to the layer and updates the image table.
+    window.waveFrames = [];
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function(data, ...args) {
+      if (data instanceof Uint8Array) window.waveFrames.push(data.slice());
+      return send.call(this, data, ...args);
+    };
+  }
   const saved = engine + "-wave-saved";
   let original;
   for (const name of ["wave", saved]) {
@@ -18333,6 +18343,9 @@ async function paintWave(browser, engine) {
       }
       assert.equal(frame.count, 1);
       assert.equal(frame.size > 0, gpu);
+      const replies = await tab.evaluate(() => Promise.all(window.waveFrames.map(async bytes =>
+        [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))])));
+      assert.deepEqual(replies, gpu ? [frame.digest] : [], engine + " full rectangle keeps the drawn frame");
       original = { frame, edges };
       const spread = Math.max(...edges) - Math.min(...edges);
       console.log(engine, "wave boundary", gpu, Math.min(...edges), Math.max(...edges));
@@ -18347,7 +18360,7 @@ async function paintWave(browser, engine) {
       const pending = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
       await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
-    }, { persistent: true, disableGPU: name === saved });
+    }, { persistent: true, disableGPU: name === saved, install: captureWave });
   }
   await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
     const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
