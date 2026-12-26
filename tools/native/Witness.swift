@@ -323,11 +323,11 @@ extension Board {
           pointer(.leftMouseDragged, 180, 212)
           let unconstrained = CGRect(x: 180, y: 166, width: 65, height: 46)
           let square = CGRect(x: 180, y: 166, width: 65, height: 65)
-          guard rectangleDraw?.box == unconstrained else { throw Failure("Unconstrained rectangle draft") }
+          guard shapeDraft?.box == unconstrained else { throw Failure("Unconstrained rectangle draft") }
           try shift(true)
-          let constrained = rectangleDraw?.box
+          let constrained = shapeDraft?.box
           try shift(false)
-          guard rectangleDraw?.box == unconstrained else { throw Failure("Shift up did not restore the draft") }
+          guard shapeDraft?.box == unconstrained else { throw Failure("Shift up did not restore the draft") }
           try shift(true)
           guard state?.revision == 11 else { throw Failure("Shift draft committed before release") }
           pointer(.leftMouseUp, 180, 212, .shift)
@@ -346,6 +346,50 @@ extension Board {
           try checkNewRectangle([180, 120, 65, 46], 14)
           print("Passed background Shift constraint, undo, and pixel snapping")
           print("Passed background rectangle authoring")
+
+          guard let beforeEllipse = state else { throw Failure("Ellipse fixture") }
+          key(31, "o")
+          pointer(.leftMouseDown, 180.4, 260.4)
+          pointer(.leftMouseDragged, 245.2, 306)
+          guard state?.revision == 14, shapeDraft?.box == CGRect(x: 180, y: 260, width: 65, height: 46)
+            else { throw Failure("O drag did not preview a snapped ellipse") }
+          try shift(true)
+          let circle = CGRect(x: 180, y: 260, width: 65, height: 65)
+          guard shapeDraft?.box == circle else { throw Failure("Ellipse Shift negative control: unconstrained draft") }
+          try shift(false)
+          guard shapeDraft?.box.height == 46 else { throw Failure("Ellipse Shift release did not restore draft") }
+          try shift(true)
+          pointer(.leftMouseUp, 245.2, 306, .shift)
+          try await settle()
+          guard let ellipse = state?.selected, ellipse.name == "Ellipse", ellipse.outline?.type == "ELLIPSE",
+                ellipse.box == circle, state?.revision == 15, state?.undo == "Create ellipse",
+                state?.rows.map(\.id) == beforeEllipse.rows.map(\.id) + [ellipse.id]
+            else { throw Failure("O drag did not create one circle") }
+          history("undo")
+          try await settle()
+          guard state?.rows.map(\.id) == beforeEllipse.rows.map(\.id), state?.revision == 16,
+                state?.redo == "Create ellipse" else { throw Failure("Ellipse creation undo") }
+          history("redo")
+          try await settle()
+          guard state?.rows.last?.id == ellipse.id, state?.rows.last?.box == circle,
+                state?.revision == 17 else { throw Failure("Ellipse creation redo") }
+          for id in [first.id, ellipse.id] {
+            apply(["kind": "select", "ids": [id]])
+            try await settle()
+            guard state?.selection == [id], state?.revision == 17, state?.undo == "Create ellipse"
+              else { throw Failure("Ellipse reselection changed history") }
+          }
+          for cancel in [true, false] {
+            key(31, "o")
+            pointer(.leftMouseDown, 300, 260)
+            pointer(.leftMouseDragged, cancel ? 350 : 300, 306)
+            if cancel { key(53, "\u{1b}") }
+            pointer(.leftMouseUp, cancel ? 350 : 300, 306)
+            try await settle()
+            guard state?.revision == 17, state?.rows.last?.id == ellipse.id
+              else { throw Failure("Cancelled or empty ellipse changed the graph") }
+          }
+          print("Passed background ellipse authoring")
           return
         }
         if trial == "revision-panel" {

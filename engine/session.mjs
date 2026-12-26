@@ -524,7 +524,7 @@ export function openDocument(doc, generateId) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -648,7 +648,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
-        return key(name) && finite(x, y, width, height) && width > 0 && height > 0
+        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
+          key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
+          (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
           ? null
           : "invalid";
       case "select":
@@ -953,9 +955,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.addGuide(kind === "addFrameGuide" ? id : page, intent.axis, intent.position);
         break;
       case "create":
-        created = insertRectangle
-          ? insertRectangle(editor, page, intent)
-          : editor.createShape("RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
+        created = insertShape
+          ? insertShape(editor, page, intent)
+          : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
         editor.select([created]);
         break;
       case "delete":

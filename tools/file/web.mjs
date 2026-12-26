@@ -27741,6 +27741,133 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
+async function drawEllipse(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.ellipseRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    await action("home-new-design");
+    const canvas = tab.getByLabel("Drawing");
+    const board = tab.locator("[data-page]");
+    const snapshot = async revision => {
+      await board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`)).waitFor();
+      return board.evaluate(el => ({ ...el.dataset }));
+    };
+    const point = async (x, y) => {
+      const { x: left, y: top } = await canvas.boundingBox();
+      const projected = await canvas.evaluate((c, xy) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x: xy[0], y: xy[1] });
+        return [p.x / devicePixelRatio, p.y / devicePixelRatio];
+      }, [x, y]);
+      await tab.mouse.move(left + projected[0], top + projected[1]);
+    };
+    const press = async (start, end) => {
+      await point(...start);
+      await tab.mouse.down();
+      await point(...end);
+    };
+    const row = id => tab.evaluate(id => window.ellipseRows?.find(row => row.id === id), id);
+    await snapshot(0);
+    await action("insert");
+    const before = await snapshot(1);
+    await action("view-menu");
+    await tab.getByRole("menuitem", { name: "Zoom in", exact: true }).click();
+    await tab.waitForFunction(c => c.getContext("2d").getTransform().a / devicePixelRatio === 1.25,
+      await canvas.elementHandle());
+    const image = () => canvas.evaluate(c => c.toDataURL());
+    const blank = await image();
+    const previewPixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const matrix = ctx.getTransform();
+      return [[182, 122], [210, 140]].map(([x, y]) => {
+        const p = matrix.transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
+      });
+    });
+    const [blankCorner, blankCenter] = await previewPixels();
+    await canvas.evaluate(c => {
+      window.ellipseCorners = [];
+      const matrix = c.getContext("2d").getTransform().inverse();
+      for (const type of ["pointerdown", "pointerup"]) {
+        c.addEventListener(type, e => {
+          const p = matrix.transformPoint({ x: e.offsetX * devicePixelRatio, y: e.offsetY * devicePixelRatio });
+          window.ellipseCorners.push([p.x, p.y]);
+        }, { capture: true, once: true });
+      }
+    });
+    await canvas.press("o");
+    await press([180.17, 120.1], [245, 166]);
+    const oval = await image();
+    const [ovalCorner, ovalCenter] = await previewPixels();
+    await tab.keyboard.down("Shift");
+    const circle = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), oval, "Shift release restores the stationary ellipse draft");
+    await tab.keyboard.down("Shift");
+    await snapshot(1);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const created = await snapshot(2);
+    assert.notEqual(oval, blank, "Ellipse draft is visible before release");
+    assert.deepEqual(ovalCorner, blankCorner, "Ellipse draft leaves the bounds corner clear");
+    assert.notDeepEqual(ovalCenter, blankCenter, "Ellipse draft fills the center");
+    assert.notEqual(circle, oval, "Shift constrains the stationary ellipse draft");
+    assert.equal(created.undo, "Create ellipse");
+    assert.equal(created.children, before.children + "," + created.selection);
+    const layer = await row(created.selection);
+    assert.equal(layer.name, "Ellipse");
+    assert.equal(layer.outline?.type, "ELLIPSE");
+    const bounds = [layer.x, layer.y, layer.width, layer.height];
+    assert.deepEqual(bounds, [180, 120, 65, 65]);
+    const [start, end] = await tab.evaluate(() => window.ellipseCorners);
+    assert.ok([...start, ...end].some(n => Math.abs(n - Math.round(n)) > 0.01), "Drag samples fractional coordinates");
+    assert.throws(() => assert.deepEqual(bounds, [180, 120, 65, 46]), assert.AssertionError);
+    console.log("Ellipse negative control caught unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(3)).children, before.children);
+    await action("redo");
+    assert.equal((await snapshot(4)).children, created.children);
+    const reselect = async id => {
+      await tab.locator(`[data-layer="${id}"]`).click();
+      await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+      assert.equal((await snapshot(4)).undo, created.undo);
+    };
+    await reselect(before.selection);
+    await reselect(created.selection);
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-ellipse.png" });
+    await reselect(before.selection);
+    await press([210, 150], [234, 150]);
+    await tab.mouse.up();
+    const moved = await snapshot(5);
+    assert.equal(moved.selection, created.selection);
+    assert.equal(moved.undo, "Move");
+    assert.equal((await row(created.selection)).x, 204);
+    for (const [end, cancel] of [[[350, 220], true], [[300, 220], false]]) {
+      await canvas.press("o");
+      await press([300, 200], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(5), moved);
+    }
+    console.log("Passed ellipse authoring", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -27758,7 +27885,10 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine);
-        else if (authoringOnly) await drawRectangle(client, engine);
+        else if (authoringOnly) {
+          await drawRectangle(client, engine);
+          await drawEllipse(client, engine);
+        }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);

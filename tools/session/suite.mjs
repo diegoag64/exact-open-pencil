@@ -1613,6 +1613,46 @@ test("create rectangle with drawn bounds as one history step", () => {
   doc.close();
 });
 
+test("create and move an ellipse with undo and redo", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("ellipse", graph);
+  const view = doc.attach("canvas");
+  const sibling = send(view, { ...create, shape: "RECTANGLE" }).created;
+  equal(graph.getNode(sibling).type, "RECTANGLE");
+  const before = view.snapshot();
+  const ellipse = { ...create, shape: "ELLIPSE", name: "Ellipse", x: 180, y: 120, width: 65, height: 46 };
+  const id = send(view, ellipse).created;
+  const after = view.snapshot();
+  equal(graph.getNode(id).type, "ELLIPSE");
+  const { kind, shape, ...bounds } = ellipse;
+  equal(after.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1 }]);
+  equal([after.selection, after.revision, after.undo], [[id], before.revision + 1, "Create ellipse"]);
+  const journal = doc.log();
+  for (const shape of ["LINE", "", null]) {
+    reject(view, { ...ellipse, shape }, "invalid");
+    equal(view.snapshot(), after);
+  }
+  reject(view, { ...ellipse, width: 0 }, "invalid");
+  equal(view.snapshot(), after);
+  for (const [width, height] of [[5000, 100], [100, 5000], [5000, 5000]]) {
+    reject(view, { ...ellipse, width, height }, "invalid");
+    equal(view.snapshot(), after);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 204, 120));
+  equal(view.snapshot().rows.at(-1).x, 204);
+  send(view, undo);
+  equal(view.snapshot().rows, after.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  equal(graph.getNode(id).type, "ELLIPSE");
+  equal(view.snapshot().rows, after.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 204);
+  doc.close();
+});
+
 test("selection restoration, nested batches, redo branch and replay", () => {
   const doc = openDocument("A", ids());
   const a = doc.attach("a"),
