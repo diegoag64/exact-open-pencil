@@ -18385,6 +18385,58 @@ async function paintCardRedraw(browser, engine) {
   }, { install: captureWaveInputs });
 }
 
+async function paintStyledWave(browser, engine) {
+  await withPaintFixture(browser, engine, "live-wave", async (canvas, tab) => {
+    if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped styled wave without GPU interface");
+    const worker = tab.workers()[0];
+    async function check(revision, bold) {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      const state = await worker.evaluate(async () => {
+        const graph = self.viewportTestGraph();
+        const [label] = graph.getChildren(graph.getPages()[0].id);
+        const image = self.testShaderOfEffect(label, label.effects[0]).image;
+        const hash = await crypto.subtle.digest("SHA-256", graph.images.get(image));
+        return { bold: label.styleRuns.some(run => run.style.fontWeight === 700), hash: [...new Uint8Array(hash)] };
+      });
+      const count = await tab.evaluate(() => window.styleRequests);
+      console.log(engine, "styled wave", revision, state.bold, count, state.hash.slice(0, 6));
+      assert.equal(state.bold, bold);
+      assert.equal(count, revision + 1, engine + " style redraw");
+      return state.hash;
+    }
+    const plain = await check(0, false);
+    await canvas.dblclick({ position: await canvas.evaluate(c => {
+      const { e, f, a } = c.getContext("2d").getTransform();
+      return { x: e + a * 10, y: f + a * 20 };
+    }) });
+    await tab.locator("textarea.label-input:focus").waitFor();
+    for (const key of ["ArrowLeft", "Shift+ArrowRight", "ControlOrMeta+b"]) await tab.keyboard.press(key);
+    // A failed reply preserves the previous image and the committed edit.
+    assert.deepEqual(await check(1, true), plain);
+    await tab.keyboard.press("Escape");
+    await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    await tab.getByTestId("undo").click();
+    assert.deepEqual(await check(2, false), plain);
+    await tab.getByTestId("redo").click();
+    assert.notDeepEqual(await check(3, true), plain, engine + " stale frame on retry");
+  }, { install: () => {
+    window.styleRequests = 0;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const input = event.data?.procedural?.input;
+          if (!input) return;
+          event.stopImmediatePropagation();
+          // Echo Core's actual label pixels except on the first format change.
+          event.ports[0].postMessage(++window.styleRequests === 2 ? null : input);
+          event.ports[0].close();
+        });
+      }
+    };
+  } });
+}
+
 async function paintLiveWave(browser, engine) {
   let saved;
   const frame = tab => tab.workers()[0].evaluate(() => {
@@ -18395,14 +18447,9 @@ async function paintLiveWave(browser, engine) {
   await withPaintFixture(browser, engine, "live-wave", async (canvas, tab) => {
     if (!await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter())))
       return console.log(engine, "skipped live wave without adapter");
-    const worker = tab.workers()[0];
     async function check(revision, text) {
       await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
-      const state = await worker.evaluate(() => {
-        const graph = self.viewportTestGraph();
-        const [node] = graph.getChildren(graph.getPages()[0].id);
-        return [node.text, graph.images.get(self.testShaderOfEffect(node, node.effects[0]).image)?.length];
-      });
+      const [value, bytes] = await frame(tab);
       const count = await tab.evaluate(() => window.waveInputs.length);
       const [left, ink] = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { e, f, a } = ctx.getTransform();
@@ -18411,14 +18458,15 @@ async function paintLiveWave(browser, engine) {
           return pixels.filter((v, i) => !(i % 4) && v < 80 && pixels[i + 2] < 80 && pixels[i + 3] > 100).length;
         });
       });
-      console.log(engine, "live wave", revision, state, count, left, ink);
-      assert.equal(state[0], text);
-      assert.ok(state[1] > 0);
+      console.log(engine, "live wave", revision, value, bytes.length, count, left, ink);
+      assert.equal(value, text);
+      assert.ok(bytes.length > 0);
       assert.equal(count, revision + 1, engine + " redraw on label change");
       assert.ok(left > 0, engine + " missing wave glyph");
       assert.ok(text === "I" ? ink === 0 : ink > 100, engine + " wave ink after edit");
+      return bytes;
     }
-    await check(0, "MMMM");
+    const original = await check(0, "MMMM");
     const position = await canvas.evaluate(c => {
       const { e, f, a } = c.getContext("2d").getTransform();
       return { x: e + a * 10, y: f + a * 20 };
@@ -18427,12 +18475,13 @@ async function paintLiveWave(browser, engine) {
     await tab.locator("textarea.label-input:focus").waitFor();
     await tab.keyboard.type("I");
     await tab.keyboard.press("Escape");
-    await check(1, "I");
+    const edited = await check(1, "I");
+    assert.notDeepEqual(edited, original, engine + " stale label frame after commit");
     await tab.getByTestId("undo").click();
-    await check(2, "MMMM");
+    assert.deepEqual(await check(2, "MMMM"), original, engine + " original wave after Undo");
     await tab.getByTestId("redo").click();
-    await check(3, "I");
-    saved = await frame(tab);
+    assert.deepEqual(await check(3, "I"), edited, engine + " edited wave after Redo");
+    saved = ["I", edited];
     await tab.getByTestId("save").click();
     await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
     const pending = tab.waitForEvent("download");
@@ -19820,6 +19869,7 @@ async function paintOverlap(browser, engine) {
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
   await paintLiveWave(browser, engine);
+  await paintStyledWave(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);
