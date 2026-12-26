@@ -387,7 +387,7 @@ test("stdio MCP accepts batches only after negotiating 2025-03-26", () => using(
     negotiate("2025-03-26"), [create, rpc("ping", {}, 3)],
   ]);
   assert.deepEqual(batch.map(entry => entry.id), [create.id, 3]);
-  assert.deepEqual((await f.state()).rows.map(row => row.name), [shape.name]);
+  assert.deepEqual((await f.state()).views[0].result.rows.map(row => row.name), [shape.name]);
 }));
 
 test("stdio MCP subprocess bridges discovery and edits to the live session", () => using({}, async f => {
