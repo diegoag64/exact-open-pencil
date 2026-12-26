@@ -50,6 +50,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     clearHover()
     hand = false
     zoomKey = nil
+    holdingDragEscape = false
     for field in lengthFields + channels { field.cancelDrag() }
     wheelSteps.removeAll()
     if start != nil { cancelOperation(nil) }
@@ -58,6 +59,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     super.viewDidMoveToWindow()
     hand = false
     zoomKey = nil
+    holdingDragEscape = false
     let center = NotificationCenter.default
     removeCaretObservers()
     center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
@@ -599,7 +601,39 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private final class DecorationButton: NSButton {
     var keepsSelection = false
+    var emphasizesSelection = false
     override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
+    override var state: NSControl.StateValue {
+      didSet {
+        guard emphasizesSelection, (state == .on) != (symbolConfiguration != nil) else { return }
+        updateSelectionSymbol()
+        needsDisplay = true
+      }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      if emphasizesSelection { updateSelectionSymbol() }
+    }
+    private func updateSelectionSymbol() {
+      guard state == .on else { symbolConfiguration = nil; return }
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let accent = NSColor.controlAccentColor
+        let tint = accent.blended(withFraction: 0.25, of: dark ? .white : .black) ?? accent
+        symbolConfiguration = NSImage.SymbolConfiguration(paletteColors: [tint])
+      }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+      super.draw(dirtyRect)
+      guard emphasizesSelection, state == .on else { return }
+      let appearance = effectiveAppearance.name
+      let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ||
+        appearance == .accessibilityHighContrastAqua || appearance == .accessibilityHighContrastDarkAqua
+      let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 2.5), xRadius: 5, yRadius: 5)
+      outline.lineWidth = highContrast ? 2 : 1
+      NSColor.labelColor.withAlphaComponent(highContrast ? 1 : 0.72).setStroke()
+      outline.stroke()
+    }
   }
   private let boxMenus = (0..<2).map { _ in CaseMenu(frame: .zero, pullsDown: false) }
   private let boxKeys = ["textDirection", "leadingTrim"]
@@ -1039,6 +1073,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var scrubStep: Double = 1
     var scrub: ((Double) -> Void)?
     private var drag: (start: CGFloat, last: CGFloat, distance: CGFloat?)?
+    var isScrubbing: Bool { drag?.distance != nil }
     override func resetCursorRects() {
       if scrub != nil && isEnabled && currentEditor() == nil { addCursorRect(bounds, cursor: .resizeLeftRight) }
       else { super.resetCursorRects() }
@@ -1460,11 +1495,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !text.contains("%") else { return nil }
       return evaluateNumber?(text, layerLength(i) ?? 1, 1, Double(Int32.max), 1, direction, modifiers)?.rounded()
     }
-    guard let metrics = styleRange?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else { return nil }
-    let fixed = inspectedLength(i)
-    let auto = i == 0 ? metrics.thickness : metrics.offset
-    return evaluateNumber?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000, nil, 0.5,
+    guard let automatic = automaticUnderlineLength(i) else { return nil }
+    return evaluateNumber?(text, inspectedLength(i) ?? automatic, i == 0 ? 0 : -1000, nil, 0.5,
                            direction, modifiers)
+  }
+  private func automaticUnderlineLength(_ i: Int) -> Double? {
+    guard let metrics = (styleRange ?? selectedText)?.caseStyle?.automaticUnderline ?? state?.automaticUnderline
+      else { return nil }
+    let value = i == 0 ? metrics.thickness : metrics.offset
+    // JavaScript Math.round resolves negative ties toward positive infinity.
+    return floor(value * 100 + 0.5) / 100
   }
   private func scrubBase(_ i: Int) -> Double? {
     if textLengths.contains(i) { return textLength(i).base }
@@ -1496,11 +1536,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // A popup can leave the editor active. A later blur must not apply
   // its stale draft over an explicit choice.
-  private func discardLengthDraft(_ i: Int) {
+  private func discardLengthDraft(_ i: Int, restoreFocus: Bool = false) {
     guard lengthFields[i].currentEditor() != nil else { return }
     changedLength = nil
     if styleRange != nil { finishRangeLength(i, text: "", resume: true) }
-    else { lengthFields[i].abortEditing() }
+    else if lengthFields[i].abortEditing(), restoreFocus { window?.makeFirstResponder(self) }
   }
   private func finishRangeLength(_ i: Int, text: String, resume: Bool) {
     guard let range = styleRange else { return }
@@ -1516,7 +1556,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     selectedText = range
     if let input, let id = state?.textTarget, let engine {
-      requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: input))
+      requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: input), rangeLengthBlur: !resume)
     }
     if !resume { clearSelectedText() }
     needsDisplay = true
@@ -1565,14 +1605,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       applyTypography("decorationSkipInk", .flag(skipInk.state == .on), id: id)
     } else if let i = lengthModes.firstIndex(where: { $0 === sender }) {
       let automatic = lengthModes[i].indexOfSelectedItem == 0
-      discardLengthDraft(i)
-      guard let metrics = selectedText?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else {
+      discardLengthDraft(i, restoreFocus: true)
+      guard let fixed = automaticUnderlineLength(i) else {
         inspectTypography()
         return
       }
-      let value = i == 0 ? metrics.thickness : metrics.offset
-      // JavaScript Math.round resolves negative ties toward positive infinity.
-      let fixed = floor(value * 100 + 0.5) / 100
       applyTypography(lengthKeys[i],
                       automatic ? .automatic : .fixed(fixed), id: id)
     } else if underlineStyles.indices.contains(underlineMenu.indexOfSelectedItem) {
@@ -2258,6 +2295,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     let formattingSymbols = ["bold", "italic", "underline", "strikethrough"]
     for (i, button) in (faceButtons + decorationButtons).enumerated() {
+      button.emphasizesSelection = i >= faceButtons.count
       button.setButtonType(.pushOnPushOff)
       button.bezelStyle = .accessoryBarAction
       button.image = NSImage(systemSymbolName: formattingSymbols[i], accessibilityDescription: nil)
@@ -2305,10 +2343,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspectorContent.addSubview(spacingIcons[i])
     }
     for i in lengthFields.indices {
-      if i == axisField || textLengths.contains(i) {
+      if i == axisField || textLengths.contains(i) || lengthModes.indices.contains(i) {
         lengthFields[i].restoreDisplay = { [weak self] in self?.inspectTypography() }
         lengthFields[i].editingValue = { [weak self] in
-          self?.inspectedLength(i).map { NSNumber(value: $0).stringValue } ?? ""
+          guard let self else { return "" }
+          let value = self.inspectedLength(i) ?? (self.lengthModes.indices.contains(i) ? self.automaticUnderlineLength(i) : nil)
+          return value.map { NSNumber(value: $0).stringValue } ?? ""
         }
       }
       lengthFields[i].scrubStep = i >= lineLimit ? 1 : 0.5
@@ -3562,7 +3602,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkField.textColor = .labelColor
     }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
-      field.isEnabled = !busy && row?.nested != true && row?.frame != true && row?.locked != true && row != nil
+      field.isEnabled = (!busy || row?.id == rangeLengthBlurTarget) && row?.nested != true && row?.frame != true && row?.locked != true && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
@@ -4148,6 +4188,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if styleRange != nil {
         switch selector {
         case #selector(NSResponder.cancelOperation(_:)):
+          if lengthModes.indices.contains(i), lengthFields[i].isScrubbing { holdingDragEscape = true }
           changedLength = nil
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)),
              #selector(NSResponder.insertBacktab(_:)): break
@@ -4310,9 +4351,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     } else {
       point.y = CGFloat(number) == row.panel?.y ? row.y : number + (row.panel?.dy ?? 0)
     }
-    guard !busy || editingInspector, point != (pendingPosition ?? row.box.origin) else { return }
+    let rangeLengthBlur = row.id == rangeLengthBlurTarget
+    guard !busy || editingInspector || rangeLengthBlur, point != (pendingPosition ?? row.box.origin) else { return }
     pendingPosition = point
-    queueInspector(.position(point), id: row.id)
+    if rangeLengthBlur { labelEdits.append(.position(point)) }
+    else { queueInspector(.position(point), id: row.id) }
   }
   // AppKit sends plain keys to keyDown and command chords to performKeyEquivalent.
   var canvasAids: ((String) -> Void)?
@@ -4480,7 +4523,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private var openingReturn: UInt16?
+  private var holdingDragEscape = false
   override func keyUp(with event: NSEvent) {
+    if event.keyCode == 53 { holdingDragEscape = false }
     if openingReturn == event.keyCode { openingReturn = nil }
     if zoomKey == event.keyCode { zoomKey = nil; return }
     if event.keyCode == 49 && hand { hand = false; return }
@@ -4640,6 +4685,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func keyDown(with event: NSEvent) {
+    if event.keyCode == 53 {
+      if holdingDragEscape && event.isARepeat { return }
+      holdingDragEscape = false
+    }
     if sampleToken != nil {
       cancelPaintSample()
       if event.keyCode == 53 { return }
@@ -4750,6 +4799,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var labelSession = UUID().uuidString
   private var typingGroup: (key: String, origin: LabelSelection)?
   private var measuringLabel = false
+  private var rangeLengthBlurTarget: String?
   private enum LabelEdit {
     case mark(UUID)
     case paste(() -> String?)
@@ -4759,6 +4809,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
     case format(String, NSEvent?, LinkEdit? = nil, value: TypographyValue? = nil)
+    case position(CGPoint)
     case history(String)
 
     var isPreview: Bool {
@@ -4816,7 +4867,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     requestLabelSelection(id, engine: engine, edit: .move(motion, flags.contains(.shift)))
     return true
   }
-  private func requestLabelSelection(_ id: String, engine: Engine, edit: LabelEdit? = nil) {
+  private func requestLabelSelection(_ id: String, engine: Engine, edit: LabelEdit? = nil, rangeLengthBlur: Bool = false) {
     // A middle-button pan can leave the selection visible during a drag.
     // Never create a queue unless run can actually start its consumer.
     guard !closed, measuringLabel || (!busy && start == nil) else { return }
@@ -4830,6 +4881,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     if measuringLabel { return }
     measuringLabel = true
+    if rangeLengthBlur { rangeLengthBlurTarget = id }
     var current = selectedText
     var beforeHistory: LabelSelection?
     run { [self] in
@@ -4845,6 +4897,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           rangeLink = nil
         }
         measuringLabel = false
+        rangeLengthBlurTarget = nil
         needsLayout = true
         destinationLabel = nil
         if selectedText == nil { typingGroup = nil; discardPreview() }
@@ -4875,6 +4928,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           continue
         }
         guard state.labelTarget == id else { return }
+        if case .position(let point) = labelEdits.first {
+          labelEdits.removeFirst()
+          if let row = state.selected, row.id == id, point != row.box.origin {
+            try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
+          }
+          continue
+        }
         if let range = current, case .mark(let token) = labelEdits.first {
           labelEdits.removeFirst()
           guard markedInput?.token == token else { continue }
