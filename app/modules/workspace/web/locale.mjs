@@ -599,6 +599,21 @@ export const featureLabels = {
   "zh-CN": ["标准连字", "上下文替代字形", "字距调整"],
 };
 
+export const sizeLabels = {
+  "en": "Font size",
+  "ar": "حجم الخط",
+  "de": "Schriftgröße",
+  "es": "Tamaño de fuente",
+  "fr": "Taille de police",
+  "it": "Dimensione del carattere",
+  "ja": "フォントサイズ",
+  "ko": "글꼴 크기",
+  "pl": "Rozmiar czcionki",
+  "pt-BR": "Tamanho da fonte",
+  "ru": "Размер шрифта",
+  "zh-CN": "字号",
+};
+
 export const spacingLabels = {
   "en": ["List spacing", "Paragraph spacing", "Paragraph indent", "Mixed"],
   "ar": ["تباعد القائمة", "تباعد الفقرات", "مسافة بادئة للفقرة", "مختلط"],

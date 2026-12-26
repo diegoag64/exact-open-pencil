@@ -19468,6 +19468,53 @@ async function labelFeatures(browser, engine) {
   });
 }
 
+async function labelSize(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const field = name => tab.getByRole("textbox", { name, exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    const size = field("Font size");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    await size.click();
+    await tab.keyboard.type("22.5");
+    await tab.keyboard.press("Enter");
+    await ready(1);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [11, 14]);
+    assert.equal(await size.inputValue(), "22.5");
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    const base = await size.inputValue();
+    assert.notEqual(base, "22.5");
+    await size.click();
+    await tab.keyboard.type("12*2");
+    await tab.keyboard.press("Enter");
+    await ready(2);
+    assert.equal(await size.inputValue(), "24");
+    await tab.screenshot({ path: capture + "/" + engine + "-size.png" });
+    await size.click();
+    await tab.keyboard.press("ArrowUp");
+    assert.equal(await size.inputValue(), "25");
+    await tab.keyboard.press("Escape");
+    assert.equal(await size.inputValue(), "24");
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    assert.equal(await size.inputValue(), base);
+    await size.click();
+    await tab.keyboard.type("2.5%");
+    await tab.keyboard.press("Enter");
+    await ready(4);
+    assert.equal(await size.inputValue(), "25");
+    console.log(engine, "font size range, expression, step, cancel, Undo and percent of maximum");
+  });
+}
+
 async function labelSpacing(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22275,6 +22322,7 @@ async function paintOverlap(browser, engine) {
   await labelSets(browser, engine);
   await labelFigures(browser, engine);
   await labelFeatures(browser, engine);
+  await labelSize(browser, engine);
   await labelSpacing(browser, engine);
   await labelLists(browser, engine);
   await labelTruncation(browser, engine);
