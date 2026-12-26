@@ -124,6 +124,36 @@ function labelMovement(e, deleting) {
   return { horizontal, motion, left, extend };
 }
 
+function unmeasuredLabelMotion({ text, motion, offset, anchor, extend }, direction) {
+  let cursor = offset;
+  const lineStart = at => at ? text.lastIndexOf("\n", at - 1) + 1 : 0;
+  const lineEnd = at => {
+    const end = text.indexOf("\n", at);
+    return end < 0 ? text.length : end;
+  };
+  if (motion === "wordLeft" || motion === "wordRight") {
+    const left = motion === "wordLeft";
+    const boundary = /\s|[.,;:!?()[\]{}"'\x60<>/\\|@#$%^&*~+=\-_]/;
+    for (const skipBoundary of [left, !left]) {
+      while ((left ? cursor > 0 : cursor < text.length) &&
+          boundary.test(text[left ? cursor - 1 : cursor]) === skipBoundary) cursor += left ? -1 : 1;
+    }
+  } else if (motion === "start" || motion === "end") {
+    const start = lineStart(offset);
+    cursor = (motion === "start") === (resolveTextDirection(direction, text) === "RTL")
+      ? start + text.slice(start, lineEnd(offset)).trimEnd().length : start;
+  } else if (motion === "up" || motion === "down") {
+    const start = lineStart(offset), end = lineEnd(offset);
+    const target = motion === "up" ? (start ? lineStart(start - 1) : null) : (end < text.length ? end + 1 : null);
+    if (target !== null) cursor = Math.min(target + offset - start, lineEnd(target));
+  } else return null;
+  if (cursor < text.length) {
+    const start = previousGraphemeBoundary(text, cursor + 1);
+    cursor = motion === "wordRight" && start < cursor ? nextGraphemeBoundary(text, cursor) : start;
+  }
+  return { offset: cursor, anchor: extend ? anchor : null };
+}
+
 function beginLabelRange(label, keepFocus = false) {
   if (label.changed) return;
   label.startedFromText = label.changed = true;
@@ -2452,7 +2482,7 @@ class Workspace {
       }
       const deleting = (e.key === "Backspace" || e.key === "Delete") && (e.altKey || e.metaKey || e.ctrlKey);
       // WebKit may decide how much to delete before firing beforeinput.
-      if (!deleting && selection.changed && !selection.point && (e.key === "Backspace" || e.key === "Delete"))
+      if (!deleting && selection.changed && !selection.point && (e.key === "Backspace" || (e.key === "Delete" && !e.shiftKey)))
         selectCluster(e.key === "Backspace" ? "deleteContentBackward" : "deleteContentForward");
       const { horizontal, motion, left, extend } = labelMovement(e, deleting);
       if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.changed || !selection.text.includes("\r"))) {
@@ -2553,7 +2583,7 @@ class Workspace {
     if (!word) selection.press = check ? {} : null;
     const press = selection.press;
     if (word && press?.box) return true;
-    if (selection.point?.edits.length || selection.point?.check) {
+    if (selection.point?.edits.length || selection.point?.check || selection.point?.command) {
       const click = { x, y, word, check, press, shift: event.shiftKey };
       selection.point.edits.push({ click });
       if (!word && selection.drag?.pointer === event.pointerId) selection.drag.queued = click;
@@ -2640,11 +2670,13 @@ class Workspace {
     // Let the reply handler finish any blur first. Commands then see the
     // replayed buffer or join the ordinary committed-edit queue.
     if (point.command?.[0] === "undo" && selection.formats && this.active === point.tab) {
-      selection.formats.push({ history: "undo" });
+      selection.formats.push({ history: "undo", command: point.command });
       return;
     }
     if (point.command) queueMicrotask(() => {
-      if (!this.closed && this.active === point.tab) this.command(...point.command);
+      if (this.closed || this.active !== point.tab) return;
+      if (this.retainingLabel && ["saveCopy", "undo"].includes(point.command[0])) this.afterEdit ??= point.command;
+      else this.command(...point.command);
     });
   }
   lengthInput(draft, value, suffix) {
@@ -2721,7 +2753,17 @@ class Workspace {
         try {
           // Only one response handler owns the worker. A commit can follow
           // the reply immediately, without waiting for bitmap decoding.
-          const result = await this.ask(worker, request);
+          let result;
+          try {
+            result = await this.ask(worker, request);
+          } catch (error) {
+            if (request.op !== "draftMove" || error.message !== "text-too-large" || point.edits[0]?.needsMotion ||
+                this.textSelection !== selection || selection.point !== point || selection.preedit || input.value !== request.text)
+              throw error;
+            const direction = this.state.textTarget === id ? this.state.textDirection : selection.direction;
+            result = unmeasuredLabelMotion(request, selection.pendingDirection ?? direction ?? "AUTO");
+            if (!result) throw error;
+          }
           if (point) {
             if (this.textSelection !== selection || selection.point !== point) continue;
             if (selection.preedit) return;
@@ -2876,12 +2918,16 @@ class Workspace {
   }
   async drainFormats(label) {
     let available = 0;
+    let plainTab = false;
     try {
       while (label.formats.length && !this.closed) {
-        const { toggle, start, end, value, steps, history, input } = label.formats.shift();
+        const { toggle, start, end, value, steps, history, input, command } = label.formats.shift();
         if (history) {
-          // Never undo a different document action for a no-op toggle.
-          if (!available) continue;
+          // Native history must not undo a different action for a no-op toggle.
+          if (!available) {
+            if (plainTab && command) this.afterEdit ??= command;
+            continue;
+          }
           await this.applyOnce({ kind: history });
           available--;
           this.previewLabel(label);
@@ -2912,6 +2958,7 @@ class Workspace {
         // A reserved Tab can resolve to a plain paragraph after a caret
         // move or list removal. Hand it back to canvas navigation.
         if ((toggle === "indent" || toggle === "outdent") && !touchesList(this.state.listParagraphs, value, start, end)) {
+          plainTab = true;
           // Let the current caret replay deliver any keys after Tab before
           // deciding whether the field can relinquish focus.
           await Promise.resolve();
@@ -2947,7 +2994,7 @@ class Workspace {
     const draft = this.styleDraft;
     if (selection && draft?.label === selection) selection.input.focus({ preventScroll: true });
     if (selection?.point && selection.preedit) selection.endComposition();
-    if (selection && (this.retainingLabel || selection.point?.check || selection.point?.edits.length)) {
+    if (selection && (this.retainingLabel || selection.point?.check || selection.point?.edits.length || selection.point?.command)) {
       selection.finish = true;
       return draft?.commit;
     }
@@ -3036,11 +3083,11 @@ class Workspace {
       // Undo that revision only if no subsequent typing has superseded it.
       const requestedUndo = retained.undoAfterSave;
       delete retained.undoAfterSave;
-      if (requestedUndo && !retained.rich.steps.length && !retained.point?.edits.length && !retained.preedit) {
+      if (requestedUndo && !retained.rich.steps.length && !retained.point?.edits.length && !retained.point?.command && !retained.preedit) {
         this.clearTextSelection();
         await this.apply({ kind: "undo" });
         if (failure && !this.closed) this.notice(failure instanceof DocumentFailure ? failure : failure.message, true);
-      } else if (retained.finish && !retained.point?.check && !retained.point?.edits.length) {
+      } else if (retained.finish && !retained.point?.check && !retained.point?.edits.length && !retained.point?.command) {
         await this.finishLabelInput();
         if (retained.traverse && this.host.shadowRoot.activeElement === retained.canvas)
           await retained.canvas.onkeydown(retained.traverse);
@@ -3464,7 +3511,7 @@ class Workspace {
     // worker. Replay it after typing at the destination, as for a click.
     const point = this.textSelection?.point ?? (name === "saveCopy" && this.switchingLabel?.canvas === this.selectingText
       ? this.switchingLabel : null);
-    if ((point?.check || point?.edits.length) && name !== "choose") {
+    if ((point?.check || point?.edits.length || point?.command) && name !== "choose") {
       point.tab = this.active;
       point.command ??= [name, args];
       return;

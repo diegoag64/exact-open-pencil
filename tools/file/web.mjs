@@ -15858,6 +15858,64 @@ async function labelIndentKeys(browser, engine) {
     await check(6, [2, 1, 1]);
     console.log(engine, "indent selection, outdent caret, indent typed line, leave plain paragraph");
   });
+  const results = [];
+  for (const action of ["keyboard Save", "toolbar Save", "toolbar Undo"]) {
+    await withPaintFixture(browser, engine, "loose", async (canvas, tab) => {
+      const position = await canvas.evaluate(c => {
+        const { e, f } = c.getContext("2d").getTransform();
+        return { x: e + 120, y: f + 305 };
+      });
+      const input = tab.locator("textarea.label-input");
+      const paragraphs = () => tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id).find(row => row.name === "loose 6")
+          .textParagraphs.map(p => p.listType);
+      });
+      await canvas.dblclick({ position });
+      await input.waitFor();
+      await tab.keyboard.press("ArrowRight");
+      await tab.keyboard.press("ControlOrMeta+Shift+8");
+      await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await paragraphs(), ["ORDERED"]);
+      await input.evaluate(el => el.setSelectionRange(el.value.length - 1, el.value.length - 1));
+      await tab.evaluate(() => {
+        window.tabCommands = [];
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.op === "draftMove" && message.motion === "end" && !window.releaseEnd) {
+            window.releaseEnd = () => post.call(this, message, ...args);
+            return;
+          }
+          const kind = message.intent?.kind ?? message.op;
+          if (["save", "ack", "undo"].includes(kind)) window.tabCommands.push(kind);
+          return post.call(this, message, ...args);
+        };
+      });
+      await tab.keyboard.press("End");
+      await tab.waitForFunction(() => !!window.releaseEnd);
+      await tab.keyboard.press("Shift+Tab");
+      if (action === "keyboard Save") await tab.keyboard.press("ControlOrMeta+s");
+      else await tab.getByTestId(action === "toolbar Save" ? "save" : "undo").click();
+      assert.deepEqual(await tab.evaluate(() => window.tabCommands), [], action + " must wait for End");
+      await tab.evaluate(() => window.releaseEnd());
+      await input.waitFor({ state: "hidden" });
+      const idle = tab.locator('[data-revision][aria-busy="false"]');
+      await idle.waitFor();
+      results.push({
+        action,
+        commands: await tab.evaluate(() => window.tabCommands),
+        revision: await idle.getAttribute("data-revision"),
+        dirty: await idle.getAttribute("data-dirty"),
+        ...(action === "toolbar Undo" ? { paragraphs: await paragraphs() } : {}),
+      });
+    }, { persistent: true });
+  }
+  assert.deepEqual(results, [
+    { action: "keyboard Save", commands: ["save", "ack"], revision: "1", dirty: "false" },
+    { action: "toolbar Save", commands: ["save", "ack"], revision: "1", dirty: "false" },
+    { action: "toolbar Undo", commands: ["undo"], revision: "2", dirty: "false", paragraphs: ["ORDERED", "UNORDERED"] },
+  ], "#39: commands deferred behind End and Shift+Tab");
+  console.log(engine, "#39: held End replays keyboard Save, toolbar Save and toolbar Undo");
 }
 
 async function labelListKeys(browser, engine) {
@@ -16994,6 +17052,60 @@ async function labelClicks(browser, engine) {
     assert.equal(await text(), "Go a Test");
     console.log(engine, "rotated clicks, Shift and delayed double Escape, Save, switch and close");
   });
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    const { e, f } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { e, f };
+    });
+    const at = y => ({ x: e + 105, y: f + y });
+    const input = tab.locator("textarea.label-input");
+    await canvas.dblclick({ position: at(170) });
+    await input.waitFor();
+    await tab.evaluate(() => {
+      window.pointReplies = [];
+      window.saveCommands = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op === "draftPoint" && window.pointReplies.length < 2) {
+          window.pointReplies.push(() => post.call(this, message, ...args));
+          return;
+        }
+        if (["save", "ack"].includes(message.op)) window.saveCommands.push(message.op);
+        return post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position: at(138) });
+    await tab.waitForFunction(() => window.pointReplies.length === 1);
+    await tab.keyboard.type("X");
+    await canvas.click({ position: at(91), modifiers: ["Shift"] });
+    await tab.keyboard.press("ControlOrMeta+s");
+    await tab.evaluate(() => window.pointReplies[0]());
+    await tab.waitForFunction(() => window.pointReplies.length === 2);
+    assert.equal(await input.inputValue(), "TurXn 0");
+    await tab.keyboard.press("Escape");
+    assert.deepEqual(await tab.evaluate(() => window.saveCommands), [], "Save must wait for the second point");
+    await tab.evaluate(() => window.pointReplies[1]());
+    await input.waitFor({ state: "hidden" });
+    const idle = tab.locator('[data-revision="1"][aria-busy="false"]');
+    await idle.waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.saveCommands), ["save", "ack"], "#33: Save after the second point");
+    assert.equal(await idle.getAttribute("data-saved"), "1");
+
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-deferred-point-save.fig";
+    await (await download).saveAs(copy);
+    await tab.getByTestId("close").click();
+    const picker = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await picker).setFiles(copy);
+    await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+    assert.equal(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    }), "TurXn 0");
+    console.log(engine, "#33: Save after Escape between points restores the edited text");
+  }, { persistent: true });
 }
 
 async function labelDeletion(browser, engine) {
@@ -17041,6 +17153,31 @@ async function labelDeletion(browser, engine) {
     await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
     assert.equal(await text(), "A\u0301 test");
     console.log(engine, "Backspace, undo and Delete across accents, joined emoji, flags and Hangul");
+    await canvas.press("Enter");
+    await input.waitFor();
+    await input.fill("xน้ำy");
+    await input.evaluate(el => {
+      el.setSelectionRange(1, 1);
+      const clipboard = new DataTransfer();
+      clipboard.setData("text/plain", "unchanged");
+      const cut = event => {
+        if (event.key !== "Delete" || !event.shiftKey) return;
+        el.removeEventListener("keydown", cut);
+        const { selectionStart, selectionEnd, value } = el;
+        // Model the host's Cut default without touching the system clipboard.
+        if (!event.defaultPrevented && selectionStart !== selectionEnd)
+          clipboard.setData("text/plain", value.slice(selectionStart, selectionEnd));
+        event.preventDefault();
+        window.shiftDelete = { trusted: event.isTrusted, range: [selectionStart, selectionEnd],
+          clipboard: clipboard.getData("text/plain") };
+      };
+      el.addEventListener("keydown", cut);
+    });
+    await tab.keyboard.press("Shift+Delete");
+    assert.deepEqual(await tab.evaluate(() => window.shiftDelete),
+      { trusted: true, range: [1, 1], clipboard: "unchanged" }, "#36: Shift+Delete must not select text for Cut");
+    assert.equal(await input.inputValue(), "xน้ำy");
+    console.log(engine, "#36: Shift+Delete leaves the caret collapsed and the stub clipboard unchanged");
   });
 }
 
@@ -17562,11 +17699,49 @@ async function typeLabel(browser, engine) {
     await input.evaluate(el => el.blur());
     await wait(4, true);
     assert.equal(await contents(), "Fast");
-    const oversized = "中\n".repeat(600);
+    const keycap = "#\uFE0F\u20E3";
+    const oversized = "Alpha beta\nGamma delta\n" + keycap + " " + ("Correction text ".repeat(4).trimEnd() + "\n").repeat(88);
     for (const exit of ["Escape", "blur"]) {
       await canvas.press("Enter");
       await input.waitFor();
       await input.fill(oversized);
+      if (exit === "Escape") {
+        await tab.evaluate(() => {
+          window.oversizedMoves = [];
+          const post = Worker.prototype.postMessage;
+          Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op === "draftMove") this.addEventListener("message", ({ data }) => {
+              window.oversizedMoves.push([message.motion, data.error]);
+            }, { once: true });
+            return post.call(this, message, ...args);
+          };
+        });
+        await input.evaluate(el => el.setSelectionRange(8, 8));
+        const offsets = [];
+        for (const key of ["Shift+End", "ArrowDown", "Home", "Alt+ArrowRight"]) {
+          await tab.keyboard.press(key);
+          await tab.waitForFunction(count => window.oversizedMoves.length === count, offsets.length + 1);
+          offsets.push(await input.evaluate(el => [el.selectionStart, el.selectionEnd, el.selectionDirection === "backward"]));
+        }
+        assert.deepEqual(await tab.evaluate(() => window.oversizedMoves), [
+          ["end", "text-too-large"], ["down", "text-too-large"], ["start", "text-too-large"], ["wordRight", "text-too-large"],
+        ]);
+        assert.deepEqual(offsets, [
+          [8, 10, false], [21, 21, false], [11, 11, false], [17, 17, false],
+        ], "#34: hard-line and word movement in a rejected draft");
+        await input.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+        await tab.keyboard.press("ArrowDown");
+        await tab.waitForFunction(() => window.oversizedMoves.length === 5);
+        assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [oversized.length, oversized.length]);
+        const start = oversized.indexOf(keycap);
+        const end = start + keycap.length;
+        await input.evaluate((el, start) => el.setSelectionRange(start, start), start);
+        await tab.keyboard.press("Alt+ArrowRight");
+        await tab.waitForFunction(() => window.oversizedMoves.length === 6);
+        assert.deepEqual(await tab.evaluate(() => window.oversizedMoves.at(-1)), ["wordRight", "text-too-large"]);
+        assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [end, end],
+          "#34: forward word motion passes a keycap in a rejected draft");
+      }
       if (exit === "Escape") await tab.keyboard.press("Escape");
       else await input.evaluate(el => el.blur());
       await wait(4, true);
@@ -17579,6 +17754,7 @@ async function typeLabel(browser, engine) {
     }
     await wait(5, true);
     assert.equal(await contents(), "Short");
+    console.log(engine, "#34: moved in an oversized draft without relaxing the raster limit");
     console.log(engine, "typed, committed on Escape and blur, corrected rejected drafts");
   });
 }
