@@ -528,6 +528,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     typing = null;
   let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
+  let shaderDrawQueue = Promise.resolve();
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -1104,16 +1105,25 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
-    async drawPageFrames(page, rasterizer, { renderer, ck, onProgress } = {}) {
-      if (closed || !rasterizer) return;
-      editor.setShaderRasterizer(rasterizer);
-      try {
-        if (renderer) editor.setCanvasKit(ck, renderer);
-        await editor.drawPageShaderFrames(page, { onProgress });
-      } finally {
-        editor.setShaderRasterizer(null);
-        if (renderer) editor.removeCanvasRenderer(renderer);
-      }
+    drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress, signal } = {}) {
+      const drawing = shaderDrawQueue.then(async () => {
+        if (closed || !rasterizer) return;
+        signal?.throwIfAborted();
+        const current = editor;
+        current.setShaderRasterizer(rasterizer);
+        try {
+          const start = () => {
+            if (renderer) current.setCanvasKit(ck, renderer);
+            return current.drawPageShaderFrames(page, { onProgress, signal });
+          };
+          await (measure ? withTextMeasurer(measure, start) : start());
+        } finally {
+          current.setShaderRasterizer(null);
+          if (renderer) current.removeCanvasRenderer(renderer);
+        }
+      });
+      shaderDrawQueue = drawing.catch(() => {});
+      return drawing;
     },
     ready: () => (closed ? refuse("closed") : { ...header(), pageIds: graph.getPages().map(p => p.id) }),
     log: () => structuredClone(journal),

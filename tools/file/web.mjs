@@ -24098,6 +24098,71 @@ async function paintLostWave(browser, engine) {
   }, { persistent: true, install: installRasterizer, installArg: true });
 }
 
+async function paintShaderCancellation(browser, engine) {
+  await withPaintFixture(browser, engine, "aurora-pages", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(page => page.id));
+    const show = async (key, page) => {
+      await canvas.press(key);
+      await tab.locator('[data-page="' + page + '"][aria-busy="false"]').waitFor();
+    };
+    await show("PageDown", pages[1]);
+    await show("PageUp", pages[0]);
+    const result = await worker.evaluate(async page => {
+      const graph = self.viewportTestGraph();
+      const [frame] = graph.getChildren(page);
+      const [card] = graph.getChildren(frame.id);
+      const cancelled = new AbortController();
+      let release, start, reply;
+      const held = new Promise(resolve => { release = resolve; });
+      const started = new Promise(resolve => { start = resolve; });
+      const events = [];
+      const first = self.testDrawPageFrames(page, {
+        render: () => {
+          events.push("first render");
+          start();
+          return held;
+        },
+        destroy: () => events.push("first destroy"),
+      }, { signal: cancelled.signal }).then(() => "resolved", error => error.name);
+      const second = self.testDrawPageFrames(page, {
+        async render(_preset, { width, height }) {
+          events.push("second render");
+          const canvas = new OffscreenCanvas(width, height);
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "blue";
+          ctx.fillRect(0, 0, width, height);
+          const bytes = await (await canvas.convertToBlob()).arrayBuffer();
+          return reply = new Uint8Array(bytes);
+        },
+        destroy: () => events.push("second destroy"),
+      }).then(() => "resolved", error => error.name);
+      // Let the first draw enter the rasterizer, but do not complete it yet.
+      await Promise.race([started, first]);
+      events.push("abort");
+      cancelled.abort();
+      release(null);
+      const settled = await Promise.all([first, second]);
+      const stored = graph.images.get(graph.getNode(card.id).fills[0].imageHash);
+      return { events, settled, reply: [...(reply ?? [])], stored: [...(stored ?? [])] };
+    }, pages[1]);
+    console.log(engine, "shader cancellation", JSON.stringify(result.events), result.settled, result.stored.length);
+    assert.deepEqual(result.settled, ["AbortError", "resolved"], engine + " shader draw outcomes");
+    assert.deepEqual(result.events, ["first render", "abort", "first destroy", "second render", "second destroy"],
+      engine + " shader draw order");
+    assert(result.reply.length > 0, engine + " missing queued shader reply");
+    assert.deepEqual(result.stored, result.reply, engine + " stored queued shader frame");
+    await show("PageDown", pages[1]);
+    const pixel = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 20 * a, f + 10 * a, 1, 1).data];
+    });
+    assert.deepEqual(pixel, [0, 0, 255, 255], engine + " queued shader pixel");
+    console.log(engine, "queued shader pixel", JSON.stringify(pixel));
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-cancellation.png" });
+  }, { disableGPU: true });
+}
+
 async function paintPendingWave(browser, engine) {
   const install = () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
@@ -25705,6 +25770,7 @@ async function paintOverlap(browser, engine) {
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
+  await paintShaderCancellation(browser, engine);
   await paintLiveWave(browser, engine);
   await paintLostWave(browser, engine);
   await paintStyledWave(browser, engine);
@@ -27167,20 +27233,22 @@ async function wideZoom() {
 
 const paintOnly = process.argv[6] === "--paint";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
-if (paintOnly || preparePageOnly || process.argv[6] === "--viewport") {
+const cancellationOnly = process.argv[6] === "--paint-cancellation";
+if (paintOnly || preparePageOnly || cancellationOnly || process.argv[6] === "--viewport") {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (preparePageOnly) await paintPendingWave(client, engine);
+        if (cancellationOnly) await paintShaderCancellation(client, engine);
+        else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine);
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        console.log(preparePageOnly ? "Passed paint prepare-page" :
+        console.log(cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
-      if (!paintOnly && !preparePageOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+      if (!paintOnly && !preparePageOnly && !cancellationOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
       await wk.close();
     }
