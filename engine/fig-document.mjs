@@ -1231,7 +1231,20 @@ export async function dispatch(message, rasterizer) {
       editor.setRenderer(renderer);
       try {
         editor.start(node);
-        if (message.position === undefined) editor.selectAll();
+        if (message.point !== undefined) {
+          const { x, y, word, anchor } = message.point ?? {};
+          if (message.position !== undefined || !Number.isFinite(x) || !Number.isFinite(y) ||
+              typeof word !== "boolean" || (anchor !== undefined &&
+                (word || !Number.isInteger(anchor) || anchor < 0 || anchor > node.text.length)))
+            throw Error("Invalid text point");
+          const local = createSceneGeometry(graph).toLocal(node, { x, y });
+          if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
+          if (word) editor.selectWordAt(local.x, local.y);
+          else {
+            editor.setCursorAt(local.x, local.y);
+            editor.state.selectionAnchor = anchor ?? editor.caretIndex;
+          }
+        } else if (message.position === undefined) editor.selectAll();
         else moveText(editor, node.text, message.position, true);
         const [a, c, tx, b, d, ty] = getNodeLocalMatrix(node, { x: 0, y: 0 });
         // Replacing the whole buffer after a partial edit must not flatten

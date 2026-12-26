@@ -2680,6 +2680,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     case paste(() -> String?)
     case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
     case replace(String, typed: Bool = false)
+    case point(CGPoint, word: Bool, extend: Bool)
     case move(String, Bool)
     case format(String, NSEvent?)
     case history(String)
@@ -2852,7 +2853,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           continue
         }
         var request: [String: Any] = ["op": "selectText", "id": id, "revision": state.revision, "visit": state.visit]
-        if let current {
+        if let current, case .point(let world, let word, let extend) = labelEdits.first {
+          labelEdits.removeFirst()
+          var point: [String: Any] = ["x": world.x, "y": world.y, "word": word]
+          if extend && !word { point["anchor"] = current.anchor }
+          request["point"] = point
+        } else if let current {
           var motion = "retain", extend = false
           if case .move(let next, let shift) = labelEdits.first {
             labelEdits.removeFirst()
@@ -3255,7 +3261,31 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     requestLabelSelection(id, engine: engine)
   }
 
+  private func placeLabelCaret(_ event: NSEvent) -> Bool {
+    guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
+          let state, let id = state.textTarget, let row = state.rows.first(where: { $0.id == id }),
+          let engine else { return false }
+    let index = state.activePane ?? 0
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard surfaces.indices.contains(index) else { return false }
+    let pane = surfaces[index], p = convert(event.locationInWindow, from: nil)
+    guard pane.bounds.contains(p), pane.scale >= minZoom,
+          overview(pane, index, state)?.map.bounds.contains(p) != true,
+          !rulersVisible || (p.x >= pane.bounds.minX + 20 && p.y >= pane.bounds.minY + 20) else { return false }
+    let delta = displayedPan(in: index)
+    let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    guard row.localBox.contains(world.applying(row.transform(at: row.box.origin).inverted())),
+          event.modifierFlags.contains(.shift) || checklistHit(world, target: row, rows: state.rows) == nil else { return false }
+    clearHover()
+    let edit: LabelEdit = event.clickCount >= 3 ? .move("all", false)
+      : .point(world, word: event.clickCount == 2, extend: event.modifierFlags.contains(.shift))
+    requestLabelSelection(id, engine: engine, edit: edit)
+    return true
+  }
+
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    if !secondary, placeLabelCaret(event) { return }
     clearSelectedText()
     guard panDrag == nil else { return }
     clearHover()

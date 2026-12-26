@@ -17147,9 +17147,10 @@ async function replaceLabel(browser, engine, preview = false) {
           a.data.every((v, i) => v === b.data[i]);
         if (preview) {
           const draft = text => ask({ op: "draftText", id, text });
-          const point = (distance, args = {}) => ask({ op: "draftPoint", id, text,
+          const location = distance => ({
             x: 588 + (distance - 80) * Math.cos(Math.PI / 6) + 7.5,
-            y: 170 + (distance - 80) / 2 - 15 * Math.cos(Math.PI / 6), ...args });
+            y: 170 + (distance - 80) / 2 - 15 * Math.cos(Math.PI / 6) });
+          const point = (distance, args = {}) => ask({ op: "draftPoint", id, text, ...location(distance), ...args });
           const text = "A\u0301 😀";
           if (await point(0) !== "Invalid text selection") throw Error("Point without selection");
           if (await draft("X") !== "Invalid text selection") throw Error("Draft without selection");
@@ -17210,10 +17211,21 @@ async function replaceLabel(browser, engine, preview = false) {
               await step("right", 1, 99) !== "Invalid text motion" || await step("other", 0) !== "Invalid text motion")
             throw Error("Invalid committed motion accepted");
           for (const [i, distance] of distances.entries()) {
+            const placed = await ask({ op: "selectText", id, point: { ...location(distance), word: false } });
+            if (!placed.caret || placed.offset !== points[i].offset || placed.anchor !== placed.offset)
+              throw Error("Click disagrees with draft at " + distance);
             const committed = await point(distance, { op: "textPoint" });
             if (!points[i].top || !points[i].bottom || JSON.stringify(points[i]) !== JSON.stringify(committed))
               throw Error("Draft caret differs from committed text at " + distance);
           }
+          const click = extras => ask({ op: "selectText", id, point: { ...location(0), word: false, ...extras } });
+          const extended = await click({ anchor: text.length });
+          const word = await click({ word: true });
+          const draftWord = await point(0, { word: true });
+          if (extended.anchor !== text.length || extended.offset !== 0 || !extended.rects.length ||
+              word.offset !== draftWord.offset || word.anchor !== draftWord.anchor || !word.rects.length ||
+              await click({ anchor: -1 }) !== "Invalid text point" || await click({ x: Infinity }) !== "Invalid text point")
+            throw Error("Invalid extended selection or word on a rotated label");
           const undone = await ask({ intent: { kind: "undo" } });
           worker.terminate();
           start();

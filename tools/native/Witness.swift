@@ -525,6 +525,40 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "point-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Point focus") }
+          @MainActor func click(_ x: CGFloat, _ count: Int = 1, _ flags: NSEvent.ModifierFlags = []) {
+            let p = project(CGRect(x: x, y: 30, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(p, to: nil),
+              modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+            mouseDown(with: event)
+            release(event)
+          }
+          click(40, 2)
+          try await settle()
+          click(220)
+          click(12, 1, .shift)
+          try await settle()
+          guard selectedText?.anchor == 7, selectedText?.offset == 0 else { throw Failure("Point anchor") }
+          click(85)
+          click(85, 2)
+          try await settle()
+          guard selectedText?.selectedString == "test" else { throw Failure("Point word") }
+          click(85, 3)
+          try await settle()
+          guard selectedText?.selectedString == "AB test", state?.revision == 0 else { throw Failure("Triple click") }
+          click(12)
+          insertText("X")
+          try await settle()
+          guard selectedText?.text == "XAB test", selectedText?.offset == 1, state?.revision == 1
+            else { throw Failure("Point then type") }
+          print("native label point passed")
+          return
+        }
         if trial == "double-label" {
           guard let window else { throw Failure("Label window") }
           @MainActor func click(_ y: CGFloat, _ count: Int, _ flags: NSEvent.ModifierFlags = []) {
