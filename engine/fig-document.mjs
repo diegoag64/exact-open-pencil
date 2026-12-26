@@ -539,19 +539,20 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (graph.getNode(n.parentId)?.type === "CANVAS" && editableLabel(n, n.parentId) && !n.text.includes("\r")) row.editableText = true;
       continue;
     }
+    if (n.type === "STICKY") {
+      row.boxHit = true;
+      row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
+      continue;
+    }
     const visible = { visible: true, opacity: 1 };
     row.outline = {
       ...outlineShape(n),
       independentStrokeWeights: n.independentStrokeWeights, strokeWeight: n.strokeWeight,
       borderTopWeight: n.borderTopWeight, borderRightWeight: n.borderRightWeight,
       borderBottomWeight: n.borderBottomWeight, borderLeftWeight: n.borderLeftWeight,
-      // A sticky still owns the box around its text without a background.
-      fills: n.type === "STICKY" || n.fills.some(paintShows) ? [visible] : [],
+      fills: n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
-    // A generated note has a rectangular surface. Give the hit tester
-    // its shape without changing the document type or exposing children.
-    if (n.type === "STICKY") row.outline.type = "RECTANGLE";
     if (world) row.worldOutline = true;
     if (circle) {
       row.outline.arcData = n.arcData;

@@ -2816,6 +2816,31 @@ extension Board {
           try testPaintDashes()
           return
         }
+        if trial == "stroked-sticky" {
+          guard let window, let rows = state?.rows, rows.count == 2, scale == 1
+            else { throw Failure("Missing stroked sticky scene") }
+          for (x, target) in [(CGFloat(32), rows[1]), (22, rows[0])] {
+            let start = project(CGRect(x: x, y: 100, width: 0, height: 0)).origin
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+              let point = type == .leftMouseDown ? start : CGPoint(x: start.x + 30, y: start.y + 20)
+              let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+              if type == .leftMouseDown { mouseDown(with: event) }
+              else if type == .leftMouseDragged { mouseDragged(with: event) }
+              else { mouseUp(with: event) }
+            }
+            try await settle()
+            guard state?.selection == [target.id], let moved = state?.rows.first(where: { $0.id == target.id }),
+                  moved.x == target.x + 30, moved.y == target.y + 20
+              else { throw Failure("Stroked sticky drag at \(x)") }
+            history("undo")
+            try await settle()
+            guard state?.rows.map(\.box) == rows.map(\.box) else { throw Failure("Stroked sticky undo") }
+          }
+          print("stroked sticky passed")
+          return
+        }
         if trial == "paint-overlap" {
           try await testPaintOverlap()
           return

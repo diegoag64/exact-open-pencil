@@ -1622,6 +1622,12 @@ def verify_paint(product, work):
     (work / "overlap-dashes.json").rename(dashes / "rows.json")
     result = launch(product, dashes, "paint-dashes", "wait:5000", "light")
     assert "paint dashes passed" in result, result
+    sticky = work / "stroked-sticky"
+    sticky.mkdir()
+    (sticky / "welcome.done").touch()
+    (work / "overlap-stroked-sticky.fig").rename(sticky / "gold-preview.fig")
+    result = launch(product, sticky, "stroked-sticky", "wait:5000", "light")
+    assert "stroked sticky passed" in result, result
     (work / "overlap.fig").rename(work / "gold-preview.fig")
     reference = json.loads((work / "overlap.json").read_text())
     result = launch(product, work, "paint-overlap", "wait:5000", "light")

@@ -5106,7 +5106,7 @@ class Workspace {
           const local = new DOMMatrix(r.axes).inverse().transformPoint({ x: dx, y: dy });
           return local.x >= 0 && local.x <= r.width && local.y >= 0 && local.y <= r.height;
         }
-        if (r.textBox) {
+        if (r.textBox || r.boxHit) {
           const point = r.axes ? new DOMMatrix(r.axes).inverse().transformPoint({ x: dx, y: dy }) : { x: dx, y: dy };
           return point.x >= -pad && point.y >= -pad && point.x <= r.width + pad && point.y <= r.height + pad;
         }
