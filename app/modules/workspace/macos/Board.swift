@@ -1032,7 +1032,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     unlink.target = self
     unlink.action = #selector(editLink(_:))
     for (i, button) in decorationButtons.enumerated() {
-      button.setButtonType(.toggle)
+      button.setButtonType(.pushOnPushOff)
       button.bezelStyle = .accessoryBarAction
       button.image = NSImage(systemSymbolName: i == 0 ? "underline" : "strikethrough", accessibilityDescription: nil)
       button.imagePosition = .imageOnly

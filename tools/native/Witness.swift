@@ -1449,13 +1449,22 @@ extension Board {
                 !line.isHidden, !strike.isHidden, line.image != nil, strike.image != nil,
                 !line.acceptsFirstResponder, !strike.frame.intersects(notice.frame)
             else { throw Failure("Decoration controls") }
+          @MainActor func appearanceOfButton(_ button: NSButton) throws -> Data {
+            guard let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds)
+              else { throw Failure("Button bitmap") }
+            button.cacheDisplay(in: button.bounds, to: bitmap)
+            guard let png = bitmap.representation(using: .png, properties: [:])
+              else { throw Failure("Button capture") }
+            return png
+          }
+          let plainStrike = try appearanceOfButton(strike), plainLine = try appearanceOfButton(line)
           strike.performClick(nil)
           try await checkRange(6, 2, "TITLE")
-          guard strike.state == .on, line.state == .off, state?.textDecoration == "NONE",
+          guard try appearanceOfButton(strike) != plainStrike, strike.state == .on, line.state == .off, state?.textDecoration == "NONE",
                 selectedText?.caseStyle?.textDecoration == "STRIKETHROUGH" else { throw Failure("Range strike") }
           line.performClick(nil)
           try await checkRange(7, 2, "TITLE")
-          guard line.state == .on, strike.state == .off else { throw Failure("Range underline") }
+          guard try appearanceOfButton(line) != plainLine, line.state == .on, strike.state == .off else { throw Failure("Range underline") }
           clearSelectedText()
           layoutSubtreeIfNeeded()
           guard line.state == .off else { throw Failure("Layer decoration") }
