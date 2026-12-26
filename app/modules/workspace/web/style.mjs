@@ -192,7 +192,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .underline-options {display:grid;gap:6px;margin-top:8px}
 .underline-options select {margin-top:4px;color:var(--surface)}
 .underline-length {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:4px}
-.paint-picker [data-channel]:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
+.paint-picker [data-channel]:not(:focus), .truncation input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
 .underline-length span {overflow-wrap:anywhere}
 .underline-options button {display:flex;align-items:center;justify-content:space-between;font-size:12px}
 .underline-options button::after {content:"";width:20px;height:12px;border-radius:6px;background:var(--muted);box-shadow:inset 8px 0 var(--surface)}

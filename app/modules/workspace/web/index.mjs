@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -907,6 +907,10 @@ class Workspace {
             <label><span></span><select data-property="textDirection"></select></label>
             <label><span></span><select data-property="leadingTrim"></select></label>
           </div>
+          <div class="text-box-options truncation fields" hidden>
+            <label><span></span><select data-property="textTruncation"></select></label>
+            <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="maxLines"></label>
+          </div>
           <div class="text-alignment" hidden>
             <div role="group" data-property="textAlignHorizontal"></div>
             <div role="group" data-property="textAlignVertical"></div>
@@ -1106,7 +1110,9 @@ class Workspace {
     };
     this.file = this.find('[type="file"]');
     this.boxOptions = this.find(".text-box-options");
-    this.boxMenus = [...this.boxOptions.querySelectorAll("select")];
+    this.truncation = this.find(".truncation");
+    this.maxLines = this.truncation.querySelector("input");
+    this.boxMenus = [...this.boxOptions.querySelectorAll("select"), this.truncation.querySelector("select")];
     this.alignment = this.find(".text-alignment");
     const [horizontal, vertical] = this.alignment.children;
     const alignButton = (group, value, path) => {
@@ -1156,7 +1162,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, ...this.alignButtons, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, this.maxLines, ...this.alignButtons, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1196,7 +1202,7 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
       // Another relative entry can start before the worker replies.
-      if (toggle === "decorationColor" || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
+      if (toggle === "decorationColor" || toggle === "maxLines" || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
     for (const menu of this.boxMenus) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
     for (const button of this.alignButtons)
@@ -1606,14 +1612,19 @@ class Workspace {
       if (this.textSelection) this.textSelection.input.focus({ preventScroll: true });
       else hexField.blur();
     };
-    this.lengthInputs.forEach((field, i) => {
-      const key = this.lengthModes[i].dataset.property;
-      const min = i ? -1000 : 0;
-      wireScrub(field, min, 0.5);
+    [...this.lengthInputs, this.maxLines].forEach((field, i) => {
+      const lines = field === this.maxLines;
+      const key = lines ? "maxLines" : this.lengthModes[i].dataset.property;
+      const min = lines ? 1 : i ? -1000 : 0;
+      const max = lines ? 0x7fffffff : undefined;
+      const step = lines ? 1 : 0.5;
+      const normalize = value => lines ? Math.min(max, Math.max(1, Math.round(value))) :
+        normalizeNumberValue(Math.max(min, value));
+      wireScrub(field, min, step);
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
-        const current = field.lengthValue ?? Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100;
-        this.styleDraft = { field, key, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        const current = field.lengthValue ?? (lines ? 1 : Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100);
+        this.styleDraft = { field, key, current, max, id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.value = String(current);
         field.select();
       };
@@ -1622,7 +1633,7 @@ class Workspace {
         if (draft?.field !== field) return;
         draft.changed = true;
         if (/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i.test(field.value))
-          this.previewStyle(draft, normalizeNumberValue(Math.max(min, Number(field.value))));
+          this.previewStyle(draft, normalize(Number(field.value)));
       };
       field.onkeydown = event => {
         const draft = this.styleDraft;
@@ -1631,8 +1642,8 @@ class Workspace {
           event.preventDefault();
           event.stopPropagation();
           const parsed = evaluateNumberExpression(field.value, draft);
-          field.value = String(stepNumberValue(parsed.ok ? parsed.value : draft.current,
-            event.key === "ArrowUp" ? 1 : -1, 0.5, event, min));
+          field.value = String(normalize(stepNumberValue(parsed.ok ? parsed.value : draft.current,
+            event.key === "ArrowUp" ? 1 : -1, step, event, min, max)));
           draft.changed = true;
           this.previewStyle(draft, Number(field.value));
         } else if (event.key === "Escape" || event.key === "Enter") {
@@ -1655,7 +1666,7 @@ class Workspace {
           const parsed = evaluateNumberExpression(field.value, draft);
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
-            const value = normalizeNumberValue(Math.max(min, parsed.value));
+            const value = normalize(parsed.value);
             if (value !== draft.current || field.lengthValue == null)
               draft.commit = applyStyle(key, value, event.relatedTarget);
           }
@@ -2090,7 +2101,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
+    this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2951,7 +2962,11 @@ class Workspace {
       button.setAttribute("aria-label", button.title);
     });
     const [directionLabel, automatic, trimLabel, standard, capHeight] = textBoxLabels[code];
-    const [directionMenu, trimMenu] = this.boxMenus;
+    const [directionMenu, trimMenu, truncationMenu] = this.boxMenus;
+    const [truncationTitle, disabledText, ending, lineLimit] = truncationLabels[code];
+    truncationMenu.previousElementSibling.textContent = truncationTitle;
+    truncationMenu.replaceChildren(new Option(disabledText, "DISABLED"), new Option(ending, "ENDING"));
+    this.maxLines.previousElementSibling.textContent = lineLimit;
     directionMenu.previousElementSibling.textContent = directionLabel;
     directionMenu.replaceChildren(new Option(automatic, "AUTO"), new Option("LTR", "LTR"), new Option("RTL", "RTL"));
     trimMenu.previousElementSibling.textContent = trimLabel;
@@ -4186,7 +4201,7 @@ class Workspace {
     const state = this.state;
     const label = this.textSelection;
     const style = label?.caseStyle ?? state;
-    this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
+    this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     for (const control of this.typography)
@@ -4251,6 +4266,9 @@ class Workspace {
       menu.value = pending(key) ?? style[key];
       menu.title = menu.selectedOptions[0]?.text ?? "";
     }
+    this.maxLines.parentElement.hidden = this.boxMenus[2].value !== "ENDING";
+    this.maxLines.lengthValue = pending("maxLines") ?? style.maxLines;
+    if (this.styleDraft?.field !== this.maxLines) this.maxLines.value = String(this.maxLines.lengthValue ?? 1);
     for (const button of this.alignButtons) {
       const key = button.parentElement.dataset.property;
       button.setAttribute("aria-pressed", String((pending(key) ?? style[key]) === button.value));
@@ -4972,7 +4990,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.area || field === this.hue || field === this.alpha || this.modelSliders.includes(field) || this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return field === this.area || field === this.hue || field === this.alpha || this.modelSliders.includes(field) || this.channels.includes(field) || field === this.colorHex || field === this.maxLines || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;

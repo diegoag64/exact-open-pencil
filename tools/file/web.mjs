@@ -19196,6 +19196,58 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelTruncation(browser, engine) {
+  await withPaintFixture(browser, engine, "truncated", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 35, y: f + 17 };
+    });
+    const secondLine = async dark => tab.waitForFunction(([c, dark]) => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const pixels = ctx.getImageData(e + 18, f + 34, 90, 8).data;
+      return pixels.some((value, i) => i % 4 === 0 && value < 100) === dark;
+    }, [await canvas.elementHandle(), dark]);
+    const menu = tab.getByRole("combobox", { name: "Truncation", exact: true });
+    const limit = tab.getByRole("textbox", { name: "Maximum lines", exact: true });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    await canvas.click({ position });
+    assert.equal(await menu.inputValue(), "ENDING");
+    assert.equal(await limit.inputValue(), "1");
+    await secondLine(false);
+    await limit.click();
+    await tab.keyboard.type("2");
+    await secondLine(true);
+    await ready(0);
+    await tab.keyboard.press("Escape");
+    await secondLine(false);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await limit.click();
+    await tab.keyboard.type("1.6");
+    await tab.keyboard.press("Enter");
+    await ready(1);
+    await secondLine(true);
+    assert.equal(await limit.inputValue(), "2");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await menu.selectOption("DISABLED");
+    await ready(2);
+    await limit.waitFor({ state: "hidden" });
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    assert.equal(await limit.inputValue(), "2");
+    await limit.click();
+    await tab.keyboard.press("ArrowDown");
+    await tab.keyboard.press("Enter");
+    await ready(4);
+    await secondLine(false);
+    console.log(engine, "line cap preview, cancel, rounding, retained selection, toggle, Undo and step");
+  });
+}
+
 async function labelFaceButtons(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21826,6 +21878,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelTruncation(browser, engine);
   await labelFaceButtons(browser, engine);
   await labelBoxOptions(browser, engine);
   await labelAlignment(browser, engine);

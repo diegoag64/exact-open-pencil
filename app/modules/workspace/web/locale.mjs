@@ -524,6 +524,21 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const truncationLabels = {
+  "en": ["Truncation", "Disabled", "Ending ellipsis", "Maximum lines"],
+  "ar": ["الاقتطاع", "معطّل", "علامة حذف في النهاية", "الحد الأقصى للأسطر"],
+  "de": ["Kürzung", "Deaktiviert", "Auslassung am Ende", "Maximale Zeilen"],
+  "es": ["Truncamiento", "Desactivado", "Puntos suspensivos finales", "Líneas máximas"],
+  "fr": ["Troncature", "Désactivée", "Points de suspension finaux", "Lignes maximales"],
+  "it": ["Troncamento", "Disattivato", "Puntini finali", "Righe massime"],
+  "ja": ["切り詰め", "無効", "末尾を省略", "最大行数"],
+  "ko": ["말줄임", "사용 안 함", "끝부분 말줄임표", "최대 줄 수"],
+  "pl": ["Skracanie", "Wyłączone", "Wielokropek na końcu", "Maksymalna liczba wierszy"],
+  "pt-BR": ["Truncamento", "Desativado", "Reticências no final", "Máximo de linhas"],
+  "ru": ["Обрезка", "Отключена", "Многоточие в конце", "Максимум строк"],
+  "zh-CN": ["截断", "禁用", "末尾省略号", "最大行数"],
+};
+
 export const textBoxLabels = {
   "en": ["Direction", "Auto", "Vertical trim", "Standard", "Cap height to baseline"],
   "ar": ["الاتجاه", "تلقائي", "القص العمودي", "قياسي", "من ارتفاع الأحرف الكبيرة إلى خط الأساس"],
