@@ -1291,8 +1291,7 @@ function pathEditorLabel(label) {
   const boxes = [];
   for (let i = 0; i < glyphs.length;) {
     const start = glyphs[i].firstCharacter;
-    if (!Number.isInteger(start) || start < 0 || start >= label.text.length ||
-        (i && start < glyphs[i - 1].firstCharacter)) return label;
+    if (!Number.isInteger(start) || start < 0 || start >= label.text.length) return label;
     let j = i + 1;
     while (j < glyphs.length && glyphs[j].firstCharacter === start) j++;
     if (j === i + 1) boxes.push(glyphs[i]);

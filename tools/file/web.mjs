@@ -14773,10 +14773,16 @@ async function pathLabel(browser, engine) {
     await tab.exposeFunction("savedPathOffsets", id => tab.workers().at(-1).evaluate(id =>
       self.viewportTestGraph().getNode(id).derivedTextGlyphs.map(g => g.firstCharacter), id));
     // Model imported shaping independently of the bundled font's coverage.
-    await tab.exposeFunction("sharedPath", (id, clipped) => tab.workers().at(-1).evaluate(({ id, clipped }) => {
+    await tab.exposeFunction("sharedPath", (id, mode) => tab.workers().at(-1).evaluate(({ id, mode }) => {
       const graph = self.viewportTestGraph();
       const current = graph.getNode(id).derivedTextGlyphs;
-      if (clipped) {
+      if (mode === "bidi") {
+        const offsets = [0, 0, 4, 6, 5];
+        graph.updateNode(id, { text: "👍🏽 אב", derivedTextGlyphs: current.slice(0, 5).map((g, i) =>
+          ({ ...g, firstCharacter: offsets[i] })) });
+        return;
+      }
+      if (mode === "clipped") {
         graph.updateNode(id, { derivedTextGlyphs: current.slice(0, -1) });
         return;
       }
@@ -14786,7 +14792,7 @@ async function pathLabel(browser, engine) {
         x: Math.min(60, 20 + i * 10), y: 20 + Math.max(0, i - 4) * 10,
       }));
       graph.updateNode(id, { text: "👍🏽கொB", derivedTextGlyphs: glyphs });
-    }, { id, clipped }));
+    }, { id, mode }));
     const bytes = await readFile(capture + "/overlap-path-label.fig");
     const absent = await readFile(capture + "/overlap-path-absent.fig");
     const result = await tab.evaluate(async ([data, absent]) => {
@@ -14952,7 +14958,7 @@ async function pathLabel(browser, engine) {
         }
         const mixed = (await open(new Uint8Array(data).buffer)).rows[0].id;
         await ask({ intent: { kind: "select", ids: [mixed] } });
-        await window.sharedPath(mixed, false);
+        await window.sharedPath(mixed, "full");
         for (const [anchor, offset, count] of [[0, 4, 2], [4, 6, 3], [6, 7, 1]]) {
           const range = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor, offset } });
           if (range.pathQuads?.length !== count) throw Error("Incomplete shared path " + JSON.stringify([anchor, range.pathQuads]));
@@ -14965,9 +14971,14 @@ async function pathLabel(browser, engine) {
           if (!Number.isInteger(word.offset) || !Number.isInteger(word.anchor)) throw Error("Invalid path word");
         }
         if (String(await window.savedPathOffsets(mixed)) !== "0,0,4,4,4,6") throw Error("Changed shared path offsets");
-        await window.sharedPath(mixed, true);
+        await window.sharedPath(mixed, "clipped");
         const clippedB = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 6, offset: 7 } });
         if (clippedB.pathQuads?.length !== 0) throw Error("Clipped B claimed a shared glyph");
+        await window.sharedPath(mixed, "bidi");
+        const emoji = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 0, offset: 4 } });
+        const trailing = await ask({ op: "textPoint", id: mixed, x: 31, y: 19 });
+        if (emoji.pathQuads?.length !== 2 || trailing.offset !== 4 ||
+            String(await window.savedPathOffsets(mixed)) !== "0,0,4,6,5") throw Error("Mixed direction path cluster");
         const missing = await open(new Uint8Array(absent).buffer);
         if (!missing.images?.length || await ask({ op: "textPoint", id: missing.rows[0].id, x: 90, y: 10 }) !== "Invalid text point")
           throw Error("Missing path metrics");
