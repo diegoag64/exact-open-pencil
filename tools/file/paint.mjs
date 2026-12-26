@@ -1312,6 +1312,10 @@ fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: fa
     styleRuns: [{ start: 0, length: 1, style: { textCase: "SMALL_CAPS" } }],
   });
   await Bun.write(path + "-small-caps.fig", (await figFormat.writeDocument(doc)).data);
+  // Fit all five labels in the Mac witness's 850 by 340 patch.
+  for (const [i, node] of doc.getChildren(doc.getPages()[0].id).entries())
+    doc.updateNode(node.id, { x: 20 + (i % 3) * 260, y: 30 + Math.floor(i / 3) * 150, width: 240 });
+  await Bun.write(path + "-mac-small-caps.fig", (await figFormat.writeDocument(doc)).data);
 }
 async function facesPage(upright) {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;

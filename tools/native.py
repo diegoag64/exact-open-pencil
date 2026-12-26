@@ -1,5 +1,6 @@
 """Package the offline macOS provider and replay the first exchange."""
 import argparse
+import base64
 import file as web
 import json
 import os
@@ -945,6 +946,50 @@ def verify_p3_frame(product, work, name, count):
             assert max(errors) <= 3, errors
 
 
+def verify_small_caps(product, work):
+    """Supply one verified face to a private witness without installing it on the Mac."""
+    font = "tests/fixtures/fonts/SmallCapsTest.ttf"
+    check_asset(SOURCE / font, LEDGER["sha256"][font])
+    target = work / "small-caps"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-mac-small-caps.fig", target / "gold-preview.fig")
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        clone = shutil.copytree(product, Path(tmp) / "Pencil.app", symlinks=True)
+        with (clone / "Contents/Resources/Engine.bundle/engine.js").open("a") as js:
+            js.write("""
+;(() => {
+  const bytes = Uint8Array.from(atob("%s"), c => c.charCodeAt(0));
+  const original = window.fetch.bind(window);
+  window.fetch = (url, init) => {
+    if (typeof url === "string" && url.startsWith("fonts?") &&
+        new URL(url, location.href).searchParams.get("family") === "Small Caps Test")
+      return Promise.resolve(Response.json([{ path: "SmallCapsTest.ttf", size: bytes.length }]));
+    if (typeof url === "string" && url.startsWith("font?")) {
+      const q = new URL(url, location.href).searchParams;
+      if (q.get("path") === "SmallCapsTest.ttf") {
+        const from = Number(q.get("from"));
+        return Promise.resolve(new Response(bytes.slice(from, from + Number(q.get("length")))));
+      }
+    }
+    return original(url, init);
+  };
+})();
+""" % base64.b64encode((SOURCE / font).read_bytes()).decode())
+        subprocess.run(["codesign", "--force", "--sign", "-", clone], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", clone], check=True)
+        result = launch(clone, target, "paint-modes", "wait:6000", "light")
+        assert "paint roots passed" in result, result
+    for picture in ("direct", "roots"):
+        shown = page_reader(target, picture)
+        # Through the interior of the first glyph in each label, then
+        # the second glyph of the mixed-case label.
+        heights = [sum(shown(x, y + row) < 128 for row in range(120))
+                   for x, y in [(40, 30), (300, 30), (560, 30), (40, 180), (300, 180), (355, 180)]]
+        print(picture, "small caps", heights, flush=True)
+        assert heights == [50, 60, 70, 60, 60, 50], heights
+
+
 def verify_installed(product, work):
     """Compare text in installed fonts with Core, line by line."""
     for case, lines in (("lines", 7), ("undrawable", 1), ("missing", 1)):
@@ -963,12 +1008,12 @@ def verify_installed_case(product, work, case, lines):
     compare_lines(target, work, ("installed", "installed-plain"), range(lines))
 
 
-def page_reader(target):
-    """Read one channel of the direct picture at the page's own scale."""
+def page_reader(target, picture="direct"):
+    """Read one channel of a captured picture at the page's own scale."""
     subprocess.run(["sips", "--matchTo", "/System/Library/ColorSync/Profiles/sRGB Profile.icc",
-                    "-s", "format", "bmp", target / "direct.png", "--out", target / "direct.bmp"],
+                    "-s", "format", "bmp", target / (picture + ".png"), "--out", target / (picture + ".bmp")],
                    stdout=subprocess.DEVNULL, check=True)
-    data = (target / "direct.bmp").read_bytes()
+    data = (target / (picture + ".bmp")).read_bytes()
     start, width, height = (int.from_bytes(data[at:at + 4], "little", signed=True) for at in (10, 18, 22))
     size = int.from_bytes(data[28:30], "little") // 8
     stride = (width * size + 3) // 4 * 4
@@ -1365,6 +1410,7 @@ def verify_paint(product, work):
     verify_label_double_click(product, work)
     verify_label_typing(product, work)
     verify_installed(product, work)
+    verify_small_caps(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)
     verify_emoji(product, work)
