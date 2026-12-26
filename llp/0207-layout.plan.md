@@ -17,7 +17,9 @@
 1. Bind the pinned batched Taffy implementation behind a layout interface. Keep Exact shell layout separate. Connect dirty roots, constraints, nested flex, wrapping, grid tracks, absolute children, min/max and hug/fill/fixed sizing.
 2. Wire inspector and canvas spacing controls, padding, alignment, auto-layout creation/removal, reordering and text remeasurement. Preserve layout-affecting undo transactions. Compare any native alternative against the pinned fork.
 
-**Next:** Wire the first layout transaction and undo case in Step 2 after the authoring and text dependencies are ready. Step 1 changes only the document layout boundary, not host input or the workspace.
+Step 2 is in progress. The document session takes a `layout` intent for a top-level frame, component, component set or instance: add or remove auto layout, one padding side, the flex gap or a grid gap. Each is one Core undo step, and a variable-backed value detaches inside that step.
+
+**Next:** Alignment and sizing intents through the same transaction, compared with a direct Core editor. Still open in Step 2: nested layers, paired padding, wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the `.fig` worker path, inspector and canvas controls, and text remeasurement with loaded fonts.
 
 ## Verification
 
@@ -25,4 +27,4 @@
 
 ## Proof
 
-[Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. Step 3 remains unmeasured.
+[Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. [Step 2 transaction evidence](../evidence/0207.md#step-2-layout-transaction-and-undo) covers the session intent and undo. Step 3 remains unmeasured.

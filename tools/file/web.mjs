@@ -26360,12 +26360,13 @@ async function drawRectangle(browser, engine) {
     const rightActive = tab.getByRole("button", { name: "Activate right view", exact: true });
     await rightActive.and(tab.locator('[aria-pressed="true"]')).waitFor();
     const split = await snapshot(11);
+    const project = (pane, x, y) => pane.evaluate((c, [x, y]) => {
+      const rect = c.getBoundingClientRect(), transform = c.getContext("2d").getTransform();
+      return { x: rect.x + (transform.a * x + transform.e) * rect.width / c.width,
+        y: rect.y + (transform.d * y + transform.f) * rect.height / c.height };
+    }, [x, y]);
     const dragIn = async (pane, x, y, dx) => {
-      const point = await pane.evaluate((c, [x, y]) => {
-        const rect = c.getBoundingClientRect(), transform = c.getContext("2d").getTransform();
-        return { x: rect.x + (transform.a * x + transform.e) * rect.width / c.width,
-          y: rect.y + (transform.d * y + transform.f) * rect.height / c.height };
-      }, [x, y]);
+      const point = await project(pane, x, y);
       await tab.mouse.move(point.x, point.y);
       await tab.mouse.down();
       await tab.mouse.move(point.x + dx, point.y);
@@ -26387,6 +26388,67 @@ async function drawRectangle(browser, engine) {
     assert.equal(afterCancel.children, split.children);
     assert.equal(afterCancel.undo, "Move");
     console.log("Inactive pane drag cancels rectangle mode without editing", engine);
+
+    const pointInRight = async (x, y) => {
+      const point = await project(right, x, y);
+      await tab.mouse.move(point.x, point.y);
+    };
+    const checkNewRectangle = async (before, revision) => {
+      const next = await snapshot(revision);
+      assert.equal(next.children, before.children + "," + next.selection);
+      assert.equal(next.undo, "Create rectangle");
+      const row = await tab.evaluate(id => window.rectangleProjection?.find(row => row.id === id), next.selection);
+      assert.ok(row, "New rectangle missing from the page projection");
+      return [row.x, row.y, row.width, row.height];
+    };
+    await right.press("r");
+    await pointInRight(245, 166);
+    await tab.mouse.down();
+    await pointInRight(180, 212);
+    const image = () => right.evaluate(c => c.toDataURL());
+    const unconstrained = await image();
+    await tab.keyboard.down("Shift");
+    const constrained = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), unconstrained, "Releasing Shift restores the stationary draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(12), afterCancel);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const square = await checkNewRectangle(afterCancel, 13);
+    assert.deepEqual(square, [180, 166, 65, 65]);
+    assert.throws(() => assert.deepEqual(square, [180, 166, 65, 46]), assert.AssertionError);
+    assert.notEqual(constrained, unconstrained, "Pressing Shift updates the stationary draft");
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-square.png" });
+    await actions("undo");
+    assert.equal((await snapshot(14)).children, afterCancel.children);
+
+    await actions("view-menu");
+    await tab.getByRole("menuitem", { name: "Zoom in", exact: true }).click();
+    await tab.waitForFunction(c => c.getContext("2d").getTransform().a / devicePixelRatio === 1.25,
+      await right.elementHandle());
+    const zoomed = await snapshot(14);
+    await right.evaluate(c => {
+      window.rectangleCorners = [];
+      const matrix = c.getContext("2d").getTransform().inverse();
+      const record = e => {
+        const point = matrix.transformPoint({ x: e.offsetX * devicePixelRatio, y: e.offsetY * devicePixelRatio });
+        window.rectangleCorners.push([point.x, point.y]);
+      };
+      c.addEventListener("pointerdown", record, { capture: true, once: true });
+      c.addEventListener("pointerup", record, { capture: true, once: true });
+    });
+    await right.press("r");
+    await pointInRight(180.4, 120.4);
+    await tab.mouse.down();
+    await pointInRight(245.2, 166);
+    await tab.mouse.up();
+    const [start, end] = await tab.evaluate(() => window.rectangleCorners);
+    const [x, y] = start.map(Math.round), [rightX, bottomY] = end.map(Math.round);
+    const snapped = await checkNewRectangle(zoomed, 15);
+    assert.deepEqual(snapped, [x, y, rightX - x, bottomY - y]);
+    assert.notDeepEqual(snapped, [...start, end[0] - start[0], end[1] - start[1]]);
+    console.log("Passed Shift constraint, stationary preview, undo, and pixel snapping", engine);
     console.log("Passed rectangle authoring", engine, browser.version());
   } finally {
     await tab.close();
