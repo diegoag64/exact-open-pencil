@@ -118,8 +118,8 @@ function textChanged(node, content) {
 
 // As in Vue's text-edit/editing.ts, keep the first deleted character's
 // overrides only while typing in this editing session.
-export function editedContent(node, changes) {
-  let content = node, emptied = {};
+export function editedContent(node, changes, emptied = {}) {
+  let content = node;
   for (const { start, end, text } of changes) {
     if (content.text.slice(start, end) === text) continue;
     const next = replacedText(content, [{ start, end }], text, { keepCase: false });
@@ -343,6 +343,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     return kind === "move" || kind === "batch";
   }
 
+  // Only the same view, visit and editing session may continue typing
+  // in an emptied label. Any intervening document edit forgets its style.
+  let emptied;
+  function insertionStyle(view, intent) {
+    if (emptied && intent.kind === "replaceText" && intent.id === emptied.id &&
+        intent.textSession === emptied.session && view.token === emptied.owner && view.visit === emptied.visit)
+      return emptied.style;
+  }
+
   function execute(view, intent, textBudget) {
     const { kind, id, x, y } = intent ?? {};
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
@@ -373,7 +382,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
-    const content = kind === "formatText" ? formattedContent(graph.getNode(id), intent)
+    const style = insertionStyle(view, intent);
+    const content = style ? editedContent(graph.getNode(id), [intent], style)
+      : kind === "formatText" ? formattedContent(graph.getNode(id), intent)
       : kind === "editText" && editedContent(graph.getNode(id), intent.changes);
     if (content === null) return metadata(view);
     if (textEdits.has(kind)) {
@@ -388,6 +399,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       return metadata(view);
     }
 
+    const removed = kind === "replaceText" && key(intent.textSession) && intent.text === "" &&
+      intent.start === 0 && intent.end === graph.getNode(id).text.length
+      ? { id, session: intent.textSession, owner: view.token, visit: view.visit,
+          style: structuredClone(getStyleAt(graph.getNode(id).styleRuns, 0)) } : undefined;
     // Core's selection belongs to the caller only for this synchronous turn.
     editor.state.currentPageId = page;
     editor.select(view.selection);
@@ -443,7 +458,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "replaceText": {
         const replace = ({ start, end, text }) => editor.replaceTextMatches(
           [{ field: "text", nodeId: id, text: graph.getNode(id).text, start, end }], text, { keepCase: false });
-        if (kind === "replaceText") replace(intent);
+        if (kind === "replaceText" && !style) replace(intent);
         else history.runBatch("Edit text", () => {
           // Let Core follow a changed string (including text bindings) once.
           // Restore the projected runs and paragraphs in the same undo step.
@@ -494,6 +509,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       )
         floor = oldest.id;
       revision++;
+      emptied = removed;
       const old = new Map(previous.map((r) => [r.id, r]));
       const current = rows(page);
       const changed = current.filter((r) => {
@@ -580,7 +596,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         const request = structuredClone(message);
         const result = apply(view, request, measureText);
         if (result !== measureText) return result;
-        const accepted = await fits(structuredClone(request.intent));
+        const accepted = await fits(structuredClone(request.intent), structuredClone(insertionStyle(view, request.intent)));
         return apply(view, request, accepted === true);
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),

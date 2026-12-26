@@ -2647,8 +2647,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
     return nil
   }
+  private var labelSession = UUID().uuidString
   private var measuringLabel = false
   private enum LabelEdit {
+    case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
     case replace(String)
     case move(String, Bool)
     case format(String, NSEvent?)
@@ -2701,12 +2703,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // A middle-button pan can leave the selection visible during a drag.
     // Never create a queue unless run can actually start its consumer.
     guard !closed, measuringLabel || (!busy && start == nil) else { return }
-    if let edit { labelEdits.append(edit) }
+    if let edit { labelEdits.append(edit) } else { labelSession = UUID().uuidString }
     if measuringLabel { return }
     measuringLabel = true
     var current = selectedText
     var beforeHistory: LabelSelection?
     run { [self] in
+      // A positionless measurement selects everything. Keep the exact
+      // ranges on either side of edits that this queue can undo or redo.
+      typealias Change = (before: LabelSelection, after: LabelSelection)
+      var undo = [Change](), redo = [Change]()
       defer {
         measuringLabel = false
         labelEdits.removeAll()
@@ -2719,23 +2725,44 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           labelEdits.removeFirst()
           if (kind == "undo" ? state.undo : state.redo) != nil {
             try await submit(["kind": kind])
-            if let current { beforeHistory = current }
+            if kind == "undo", let change = undo.popLast() {
+              redo.append(change)
+              beforeHistory = change.before
+            } else if kind == "redo", let change = redo.popLast() {
+              undo.append(change)
+              beforeHistory = change.after
+            } else {
+              if let current { beforeHistory = current }
+              undo.removeAll()
+              redo.removeAll()
+            }
             current = nil
           }
           continue
         }
         guard state.textTarget == id else { return }
+        if let range = current, case .transfer(let cut, let write) = labelEdits.first {
+          labelEdits.removeFirst()
+          if let item = copyItem(range), write(item), cut {
+            labelEdits.insert(.replace(""), at: 0)
+          }
+          continue
+        }
         if let range = current, case .replace(let replacement) = labelEdits.first {
           labelEdits.removeFirst()
           if range.start == range.end && replacement.isEmpty { continue }
           try await submit(["kind": "replaceText", "id": id, "start": range.start,
-                            "end": range.end, "text": replacement])
+                            "end": range.end, "text": replacement, "textSession": labelSession])
           guard !closed, let updated = self.state, updated.textTarget == id else { return }
           let offset = range.start + replacement.utf16.count
           let result: LabelSelection = try await engine.request(["op": "selectText", "id": id,
             "revision": updated.revision, "visit": updated.visit,
             "position": ["motion": "retain", "extend": false, "offset": offset, "anchor": offset] as [String: Any]])
           guard !closed else { return }
+          if state.revision != updated.revision {
+            undo.append((range, result))
+            redo.removeAll()
+          }
           current = result
           if !labelEdits.isEmpty { continue }
           finishLabelMeasurement(result, updated)
@@ -2759,6 +2786,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             }
           }
           try await submit(["kind": "formatText", "id": id, "toggle": toggle, "start": current.start, "end": current.end])
+          if state.revision != self.state?.revision {
+            undo.append((current, current))
+            redo.removeAll()
+          }
           continue
         }
         var request: [String: Any] = ["op": "selectText", "id": id, "revision": state.revision, "visit": state.visit]
@@ -2777,12 +2808,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         guard !closed else { return }
         if let prior = beforeHistory {
           beforeHistory = nil
-          // Formatting history leaves text intact. Only reuse the old
-          // offsets after checking the exact UTF-16 buffer.
-          if prior.text.utf16.elementsEqual(selection.text.utf16) {
-            current = prior
-            continue
+          // History outside this queue may have changed the text. Never
+          // turn an unknown caret into an implicit Select All for Paste.
+          guard prior.text.utf16.elementsEqual(selection.text.utf16) else {
+            showRevision(state)
+            return
           }
+          current = prior
+          continue
         }
         current = selection
         if !labelEdits.isEmpty { continue }
@@ -2799,7 +2832,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     needsDisplay = true
   }
   private func textCopy() -> NSPasteboardItem? {
-    guard !closed, window?.firstResponder === self, let text = selectedText?.selectedString else { return nil }
+    guard !closed, window?.firstResponder === self, let selectedText else { return nil }
+    return copyItem(selectedText)
+  }
+  private func copyItem(_ selection: LabelSelection) -> NSPasteboardItem? {
+    guard let text = selection.selectedString else { return nil }
     let item = NSPasteboardItem()
     return item.setString(text, forType: .string) ? item : nil
   }
@@ -2812,24 +2849,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
-    case #selector(NSText.copy(_:)): return window?.attachedSheet == nil && textCopy() != nil
-    case #selector(NSText.cut(_:)): return canReplaceText && textCopy() != nil
+    case #selector(NSText.copy(_:)), #selector(NSText.cut(_:)):
+      return canReplaceText && (requestingText || selectedText?.selectedString != nil)
     case #selector(NSText.paste(_:)): return canReplaceText
     default: return true
     }
   }
-  private func writeText(_ item: NSPasteboardItem) -> Bool {
+  private static func writeText(_ item: NSPasteboardItem) -> Bool {
     NSPasteboard.general.clearContents()
     return NSPasteboard.general.writeObjects([item])
   }
-  @objc func copy(_ sender: Any?) {
-    guard window?.attachedSheet == nil, let item = textCopy() else { return }
-    _ = writeText(item)
-  }
-  @objc func cut(_ sender: Any?) { cutLabel(writeText) }
-  private func cutLabel(_ write: (NSPasteboardItem) -> Bool) {
-    guard canReplaceText, let id = state?.textTarget, let engine, let item = textCopy(), write(item) else { return }
-    requestLabelSelection(id, engine: engine, edit: .replace(""))
+  @objc func copy(_ sender: Any?) { transferLabel(cut: false, write: Self.writeText) }
+  @objc func cut(_ sender: Any?) { transferLabel(cut: true, write: Self.writeText) }
+  private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
+    guard canReplaceText, let id = state?.textTarget, let engine else { return }
+    if requestingText {
+      labelEdits.append(.transfer(cut: cut, write: write))
+    } else if let item = textCopy(), write(item), cut {
+      requestLabelSelection(id, engine: engine, edit: .replace(""))
+    }
   }
   @objc func paste(_ sender: Any?) {
     guard canReplaceText else { return }
@@ -2858,7 +2896,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
-       selectedText?.selectedString != nil {
+       requestingText || selectedText?.selectedString != nil {
       if !event.isARepeat { copy(nil) }
       return true
     }

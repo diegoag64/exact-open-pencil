@@ -875,14 +875,14 @@ function alignedInk(ink) {
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
 // selection before the session changes history or the original archive.
-async function prepareReplacement(renderer, intent) {
+async function prepareReplacement(renderer, intent, insertionStyle) {
   const { id, start, end, text, kind, changes } = intent;
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
   const original = preview.getNode(id);
   const ordered = kind === "editText";
   if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
   const changed = kind === "formatText" ? formattedContent(original, intent)
-    : editedContent(original, ordered ? changes : [{ start, end, text }]);
+    : editedContent(original, ordered ? changes : [{ start, end, text }], insertionStyle);
   if (changed) preview.updateNode(id, changed);
   const label = preview.getNode(id);
   await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
@@ -1354,7 +1354,7 @@ export async function dispatch(message, rasterizer) {
   }
   const request = view.request(intent, message.requestId, message.revision);
   const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
-    ? await view.applyText(request, edit => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit))))
+    ? await view.applyText(request, (edit, style) => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit, style))))
     : view.apply(request);
   if (result.reason) throw Error(result.reason);
   return projection();

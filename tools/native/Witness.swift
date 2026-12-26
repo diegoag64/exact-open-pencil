@@ -585,13 +585,13 @@ extension Board {
           key(124, .shift)
           try await settle()
           guard validateMenuItem(cutItem), validateMenuItem(pasteItem) else { throw Failure("Missing Cut or Paste") }
-          cutLabel { _ in false }
+          transferLabel(cut: true) { _ in false }
           pasteLabel(nil)
           pasteLabel("")
           pasteLabel("bad\0text")
           guard !busy, state?.revision == 0 else { throw Failure("Failed clipboard changed text") }
           var copied: String?
-          cutLabel { item in copied = item.string(forType: .string); return copied != nil }
+          transferLabel(cut: true) { item in copied = item.string(forType: .string); return copied != nil }
           try await settle()
           guard copied == "AB", selectedText?.text == " test", !validateMenuItem(cutItem), state?.revision == 1
             else { throw Failure("Partial cut") }
@@ -607,6 +607,33 @@ extension Board {
           key(36)
           try await settle()
           guard selectedText?.text == "AB test", state?.revision == 4, state?.dirty == false else { throw Failure("Paste Undo") }
+          key(123)
+          key(124)
+          key(124)
+          pasteLabel("X")
+          history("undo")
+          pasteLabel("X")
+          try await settle()
+          guard selectedText?.text == "ABX test", selectedText?.offset == 3, state?.revision == 7
+            else { throw Failure("Queued Paste lost caret") }
+          var captured = [String]()
+          key(123, .shift)
+          transferLabel(cut: false) { item in captured.append(item.string(forType: .string) ?? ""); return true }
+          transferLabel(cut: true) { _ in false }
+          transferLabel(cut: true) { item in captured.append(item.string(forType: .string) ?? ""); return true }
+          try await settle()
+          guard captured == ["X", "X"], selectedText?.text == "AB test", state?.revision == 8
+            else { throw Failure("Pending Copy or Cut lost its range") }
+          guard shortcut("a", code: 0), shortcut("b", code: 11) else { throw Failure("Style whole label") }
+          try await settle()
+          transferLabel(cut: true) { item in copied = item.string(forType: .string); return copied != nil }
+          try await settle()
+          guard copied == "AB test", selectedText?.text == "" else { throw Failure("Cut all") }
+          pasteLabel(copied)
+          try await settle()
+          guard let engine else { throw Failure("Clipboard engine") }
+          let flags: [Int] = try await engine.request(["op": "testLabelStyles", "id": id])
+          guard flags == Array(repeating: 4, count: 7) else { throw Failure("Lost emptied style") }
           print("native label clipboard passed")
           return
         }

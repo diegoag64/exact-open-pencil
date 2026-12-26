@@ -165,6 +165,32 @@ test("frames in nested sections can be selected for navigation only", () => {
   session.close();
 });
 
+test("empty-label styles stay within one editing session and view", () => {
+  const graph = new SceneGraph(ids());
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "AB", textAutoResize: "NONE", styleRuns: [{ start: 0, length: 1, style: { fontWeight: 700 } }]
+  });
+  const doc = bindDocument("emptied", graph), writer = doc.attach("writer"), other = doc.attach("other");
+  const replace = (text, textSession = "same") => ({ kind: "replaceText", id: label.id,
+    start: 0, end: label.text.length, text, textSession });
+  for (const [view, session, weight] of [[writer, "same", 700], [other, "same", undefined], [writer, "new", undefined]]) {
+    send(writer, replace(""));
+    send(view, replace("xy", session));
+    equal(label.text, "xy");
+    equal(getStyleAt(label.styleRuns, 1).fontWeight, weight);
+    send(writer, undo);
+    equal(label.text, "");
+    send(writer, undo);
+    equal(label.text, "AB");
+    equal(getStyleAt(label.styleRuns, 0).fontWeight, 700);
+  }
+  send(writer, replace(""));
+  send(writer, { kind: "formatText", id: label.id, toggle: "underline", start: 0, end: 0 });
+  send(writer, replace("Z"));
+  equal(label.styleRuns, []);
+  doc.close();
+});
+
 test("one text replacement preserves style, list state and history across panes", () => {
   const graph = new SceneGraph(ids());
   const page = graph.getPages()[0].id;
@@ -1198,6 +1224,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 34) throw Error("incomplete session suite");
+if (passed.length !== 35) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
