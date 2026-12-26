@@ -524,6 +524,36 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const openTypeLabels = {
+  "en": "Font features",
+  "ar": "ميزات الخط",
+  "de": "Schrifteigenschaften",
+  "es": "Funciones de fuente",
+  "fr": "Propriétés de police",
+  "it": "Funzioni del font",
+  "ja": "フォント機能",
+  "ko": "글꼴 기능",
+  "pl": "Funkcje czcionki",
+  "pt-BR": "Recursos da fonte",
+  "ru": "Свойства шрифта",
+  "zh-CN": "字体功能",
+};
+
+export const featureLabels = {
+  "en": ["Standard ligatures", "Contextual alternates", "Kerning"],
+  "ar": ["الحروف المركّبة القياسية", "البدائل السياقية", "تقنين المسافات"],
+  "de": ["Standardligaturen", "Kontextvarianten", "Kerning"],
+  "es": ["Ligaduras estándar", "Alternativas contextuales", "Kerning"],
+  "fr": ["Ligatures standard", "Variantes contextuelles", "Crénage"],
+  "it": ["Legature standard", "Alternative contestuali", "Crenatura"],
+  "ja": ["標準合字", "文脈依存字形", "カーニング"],
+  "ko": ["표준 합자", "문맥 대체 문자", "커닝"],
+  "pl": ["Ligatury standardowe", "Alternatywy kontekstowe", "Kerning"],
+  "pt-BR": ["Ligaduras padrão", "Alternativas contextuais", "Kerning"],
+  "ru": ["Стандартные лигатуры", "Контекстные варианты", "Кернинг"],
+  "zh-CN": ["标准连字", "上下文替代字形", "字距调整"],
+};
+
 export const spacingLabels = {
   "en": ["List spacing", "Paragraph spacing", "Paragraph indent", "Mixed"],
   "ar": ["تباعد القائمة", "تباعد الفقرات", "مسافة بادئة للفقرة", "مختلط"],

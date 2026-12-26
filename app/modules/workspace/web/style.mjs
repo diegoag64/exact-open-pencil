@@ -189,14 +189,14 @@ button:disabled {cursor:default;color:var(--muted)}
 .decoration-color input {min-width:0;flex:1;font-family:monospace}
 .decoration-color i {display:block;width:16px;height:16px;border-radius:3px;box-shadow:0 0 0 1px var(--muted)}
 .decoration-color button {margin-inline-start:auto;text-align:center;width:28px;height:28px}
-.underline-options {display:grid;gap:6px;margin-top:8px}
+.font-features, .underline-options {display:grid;gap:6px;margin-top:8px}
 .underline-options select {margin-top:4px;color:var(--surface)}
 .underline-length {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:4px}
 .paint-picker [data-channel]:not(:focus), .truncation input:not(:focus), .paragraph-lengths input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
 .underline-length span {overflow-wrap:anywhere}
-.underline-options button {display:flex;align-items:center;justify-content:space-between;font-size:12px}
-.underline-options button::after {content:"";width:20px;height:12px;border-radius:6px;background:var(--muted);box-shadow:inset 8px 0 var(--surface)}
-.underline-options button[aria-checked=true]::after {background:var(--primary);box-shadow:inset -8px 0 var(--surface)}
+:is(.font-features,.underline-options) button {display:flex;align-items:center;justify-content:space-between;font-size:12px}
+:is(.font-features,.underline-options) button::after {content:"";flex:none;width:20px;height:12px;border-radius:6px;background:var(--muted);box-shadow:inset 8px 0 var(--surface)}
+:is(.font-features,.underline-options) button[aria-checked=true]::after {background:var(--primary);box-shadow:inset -8px 0 var(--surface)}
 .text-box-options {margin-top:12px}
 .text-box-options label {min-width:0}
 .text-box-options select {display:block;margin-top:4px;color:var(--surface);text-overflow:ellipsis}

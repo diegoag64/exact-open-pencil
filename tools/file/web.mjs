@@ -19258,6 +19258,42 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelFeatures(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const input = tab.locator("textarea.label-input:focus");
+    const feature = (name, checked) => tab.getByRole("switch", { name, exact: true, checked });
+    const alternates = "Contextual alternates";
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    for (let i = 0; i < 5; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    await feature(alternates, true).click();
+    await ready(1);
+    await feature(alternates, false).waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [9, 14]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await feature(alternates, true).waitFor();
+    await feature("Kerning", true).click();
+    await ready(2);
+    await feature("Standard ligatures", true).click();
+    await ready(3);
+    await feature("Kerning", false).waitFor();
+    await feature("Standard ligatures", false).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-features.png" });
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    await feature("Standard ligatures", true).waitFor();
+    await feature("Kerning", false).waitFor();
+    console.log(engine, "OpenType defaults, backward selection, layer features and Undo");
+  });
+}
+
 async function labelSpacing(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22061,6 +22097,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelFeatures(browser, engine);
   await labelSpacing(browser, engine);
   await labelLists(browser, engine);
   await labelTruncation(browser, engine);
