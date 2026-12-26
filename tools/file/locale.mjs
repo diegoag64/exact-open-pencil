@@ -18,7 +18,7 @@ import { typographyPanelMessageDefaults } from "./packages/vue/src/i18n/messages
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -145,6 +145,8 @@ for (const code of AVAILABLE_LOCALES) {
     typography.decorationOffset, typography.decorationOffsetMode, panels.auto, panels.sizingFixed]);
   assert.deepEqual(underlineLabels[code], [typography.decorationStyle, typography.decorationSolid,
     typography.decorationDotted, typography.decorationWavy, typography.skipInk]);
+  assert.deepEqual(decorationColorLabels[code], [typography.decorationColor, typography.decorationTextColor,
+    typography.addDecorationColor, typography.removeDecorationColor]);
   assert.deepEqual(decorationLabels[code], [menu.underline, menu.strikethrough]);
   assert.deepEqual(textCaseLabels[code], [panels.textCase, panels.textCaseOriginal, panels.textCaseUpper,
     panels.textCaseLower, panels.textCaseTitle, typography.textCaseSmallCaps, typography.textCaseSmallCapsForced]);

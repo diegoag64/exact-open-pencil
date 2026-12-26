@@ -370,3 +370,19 @@ for (const engine of ["chromium", "webkit"]) {
   ]);
   console.log(engine, "saved fixed lengths and range Auto");
 }
+
+for (const engine of ["chromium", "webkit"]) {
+  const file = Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-decoration-color.fig");
+  const graph = await parseFigFile(await file.arrayBuffer());
+  const label = graph.getChildren(graph.getPages()[0].id)[1];
+  const paint = label.textDecorationFills[0];
+  assert.deepEqual([label.textDecoration, paint.type, paint.visible, paint.opacity, paint.color],
+    ["STRIKETHROUGH", "SOLID", true, 1, { r: 0, g: 0, b: 0, a: 1 }]);
+  // #74: pinned FIG omits the explicit [] on B. The live worker
+  // assertion checks the override before serialization.
+  assert.deepEqual(label.styleRuns.map(({ start, length, style }) =>
+    [start, length, style.fontStyle, style.textDecorationFills]), [
+    [0, 1, "Bold", undefined], [1, 1, "Regular", undefined], [3, 4, "Italic", undefined],
+  ]);
+  console.log(engine, "saved decoration color, pinned FIG dropped empty override (#74)");
+}

@@ -18168,6 +18168,51 @@ async function labelUnderlineNumbers(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelDecorationColor(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const add = tab.getByRole("button", { name: "Add decoration color" });
+    const remove = tab.getByRole("button", { name: "Remove decoration color" });
+    const values = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const run = n.styleRuns.find(r => r.start === 1);
+      return [n.textDecorationFills.length, run?.style.textDecorationFills?.length];
+    });
+    await canvas.click({ position });
+    assert.equal(await add.count(), 0);
+    await tab.getByRole("button", { name: "Strikethrough", exact: true }).click();
+    await ready(1);
+    await add.click();
+    await ready(2);
+    await remove.waitFor();
+    assert.equal(await tab.locator(".decoration-color i + span").textContent(), "000000");
+    assert.deepEqual(await values(), [1, undefined]);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await remove.click();
+    await ready(3);
+    await add.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    assert.deepEqual(await values(), [1, 0]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await remove.click();
+    await ready(4);
+    assert.deepEqual(await values(), [0, undefined]);
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    assert.deepEqual(await values(), [1, 0]);
+    await saveDecoration(tab, engine, 5, "decoration-color");
+    console.log(engine, "decoration color, range inheritance, layer clear and Undo");
+  }, { persistent: true });
+}
+
 async function labelUnderlineLengths(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20797,6 +20842,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelDecorationColor(browser, engine);
   await labelUnderlineLengths(browser, engine);
   await labelUnderlineNumbers(browser, engine);
   await labelLengthFocus(browser, engine);

@@ -464,6 +464,21 @@ export const underlineLabels = {
   "zh-CN": ["下划线样式", "实线", "点线", "波浪线", "避开下伸部分"],
 };
 
+export const decorationColorLabels = {
+  "en": ["Decoration color", "Text color", "Add decoration color", "Remove decoration color"],
+  "ar": ["لون الزخرفة", "لون النص", "إضافة لون للزخرفة", "إزالة لون الزخرفة"],
+  "de": ["Linienfarbe", "Textfarbe", "Linienfarbe hinzufügen", "Linienfarbe entfernen"],
+  "es": ["Color de la decoración", "Color del texto", "Añadir color de la decoración", "Quitar color de la decoración"],
+  "fr": ["Couleur de la décoration", "Couleur du texte", "Ajouter une couleur de décoration", "Retirer la couleur de décoration"],
+  "it": ["Colore della decorazione", "Colore del testo", "Aggiungi colore della decorazione", "Rimuovi colore della decorazione"],
+  "ja": ["装飾の色", "テキストの色", "装飾の色を追加", "装飾の色を削除"],
+  "ko": ["장식 색상", "텍스트 색상", "장식 색상 추가", "장식 색상 제거"],
+  "pl": ["Kolor dekoracji", "Kolor tekstu", "Dodaj kolor dekoracji", "Usuń kolor dekoracji"],
+  "pt-BR": ["Cor da decoração", "Cor do texto", "Adicionar cor da decoração", "Remover cor da decoração"],
+  "ru": ["Цвет оформления", "Цвет текста", "Добавить цвет оформления", "Убрать цвет оформления"],
+  "zh-CN": ["装饰颜色", "文本颜色", "添加装饰颜色", "移除装饰颜色"],
+};
+
 export const decorationLabels = {
   "en": ["Underline", "Strikethrough"],
   "ar": ["تسطير", "يتوسطه خط"],

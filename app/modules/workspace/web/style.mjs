@@ -159,6 +159,10 @@ button:disabled {cursor:default;color:var(--muted)}
 .decorations {display:flex;gap:4px;margin-top:8px}
 .decorations button {width:32px;height:32px;text-align:center;font-weight:600}
 .decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
+.decoration-color {margin-top:8px;font-size:12px}
+.decoration-color div {display:flex;align-items:center;gap:6px;margin-top:4px}
+.decoration-color i {width:16px;height:16px;border-radius:3px;box-shadow:0 0 0 1px var(--muted)}
+.decoration-color button {margin-inline-start:auto;text-align:center;width:28px;height:28px}
 .underline-options {display:grid;gap:6px;margin-top:8px}
 .underline-options select {margin-top:4px;color:var(--surface)}
 .underline-length {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:4px}
