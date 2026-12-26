@@ -1,6 +1,5 @@
 // Core owns the original archive, page checkpoints, occurrence IDs and patch journal.
 // Keep that graph alive through saves and lazy loads. Never rebuild it from view rows.
-import { getNodeLocalMatrix } from "@open-pencil/scene-graph/coordinate";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import {
@@ -210,7 +209,7 @@ async function saveDocument(graph, original, metadata, background) {
 // Core imports a layer hyperlink onto every character but exports links
 // only in textData. When rewriting those runs, retire the old fallback
 // or a removed link will cover the gaps again on the next import.
-function preserveTextEdits(graph) {
+function preserveLinkRemovals(graph) {
   const archive = figArchive(graph);
   if (!archive) return;
   registerFigArchive(graph, {
@@ -218,19 +217,8 @@ function preserveTextEdits(graph) {
     patch(patch, input) {
       const before = archiveBaseline(graph)?.before;
       for (const field of patch.fields ?? []) {
-        const id = guidToString(field.guid);
-        // Core retains rawTransform on size-only edits. Rotation pivots
-        // around the new center, so the saved translation must move too.
-        if (field.set.size && !field.set.transform) {
-          const node = graph.getNode(id);
-          if (node?.type === "TEXT" && node.rotation && !node.textPathData &&
-              graph.getNode(node.parentId)?.type === "CANVAS") {
-            const [m00, m01, m02, m10, m11, m12] = getNodeLocalMatrix(node);
-            field.set.transform = { m00, m01, m02, m10, m11, m12 };
-          }
-        }
         if (!field.set.textData) continue;
-        const original = before?.get(id);
+        const original = before?.get(guidToString(field.guid));
         if (original?.type === "TEXT" && original.styleRuns.some(run => run.style.hyperlink))
           field.unset.push("hyperlink");
       }
@@ -250,7 +238,19 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
-  preserveTextEdits(graph);
+  preserveLinkRemovals(graph);
+  // Like Core's resize tool, retire the original FIG box when its
+  // center changes. All writers must compute the new rotation pivot,
+  // including whole records for pages loaded after the first edit.
+  graph.emitter.on("node:updated", (id, changes) => {
+    if (!("width" in changes || "height" in changes)) return;
+    const node = graph.getNode(id);
+    if (node?.type === "TEXT" && node.rotation && !node.textPathData &&
+        graph.getNode(node.parentId)?.type === "CANVAS") {
+      node.source.fig.rawSize = null;
+      node.source.fig.rawTransform = null;
+    }
+  });
   const background = previewBackground(graph);
   return {
     graph,

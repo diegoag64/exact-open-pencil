@@ -1,3 +1,4 @@
+import { createShaderEffect } from "@open-pencil/scene-graph/shaders";
 import assert from "node:assert/strict";
 import { deflateSync } from "fflate";
 import { figFormat } from "@open-pencil/core/io";
@@ -190,4 +191,40 @@ console.log("Passed metadata extensions and edited component through lazy load, 
   doc.close();
   opened.close();
   console.log("whole and partial layer link removal passed");
+}
+
+// A late-loaded record and a shader-forced full write bypass field patches.
+for (const late of [true, false]) {
+  const graph = new SceneGraph();
+  const first = graph.getPages()[0];
+  graph.createNode("RECTANGLE", first.id, { name: "Sibling" });
+  const page = late ? graph.addPage("Later") : first;
+  graph.createNode("TEXT", page.id, { name: "Rotated", text: "One", textAutoResize: "HEIGHT",
+    x: 180, y: 130, width: 160, height: 32, rotation: 30 });
+  const opened = await openArchive((await figFormat.writeDocument(graph)).data);
+  const doc = opened.graph;
+  const sibling = doc.getChildren(doc.getPages()[0].id)[0];
+  if (late) {
+    doc.updateNode(sibling.id, { x: 12 });
+    const later = doc.getPages()[1].id;
+    assert(opened.pending(later));
+    await opened.load(later);
+  } else {
+    const { effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+    doc.updateNode(sibling.id, { effects: [effect] });
+  }
+  const target = g => g.getChildren(g.getPages().at(-1).id).find(n => n.name === "Rotated");
+  const label = target(doc);
+  for (const height of [96, 32]) {
+    doc.updateNode(label.id, { height, text: height === 96 ? "One\nTwo\nThree" : "One" });
+    const saved = await openArchive((await opened.save()).data);
+    if (late) await saved.load(saved.graph.getPages()[1].id);
+    const restored = target(saved.graph);
+    assert.equal(restored.height, height);
+    assert(Math.abs(restored.x - 180) < 0.001 && Math.abs(restored.y - 130) < 0.001,
+      JSON.stringify({ late, height, x: restored.x, y: restored.y }));
+    saved.close();
+  }
+  opened.close();
+  console.log("Rotated text resize and restore", late ? "late page" : "full write");
 }
