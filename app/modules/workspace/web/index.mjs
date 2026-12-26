@@ -1180,6 +1180,8 @@ class Workspace {
     let sampling;
     const cancelSample = () => {
       sampling = null;
+      this.finishSampleEdit?.(true);
+      this.finishSampleEdit = null;
       target.hidden = true;
       pick.setAttribute("aria-pressed", "false");
     };
@@ -1196,7 +1198,21 @@ class Workspace {
       const box = pane.canvas.getBoundingClientRect();
       Object.assign(target.style, { left: box.left + "px", top: box.top + "px",
         width: box.width + "px", height: box.height + "px" });
-      sampling = { pane, worker: this.worker, state: this.state, label: this.textSelection };
+      const request = sampling = { pane, worker: this.worker, state: this.state, label: this.textSelection };
+      // Moving focus from a channel can start a commit. Bind only to
+      // that edit's settled projection, keeping an early click queued.
+      if (this.busy) request.ready = new Promise(resolve => {
+        this.finishSampleEdit = failed => {
+          if (sampling === request) {
+            const before = request.state, after = this.state;
+            if (failed || !after || before.page !== after.page || before.visit !== after.visit ||
+                before.textTarget !== after.textTarget || before.activePane !== after.activePane ||
+                request.worker !== this.worker || request.label !== this.textSelection) cancelSample();
+            else request.state = after;
+          }
+          resolve();
+        };
+      });
       target.hidden = false;
       pick.setAttribute("aria-pressed", "true");
     };
@@ -1216,6 +1232,9 @@ class Workspace {
       event.preventDefault();
       if (event.button || !sampling || sampling.pending) return;
       const request = sampling;
+      request.pending = true;
+      if (request.ready) await request.ready;
+      if (sampling !== request) return;
       const { pane, worker, state, label } = request;
       const current = () => sampling === request && worker === this.worker && state === this.state &&
         label === this.textSelection && !this.closed && !pick.disabled && picker.matches(":popover-open");
@@ -1223,7 +1242,6 @@ class Workspace {
       const rect = pane.canvas.getBoundingClientRect();
       const x = event.clientX - rect.left, y = event.clientY - rect.top;
       if (x < 0 || x >= rect.width || y < 0 || y >= rect.height) return cancelSample();
-      request.pending = true;
       try {
         const { color } = await this.ask(worker, { op: "sampleColor", page: state.page,
           revision: state.revision, visit: state.visit, scale: pane.scale,
@@ -2723,6 +2741,9 @@ class Workspace {
       this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
+      const finishSample = this.finishSampleEdit;
+      this.finishSampleEdit = null;
+      finishSample?.(failure);
       if (this.styleDraft?.next !== undefined) this.previewStyle(this.styleDraft, this.styleDraft.next);
     }
     if (retained && this.textSelection === retained && !this.closed) {

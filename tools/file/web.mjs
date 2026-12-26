@@ -18382,10 +18382,6 @@ async function labelPaintSample(browser, engine) {
     await tab.getByRole("button", { name: "Add decoration color" }).click();
     await ready(2);
     await trigger.click();
-    await alpha.fill("50");
-    await alpha.press("Enter");
-    await ready(3);
-    await trigger.click();
     await pick.click();
     assert.equal(await pick.getAttribute("aria-pressed"), "true");
     await tab.keyboard.press("Escape");
@@ -18393,12 +18389,14 @@ async function labelPaintSample(browser, engine) {
     await pick.click();
     await pick.click();
     assert.equal(await pick.getAttribute("aria-pressed"), "false");
-    const sample = async () => {
+    const sample = async (opacity, waitForEdit) => {
+      await alpha.fill(opacity);
       await pick.click();
+      if (waitForEdit) await ready(3);
       const box = await canvas.boundingBox();
       await tab.mouse.click(box.x + position.x + 40, box.y + position.y + 60);
     };
-    await sample();
+    await sample("50", true);
     await ready(4);
     assert.equal(await pick.getAttribute("aria-pressed"), "false");
     assert.equal(await hex.inputValue(), expected);
@@ -18412,17 +18410,17 @@ async function labelPaintSample(browser, engine) {
     await input.waitFor();
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
     await trigger.click();
-    await sample();
-    await ready(6);
+    await sample("25", false);
+    await ready(7);
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     assert.equal(await hex.inputValue(), expected);
-    assert.equal(await alpha.inputValue(), "50");
+    assert.equal(await alpha.inputValue(), "25");
     const paints = await tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
       const paint = n.styleRuns.find(run => run.start === 1).style.textDecorationFills[0];
       return [n.textDecorationFills[0].color.r, Math.round(paint.color.r * 255), paint.opacity];
     });
-    assert.deepEqual(paints, [0, wide ? 128 : 255, 0.5]);
+    assert.deepEqual(paints, [0, wide ? 128 : 255, 0.25]);
     await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + "-sample.png" });
     console.log(engine, fixture, "document sample, toggle, Escape, opacity, Undo and selected range");
   });
