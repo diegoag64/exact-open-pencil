@@ -1008,6 +1008,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private final class StyleField: NSTextField {
     var keepsSelection = false
     var beginRange: (() -> Void)?
+    var editingValue: (() -> String)?
+    private func showNumber() {
+      guard let editingValue, let editor = currentEditor() as? NSTextView else { return }
+      editor.string = editingValue()
+      editor.selectAll(nil)
+    }
+    override func becomeFirstResponder() -> Bool {
+      let starting = currentEditor() == nil
+      guard super.becomeFirstResponder() else { return false }
+      if starting { showNumber() }
+      return true
+    }
     // A routed mouse press normally installs the editor before mouseDown.
     // Let mouseDown select the value itself. Tab still uses AppKit focus.
     private var selecting = false
@@ -1063,7 +1075,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if keepsSelection && isEnabled { beginRange?() }
       selecting = true
       defer { selecting = false }
+      let starting = currentEditor() == nil
       super.selectText(sender)
+      if starting { showNumber() }
     }
   }
   private var rangeField: Int?
@@ -2087,6 +2101,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       addSubview(spacingIcons[i])
     }
     for i in lengthFields.indices {
+      if textLengths.contains(i) {
+        lengthFields[i].editingValue = { [weak self] in
+          self?.inspectedLength(i).map { NSNumber(value: $0).stringValue } ?? ""
+        }
+      }
       lengthFields[i].scrubStep = i >= lineLimit ? 1 : 0.5
       lengthFields[i].scrub = { [weak self] delta in
         guard let self, let editor = self.lengthFields[i].currentEditor(),

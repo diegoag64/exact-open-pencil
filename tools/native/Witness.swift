@@ -2292,7 +2292,11 @@ extension Board {
           try typeSpacing(heightField, "130%")
           try await check(101, "TITLE", 3)
           guard lengthFields[heightField].stringValue == "130%" else { throw Failure("Layer height unit") }
-          try typeSpacing(heightField, "*1.1")
+          lengthFields[heightField].selectText(nil)
+          guard let heightEditor = lengthFields[heightField].currentEditor() as? NSTextView,
+                heightEditor.string == "130" else { throw Failure("Bare height editor") }
+          heightEditor.insertText("*1.1", replacementRange: NSRange(location: 3, length: 0))
+          heightEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
           try await check(102, "TITLE", 3)
           guard state?.lineHeight?.value == 143, state?.lineHeight?.unit == "PERCENT"
             else { throw Failure("Relative height") }
