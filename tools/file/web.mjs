@@ -18724,6 +18724,25 @@ async function savePaintCopy(tab, name) {
   await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
 }
 
+async function paintOpacityScale(browser, engine) {
+  let name = "opacity-scale";
+  for (const pass of [1, 2]) {
+    await withPaintFixture(browser, engine, name, async (_, tab) => {
+      const values = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id).slice(0, 5).map(n =>
+          [n.name, n.variableBindingScales.opacity, n.opacity]);
+      });
+      console.log(engine, "opacity expressions", pass, JSON.stringify(values));
+      assert.deepEqual(values, [
+        ["Percent", 0.01, 0.5], ["Half", 0.005, 0.25], ["Default", 0.005, 0.4], ["High", 1, 1], ["Low", -0.01, 0],
+      ]);
+      name = engine + "-opacity-scale-" + pass;
+      await savePaintCopy(tab, name);
+    }, { persistent: true, disableGPU: true });
+  }
+}
+
 async function paintLegacyImages(browser, engine) {
   let name = "photos";
   const legacy = ["0123456789abcdef0123456789abcdef01234567", "fedcba9876543210fedcba9876543210fedcba98"];
@@ -19984,6 +20003,7 @@ async function paintOverlap(browser, engine) {
   await moveSticky(browser, engine, "standin-sticky", [[0, 255, 0, 255], [0, 0, 255, 255]]);
   await paintStandins(browser, engine);
   await paintLegacyImages(browser, engine);
+  await paintOpacityScale(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);
   await paintBooleans(browser, engine);

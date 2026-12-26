@@ -270,3 +270,24 @@ for (const name of ["chromium-photos-1", "chromium-photos-2", "webkit-photos-1",
   assert.deepEqual(graph.images.get(photoHash), photoBytes, name);
   console.log(name, "shared photo", photoHash);
 }
+
+// Plain opacity values in the raw file include the expression. The
+// unmodified Core reader retains the scale but displays a plain percentage.
+for (const name of ["opacity-scale", "chromium-opacity-scale-1", "chromium-opacity-scale-2",
+  "webkit-opacity-scale-1", "webkit-opacity-scale-2"]) {
+  const data = await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer();
+  const { nodeChanges } = parseFigBuffer(data);
+  const graph = await parseFigFile(data);
+  for (const [label, multiplier, opacity] of [
+    ["Percent", 1, 0.5], ["Half", 0.5, 0.25], ["Default", 0.5, 0.4], ["High", 100, 1], ["Low", -1, 0],
+  ]) {
+    const card = nodeChanges.find(n => n.name === label);
+    const entry = [...(card.variableConsumptionMap?.entries ?? []), ...(card.parameterConsumptionMap?.entries ?? [])]
+      .find(binding => binding.variableField === "OPACITY");
+    assert.equal(linearVariableExpression(entry.variableData)?.multiplier, multiplier, name + " " + label);
+    assert.equal(card.opacity, Math.fround(opacity), name + " " + label);
+    const restored = graph.getChildren(graph.getPages()[0].id).find(n => n.name === label);
+    assert.equal(graph.variables.get(restored.boundVariables.opacity)?.name, "Fade", name);
+  }
+  console.log(name, "five opacity expressions");
+}

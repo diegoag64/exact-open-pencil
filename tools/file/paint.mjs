@@ -1068,6 +1068,25 @@ for (const kind of ["hidden", "tall", "rotated", "unfilled"]) {
   await Bun.write(path + "-" + kind + "-sticky.fig", (await figFormat.writeDocument(doc)).data);
 }
 
+// Compare a plain alias with expressions in the default and Dim modes.
+{
+  const doc = new SceneGraph(), tokens = doc.createCollection("Opacity");
+  const dim = doc.createMode(tokens.id, "Dim");
+  const fade = doc.createVariable("Fade", "FLOAT", tokens.id, 80);
+  fade.valuesByMode[dim] = 50;
+  for (const [index, [name, opacity]] of [
+    ["Percent", 0.01], ["Half", 0.005], ["Default", 0.005], ["High", 1], ["Low", -0.01],
+  ].entries()) {
+    const card = doc.createNode("RECTANGLE", doc.getPages()[0].id, {
+      name, x: index * 50, width: 40, height: 40, fills: [ink(1, 0, 0)],
+      variableModes: name === "Default" ? {} : { [tokens.id]: dim },
+    });
+    doc.bindVariable(card.id, "opacity", fade.id);
+    doc.updateNode(card.id, { variableBindingScales: { opacity } });
+  }
+  await Bun.write(path + "-opacity-scale.fig", (await figFormat.writeDocument(doc)).data);
+}
+
 // A Figma reader sees the saved image in a locked rectangle just
 // above the original layer. OpenPencil restores the effect on import.
 for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {

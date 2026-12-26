@@ -155,7 +155,7 @@ def font_decoder(work):
     return decoder
 
 
-def restore_effect_indexes(script):
+def restore_fig_bindings(script):
     # Pinned Fig replays imported effect records without OpenPencil's
     # shaders. The reader put them back in the graph and shifted bindings.
     # Map only that replay back to graph indexes, preserving unmodeled
@@ -184,20 +184,24 @@ def restore_effect_indexes(script):
         "let frameOpacity = frame3?.boundVariables.opacity;":
             """let frameOpacity = frame3?.boundVariables.opacity;
     let frameScale = frame3?.variableBindingScales.opacity;
-    if (frameOpacity && frameScale !== undefined) scales = { ...scales, opacity: frameScale };
-    let fade = frameOpacity ? graph2.resolveNumberVariableForNode(frame3.id, frameOpacity) : undefined;""",
-        # The layout pass can give both nodes a plain percentage even
-        # for an expression. Retain Core's fallback for unresolved values.
+    if (frameOpacity && frameScale !== undefined) scales = { ...scales, opacity: frameScale };""",
+        # The original layer may already have a plain alias. If the
+        # frame owns the expression, take its resolved opacity as well.
         "...node2.boundVariables.opacity ? {} : { opacity },":
-            """...fade !== undefined && frameScale !== undefined
-        ? { opacity: Math.max(0, Math.min(1, fade * frameScale)) }
-        : node2.boundVariables.opacity ? {} : { opacity },""",
+            "...node2.boundVariables.opacity && !frameOpacity ? {} : { opacity },",
+        # Fig stores the percentage conversion in scales.opacity, which
+        # also includes the expression multiplier. Apply it once in the
+        # layout pass so ordinary layers and shader frames agree.
+        "let updates = resolvedNumericBindingUpdate(field, effectiveValue);":
+            """let updates = field === "opacity" && scales.opacity !== undefined
+        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
+        : resolvedNumericBindingUpdate(field, effectiveValue);""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
     for lookup, replacement in shifts.items():
         if source.count(lookup) != 1:
-            raise ValueError("Check Fig's restored shader bindings: " + lookup)
+            raise ValueError("Check Fig's restored variable bindings: " + lookup)
         source = source.replace(lookup, replacement)
     script.write_text(source)
 
@@ -238,7 +242,7 @@ def bundle(work, engine, fixed, entry, output):
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)
-    restore_effect_indexes(engine / output)
+    restore_fig_bindings(engine / output)
     if entry == "mac-host.mjs":
         # Core uses no characters for a whole pack. Its default subset list
         # omits the scripts being requested. Supply script hints only for
