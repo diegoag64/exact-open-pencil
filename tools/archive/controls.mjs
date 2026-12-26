@@ -2,6 +2,7 @@ import { createShaderEffect } from "@open-pencil/scene-graph/shaders";
 import assert from "node:assert/strict";
 import { deflateSync } from "fflate";
 import { figFormat } from "@open-pencil/core/io";
+import { getStyleAt } from "@open-pencil/core/text";
 import { parseFigBuffer, writeFigArchive } from "@open-pencil/fig";
 import { initCodec, getSchemaBytes } from "@open-pencil/kiwi/fig/codec";
 import { compileSchema, decodeBinarySchema, encodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
@@ -158,6 +159,9 @@ console.log("Passed metadata extensions and edited component through lazy load, 
   const labels = ["Entire", "Partial", "Untouched"].map(name => source.createNode("TEXT", source.getPages()[0].id, {
     name, text: "AB test", textAutoResize: "NONE", fontFamily: "Inter",
   }));
+  const empty = source.createNode("TEXT", source.getPages()[0].id, {
+    name: "Empty", text: "", textAutoResize: "NONE", fontFamily: "Inter",
+  });
   const original = parseFigBuffer((await figFormat.writeDocument(source)).data.slice().buffer);
   const url = "https://example.invalid/old";
   for (const record of original.nodeChanges.filter(r => r.type === "TEXT")) {
@@ -182,16 +186,125 @@ console.log("Passed metadata extensions and edited component through lazy load, 
   }
   const expected = [[], [[3, 4, url]], full];
   assert.deepEqual(links(opened), expected);
+  const typed = archive => archive.graph.getNode(empty.id);
+  assert.equal(typed(opened).text, "");
+  assert.deepEqual(typed(opened).styleRuns, []);
+  const intent = { kind: "editText", id: empty.id, text: "hey", changes: [{ start: 0, end: 0, text: "hey" }] };
+  assert.equal(view.apply(view.request(intent)).revision, 3);
+  assert.equal(typed(opened).text, "hey");
+  assert.ok(!typed(opened).styleRuns.some(run => run.style.hyperlink));
   const saved = (await opened.save()).data;
   const restored = await openArchive(saved);
   assert.deepEqual(links(restored), expected);
+  assert.equal(typed(restored).text, "hey");
+  assert.deepEqual(typed(restored).styleRuns.filter(run => run.style.hyperlink), [],
+    "typing into an empty label must not restore the original layer link");
   const raw = parseFigBuffer(saved.slice().buffer).nodeChanges.filter(r => r.type === "TEXT");
-  assert.deepEqual(raw.map(r => r.futureValue), ["retained", "retained", "retained"]);
-  assert.deepEqual(raw.map(r => r.hyperlink?.url), [undefined, undefined, url]);
+  assert.deepEqual(raw.map(r => r.futureValue), ["retained", "retained", "retained", "retained"]);
+  assert.deepEqual(raw.map(r => r.hyperlink?.url), [undefined, undefined, url, undefined]);
   restored.close();
   doc.close();
   opened.close();
-  console.log("whole and partial layer link removal passed");
+  console.log("whole and partial layer link removal and empty label typing passed");
+}
+
+{
+  const source = new SceneGraph();
+  const collectionId = "VariableCollectionId:71:1", variableId = "VariableID:71:2", modeId = "71:3";
+  source.addCollection({ id: collectionId, name: "Sizes", modes: [{ modeId, name: "Default" }],
+    defaultModeId: modeId, variableIds: [] });
+  source.addVariable({ id: variableId, name: "Display", type: "FLOAT", collectionId,
+    valuesByMode: { [modeId]: 32 }, description: "", hiddenFromPublishing: false });
+  const { id } = source.createNode("TEXT", source.getPages()[0].id, {
+    text: "Sample", fontFamily: "Inter", fontSize: 32, width: 460, height: 140, textAutoResize: "NONE",
+    boundVariables: { fontSize: variableId },
+    styleRuns: [{ start: 5, length: 1, style: { boundVariables: { fontSize: variableId, lineHeight: variableId } } }],
+  });
+  const opened = await openArchive((await figFormat.writeDocument(source)).data);
+  const doc = bindDocument("mixed-size", opened.graph);
+  const view = doc.attach("writer");
+  const send = intent => view.apply(view.request(intent));
+  const metrics = archive => {
+    const node = archive.graph.getNode(id);
+    const last = getStyleAt(node.styleRuns, 5);
+    return {
+      fontSize: node.fontSize, layerBinding: node.boundVariables.fontSize,
+      firstSize: getStyleAt(node.styleRuns, 0).fontSize ?? node.fontSize,
+      lastSize: last.fontSize ?? node.fontSize, lineHeight: last.lineHeight,
+      runBindings: last.boundVariables,
+    };
+  };
+  const before = metrics(opened);
+  assert.deepEqual([before.fontSize, before.firstSize, before.lastSize, before.lineHeight],
+    [32, 32, 32, { value: 32, unit: "PIXELS" }]);
+  assert.ok(before.layerBinding);
+  assert.deepEqual(before.runBindings, { fontSize: before.layerBinding, lineHeight: before.layerBinding });
+  assert.equal(send({ kind: "formatText", id, toggle: "fontSize", layer: true, start: 0, end: 0, input: 24 }).revision, 1);
+  const detached = metrics(opened);
+  assert.equal(send({ kind: "undo" }).revision, 2);
+  assert.deepEqual(metrics(opened), before);
+  assert.equal(send({ kind: "redo" }).revision, 3);
+  const live = metrics(opened);
+  assert.deepEqual(live, { ...before, fontSize: 24, layerBinding: undefined, firstSize: 24 });
+  const restored = await openArchive((await opened.save()).data);
+  assert.deepEqual(metrics(restored), detached, "mixed bound run metrics must match the initial detach on FIG reopen");
+  assert.deepEqual(live, detached, "mixed bound run metrics must not change on Redo");
+  restored.close();
+  doc.close();
+  opened.close();
+  console.log("Mixed size and line-height run bindings survived layer detach, Undo, Redo and FIG reopen");
+}
+
+{
+  const source = new SceneGraph(), page = source.getPages()[0].id;
+  const sibling = source.createNode("RECTANGLE", page, { name: "Sibling" });
+  const commandsBlob = new Uint8Array(37), coords = new DataView(commandsBlob.buffer);
+  for (const [i, [x, y]] of [[0, 0], [1, 0], [1, 1], [0, 1]].entries()) {
+    coords.setUint8(i * 9, i ? 2 : 1);
+    coords.setFloat32(i * 9 + 1, x, true);
+    coords.setFloat32(i * 9 + 5, y, true);
+  }
+  const { id } = source.createNode("TEXT", page, {
+    name: "Truncated", text: "A long label", fontFamily: "Unavailable fixture face",
+    width: 32, height: 24, textAutoResize: "NONE", textTruncation: "ENDING", maxLines: 1,
+    derivedTextGlyphs: [{ commandsBlob, x: 0, y: 16, fontSize: 16, advance: 16, firstCharacter: 0, rotation: 0 }],
+  });
+  const opened = await openArchive((await figFormat.writeDocument(source)).data);
+  const doc = bindDocument("truncation", opened.graph);
+  const view = doc.attach("writer");
+  const send = intent => view.apply(view.request(intent));
+  const label = opened.graph.getNode(id);
+  const outlines = label.derivedTextGlyphs;
+  const raw = label.source.fig.rawNodeFields.derivedTextData;
+  assert.equal(outlines.length, 1);
+  assert.ok(raw);
+  const toggle = { kind: "formatText", id, toggle: "textTruncation", layer: true, start: 0, end: 0 };
+  assert.equal(send({ ...toggle, input: "ENDING" }).revision, 0);
+  assert.deepEqual(label.derivedTextGlyphs, outlines);
+  assert.equal(send({ ...toggle, input: "DISABLED" }).revision, 1);
+  assert.equal(label.maxLines, 1);
+  assert.equal(label.derivedTextGlyphs, null, "changing truncation alone retires the old live outlines");
+  assert.equal(send({ kind: "undo" }).revision, 2);
+  assert.equal(label.textTruncation, "ENDING");
+  assert.deepEqual(label.derivedTextGlyphs, outlines);
+  assert.deepEqual(label.source.fig.rawNodeFields.derivedTextData, raw);
+  assert.equal(send({ kind: "redo" }).revision, 3);
+  assert.equal(label.derivedTextGlyphs, null);
+  for (const full of [false, true]) {
+    if (full) {
+      const { effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+      opened.graph.updateNode(sibling.id, { effects: [effect] });
+    }
+    const saved = await openArchive((await opened.save()).data);
+    const restored = saved.graph.getNode(id);
+    assert.equal(restored.textTruncation, "DISABLED");
+    assert.equal(restored.maxLines, 1);
+    assert.ok(!restored.derivedTextGlyphs?.length, "reopen must not resurrect the unavailable font's old outlines");
+    saved.close();
+    console.log("Truncation-only edit retired old outlines", full ? "full write" : "incremental write");
+  }
+  doc.close();
+  opened.close();
 }
 
 // A late-loaded record and a shader-forced full write bypass field patches.
