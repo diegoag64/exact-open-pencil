@@ -1009,6 +1009,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var keepsSelection = false
     var beginRange: (() -> Void)?
     var editingValue: (() -> String)?
+    var restoreDisplay: (() -> Void)?
     private func showNumber() {
       guard let editingValue, let editor = currentEditor() as? NSTextView else { return }
       editor.string = editingValue()
@@ -1066,6 +1067,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     override func textDidEndEditing(_ notification: Notification) {
       drag = nil
       super.textDidEndEditing(notification)
+      // The delegate runs before AppKit detaches the editor. Restore
+      // units and Auto after it has released the bare number.
+      restoreDisplay?()
     }
     override func abortEditing() -> Bool {
       drag = nil
@@ -2105,6 +2109,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     for i in lengthFields.indices {
       if textLengths.contains(i) {
+        lengthFields[i].restoreDisplay = { [weak self] in self?.inspectTypography() }
         lengthFields[i].editingValue = { [weak self] in
           self?.inspectedLength(i).map { NSNumber(value: $0).stringValue } ?? ""
         }

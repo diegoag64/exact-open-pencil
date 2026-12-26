@@ -2293,6 +2293,11 @@ extension Board {
           try await check(101, "TITLE", 3)
           guard lengthFields[heightField].stringValue == "130%" else { throw Failure("Layer height unit") }
           lengthFields[heightField].selectText(nil)
+          window.makeFirstResponder(self)
+          guard lengthFields[heightField].stringValue == "130%", state?.revision == 101
+            else { throw Failure("Untouched height lost its unit") }
+          print("native height display restored")
+          lengthFields[heightField].selectText(nil)
           guard let heightEditor = lengthFields[heightField].currentEditor() as? NSTextView,
                 heightEditor.string == "130" else { throw Failure("Bare height editor") }
           heightEditor.insertText("*1.1", replacementRange: NSRange(location: 3, length: 0))
