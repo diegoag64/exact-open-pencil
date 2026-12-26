@@ -3,7 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
-import { drawnFontAxes, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
+import { drawnFontAxes, faceForStyle, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
@@ -15,6 +15,7 @@ import {
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -90,7 +91,7 @@ export function validTextLength(key, input) {
     Number.isFinite(input.value) && Number.isFinite(Math.fround(input.value)) &&
     (key !== "lineHeight" || input.value >= 0);
 }
-const panelProperty = toggle => toggle === "fontAxis" || isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+const panelProperty = toggle => toggle === "fontFace" || toggle === "fontAxis" || isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "fontSize" || toggle === "maxLines";
 export const validFontSize = value => Number.isFinite(value) && value >= 1 && value <= 1000;
 // The FIG schema stores the line limit as a signed int.
@@ -185,6 +186,22 @@ function numberBinding(graph, node, start, end, field) {
 export function sizeBinding(graph, node, start, end) {
   const { state, value } = numberBinding(graph, node, start, end, "fontSize");
   return state === "bound" ? { sizeBinding: state, fontSize: value } : { sizeBinding: state };
+}
+
+// The menu keeps the file's spelling and the current slant. Distinct
+// names can share one weight, including Book and Roman.
+export function faceProperties(shown) {
+  const faceName = textStyleName(shown);
+  const own = styleSpelling(faceName);
+  const known = fontManager.familyFacesSync(shown.fontFamily) ??
+    Object.keys(FONT_WEIGHT_NAMES).map(value => standardFace(Number(value), shown.italic));
+  const names = new Map();
+  for (const { style } of known.filter(face => face.italic === shown.italic).sort((a, b) => a.weight - b.weight)) {
+    const key = styleSpelling(style);
+    if (!names.has(key)) names.set(key, key === own ? faceName : style);
+  }
+  names.set(own, faceName);
+  return { faceName, faceNames: [...names.values()] };
 }
 
 // Match typography/axes.ts. Use the loaded family and slant, including
@@ -283,16 +300,23 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
       const changes = toggle === "numberStyle" ? numberStyleChanges(input)
         : toggle === "numberPosition" ? numberPositionChanges(input) : { [toggle]: input };
       patch = { fontFeatures: withFeatures(shown.fontFeatures, changes) };
-    } else if (toggle === "face") {
+    } else if (toggle === "face" || toggle === "fontFace") {
       const offset = start === end ? 0 : start;
       const [shown] = characterStyles(node, offset, offset + 1);
-      const bold = input === "BOLD";
-      const weight = bold ? (shown.fontWeight >= 700 ? 400 : 700) : shown.fontWeight;
-      const italic = bold ? shown.italic : !shown.italic;
-      if (!fontManager.offersFace(shown.fontFamily, weight, italic)) return null;
-      // The named face supplies its own axes except a manually set optical size.
       const fontVariations = shown.opticalSizeFromFontSize ? [] : shown.fontVariations.filter(v => v.axis === "opsz");
-      patch = bold ? { fontWeight: weight, fontVariations } : { italic, fontVariations };
+      if (toggle === "fontFace") {
+        if (!faceProperties(shown).faceNames.includes(input)) return null;
+        const face = faceForStyle(shown.fontFamily, input, shown.italic);
+        const fields = { fontWeight: face.weight, italic: face.italic, fontStyle: face.style };
+        const own = fontManager.ownFaceName(shown.fontFamily, faceStyleKey(fields));
+        patch = { ...fields, ...(own && { fontFamily: own.family, fontStyle: own.style }), fontVariations };
+      } else {
+        const bold = input === "BOLD";
+        const weight = bold ? (shown.fontWeight >= 700 ? 400 : 700) : shown.fontWeight;
+        const italic = bold ? shown.italic : !shown.italic;
+        if (!fontManager.offersFace(shown.fontFamily, weight, italic)) return null;
+        patch = bold ? { fontWeight: weight, fontVariations } : { italic, fontVariations };
+      }
     } else if (toggle === "decoration") {
       const offset = start === end ? 0 : start;
       const [style] = characterStyles(node, offset, offset + 1);
@@ -580,6 +604,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
               : detailTags.has(toggle) ? typeof value === "boolean"
               : isParagraphLength(toggle) ? validParagraphLength(value)
               : isTextLength(toggle) ? validTextLength(toggle, value)
+              : toggle === "fontFace" ? key(value) && value.isWellFormed() && !value.includes("\0")
               : toggle === "fontAxis" ? validAxisInput(value)
               : toggle === "fontSize" ? validFontSize(value)
               : toggle === "maxLines" ? validMaxLines(value)
@@ -769,6 +794,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (intent.toggle === "numberPosition") title = "Change number position";
         if (featureToggle(intent.toggle)) title = "Change " + intent.toggle + " feature";
         if (intent.toggle === "listType") title = "Change list style";
+        if (intent.toggle === "fontFace") title = "Change font style";
         if (intent.toggle === "face") title = intent.input === "BOLD" ? "Change font weight" : "Toggle italic";
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
         if (intent.toggle === "decorationColor") title = "Change decoration color";
@@ -941,7 +967,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         // Check the displayed character's family before measuring a face
         // change, then revalidate the attachment and revision after the wait.
         const { kind, id, toggle, start, end } = request.intent;
-        if (kind === "formatText" && toggle === "face") {
+        if (kind === "formatText" && (toggle === "face" || toggle === "fontFace")) {
           const offset = start === end ? 0 : start;
           const [shown] = characterStyles(graph.getNode(id), offset, offset + 1);
           await fontManager.familyFaces(shown.fontFamily);

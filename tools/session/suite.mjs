@@ -2,7 +2,7 @@ import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-ch
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { bindDocument, decorationColor, figureProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { receive } from "../../engine/projection.mjs";
 
 const passed = [];
@@ -510,6 +510,36 @@ test("underline style and skip ink edit independent fields", () => {
   send(writer, redo);
   equal(selected().textDecorationStyle, "WAVY");
   doc.close();
+});
+
+test("named faces keep the current slant, hand-set optical size and range scope", () => {
+  const family = "Named test family";
+  fontManager.setHostFontCatalog([{ family, faces: [
+    { style: "Bold", weight: 700, italic: false }, { style: "Book", weight: 400, italic: false },
+    { style: "Roman", weight: 400, italic: false }, { style: "Italic", weight: 400, italic: true }
+  ] }]);
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontFamily: family,
+    fontWeight: 400, fontStyle: "Book", opticalSizeFromFontSize: false,
+    fontVariations: [{ axis: "opsz", value: 18 }, { axis: "wght", value: 450 }] });
+  const doc = bindDocument("faces", graph), writer = doc.attach("writer");
+  const set = (input, end = 1) => ({ kind: "formatText", id: node.id, toggle: "fontFace", input,
+    start: 0, end, ...(end === 0 ? { layer: true } : {}) });
+  equal(faceProperties(node), { faceName: "Book", faceNames: ["Book", "Roman", "Bold"] });
+  reject(writer, set("Bad\0style"), "invalid");
+  equal(send(writer, set("Italic")).revision, 0);
+  equal(send(writer, set("Unknown")).revision, 0);
+  send(writer, set("Roman"));
+  equal(getStyleAt(node.styleRuns, 0).fontStyle, "Roman");
+  equal(getStyleAt(node.styleRuns, 1).fontStyle, undefined);
+  send(writer, set("Bold", 0));
+  equal([node.fontStyle, node.fontWeight, node.fontVariations, node.styleRuns],
+    ["Bold", 700, [{ axis: "opsz", value: 18 }], []]);
+  send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal(node.fontStyle, "Book");
+  doc.close();
+  fontManager.setHostFontCatalog([]);
 });
 
 test("axis updates reject invalid inputs and ignore unavailable axes", () => {
@@ -1834,6 +1864,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 55) throw Error("incomplete session suite");
+if (passed.length !== 56) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

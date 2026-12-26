@@ -17414,6 +17414,26 @@ async function replaceLabel(browser, engine, preview = false) {
           await ask({ op: "open", name: "List.fig", data: savedTasks.data });
           await selectTasks();
         }
+        {
+          if (!listState.faceNames.includes("Bold") || listState.faceNames.includes("Italic"))
+            throw Error("Face choices " + JSON.stringify(listState.faceNames));
+          const bold = await ask({ intent: { ...tick, toggle: "fontFace", input: "Bold", end: 3 } });
+          if (bold.faceName !== "Bold" || same(boxes(reopenedList), boxes(bold)))
+            throw Error("Named face did not repaint " + JSON.stringify([bold.faceName, bold.faceNames]));
+          const undo = await ask({ intent: { kind: "undo" } });
+          if (undo.faceName !== listState.faceName || !same(boxes(undo), boxes(reopenedList))) throw Error("Named face Undo");
+          await ask({ intent: { kind: "redo" } });
+          const file = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const reopened = await ask({ op: "open", name: "Face.fig", data: file.data });
+          if ((await selectTasks()).faceName !== "Bold" || !same(boxes(reopened), boxes(bold))) throw Error("Named face reopen");
+          worker.terminate();
+          start();
+          await ask({ op: "open", name: "List.fig", data: savedTasks.data });
+          await selectTasks();
+        }
         const coordinates = state => Object.fromEntries(state.fontAxes.map(axis => [axis.tag, axis.value]));
         const axes = coordinates(listState);
         if (axes.wght !== 400 || axes.opsz !== 32 || !listState.opticalSizeAuto)
