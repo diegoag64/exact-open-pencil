@@ -1678,6 +1678,9 @@ async function transfer(message, state) {
   const controller = new WorkspaceTransferController({ provider });
   const doc = figTransferDocument({
     graph, view, state, handleStore: controller.getHandleStore(state.doc),
+    validatePage() {
+      if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
+    },
     async validateRaster(created, images) {
       const scene = createDocumentGraph("design", "light");
       scene.documentColorSpace = graph.documentColorSpace;

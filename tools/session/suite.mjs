@@ -2236,6 +2236,20 @@ test("FIG guide identities stay distinct after transfer", () => {
   resume();
   equal(await cancelled, "CANCELLED");
   equal(graph.getChildren(page.id).map(node => node.id), [frame.id]);
+  const leaf = graph.createNode("RECTANGLE", page.id, { name: "Page leaf" });
+  const second = graph.createNode("SECTION", page.id, { name: "Section" });
+  const order = () => graph.getChildren(page.id).map(node => node.id);
+  send(canvas, select(frame.id));
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(order(), [frame.id, leaf.id, second.id]);
+  send(canvas, select(frame.id, second.id));
+  await controller.cut(options());
+  equal(order(), [leaf.id]);
+  const restored = await controller.paste({ ...options(), clipboardData: data() });
+  const restoredRoots = restored.inserted.filter(node => node.parentId === page.id).map(node => node.id);
+  equal(order(), [restoredRoots[0], leaf.id, restoredRoots[1]]);
+  send(canvas, undo);
+  equal(order(), [leaf.id]);
   session.close();
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }

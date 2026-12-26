@@ -77,11 +77,18 @@ function capture(node, graph) {
   return { kind: "layer", type: node.type, props, assets };
 }
 
-export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster }) {
+export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {
   const { doc: id, page } = state;
   const issued = new Set();
   const ensureActive = () => {
     if (signal?.aborted || handleStore.disposed) throw new TransferError("CANCELLED");
+  };
+  const preservePageOrder = () => {
+    const layers = graph.getChildren(page);
+    if (!containers.has(layers[0]?.type)) {
+      const firstContainer = layers.find(node => containers.has(node.type));
+      if (firstContainer) graph.insertChildAt(firstContainer.id, page, 0);
+    }
   };
   const transferNodes = () => {
     const nodes = [], queue = [...graph.getChildren(page)].reverse();
@@ -158,6 +165,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             addedImages.push(hash);
           }
           for (const [id, { type, parent, props }] of created) graph.createNode(type, parent, props, id);
+          preservePageOrder();
+          validatePage?.();
           return roots;
         });
         for (const handle of handles) handleStore.release(handle);
@@ -180,8 +189,12 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
           roots.push(id);
         }
       }
+      const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
+      if (!containers.has(remaining[0]?.type) && remaining.some(node => containers.has(node.type)))
+        throw unsupported();
       return view.recordTransfer(state, label, () => {
         for (const id of roots) graph.deleteNode(id);
+        validatePage?.();
         return [];
       });
     },
