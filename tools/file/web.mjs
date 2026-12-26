@@ -15828,7 +15828,9 @@ async function splitChecklistBoxes(browser, engine) {
       const graph = self.viewportTestGraph();
       const pages = graph.getPages();
       const [rectangle, tasks] = graph.getChildren(pages[0].id);
-      return { rectangle: rectangle.id, checked: !!tasks.textParagraphs[0].checked, pages: pages.map(page => page.id) };
+      const [, draft] = graph.getChildren(pages[1].id);
+      return { rectangle: rectangle.id, checked: !!tasks.textParagraphs[0].checked,
+        pages: pages.map(page => page.id), draft: draft?.text };
     });
     const { rectangle, pages } = await graphState();
     const position = pane => pane.evaluate((c, hanging) => {
@@ -15852,7 +15854,9 @@ async function splitChecklistBoxes(browser, engine) {
       const post = Worker.prototype.postMessage;
       window.checklistDispatch = [];
       Worker.prototype.postMessage = function(message, ...args) {
-        if (message.op === "focusPane" || message.intent?.toggle === "check") window.checklistDispatch.push(message);
+        if (message.op === "focusPane" || ["editText", "replaceText"].includes(message.intent?.kind) ||
+            message.intent?.toggle === "check")
+          window.checklistDispatch.push(message);
         return post.call(this, message, ...args);
       };
     });
@@ -15864,12 +15868,36 @@ async function splitChecklistBoxes(browser, engine) {
     assert.equal(dispatch[0].index, 0);
     assert.equal(dispatch[0].ids, undefined);
     assert.equal(dispatch[1].intent.toggle, "check");
-    assert.deepEqual(await graphState(), { rectangle, checked: true, pages });
+    assert.deepEqual(await graphState(), { rectangle, checked: true, pages, draft: "Draft" });
     await tab.screenshot({ path: capture + "/" + engine + "-split-checked-" + fixture + ".png" });
     await tab.getByTestId("undo").click();
     await idle(2, rectangle);
-    assert.deepEqual(await graphState(), { rectangle, checked: false, pages });
+    assert.deepEqual(await graphState(), { rectangle, checked: false, pages, draft: "Draft" });
     console.log(engine, fixture, "tick in an inactive pane on another page without changing selection");
+
+    await tab.locator("section:not(.current) .activate").filter({ hasText: "Other page" }).click();
+    await idle(2, "", pages[1]);
+    const active = tab.locator("section.current canvas[tabindex]:visible");
+    await active.dblclick({ position: await active.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + a * 60, y: f + a * 30 };
+    }) });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.type("!");
+    await tab.waitForFunction(el => el.value === "Draft!", await input.elementHandle());
+    await tab.evaluate(() => { window.checklistDispatch.length = 0; });
+    await target.click({ position: await position(target) });
+    await tab.locator(`[data-page="${pages[0]}"][aria-busy="false"]`).waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.checklistDispatch.map(m => m.intent?.toggle ?? m.intent?.text ?? m.op)),
+      ["Draft!", "focusPane", "check"]);
+    await idle(4, rectangle);
+    assert.deepEqual(await graphState(), { rectangle, checked: true, pages, draft: "Draft!" });
+    await tab.getByTestId("undo").click();
+    await idle(5, rectangle);
+    assert.deepEqual(await graphState(), { rectangle, checked: false, pages, draft: "Draft!" });
+    console.log(engine, fixture, "commit the outgoing label before focusing and ticking the inactive pane");
   });
 }
 

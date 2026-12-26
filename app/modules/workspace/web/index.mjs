@@ -5965,20 +5965,25 @@ class Workspace {
       }
       // When editing, a single press in a different fixed label starts
       // there at the measured caret. Commit the outgoing draft first.
-      if (label?.canvas === c && e.pointerType === "mouse" && !e.button && (!this.busy || label.formats) &&
-          !label.preedit && !label.point && !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
+      const samePane = label?.canvas === c;
+      const inactivePane = label && !samePane && this.state.paneSelections &&
+        index !== this.state.activePane && !this.state.tour && !this.drag && !this.resizing;
+      if ((inactivePane || (samePane && !label.preedit && !label.point)) &&
+          e.pointerType === "mouse" && !e.button && (!this.busy || label.formats) &&
+          !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
         // Look through transparent frames just as for an idle canvas press.
         const tick = !e.shiftKey && this.canvasCheckbox(pane, e, this.canvasHit(index, e, false, true), index);
-        if (tick && tick.id !== label.id && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (tick && (inactivePane || tick.id !== label.id) && !e.altKey && !e.ctrlKey && !e.metaKey) {
           pressedBox = true;
           e.preventDefault();
           this.clearHover();
-          (label.ticks ??= []).push(tick);
+          const page = (this.state.panePages?.[index] ?? this.state).page;
+          (label.ticks ??= []).push(inactivePane ? { kind: "paneCheck", index, tab: this.active, page, tick } : tick);
           this.finishLabelInput();
-          c.focus({ preventScroll: true });
+          if (samePane) c.focus({ preventScroll: true });
           return;
         }
-        const hit = this.canvasHit(index, e, false, true, true);
+        const hit = samePane && this.canvasHit(index, e, false, true, true);
         if (!this.busy && hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();

@@ -1512,6 +1512,8 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   if (!covered) {
     const other = graph.addPage("Other page");
     graph.createNode("RECTANGLE", other.id, { width: 500, height: 160, fills: [ink(0.9, 0.9, 0.9)] });
+    graph.createNode("TEXT", other.id, { name: "Draft", text: "Draft", x: 20, y: 10, width: 200, height: 60,
+      textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32, fontWeight: 400, fills: [ink(0, 0, 0)] });
     await Bun.write(path + (hangingList ? "-split-hanging-tasks.fig" : "-split-tasks.fig"),
       (await figFormat.writeDocument(graph)).data);
   }
