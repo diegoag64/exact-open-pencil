@@ -1527,6 +1527,69 @@ test("paint.shader.effect-undo", () => {
   doc.close();
 });
 
+test("paint.shader.split-effects and remove-effects", () => {
+  const graph = new SceneGraph();
+  const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
+    offset: { x: 0, y: 8 }, radius: 0, spread: 0, visible: true };
+  const figma = { type: "SHADER", customEffectId: "figma:shader", visible: false };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, {
+    effects: [shadow, figma],
+  });
+  const doc = bindDocument("shader-effects", graph);
+  const view = doc.attach("canvas");
+  const read = () => graph.getNode(id);
+  const entry = index => shaderOfEffect(read(), read().effects[index]);
+  const wave = { components: [{ type: "WaveDistortion" }] };
+  const twirl = { components: [{ type: "Twirl" }] };
+  const intent = { kind: "setShaderEffects", id, presets: [wave, twirl] };
+  const initial = view.snapshot();
+  for (const presets of [undefined, {}, [wave, null], [wave, { components: [] }],
+    Array(9).fill(wave), [{ components: Array(8).fill(wave.components[0]) }, twirl]]) {
+    reject(view, { ...intent, presets }, "invalid");
+    equal(view.snapshot(), initial);
+    equal(read().effects, [shadow, figma]);
+  }
+  equal(send(view, intent).undo, "Set shader effects");
+  const split = read().effects;
+  equal(split.slice(0, 2), [shadow, figma]);
+  equal(split.slice(2).map(effect => [effect.type, effect.visible]), [["SHADER", true], ["SHADER", true]]);
+  const [first, second] = [entry(2), entry(3)];
+  equal([first.preset, second.preset], [wave, twirl]);
+  equal(first.image === second.image, false);
+  send(view, undo);
+  equal(read().effects, [shadow, figma]);
+  equal(view.snapshot().dirty, false);
+  send(view, redo);
+  equal(read().effects, split);
+  equal([entry(2), entry(3)], [first, second]);
+
+  const boundVariables = { "effects/1/radius": "twirl-radius", "effects/2/radius": "shadow-radius" };
+  const variableBindingScales = { "effects/1/radius": 3, "effects/2/radius": 2 };
+  graph.updateNode(id, { effects: [...split.slice(2), shadow, figma], boundVariables, variableBindingScales });
+  send(view, { ...intent, presets: [twirl] });
+  equal(read().effects, [split[2], shadow, figma]);
+  equal(entry(0), { image: first.image, preset: twirl });
+  equal(read().boundVariables, { "effects/1/radius": "shadow-radius" });
+  equal(read().variableBindingScales, { "effects/1/radius": 2 });
+  send(view, { ...intent, presets: [] });
+  equal(read().effects, [shadow, figma]);
+  equal(read().boundVariables, { "effects/0/radius": "shadow-radius" });
+  equal(read().variableBindingScales, { "effects/0/radius": 2 });
+  send(view, undo);
+  equal(read().effects, [split[2], shadow, figma]);
+  equal(entry(0), { image: first.image, preset: twirl });
+  send(view, undo);
+  equal(read().effects, [...split.slice(2), shadow, figma]);
+  equal([entry(0), entry(1)], [first, second]);
+  equal(read().boundVariables, boundVariables);
+  equal(read().variableBindingScales, variableBindingScales);
+  send(view, { ...intent, presets: [twirl] });
+  graph.updateNode(id, { effects: [{ ...read().effects[0], visible: false }, shadow, figma] });
+  send(view, intent);
+  equal(read().effects.map(effect => effect.visible), [false, true, false, false]);
+  doc.close();
+});
+
 test("create rectangle with drawn bounds as one history step", () => {
   const doc = openDocument("draw", ids());
   const view = doc.attach("canvas");
@@ -2093,6 +2156,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 63) throw Error("incomplete session suite");
+if (passed.length !== 64) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
