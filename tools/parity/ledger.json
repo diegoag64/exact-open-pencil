@@ -408,7 +408,7 @@
       "owner": "0205",
       "expected": "No shader work occurs before navigation; the old page stays busy with drawing-shaders until the destination frame is ready and stored",
       "evidence": "evidence/0205.md#wait-for-a-wave-already-drawing",
-      "target": "python3 tools/file.py --paint",
+      "target": "python3 tools/file.py --paint-prepare-page",
       "result": "matched"
     },
     {

@@ -27166,18 +27166,21 @@ async function wideZoom() {
 }
 
 const paintOnly = process.argv[6] === "--paint";
-if (paintOnly || process.argv[6] === "--viewport") {
+const preparePageOnly = process.argv[6] === "--paint-prepare-page";
+if (paintOnly || preparePageOnly || process.argv[6] === "--viewport") {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (paintOnly) await paintOverlap(client, engine);
+        if (preparePageOnly) await paintPendingWave(client, engine);
+        else if (paintOnly) await paintOverlap(client, engine);
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        console.log(paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
+        console.log(preparePageOnly ? "Passed paint prepare-page" :
+          paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
-      if (!paintOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+      if (!paintOnly && !preparePageOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
       await wk.close();
     }
