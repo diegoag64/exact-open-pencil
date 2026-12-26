@@ -17864,6 +17864,22 @@ async function labelDecorations(browser, engine) {
         b.getAttribute("aria-pressed") === String(pressed === "S"),
         [await line.elementHandle(), await strike.elementHandle(), pressed]);
     };
+    const save = async (revision, name) => {
+      await tab.getByTestId("save").click();
+      await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await pending).saveAs(capture + "/overlap-" + engine + "-" + name + ".fig");
+    };
+    const ink = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const data = ctx.getImageData(e + 14, f + 14, 95, 40).data;
+      return Array.from({ length: 40 }, (_, y) => {
+        let dark = 0;
+        for (let x = 0; x < 95; x++) if (data[(y * 95 + x) * 4] < 128) dark++;
+        return dark;
+      });
+    });
     assert.equal(await line.count(), 0);
     await canvas.dblclick({ position });
     await input.waitFor();
@@ -17887,15 +17903,27 @@ async function labelDecorations(browser, engine) {
       { key: "Enter", repeat: true, cancelable: true }))), "keyup releases the decoration guard");
     await tab.keyboard.press("Escape");
     await check(2, "NUUNNNN", "N");
+    const underlined = await ink();
     await strike.click();
     await check(3, "SSSSSSS", "S");
     await tab.screenshot({ path: capture + "/" + engine + "-strikethrough.png" });
+    const struck = await ink();
+    await save(3, "strike");
     await strike.press("Space");
     await check(4, "NNNNNNN", "N");
+    const plain = await ink();
+    // Count dark pixels in each row of the 95px interior strip. The
+    // strike crosses the letters, while the underline sits below them.
+    const changed = rows => rows.flatMap((count, y) => count === plain[y] ? [] : [[y, count]]);
+    assert.deepEqual(changed(underlined), [[34, 28], [35, 28]]);
+    assert.deepEqual(changed(struck).map(([y]) => y), [16, 17, 18]);
+    assert.deepEqual(struck.slice(17, 19), [95, 95]);
+    console.log(engine, "decoration rows", changed(underlined), changed(struck));
     await tab.getByTestId("undo").click();
     await check(5, "SSSSSSS", "S");
     await tab.getByTestId("undo").click();
     await check(6, "NUUNNNN", "N");
+    await save(6, "underline");
     await tab.getByTestId("view-menu").click();
     await tab.getByTestId("split-right").click();
     const other = tab.locator("section:not(.current) canvas[tabindex]:visible");
@@ -17913,7 +17941,7 @@ async function labelDecorations(browser, engine) {
     await tab.waitForFunction(([c, top]) => c.getContext("2d").getTransform().f !== top,
       [target, top], { timeout: 3000 });
     console.log(engine, "range decorations, keyboard, layer replacement, undo and split scroll");
-  });
+  }, { persistent: true });
 }
 
 async function labelCaseRange(browser, engine) {

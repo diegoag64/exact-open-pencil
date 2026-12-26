@@ -329,3 +329,18 @@ for (const engine of ["chromium", "webkit"]) {
   ]);
   console.log(engine, "saved case range crossed a face change");
 }
+
+for (const engine of ["chromium", "webkit"]) {
+  for (const name of ["strike", "underline"]) {
+    const file = Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-" + name + ".fig");
+    const graph = await parseFigFile(await file.arrayBuffer());
+    const label = graph.getChildren(graph.getPages()[0].id)[1];
+    const strike = name === "strike";
+    assert.deepEqual([label.text, label.textDecoration], ["AB test", strike ? "STRIKETHROUGH" : "NONE"]);
+    const expected = [[0, 1, "Bold", undefined], [3, 4, "Italic", undefined]];
+    if (!strike) expected.splice(1, 0, [1, 2, "Regular", "UNDERLINE"]);
+    assert.deepEqual(label.styleRuns.map(({ start, length, style }) =>
+      [start, length, style.fontStyle, style.textDecoration]), expected);
+    console.log(engine, "saved decoration", name);
+  }
+}
