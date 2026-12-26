@@ -1644,6 +1644,20 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   await Bun.write(path + "-sample-ink.fig", (await figFormat.writeDocument(graph)).data);
 }
 
+// A decoration field must preserve imported paint that cannot round-trip through hex.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("TEXT", page, { name: "Decoration", text: "AB", x: 10, y: 10,
+    width: 200, height: 80, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
+    fills: [ink(0, 0, 0)], textDecoration: "UNDERLINE",
+    textDecorationFills: [{ ...ink(0.125, 0.375, 0.625), opacity: 0.375 }],
+    styleRuns: [{ start: 1, length: 1, style: {
+      textDecorationFills: [{ ...ink(0.625, 0.125, 0.375), opacity: 0.5 }],
+    } }],
+  });
+  await Bun.write(path + "-decoration.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // A replacement can keep the first letter while changing its neighbours.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;

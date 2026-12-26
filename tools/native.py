@@ -25,7 +25,7 @@ def package(work, out, test):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",
                     "--outfile=" + str(assets / "locale.js")], check=True, cwd=module.parent / "web",
-                   input=b'export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs"; export { parseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
+                   input=b'export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs"; export { parseColor, tryParseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
     web.palette_notices(assets)
     if test:
         # Mutate the fixture through the test engine only. A subsequent
@@ -54,6 +54,13 @@ window.exchange = async message => {
       const s = node.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style;
       return ((s?.fontWeight ?? node.fontWeight) === 700 ? 4 : 0) |
         ((s?.italic ?? node.italic) ? 2 : 0) | ((s?.textDecoration ?? node.textDecoration) === "UNDERLINE" ? 1 : 0);
+    }));
+  }
+  if (message.op === "testDecorationRuns") {
+    const node = self.viewportTestGraph().getNode(message.id);
+    return JSON.stringify(Array.from(node.text, (_, i) => {
+      const paint = node.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style.textDecorationFills?.[0];
+      return paint ? { ...paint.color, a: paint.opacity } : null;
     }));
   }
   if (message.op === "testChecklist")
@@ -87,7 +94,10 @@ window.exchange = async message => {
             raise RuntimeError("Expected one font download to replace in the test engine")
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
                           .replace('let files = FontFile.list(query["family"])',
-                                   'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])'))
+                                   'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])')
+                          .replace("  func request<T: Decodable>", "  var witnessNativeReply: (@MainActor ([String: Any]) async -> Void)?\n\n  func request<T: Decodable>")
+                          .replace("    return try JSONDecoder().decode(T.self, from: Data(json.utf8))",
+                                   "    await witnessNativeReply?(request)\n    return try JSONDecoder().decode(T.self, from: Data(json.utf8))"))
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
@@ -1381,7 +1391,7 @@ def verify_case_inspector(product, work):
     target.mkdir()
     (target / "welcome.done").touch()
     shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
-    result = launch(product, target, "case-inspector", "wait:10000", "light")
+    result = launch(product, target, "case-inspector", "wait:20000", "light")
     assert "case inspector passed" in result and "range case passed" in result, result
     assert "native decorations passed" in result and "native underline options passed" in result, result
     assert "native underline lengths passed" in result, result
@@ -1393,6 +1403,7 @@ def verify_case_inspector(product, work):
     assert "native decoration hex passed" in result, result
     assert "native decoration channels passed" in result, result
     assert "native decoration draft pixels passed" in result, result
+    assert "native partial hex preview passed" in result, result
     assert "native transparent swatch passed" in result, result
     assert "native decoration channel drags passed" in result, result
     assert "native decoration formats passed" in result, result
@@ -1484,6 +1495,19 @@ def verify_paint(product, work):
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_checklists(product, work)
     verify_link_inspector(product, work)
+    for trial, fixture, proof in [
+        ("decoration-removal", "overlap-decoration.fig", "native imported decoration removal passed"),
+        ("decoration-focus", "overlap-runs.fig", "native mirrored decoration focus passed"),
+        ("decoration-sampling", "overlap-runs.fig", "native pending decoration sampling passed"),
+        ("decoration-sampled-channel", "overlap-runs.fig", "native queued sampled decoration passed"),
+        ("decoration-loupe", "overlap-runs.fig", "native coalesced decoration loupe passed"),
+    ]:
+        target = work / trial
+        target.mkdir()
+        (target / "welcome.done").touch()
+        shutil.copy(work / fixture, target / "gold-preview.fig")
+        result = launch(product, target, trial, "wait:4000", "light")
+        assert proof in result, result
     verify_case_inspector(product, work)
     verify_label_selection(product, work)
     verify_label_links(product, work)

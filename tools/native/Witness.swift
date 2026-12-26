@@ -1385,6 +1385,13 @@ extension Board {
           print("native label selection passed")
           return
         }
+        if trial == "decoration-focus" { try await verifyDecorationFocus(); return }
+        if trial == "decoration-removal" { try await verifyDecorationRemoval(); return }
+        if trial == "decoration-sampling" || trial == "decoration-sampled-channel" {
+          try await verifyPendingDecorationSampling(blur: trial == "decoration-sampling")
+          return
+        }
+        if trial == "decoration-loupe" { try await verifyCoalescedDecorationLoupe(); return }
         if trial == "case-inspector" || trial == "p3-swatch" {
           guard let rows = state?.rows, rows.count == 3, caseMenu.isHidden else { throw Failure("Case layers") }
           let id = rows[1].id
@@ -1867,6 +1874,21 @@ extension Board {
             guard decorationPicture?.id == id, let preview = picture(id)?.0.tiffRepresentation, preview != original,
                   pictures[id]?.0.tiffRepresentation == original, state?.revision == 52,
                   (styleRange != nil) == range else { throw Failure("Paint draft pixels range=\(range)") }
+            if field === colorHex {
+              for invalid in ["", "0", "00", "00FF0"] {
+                editor.selectAll(nil)
+                if invalid.isEmpty { editor.deleteBackward(nil) }
+                else { editor.insertText(invalid, replacementRange: editor.selectedRange()) }
+                for _ in 0..<150 where drawingDecoration || nextDecorationPreview != nil {
+                  try await Task.sleep(for: .milliseconds(10))
+                }
+                guard editor.string == invalid, !drawingDecoration, nextDecorationPreview == nil,
+                      decorationPicture?.id == id, picture(id)?.0.tiffRepresentation == preview,
+                      pictures[id]?.0.tiffRepresentation == original, state?.revision == 52
+                  else { throw Failure("Invalid hex replaced valid preview: \(invalid)") }
+              }
+              print("native partial hex preview passed")
+            }
             editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
             guard decorationPicture == nil, picture(id)?.0.tiffRepresentation == original,
                   state?.revision == 52 else { throw Failure("Cancel paint draft") }
@@ -7685,6 +7707,229 @@ extension Board {
       if run > 0 { runs.append(["pathMs": pathMs, "missMs": missMs, "hitMs": hitMs]) }
     }
     try JSONEncoder().encode(runs).write(to: folder.appendingPathComponent("pointer.json"))
+  }
+
+  private func verifyDecorationFocus() async throws {
+    guard let window, let rows = state?.rows, rows.count > 1 else { throw Failure("Decoration focus layer") }
+    let id = rows[1].id
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    arabic = true
+    setMirror("on")
+    func tab(backwards: Bool = false) {
+      let text = backwards ? "\u{19}" : "\t"
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: backwards ? [.shift] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: text,
+        charactersIgnoringModifiers: text, isARepeat: false, keyCode: 48)!)
+    }
+    func verifyFocus(from start: NSView, custom: Bool) throws {
+      guard colorLabel.alignment == .right, colorValue.alignment == .right,
+            !colorToggle.isHidden, colorHex.isHidden != custom,
+            window.makeFirstResponder(start) else { throw Failure("Mirrored decoration focus layout") }
+      tab()
+      guard window.firstResponder === colorToggle else { throw Failure("Tab to decoration toggle") }
+      if custom {
+        tab()
+        guard colorHex.currentEditor() != nil else { throw Failure("Tab to decoration hex") }
+        tab(backwards: true)
+        guard window.firstResponder === colorToggle else { throw Failure("Backtab to decoration toggle") }
+      }
+      tab(backwards: true)
+      let responder: NSView = (start as? NSTextField)?.currentEditor() as NSView? ?? start
+      guard window.firstResponder === responder else { throw Failure("Backtab from decoration toggle") }
+      window.makeFirstResponder(self)
+    }
+    applyTypography("decoration", .choice("UNDERLINE"), id: id)
+    try await settle()
+    guard !skipInk.isHidden else { throw Failure("Missing Skip ink") }
+    try verifyFocus(from: skipInk, custom: false)
+    colorToggle.performClick(nil)
+    try await settle()
+    try verifyFocus(from: skipInk, custom: true)
+    applyTypography("decoration", .choice("STRIKETHROUGH"), id: id)
+    try await settle()
+    guard skipInk.isHidden, decorationButtons[1].state == .on,
+          let start = skipInk.previousValidKeyView else { throw Failure("Strike-only focus layout") }
+    try verifyFocus(from: start, custom: true)
+    colorToggle.performClick(nil)
+    try await settle()
+    try verifyFocus(from: start, custom: false)
+    print("native mirrored decoration focus passed")
+  }
+
+  private func verifyDecorationRemoval() async throws {
+    guard let window, let engine, let id = state?.rows.first?.id
+      else { throw Failure("Imported decoration layer") }
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    let expected = DecorationColor(r: 0.125, g: 0.375, b: 0.625, a: 0.375)
+    let override = DecorationColor(r: 0.625, g: 0.125, b: 0.375, a: 0.5)
+    func rangePaints() async throws -> [DecorationColor?] {
+      try await engine.request(["op": "testDecorationRuns", "id": id])
+    }
+    let original = try await rangePaints()
+    guard state?.decorationColor == expected, original == [nil, override],
+          state?.revision == 0, state?.undo == nil else { throw Failure("Imported fractional decoration") }
+    colorHex.selectText(nil)
+    guard let editor = colorHex.currentEditor() as? NSTextView else { throw Failure("Imported hex focus") }
+    editor.insertText("00FF00", replacementRange: editor.selectedRange())
+    guard changedColor === colorHex else { throw Failure("Missing hex draft before removal") }
+    colorToggle.performClick(nil)
+    try await settle()
+    guard state?.decorationColor == nil, state?.revision == 1, changedColor == nil
+      else { throw Failure("Remove while hex is still editing") }
+    history("undo")
+    try await settle()
+    let restored = try await rangePaints()
+    guard state?.decorationColor == expected, restored == original, state?.revision == 2,
+          state?.undo == nil, colorHex.stringValue == "20609F" else { throw Failure("Restore imported decoration") }
+    colorHex.selectText(nil)
+    guard colorHex.currentEditor() != nil, window.makeFirstResponder(self)
+      else { throw Failure("Leave untouched imported hex") }
+    try await settle()
+    let untouched = try await rangePaints()
+    guard state?.decorationColor == expected, untouched == original, state?.revision == 2,
+          state?.undo == nil, state?.redo != nil else { throw Failure("Untouched hex changed imported paint") }
+    print("native imported decoration removal passed")
+  }
+
+  private func waitForDecoration(_ label: String, until ready: () -> Bool) async throws {
+    for _ in 0..<150 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw Failure(label)
+  }
+
+  private func prepareDecorationSampling() async throws -> (String, CGPoint) {
+    guard let rows = state?.rows, rows.count > 1 else { throw Failure("Sample fixture") }
+    let id = rows[1].id
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    applyTypography("decoration", .choice("UNDERLINE"), id: id)
+    try await settle()
+    applyTypography("decorationColor", .color(DecorationColor(r: 0, g: 0, b: 0, a: 0.375)), id: id)
+    try await settle()
+    if sampleButton.isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+    guard !sampleButton.isHidden, sampleButton.isEnabled else { throw Failure("Missing eyedropper") }
+    let pane = singlePane
+    return (id, CGPoint(x: pane.origin.x + 80 * pane.scale, y: pane.origin.y + 90 * pane.scale))
+  }
+
+  private func verifyPendingDecorationSampling(blur: Bool) async throws {
+    let (id, point) = try await prepareDecorationSampling()
+    guard let engine, let window else { throw Failure("Sample fixture window") }
+    var hold = false
+    var received = false
+    engine.witnessNativeReply = { request in
+      guard hold, request["op"] as? String == "apply",
+            let intent = request["intent"] as? [String: Any],
+            intent["toggle"] as? String == "decorationColor" else { return }
+      received = true
+      while hold { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    defer { hold = false; engine.witnessNativeReply = nil }
+    func draft(_ field: StyleField, _ text: String) throws -> NSTextView {
+      field.selectText(nil)
+      guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Sample draft focus") }
+      editor.insertText(text, replacementRange: editor.selectedRange())
+      guard changedColor === field else { throw Failure("Missing sample draft") }
+      return editor
+    }
+    func clickSample() {
+      mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+    func verifyBlur(_ field: StyleField, _ text: String, expected: DecorationColor) async throws {
+      let before = state?.revision
+      received = false
+      hold = true
+      _ = try draft(field, text)
+      sampleButton.performClick(nil)
+      guard let token = sampleToken, busy else { throw Failure("Eyedropper did not arm on blur") }
+      try await waitForDecoration("Missing delayed blur reply") { received }
+      guard sampleToken == token, state?.revision == before else { throw Failure("Eyedropper changed before blur reply") }
+      hold = false
+      try await settle()
+      guard sampleToken == token, sampleButton.state == .on, state?.decorationColor == expected,
+            state?.revision == before.map({ $0 + 1 }) else { throw Failure("Blur reply disarmed eyedropper or lost draft") }
+      clickSample()
+      try await waitForDecoration("Sampling after blur did not finish") { sampleToken == nil && !busy }
+      guard state?.decorationColor == DecorationColor(r: 1, g: 1, b: 1, a: expected.a),
+            state?.revision == before.map({ $0 + 2 }) else { throw Failure("Sample after blur lost opacity") }
+    }
+    let black = DecorationColor(r: 0, g: 0, b: 0, a: 0.375)
+    if blur {
+      try await verifyBlur(colorHex, "FF0000", expected: DecorationColor(r: 1, g: 0, b: 0, a: 0.375))
+      applyTypography("decorationColor", .color(black), id: id)
+      try await settle()
+      try await verifyBlur(channels[3], "25", expected: DecorationColor(r: 0, g: 0, b: 0, a: 0.25))
+      print("native pending decoration sampling passed")
+      return
+    }
+    let before = state?.revision
+    received = false
+    hold = true
+    sampleButton.performClick(nil)
+    clickSample()
+    try await waitForDecoration("Missing delayed sampled paint reply") { received }
+    guard state?.decorationColor == black, state?.revision == before else { throw Failure("Sample reply was not held") }
+    let editor = try draft(channels[0], "128")
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    hold = false
+    try await settle()
+    guard let paint = state?.decorationColor, abs(paint.r - 128.0 / 255) < 0.000001,
+          paint.g == 1, paint.b == 1, paint.a == black.a,
+          state?.revision == before.map({ $0 + 2 }) else { throw Failure("Channel edit did not use queued sample") }
+    print("native queued sampled decoration passed")
+  }
+
+  private func verifyCoalescedDecorationLoupe() async throws {
+    let (_, center) = try await prepareDecorationSampling()
+    guard let engine, let window else { throw Failure("Loupe fixture window") }
+    var requests = [CGFloat]()
+    var released = 0
+    engine.witnessNativeReply = { request in
+      guard request["op"] as? String == "sampleLoupe", let x = request["x"] as? CGFloat else { return }
+      requests.append(x)
+      let ordinal = requests.count
+      while ordinal > released { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    defer { released = .max; engine.witnessNativeReply = nil }
+    func move(_ dx: CGFloat) {
+      let point = CGPoint(x: center.x + dx, y: center.y)
+      mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 0, pressure: 0)!)
+    }
+    sampleButton.performClick(nil)
+    move(0)
+    try await waitForDecoration("Missing first grid") { requests.count == 1 }
+    move(1)
+    move(2)
+    released = 1
+    try await waitForDecoration("Missing coalesced grid") { requests.count == 2 }
+    guard loupeDrawing, loupePixels?.count == 324, loupePoint?.x == center.x + 2,
+          abs(requests[1] - requests[0] - 2 / singlePane.scale) < 0.000001
+      else { throw Failure("Held latest request did not display completed grid") }
+    move(3)
+    let exit = NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+      trackingNumber: 0, userData: nil)!
+    mouseExited(with: exit)
+    guard loupePoint == nil, loupePixels == nil else { throw Failure("Loupe exit did not clear") }
+    move(2)
+    released = 2
+    try await waitForDecoration("Missing fresh grid after reentry") { requests.count == 3 }
+    guard loupePixels == nil, loupeDrawing, requests[2] == requests[1]
+      else { throw Failure("Exited grid reappeared on reentry") }
+    released = 3
+    try await waitForDecoration("Missing displayed reentry grid") { !loupeDrawing && loupePixels?.count == 324 }
+    cancelOperation(nil)
+    guard loupePixels == nil, loupePoint == nil, sampleToken == nil else { throw Failure("Loupe cancellation") }
+    print("native coalesced decoration loupe passed")
   }
 
   private func settle() async throws {

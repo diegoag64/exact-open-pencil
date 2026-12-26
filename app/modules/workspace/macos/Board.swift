@@ -138,6 +138,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     linkLabel.alignment = alignment
     caseLabel.alignment = alignment
     underlineLabel.alignment = alignment
+    colorLabel.alignment = alignment
+    colorValue.alignment = alignment
     for label in lengthLabels { label.alignment = alignment }
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
@@ -394,7 +396,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
-      cancelPaintSample()
+      if !preservingPaintSample { cancelPaintSample() }
       // A selection or camera reply invalidates the outline, but the
       // pointer can stay in place until the next modifier change.
       clearHover(resetPointer: oldValue?.page != state?.page || oldValue?.visit != state?.visit ||
@@ -599,7 +601,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private final class DecorationButton: NSButton {
     var keepsSelection = false
+    var keyboardStop = false
     override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
+    override var canBecomeKeyView: Bool {
+      keyboardStop ? isEnabled && !isHiddenOrHasHiddenAncestor && acceptsFirstResponder : super.canBecomeKeyView
+    }
+    override func keyDown(with event: NSEvent) {
+      guard keyboardStop, event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+            let window else { super.keyDown(with: event); return }
+      if event.modifierFlags.contains(.shift) { window.selectKeyView(preceding: self) }
+      else { window.selectKeyView(following: self) }
+    }
   }
   private let boxMenus = (0..<2).map { _ in CaseMenu(frame: .zero, pullsDown: false) }
   private let boxKeys = ["textDirection", "leadingTrim"]
@@ -781,8 +793,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let channelLabels = ["R", "G", "B", "%"].map { NSTextField(labelWithString: $0) }
   private let sampleButton = DecorationButton()
   private var sampleToken: UUID?
+  private var sampleBlurToken: UUID?
+  private var preservingPaintSample = false
   private var samplingPoint = false
   private var loupePoint: CGPoint?
+  private var loupeVisit = 0
   private var loupePixels: [UInt8]? {
     didSet {
       if (oldValue == nil) != (loupePixels == nil) { window?.invalidateCursorRects(for: self) }
@@ -792,6 +807,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var loupeDrawing = false
   private let loupeCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
   private func clearLoupe() {
+    if loupePoint != nil { loupeVisit &+= 1 }
     loupePoint = nil
     if loupePixels != nil { loupePixels = nil }
   }
@@ -807,7 +823,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func refreshLoupe() {
     guard !loupeDrawing, let token = sampleToken, let point = loupePoint,
-          let engine, let state, !closed, !samplingPoint else { return }
+          let engine, let state, !closed, !busy, !samplingPoint else { return }
+    let visit = loupeVisit
     let index = state.activePane ?? 0
     let pane = panes.isEmpty ? singlePane : panes[index]
     let delta = displayedPan(in: index)
@@ -820,10 +837,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         "page": state.page, "visit": state.visit, "x": x, "y": y, "scale": pane.scale])
       guard let self else { return }
       self.loupeDrawing = false
-      guard self.sampleToken == token, self.loupePoint == point else { self.refreshLoupe(); return }
+      guard self.sampleToken == token, self.loupeVisit == visit else { self.refreshLoupe(); return }
       guard !self.closed, !self.samplingPoint, let bytes = grid?.pixels, bytes.count == 9 * 9 * 4
-        else { self.clearLoupe(); return }
+        else {
+          if self.loupePoint != point { self.refreshLoupe() } else { self.clearLoupe() }
+          return
+        }
       self.loupePixels = bytes
+      if self.loupePoint != point { self.refreshLoupe() }
     }
   }
   private func drawLoupe() {
@@ -860,6 +881,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func cancelPaintSample() {
     guard sampleToken != nil else { return }
     sampleToken = nil
+    sampleBlurToken = nil
     clearLoupe()
     samplingPoint = false
     sampleButton.state = .off
@@ -867,10 +889,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   @objc private func togglePaintSample(_ sender: NSButton) {
     if sampleToken != nil { cancelPaintSample(); return }
-    guard !sender.isHidden, sender.isEnabled, !busy, shownColor != nil,
-          window?.makeFirstResponder(self) == true else { sender.state = .off; return }
+    guard !sender.isHidden, sender.isEnabled, !busy, shownColor != nil
+      else { sender.state = .off; return }
+    let layerDraft = selectedText == nil && styleRange == nil && changedColor?.currentEditor() != nil
+    guard window?.makeFirstResponder(self) == true
+      else { sender.state = .off; return }
     clearHover()
-    sampleToken = UUID()
+    let token = UUID()
+    sampleToken = token
+    if layerDraft, editingInspector, queuedPaint != nil { sampleBlurToken = token }
     sender.state = .on
     window?.invalidateCursorRects(for: self)
   }
@@ -898,7 +925,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !self.closed, !self.busy, self.engine === engine, self.window?.firstResponder === self,
             let pixel = result?.color, self.shownColor == color else { return }
       let paint = DecorationColor(r: pixel.r, g: pixel.g, b: pixel.b, a: color.a)
-      if paint != color { self.applyTypography("decorationColor", .color(paint), id: id) }
+      if paint != color {
+        if self.selectedText == nil { self.queuedPaint = paint }
+        self.applyTypography("decorationColor", .color(paint), id: id)
+      }
     }
     return true
   }
@@ -948,7 +978,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsLayout = true
   }
   private let colorHex = StyleField()
-  var parseDecorationHex: ((String, CGFloat) -> DecorationColor?)?
+  var parseDecorationHex: ((String, CGFloat, Bool) -> DecorationColor?)?
   private weak var changedColor: StyleField? {
     didSet { if changedColor == nil && oldValue != nil { clearDecorationPreview() } }
   }
@@ -964,8 +994,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func channelValue(_ color: DecorationColor, _ i: Int) -> Double {
     readChannels?(color, channelFormat)?[i] ?? 0
   }
-  private func editedPaint(_ field: StyleField, _ text: String, _ color: DecorationColor) -> DecorationColor? {
-    if field === colorHex { return parseDecorationHex?(text, color.a) }
+  private func editedPaint(_ field: StyleField, _ text: String, _ color: DecorationColor,
+                           preview: Bool = false) -> DecorationColor? {
+    if field === colorHex { return parseDecorationHex?(text, color.a, preview) }
     guard let i = channels.firstIndex(where: { $0 === field }) else { return nil }
     let current = channelValue(color, i)
     let maximum = channelMaximum(i)
@@ -1306,7 +1337,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     drawDecorationPreview()
   }
   private func previewPaint(_ field: StyleField, _ text: String) {
-    guard let color = shownColor, let paint = editedPaint(field, text, color), paint != color else {
+    guard let color = shownColor else { clearDecorationPreview(); return }
+    let paint = editedPaint(field, text, color, preview: true)
+    if field === colorHex && paint == nil { return }
+    guard let paint, paint != color else {
       clearDecorationPreview()
       return
     }
@@ -1735,7 +1769,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeColorField === field) && pendingColor == nil
     }
     sampleButton.keepsSelection = caseMenu.keepsSelection
-    sampleButton.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil && !busy
+    sampleButton.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil &&
+      (!busy || sampleBlurToken != nil)
     if !sampleButton.isEnabled { cancelPaintSample() }
     channelMenu.keepsSelection = caseMenu.keepsSelection
     channelMenu.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil
@@ -2410,8 +2445,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorSwatch.layer?.borderColor = NSColor.systemGray.cgColor
     colorToggle.target = self
     colorToggle.action = #selector(changeDecorationColor(_:))
+    colorToggle.keyboardStop = true
     for view in [colorLabel, colorValue, colorSwatch, colorToggle] as [NSView] { inspectorContent.addSubview(view) }
     skipInk.setButtonType(.switch)
+    skipInk.keyboardStop = true
     for control in [skipInk, underlineMenu] as [NSControl] {
       control.target = self
       control.action = #selector(changeUnderline(_:))
@@ -2501,13 +2538,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     lengthModes[0].nextKeyView = lengthFields[1]
     lengthFields[1].nextKeyView = lengthModes[1]
     lengthModes[1].nextKeyView = skipInk
-    skipInk.nextKeyView = colorSwatch
-    colorSwatch.nextKeyView = colorHex
-    colorHex.nextKeyView = channelMenu
+    skipInk.nextKeyView = colorToggle
+    colorToggle.nextKeyView = colorHex
+    colorHex.nextKeyView = colorSwatch
+    colorSwatch.nextKeyView = channelMenu
     channelMenu.nextKeyView = sampleButton
     sampleButton.nextKeyView = channels[0]
     for (i, field) in channels.enumerated() {
-      field.nextKeyView = i < 3 ? channels[i + 1] : colorToggle
+      field.nextKeyView = i < 3 ? channels[i + 1] : nil
     }
     setAccessibilityLabel("Drawing")
   }
@@ -3567,7 +3605,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
   }
-  private func show(_ next: Snapshot, replacing: Bool = false, consumePicker: Bool = false) throws {
+  private func show(_ next: Snapshot, replacing: Bool = false, consumePicker: Bool = false,
+                    keepingPaintSample: Bool = false) throws {
     var cache = replacing ? [:] : pictures
     var markers = replacing ? [:] : checks
     for id in next.clearedImages {
@@ -3605,7 +3644,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
        state?.activePane != next.activePane || state?.selection != next.selection {
       selectedGuide = nil
     }
+    preservingPaintSample = keepingPaintSample
     state = next
+    preservingPaintSample = false
     present(next)
   }
 
@@ -3719,7 +3760,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if failure != nil {
         wheelSteps.removeAll()
         pendingPan = nil
+        if sampleBlurToken != nil { cancelPaintSample() }
       }
+      sampleBlurToken = nil
       busy = false
       steppingSibling = false
       activatingMap = nil
@@ -3740,6 +3783,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !closed {
         if let state { publishHistory(state) }
         inspect()
+        refreshLoupe()
         drawDecorationPreview()
         followUp?()
         openDrops(after: failure)
@@ -4066,10 +4110,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func submit(_ intent: [String: Any], visibility: Int? = nil) async throws {
     guard let state, let engine else { return }
+    let blurToken = sampleBlurToken
     let result: Snapshot = try await engine.request(["op": "apply", "intent": intent,
       "revision": state.revision, "visit": state.visit, "requestId": UUID().uuidString])
     guard !closed else { return }
-    try show(result)
+    let keepingPaintSample = blurToken != nil && sampleToken == blurToken && self.engine === engine &&
+      intent["kind"] as? String == "formatText" && intent["toggle"] as? String == "decorationColor" &&
+      intent["layer"] as? Bool == true && state.textTarget == intent["id"] as? String &&
+      state.textTarget == result.textTarget && state.selection == result.selection &&
+      state.page == result.page && state.visit == result.visit && state.activePane == result.activePane
+    try show(result, keepingPaintSample: keepingPaintSample)
     selectedGuide = nil
     if visibility == guideVisibility, !hiddenGuides.contains(active),
        let kind = intent["kind"] as? String, ["addPageGuide", "addFrameGuide", "moveGuide"].contains(kind) {
