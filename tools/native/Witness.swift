@@ -1585,14 +1585,15 @@ extension Board {
           guard state?.textDecorationThickness == 5 else { throw Failure("Queued relative length") }
           lengthFields[0].selectText(nil)
           guard let number = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Arrow focus") }
-          @MainActor func arrow(_ flags: NSEvent.ModifierFlags, _ up: Bool, _ expected: Double) throws {
+          @MainActor func arrow(_ flags: NSEvent.ModifierFlags, _ up: Bool, _ expected: Double, in field: NSTextView? = nil) throws {
+            let editor = field ?? number
             let key = up ? "\u{f700}" : "\u{f701}"
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags.union([.numericPad, .function]),
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
               characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: up ? 126 : 125)
               else { throw Failure("Arrow event") }
-            number.keyDown(with: event)
-            guard Double(number.string) == expected else { throw Failure("Arrow expected \(expected), got \(number.string)") }
+            editor.keyDown(with: event)
+            guard Double(editor.string) == expected else { throw Failure("Arrow expected \(expected), got \(editor.string)") }
           }
           try arrow(.shift, true, 10)
           try arrow(.option, false, 9.95)
@@ -1791,6 +1792,48 @@ extension Board {
           try await check(48, "TITLE", 3)
           guard colorHex.stringValue == "FF0000" else { throw Failure("Undo blue") }
           print("native decoration hex passed")
+          @MainActor func enterChannel(_ i: Int, _ text: String, cancel: Bool = false) throws {
+            let field = channels[i]
+            guard !field.isHidden, field.isEnabled, !field.frame.intersects(notice.frame)
+              else { throw Failure("Channel layout") }
+            field.selectText(nil)
+            guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Channel focus") }
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            editor.doCommand(by: cancel ? #selector(NSResponder.cancelOperation(_:)) : #selector(NSResponder.insertNewline(_:)))
+          }
+          colorSwatch.performClick(nil)
+          layoutSubtreeIfNeeded()
+          guard channels.map({ $0.stringValue }) == ["255", "0", "0", "100"],
+                channels[2].toolTip == "Blue" else { throw Failure("Channel values") }
+          try enterChannel(3, "25*2")
+          try await check(49, "TITLE", 3)
+          guard state?.decorationColor?.a == 0.5, colorHex.stringValue == "FF0000" else { throw Failure("Layer opacity") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(49, 2, "TITLE")
+          if channels[0].isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+          try enterChannel(1, "67", cancel: true)
+          try await checkRange(49, 2, "TITLE")
+          guard channels[1].stringValue == "0" else { throw Failure("Channel cancel") }
+          try enterChannel(2, "300")
+          try await checkRange(50, 2, "TITLE")
+          guard colorHex.stringValue == "FF00FF", selectedText?.caseStyle?.decorationColor?.a == 0.5,
+                state?.decorationColor?.b == 0 else { throw Failure("Range magenta") }
+          clearSelectedText()
+          history("undo")
+          try await check(51, "TITLE", 3)
+          guard colorHex.stringValue == "FF0000", channels[3].stringValue == "50" else { throw Failure("Undo magenta") }
+          channels[3].selectText(nil)
+          guard let alpha = channels[3].currentEditor() as? NSTextView else { throw Failure("Alpha editor") }
+          alpha.insertText("25%", replacementRange: alpha.selectedRange())
+          try arrow(.shift, true, 35, in: alpha)
+          try arrow(.option, false, 34.9, in: alpha)
+          try arrow([], true, 35.9, in: alpha)
+          alpha.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          try await check(52, "TITLE", 3)
+          guard abs((state?.decorationColor?.a ?? 0) - 0.359) < 0.00001 else { throw Failure("Alpha steps") }
+          print("native decoration channels passed")
           return
         }
         if trial == "small-caps-menu" {

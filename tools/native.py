@@ -1390,6 +1390,7 @@ def verify_case_inspector(product, work):
     assert "native length drags passed" in result, result
     assert "native decoration colors passed" in result, result
     assert "native decoration hex passed" in result, result
+    assert "native decoration channels passed" in result, result
 
     target = work / "p3-swatch"
     target.mkdir()

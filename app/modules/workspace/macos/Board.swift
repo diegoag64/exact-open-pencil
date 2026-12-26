@@ -608,23 +608,55 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let skipInk = DecorationButton()
   private let colorLabel = NSTextField(labelWithString: "")
   private let colorValue = NSTextField(labelWithString: "")
-  private let colorSwatch = NSView()
+  private let colorSwatch = DecorationButton()
+  private let channels = (0..<4).map { _ in StyleField() }
+  private let channelLabels = ["R", "G", "B", "%"].map { NSTextField(labelWithString: $0) }
+  private var channelTarget: String?
+  private weak var rangeColorField: StyleField?
+  func configurePicker(_ names: [String]) {
+    guard names.count >= 5 else { return }
+    colorSwatch.setAccessibilityLabel(names[0])
+    colorSwatch.toolTip = names[0]
+    for (i, field) in channels.enumerated() {
+      field.setAccessibilityLabel(names[i + 1])
+      field.toolTip = names[i + 1]
+    }
+  }
+  @objc private func showChannels(_ sender: NSButton) {
+    guard sender.isEnabled, !sender.isHidden, let id = state?.textTarget, shownColor != nil else { return }
+    channelTarget = channelTarget == id ? nil : id
+    needsLayout = true
+  }
   private let colorHex = StyleField()
   var parseDecorationHex: ((String, CGFloat) -> DecorationColor?)?
-  private var changedHex = false
-  private var queuedHex: DecorationColor?
+  private weak var changedColor: StyleField?
+  private var queuedPaint: DecorationColor?
   private var shownColor: DecorationColor? {
     if let style = (styleRange ?? selectedText)?.caseStyle { return style.decorationColor }
-    return queuedHex ?? state?.decorationColor
+    return queuedPaint ?? state?.decorationColor
   }
-  private func finishHex(_ text: String, resume: Bool) {
+  private func channelValue(_ color: DecorationColor, _ i: Int) -> Double {
+    let component = [color.r, color.g, color.b, color.a][i]
+    return Double((max(0, min(1, component)) * (i == 3 ? 100 : 255)).rounded())
+  }
+  private func editedPaint(_ field: StyleField, _ text: String, _ color: DecorationColor) -> DecorationColor? {
+    if field === colorHex { return parseDecorationHex?(text, color.a) }
+    guard let i = channels.firstIndex(where: { $0 === field }) else { return nil }
+    let current = channelValue(color, i)
+    let maximum: Double = i == 3 ? 100 : 255
+    guard let value = evaluateNumber?(text, current, 0, maximum, 0, []), value != current else { return nil }
+    var components = [color.r, color.g, color.b, color.a]
+    components[i] = CGFloat(value / maximum)
+    return DecorationColor(r: components[0], g: components[1], b: components[2], a: components[3])
+  }
+  private func finishPaint(_ field: StyleField, _ text: String, resume: Bool) {
     let range = styleRange
     let current = shownColor
-    let next = changedHex ? current.flatMap { parseDecorationHex?(text, $0.a) } : nil
-    changedHex = false
+    let next = changedColor === field ? current.flatMap { editedPaint(field, text, $0) } : nil
+    changedColor = nil
     styleRange = nil
     if resume {
-      colorHex.abortEditing()
+      field.abortEditing()
       window?.makeFirstResponder(self)
     }
     if let range { selectedText = range }
@@ -632,7 +664,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if range != nil, let engine {
         requestLabelSelection(id, engine: engine, edit: .format("decorationColor", nil, value: .color(next)))
       } else if range == nil, selectedText == nil {
-        queuedHex = next
+        queuedPaint = next
         applyTypography("decorationColor", .color(next), id: id)
       }
     }
@@ -720,10 +752,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var rangeField: Int?
   private var styleRange: LabelSelection? {
-    didSet { if styleRange == nil { rangeField = nil } }
+    didSet { if styleRange == nil { rangeField = nil; rangeColorField = nil } }
   }
   private let lengthFields = [StyleField(), StyleField()]
-  var evaluateLength: ((String, Double, Double, Int, NSEvent.ModifierFlags) -> Double?)?
+  var evaluateNumber: ((String, Double, Double, Double?, Int, NSEvent.ModifierFlags) -> Double?)?
   private var changedLength: NSTextField? {
     didSet { if changedLength == nil { clearLengthPreview() } }
   }
@@ -785,7 +817,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // Option+Up can become two paragraph commands. Handle arrows in
   // this field's own editor before AppKit translates them.
-  private final class LengthEditor: NSTextView {
+  private final class NumberEditor: NSTextView {
     var step: ((Int, NSEvent.ModifierFlags) -> Void)?
     override func keyDown(with event: NSEvent) {
       guard event.keyCode == 125 || event.keyCode == 126,
@@ -794,8 +826,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       step(event.keyCode == 126 ? 1 : -1, event.modifierFlags)
     }
   }
-  private final class LengthCell: NSTextFieldCell {
-    let editor = LengthEditor()
+  private final class NumberCell: NSTextFieldCell {
+    let editor = NumberEditor()
     override func fieldEditor(for controlView: NSView) -> NSTextView? {
       editor.isFieldEditor = true
       return editor
@@ -805,7 +837,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let metrics = styleRange?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else { return nil }
     let fixed = inspectedLength(i)
     let auto = i == 0 ? metrics.thickness : metrics.offset
-    return evaluateLength?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000,
+    return evaluateNumber?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000, nil,
                            direction, modifiers)
   }
   private func inspectedLength(_ i: Int) -> Double? {
@@ -830,7 +862,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsDisplay = true
   }
   func controlTextDidEndEditing(_ notification: Notification) {
-    if notification.object as? NSTextField === colorHex { return finishHex(colorHex.stringValue, resume: false) }
+    if let field = notification.object as? StyleField, field === colorHex || channels.contains(field) {
+      return finishPaint(field, field.stringValue, resume: false)
+    }
     guard let field = notification.object as? NSTextField,
           let i = lengthFields.firstIndex(where: { $0 === field }) else { return }
     if styleRange != nil { return finishRangeLength(i, text: field.stringValue, resume: false) }
@@ -931,8 +965,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         menu.selectItem(at: lengths[i] == nil ? 0 : 1)
       }
     }
-    colorHex.keepsSelection = selectedText != nil || measuringLabel
-    colorHex.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == nil) && pendingColor == nil
+    for field in [colorHex] + channels {
+      field.keepsSelection = selectedText != nil || measuringLabel
+      field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeColorField === field) && pendingColor == nil
+    }
+    colorSwatch.keepsSelection = caseMenu.keepsSelection
+    colorSwatch.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil
     colorToggle.keepsSelection = caseMenu.keepsSelection
     colorToggle.isEnabled = caseMenu.isEnabled && !measuringLabel
     if !measuringLabel {
@@ -950,12 +988,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           String(format: "%02X", Int((max(0, min(1, $0)) * 255).rounded()))
         }.joined()
         if colorHex.currentEditor() == nil { colorHex.stringValue = hex }
+        for (i, field) in channels.enumerated() where field.currentEditor() == nil {
+          field.stringValue = String(Int(channelValue(color, i)))
+        }
         let swatch = state?.colorSpace == "display-p3"
           ? NSColor(displayP3Red: color.r, green: color.g, blue: color.b, alpha: color.a)
           : NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a)
         colorSwatch.layer?.backgroundColor = swatch.cgColor
       } else {
         colorValue.stringValue = custom ? "…" : colorLabels[1]
+        channelTarget = nil
+        changedColor = nil
         colorSwatch.layer?.backgroundColor = nil
       }
       needsLayout = true
@@ -1010,7 +1053,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var validLink: ((String) -> Bool)?
   private var inspectorFocused: Bool {
     xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
-      colorHex.currentEditor() != nil || lengthFields.contains { $0.currentEditor() != nil }
+      colorHex.currentEditor() != nil || (channels + lengthFields).contains { $0.currentEditor() != nil }
   }
   func configureLinks(_ labels: [String], validate: @escaping (String) -> Bool) {
     validLink = validate
@@ -1430,7 +1473,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         self.styleRange = range
         self.clearSelectedText()
       }
-      let cell = LengthCell(textCell: "")
+      let cell = NumberCell(textCell: "")
       cell.isEditable = true
       cell.isBezeled = true
       cell.drawsBackground = true
@@ -1448,15 +1491,42 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].baseWritingDirection = .leftToRight
       addSubview(lengthFields[i])
     }
-    colorHex.beginRange = { [weak self] in
-      guard let self, let range = self.selectedText else { return }
-      self.styleRange = range
-      self.clearSelectedText()
+    for (i, channel) in channels.enumerated() {
+      let cell = NumberCell(textCell: "")
+      cell.isEditable = true
+      cell.isBezeled = true
+      cell.drawsBackground = true
+      cell.editor.step = { [weak self, weak editor = cell.editor] direction, modifiers in
+        guard let self, let editor, let color = self.shownColor,
+              let value = self.evaluateNumber?(editor.string, self.channelValue(color, i), 0, i == 3 ? 100 : 255,
+                                               direction, modifiers) else { return }
+        editor.string = String(value)
+        editor.selectAll(nil)
+        self.changedColor = self.channels[i]
+      }
+      channel.cell = cell
     }
-    colorHex.delegate = self
-    colorHex.baseWritingDirection = .leftToRight
-    colorHex.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-    addSubview(colorHex)
+    for field in [colorHex] + channels {
+      field.beginRange = { [weak self, weak field] in
+        guard let self, let range = self.selectedText else { return }
+        self.rangeColorField = field
+        self.styleRange = range
+        self.clearSelectedText()
+      }
+      field.delegate = self
+      field.baseWritingDirection = .leftToRight
+      field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+      addSubview(field)
+    }
+    for label in channelLabels {
+      label.font = .systemFont(ofSize: 11)
+      label.alignment = .center
+      addSubview(label)
+    }
+    colorSwatch.isBordered = false
+    colorSwatch.title = ""
+    colorSwatch.target = self
+    colorSwatch.action = #selector(showChannels(_:))
     colorSwatch.wantsLayer = true
     colorSwatch.layer?.cornerRadius = 3
     colorToggle.target = self
@@ -1526,8 +1596,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     lengthModes[0].nextKeyView = lengthFields[1]
     lengthFields[1].nextKeyView = lengthModes[1]
     lengthModes[1].nextKeyView = skipInk
-    skipInk.nextKeyView = colorHex
-    colorHex.nextKeyView = colorToggle
+    skipInk.nextKeyView = colorSwatch
+    colorSwatch.nextKeyView = colorHex
+    colorHex.nextKeyView = channels[0]
+    for (i, field) in channels.enumerated() {
+      field.nextKeyView = i < 3 ? channels[i + 1] : colorToggle
+    }
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
@@ -1831,6 +1905,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for view in [colorLabel, colorValue, colorToggle] as [NSView] { view.isHidden = !showColor }
     colorSwatch.isHidden = !showColor || colorSwatch.layer?.backgroundColor == nil
     colorHex.isHidden = colorSwatch.isHidden
+    if colorSwatch.isHidden || channelTarget != state?.textTarget { channelTarget = nil }
+    for i in channels.indices {
+      channels[i].isHidden = channelTarget == nil
+      channelLabels[i].isHidden = channelTarget == nil
+    }
     colorValue.isHidden = !showColor || !colorHex.isHidden
     let showUnderline = showCase && decorationButtons[0].state == .on
     for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
@@ -1903,7 +1982,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                 width: colorSwatch.isHidden ? 136 : 112, height: 22)
       colorHex.frame = colorValue.frame
       colorToggle.frame = CGRect(x: left + (rtl ? 0 : 142), y: colorTop + shift + 19, width: 28, height: 28)
-      let noticeTop: CGFloat = showColor ? colorTop + 50 : (showCase ? 244 : (showLink ? 156 : 98))
+      for i in channels.indices {
+        let x = left + CGFloat(i * 44)
+        channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 48, width: 40, height: 16)
+        channels[i].frame = CGRect(x: x, y: colorTop + shift + 65, width: 40, height: 22)
+      }
+      let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 92) : (showCase ? 244 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {
@@ -2474,8 +2558,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
-    if field === colorHex {
-      changedHex = true
+    if let paint = field as? StyleField, paint === colorHex || channels.contains(paint) {
+      changedColor = paint
+      if paint !== colorHex { return }
       if let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText(), editor.string.utf16.count > 6 {
         editor.string = String(decoding: editor.string.utf16.prefix(6), as: UTF16.self)
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
@@ -2545,9 +2630,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if styleRange != nil {
       styleRange = nil
       changedLength = nil
-      changedHex = false
+      changedColor = nil
       colorHex.abortEditing()
-      for field in lengthFields { field.abortEditing() }
+      for field in channels + lengthFields { field.abortEditing() }
     }
     if rangeLink != nil {
       linkField.abortEditing()
@@ -2592,7 +2677,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       pendingPosition = nil
       pendingLengths.removeAll()
       pendingColor = nil
-      queuedHex = nil
+      queuedPaint = nil
       pendingLink = nil
       editingInspector = false
       applyingHistory = false
@@ -2988,15 +3073,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return true
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-    if control === colorHex {
+    if let field = control as? StyleField, field === colorHex || channels.contains(field) {
       switch selector {
-      case #selector(NSResponder.cancelOperation(_:)): changedHex = false
+      case #selector(NSResponder.cancelOperation(_:)): changedColor = nil
       case #selector(NSResponder.insertNewline(_:)): break
       case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
         if styleRange == nil { return false }
       default: return false
       }
-      finishHex(textView.string, resume: true)
+      finishPaint(field, textView.string, resume: true)
       return true
     }
     if let i = lengthFields.firstIndex(where: { $0 === control }) {

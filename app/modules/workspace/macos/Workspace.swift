@@ -149,22 +149,27 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     if let labels = module.forProperty("underlineLengthLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureLengthModes(labels)
-      board.evaluateLength = { text, current, minimum, direction, modifiers in
+      board.evaluateNumber = { text, current, minimum, maximum, direction, modifiers in
+        var options = ["current": current]
+        options["max"] = maximum
         guard !text.contains("\0"), let result = module.forProperty("evaluateNumberExpression")?
-          .call(withArguments: [text, ["current": current]]) else { return nil }
+          .call(withArguments: [text, options]) else { return nil }
         let parsed = result.forProperty("ok")?.toBool() == true ? result.forProperty("value")?.toDouble() : nil
         let number: Double?
         if direction == 0 {
           guard let parsed, Float(parsed).isFinite else { return nil }
-          number = module.forProperty("normalizeNumberValue")?.call(withArguments: [max(minimum, parsed)])?.toDouble()
+          number = module.forProperty("normalizeNumberValue")?.call(withArguments: [min(maximum ?? .infinity, max(minimum, parsed))])?.toDouble()
         } else {
           let flags = ["shiftKey": modifiers.contains(.shift), "altKey": modifiers.contains(.option)]
           number = module.forProperty("stepNumberValue")?
-            .call(withArguments: [parsed ?? current, direction, 0.5, flags, minimum])?.toDouble()
+            .call(withArguments: [parsed ?? current, direction, maximum == nil ? 0.5 : 1.0, flags, minimum, maximum ?? Double.infinity])?.toDouble()
         }
         guard let number, Float(number).isFinite else { return nil }
         return number
       }
+    }
+    if let names = module.forProperty("pickerLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configurePicker(names)
     }
     if let labels = module.forProperty("decorationColorLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorationColor(labels)
