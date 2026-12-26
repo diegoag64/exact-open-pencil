@@ -163,7 +163,7 @@ const compositeModes = new Set([
 const textRasterFields = [
   "listSpacing", "paragraphSpacing", "paragraphIndent",
   "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
-  "text", "styleRuns", "textParagraphs", "fontFeatures", "lineHeight", "letterSpacing", "fontSize", "fontWeight", "fontStyle", "italic", "fontVariations", "opticalSizeFromFontSize", "textDecoration", "textCase",
+  "text", "styleRuns", "textParagraphs", "fontFeatures", "lineHeight", "letterSpacing", "fontSize", "fontFamily", "fontWeight", "fontStyle", "italic", "fontVariations", "opticalSizeFromFontSize", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
 const rasterFields = new Set([
@@ -963,7 +963,7 @@ function caseAt(node, offset, start = 0, end) {
     textTruncation: node.textTruncation, maxLines: node.maxLines,
     commonFeatures: featureStates(shown), ...figureProperties(shown.fontFeatures, available),
     ...lengthProperties(graph, node, start, end ?? start, shown),
-    ...faceProperties(shown), fontAxes: fontAxes(shown), opticalSizeAuto: shown.opticalSizeFromFontSize,
+    fontFamily: shown.fontFamily, ...faceProperties(shown), fontAxes: fontAxes(shown), opticalSizeAuto: shown.opticalSizeFromFontSize,
     fontSize: shown.fontSize, ...sizeBinding(graph, node, start, end ?? start),
     bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,

@@ -3,7 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
-import { drawnFontAxes, faceForStyle, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
+import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
@@ -15,7 +15,7 @@ import {
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
+import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -91,7 +91,8 @@ export function validTextLength(key, input) {
     Number.isFinite(input.value) && Number.isFinite(Math.fround(input.value)) &&
     (key !== "lineHeight" || input.value >= 0);
 }
-const panelProperty = toggle => toggle === "fontFace" || toggle === "fontAxis" || isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+const faceEdit = toggle => toggle === "face" || toggle === "fontFace" || toggle === "fontFamily";
+const panelProperty = toggle => faceEdit(toggle) || toggle === "fontAxis" || isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "fontSize" || toggle === "maxLines";
 export const validFontSize = value => Number.isFinite(value) && value >= 1 && value <= 1000;
 // The FIG schema stores the line limit as a signed int.
@@ -300,11 +301,18 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
       const changes = toggle === "numberStyle" ? numberStyleChanges(input)
         : toggle === "numberPosition" ? numberPositionChanges(input) : { [toggle]: input };
       patch = { fontFeatures: withFeatures(shown.fontFeatures, changes) };
-    } else if (toggle === "face" || toggle === "fontFace") {
+    } else if (faceEdit(toggle)) {
       const offset = start === end ? 0 : start;
       const [shown] = characterStyles(node, offset, offset + 1);
       const fontVariations = shown.opticalSizeFromFontSize ? [] : shown.fontVariations.filter(v => v.axis === "opsz");
-      if (toggle === "fontFace") {
+      if (toggle === "fontFamily") {
+        const known = fontManager.familyFacesSync(input);
+        const face = known && nearestFamilyFace(known, shown.fontWeight, shown.italic);
+        const fontWeight = face?.weight ?? shown.fontWeight, italic = face?.italic ?? shown.italic;
+        const own = fontManager.ownFaceName(input, faceLoadKey(fontWeight, italic));
+        patch = { fontFamily: own?.family ?? input, fontWeight, italic,
+          ...(own && { fontStyle: own.style }), fontVariations };
+      } else if (toggle === "fontFace") {
         if (!faceProperties(shown).faceNames.includes(input)) return null;
         const face = faceForStyle(shown.fontFamily, input, shown.italic);
         const fields = { fontWeight: face.weight, italic: face.italic, fontStyle: face.style };
@@ -604,7 +612,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
               : detailTags.has(toggle) ? typeof value === "boolean"
               : isParagraphLength(toggle) ? validParagraphLength(value)
               : isTextLength(toggle) ? validTextLength(toggle, value)
-              : toggle === "fontFace" ? key(value) && value.isWellFormed() && !value.includes("\0")
+              : toggle === "fontFace" || toggle === "fontFamily" ? key(value) && value.isWellFormed() && !value.includes("\0")
               : toggle === "fontAxis" ? validAxisInput(value)
               : toggle === "fontSize" ? validFontSize(value)
               : toggle === "maxLines" ? validMaxLines(value)
@@ -794,6 +802,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (intent.toggle === "numberPosition") title = "Change number position";
         if (featureToggle(intent.toggle)) title = "Change " + intent.toggle + " feature";
         if (intent.toggle === "listType") title = "Change list style";
+        if (intent.toggle === "fontFamily") title = "Change font";
         if (intent.toggle === "fontFace") title = "Change font style";
         if (intent.toggle === "face") title = intent.input === "BOLD" ? "Change font weight" : "Toggle italic";
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
@@ -967,10 +976,13 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         // Check the displayed character's family before measuring a face
         // change, then revalidate the attachment and revision after the wait.
         const { kind, id, toggle, start, end } = request.intent;
-        if (kind === "formatText" && (toggle === "face" || toggle === "fontFace")) {
+        if (kind === "formatText" && faceEdit(toggle)) {
           const offset = start === end ? 0 : start;
           const [shown] = characterStyles(graph.getNode(id), offset, offset + 1);
-          await fontManager.familyFaces(shown.fontFamily);
+          const family = toggle === "fontFamily" ? request.intent.input : shown.fontFamily;
+          await fontManager.familyFaces(family);
+          // A catalog arriving during lookup can invalidate the first answer.
+          if (toggle === "fontFamily") await fontManager.familyFaces(family);
           const checked = apply(view, request, measureText);
           if (checked !== measureText) return checked;
         }

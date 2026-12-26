@@ -17415,6 +17415,25 @@ async function replaceLabel(browser, engine, preview = false) {
           await selectTasks();
         }
         {
+          const input = "Noto Naskh Arabic";
+          const changed = await ask({ intent: { ...tick, toggle: "fontFamily", input, end: 3 } });
+          if (changed.fontFamily !== input || same(boxes(reopenedList), boxes(changed)))
+            throw Error("Family range repaint " + JSON.stringify([listState.fontFamily, changed.fontFamily]));
+          const undo = await ask({ intent: { kind: "undo" } });
+          if (undo.fontFamily !== listState.fontFamily || !same(boxes(undo), boxes(reopenedList))) throw Error("Family Undo");
+          await ask({ intent: { kind: "redo" } });
+          const file = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const reopened = await ask({ op: "open", name: "Family.fig", data: file.data });
+          if ((await selectTasks()).fontFamily !== input || !same(boxes(reopened), boxes(changed))) throw Error("Family reopen");
+          worker.terminate();
+          start();
+          await ask({ op: "open", name: "List.fig", data: savedTasks.data });
+          await selectTasks();
+        }
+        {
           if (!listState.faceNames.includes("Bold") || listState.faceNames.includes("Italic"))
             throw Error("Face choices " + JSON.stringify(listState.faceNames));
           const bold = await ask({ intent: { ...tick, toggle: "fontFace", input: "Bold", end: 3 } });

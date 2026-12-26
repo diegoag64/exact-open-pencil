@@ -512,6 +512,32 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("family changes prefer the same slant, then the lighter equidistant face", () => {
+  const family = "Family test";
+  fontManager.setHostFontCatalog([{ family, faces: [
+    { style: "Medium", weight: 500, italic: false }, { style: "Bold Italic", weight: 700, italic: true },
+    { style: "Light Italic", weight: 300, italic: true }
+  ] }]);
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontFamily: "Old",
+    fontWeight: 500, italic: true, fontStyle: "Old Italic", opticalSizeFromFontSize: false,
+    fontVariations: [{ axis: "opsz", value: 18 }, { axis: "wght", value: 510 }] });
+  const doc = bindDocument("families", graph), writer = doc.attach("writer");
+  const set = { kind: "formatText", id: node.id, toggle: "fontFamily", input: family, start: 0, end: 1 };
+  for (const input of ["", "x\0", 1]) reject(writer, { ...set, input }, "invalid");
+  send(writer, set);
+  const run = getStyleAt(node.styleRuns, 0);
+  equal([run.fontFamily, run.fontWeight, getStyleAt(node.styleRuns, 1).fontFamily], [family, 300, undefined]);
+  send(writer, { ...set, end: 0, layer: true });
+  equal([node.fontFamily, node.fontWeight, node.italic, node.fontStyle, node.fontVariations, node.styleRuns],
+    [family, 300, true, null, [{ axis: "opsz", value: 18 }], []]);
+  send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal(node.fontStyle, "Old Italic");
+  doc.close();
+  fontManager.setHostFontCatalog([]);
+});
+
 test("named faces keep the current slant, hand-set optical size and range scope", () => {
   const family = "Named test family";
   fontManager.setHostFontCatalog([{ family, faces: [
@@ -1864,6 +1890,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 56) throw Error("incomplete session suite");
+if (passed.length !== 57) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
