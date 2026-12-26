@@ -759,13 +759,17 @@ test("workspace drop defers .fig/.pen, deduplicates media and refuses unsafe bat
     new File([png], "one.png", { type: pngType }), new File([png], "two.png", { type: pngType }),
     new File(["one"], "board.FIG"), new File(["two"], "board.pen"),
   ]);
-  const dropped = await controller.drop({ ...options, dataTransfer: dt });
+  const point = { x: -35, y: 125 };
+  const dropped = await controller.drop({ ...options, dataTransfer: dt, point });
   assert.deepEqual(dropped.deferredDocuments.map(file => file.name), ["board.FIG", "board.pen"]);
   assert.deepEqual(dropped.inserted.map(node => node.name), ["one.png"]);
+  assert.deepEqual(dropped.inserted.map(({ x, y }) => ({ x, y })), [point]);
   assert.equal(dropped.deduplicatedAssets, 1);
   assert.equal(dropped.undoGroupId, "undo:1");
   doc.undo();
   const before = doc.snapshot();
+  await assert.rejects(controller.drop({ ...options, files: [file("valid")], point: { x: NaN, y: 0 } }),
+    error("MALFORMED_PAYLOAD"));
   const onlyDocs = await controller.drop({ ...options, files: dropped.deferredDocuments });
   assert.equal(onlyDocs.undoGroupId, null);
   assert.deepEqual(onlyDocs.inserted, []);

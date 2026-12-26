@@ -156,7 +156,7 @@ export class WorkspaceTransferController {
     return operation.session.paste({ targetDoc: doc, targetPageId: pageId, pasteInPlace, signal: operation.signal });
   }
 
-  async drop({ doc, pageId, dataTransfer, files = [], focusTarget, signal }) {
+  async drop({ doc, pageId, dataTransfer, files = [], focusTarget, signal, point }) {
     if (shouldBypassCanvasTransfer(focusTarget)) return { bypassed: true, inserted: [], deferredDocuments: [] };
     const operation = this.#operation(doc, signal);
     ensureActive(operation.signal);
@@ -171,7 +171,7 @@ export class WorkspaceTransferController {
       ? await this.provider.extractDropFiles({ files: media }, { signal: operation.signal }) : media;
     ensureActive(operation.signal);
     const result = await operation.session.dropFiles({
-      targetDoc: doc, targetPageId: pageId, files: mediaFiles, signal: operation.signal,
+      targetDoc: doc, targetPageId: pageId, files: mediaFiles, signal: operation.signal, point,
     });
     return { bypassed: false, ...result, deferredDocuments };
   }

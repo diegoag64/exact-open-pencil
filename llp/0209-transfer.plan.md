@@ -47,6 +47,10 @@ copy/cut/paste, image drop and undo, field bypass, tab-close cancellation,
 and deferred design-file routing in the shipped Chromium workspace. The
 existing opener accepts FIG, not PEN.
 
+[Step 4 review follow-up](../evidence/0209.md#step-4-review-follow-up)
+checks oversized transfers, reopenable page order, and pointer-positioned
+image drops without changing the native or external-reader requirements.
+
 Next open step: connect the native workspace to the transfer controller and
 verify a nested selection with images across documents and in a compatible
 external reader. Image/icon acquisition and crop/replacement are still open.

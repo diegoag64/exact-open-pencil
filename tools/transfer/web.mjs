@@ -124,13 +124,28 @@ try {
     const dataTransfer = new DataTransfer();
     for (const { name, bytes, type } of files)
       dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], name, { type }));
-    return !element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, composed: true, cancelable: true }));
+    const { left, top } = element.getBoundingClientRect();
+    const clientX = Math.round(left + element.clientWidth / 2);
+    const clientY = Math.round(top + element.clientHeight / 2);
+    const ratio = devicePixelRatio;
+    const expected = new DOMPoint((clientX - left) * ratio, (clientY - top) * ratio)
+      .matrixTransform(element.getContext("2d").getTransform().inverse());
+    const accepted = !element.dispatchEvent(new DragEvent("drop", {
+      clientX, clientY, dataTransfer, bubbles: true, composed: true, cancelable: true,
+    }));
+    return { accepted, expected: [expected.x, expected.y] };
   }, files);
   const image = { name: "Probe.png", bytes: png, type: "image/png" };
-  assert.equal(await drop([image, image]), true);
+  const { accepted, expected } = await drop([image, image]);
+  assert.equal(accepted, true);
   const dropped = await snapshot(6);
   assert.equal(dropped.children.split(",").length, 2);
   assert.equal(dropped.undo, "Drop files");
+  const actual = await Promise.all(["X", "Y"].map(async axis =>
+    Number(await page.getByLabel(axis, { exact: true }).inputValue())));
+  assert.ok(actual.every((value, i) => Math.abs(value - expected[i]) < 0.01),
+    `Dropped at ${actual}; expected ${expected}`);
+  console.log("PASS image drop follows the pointer in canvas coordinates");
   await page.keyboard.press(mod + "+z");
   assert.equal((await snapshot(7)).children, original.children);
   await page.keyboard.press(mod + "+Shift+z");
@@ -139,17 +154,17 @@ try {
   console.log("PASS shipped Chromium canvas: clipboard HTML/text, paste/cut, image drop deduplication, one-step undo/redo, native-field bypass");
 
   const fixture = await readFile(source + "/tests/fixtures/gold-preview.fig");
-  assert.equal(await drop([{ name: "Transfer fixture.fig", bytes: fixture.toString("base64") }]), true);
+  assert.equal((await drop([{ name: "Transfer fixture.fig", bytes: fixture.toString("base64") }])).accepted, true);
   await page.locator("#workspace-tabs").getByRole("button", { name: /^Transfer fixture\.fig/ }).waitFor();
   assert.notEqual((await snapshot(0)).page, original.page);
-  assert.equal(await drop([{ name: "Transfer fixture.pen", bytes: "" }]), true);
+  assert.equal((await drop([{ name: "Transfer fixture.pen", bytes: "" }])).accepted, true);
   await page.locator('output[role="status"]').filter({ hasText: "Transfer fixture.pen" }).waitFor();
   await snapshot(0);
   assert.deepEqual(errors, []);
   console.log("PASS shipped Chromium canvas: deferred .fig opened a tab; .pen reached the FIG-only opener");
 
   await page.evaluate(() => { window.holdTransfer = true; });
-  assert.equal(await drop([image]), true);
+  assert.equal((await drop([image])).accepted, true);
   await page.waitForFunction(() => window.pendingTransfer);
   await page.getByTestId("close").click();
   assert.equal((await snapshot(8)).children, dropped.children);

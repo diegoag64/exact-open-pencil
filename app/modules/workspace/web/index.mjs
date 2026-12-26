@@ -2091,7 +2091,14 @@ class Workspace {
         const canvas = this.activeCanvas();
         const file = action === "drop" || action === "dragover";
         if (file ? !event.composedPath().includes(canvas) : root.activeElement !== canvas) return;
-        return { doc: tab, selectionIds: this.state.selection };
+        let point;
+        if (action === "drop") {
+          const pane = this.panes[this.state.activePane ?? 0];
+          const rect = canvas.getBoundingClientRect();
+          point = { x: (event.clientX - rect.left - pane.left) / pane.scale,
+            y: (event.clientY - rect.top - pane.top) / pane.scale };
+        }
+        return { doc: tab, selectionIds: this.state.selection, point };
       },
       controller: Object.fromEntries(["copy", "cut", "paste", "drop"].map(action =>
         [action, options => this.canvasTransfer(action, options)])),
@@ -3438,7 +3445,7 @@ class Workspace {
       throw failure;
     });
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -3463,7 +3470,7 @@ class Workspace {
     }
     return this.run(async () => {
       this.transferring = tab;
-      await this.applyOnce(null, { op: "transfer", action, input, transferPort: channel?.port2,
+      await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
         revision: this.state.revision, pane: this.state.activePane });
     }).finally(() => {
       this.transferring = null;

@@ -1665,7 +1665,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
 
 async function transfer(message, state) {
   if ((message.pane ?? 0) !== (tree ? leaves(tree).indexOf(view) : 0)) throw Error("Pane changed");
-  const { action, input, transferPort } = message;
+  const { action, input, point, transferPort } = message;
   const data = input && restoreWebTransfer(input);
   const provider = new BrowserTransferProvider({ clipboardData: data });
   if (transferPort) provider.writeTransfer = representations => new Promise((resolve, reject) => {
@@ -1704,7 +1704,7 @@ async function transfer(message, state) {
     } else if (action === "paste") {
       await controller.paste(options);
     } else if (action === "drop") {
-      const { deferredDocuments, inserted } = await controller.drop({ ...options, dataTransfer: data });
+      const { deferredDocuments, inserted } = await controller.drop({ ...options, dataTransfer: data, point });
       return { deferredDocuments, ...(inserted.length && { state: await projection() }) };
     } else throw Error("Unsupported transfer action");
     return { state: await projection() };
