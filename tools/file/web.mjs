@@ -18394,7 +18394,27 @@ async function labelPaintSample(browser, engine) {
       await pick.click();
       if (waitForEdit) await ready(3);
       const box = await canvas.boundingBox();
-      await tab.mouse.click(box.x + position.x + 40, box.y + position.y + 60);
+      const x = Math.floor(box.x + position.x + 40), y = Math.floor(box.y + position.y + 60);
+      const loupe = tab.locator('[data-test-id="eyedropper-loupe"]');
+      if (waitForEdit) {
+        await tab.mouse.move(x, y);
+        await loupe.waitFor();
+        assert.equal(await tab.locator('[data-test-id="eyedropper-loupe-value"]').textContent(), expected);
+        const grid = await loupe.locator("canvas").evaluate(c => {
+          const rect = c.getBoundingClientRect();
+          const pixels = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+          return [rect.x + rect.width / 2, rect.y + rect.height / 2, c.width, c.height, ...pixels.slice(160, 164)];
+        });
+        assert.deepEqual(grid.slice(0, 4), [x, y, 9, 9]);
+        const rgb = wide ? [138, 59, 62] : [255, 255, 255];
+        assert.ok(rgb.every((value, i) => Math.abs(grid[i + 4] - value) <= 2), JSON.stringify(grid));
+        assert.equal(grid[7], 255);
+        await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + "-loupe.png" });
+        await tab.mouse.move(0, 0);
+        await loupe.waitFor({ state: "hidden" });
+      }
+      await tab.mouse.click(x, y);
+      await loupe.waitFor({ state: "hidden" });
     };
     await sample("50", true);
     await ready(4);

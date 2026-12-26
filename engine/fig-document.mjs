@@ -15,7 +15,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, readPluginData } from "@open-pencil/scene-grap
 import { readShaderPaints, shaderEffectChain, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
-import { createDocumentGraph, sampleSceneColor } from "@open-pencil/core";
+import { createDocumentGraph, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { renderToBytes } from "raster-surface";
@@ -1263,15 +1263,16 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "sampleColor") {
+  if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
     if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||
         !Number.isFinite(scale) || scale < 0.02 || scale > 256) throw Error("Invalid sample point");
     // Projection has already prepared the active page. Ask Core for the
     // document pixel before the host adds selection outlines or converts it.
-    return withHeadlessExport(async (renderer, kit) => ({
-      color: withTextInkMeasurer(text => measureInk(renderer, text),
-        () => sampleSceneColor(kit, renderer, graph, page, x, y, scale))
+    return withHeadlessExport(async (renderer, kit) => withTextInkMeasurer(text => measureInk(renderer, text), () => {
+      if (message.op === "sampleLoupe")
+        return { pixels: sampleScenePixels(kit, renderer, graph, page, x, y, 9, scale)?.data ?? null };
+      return { color: sampleSceneColor(kit, renderer, graph, page, x, y, scale) };
     }));
   }
   if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {

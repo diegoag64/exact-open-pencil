@@ -163,6 +163,12 @@ button:disabled {cursor:default;color:var(--muted)}
 .paint-picker [data-test-id="color-eyedropper"] {float:right;display:grid;place-items:center;height:22px;width:26px;padding:0;margin-top:-4px}
 .paint-picker [data-test-id="color-eyedropper"][aria-pressed=true] {background:var(--surface);color:var(--panel)}
 .sample-target {position:fixed;z-index:-1;cursor:crosshair;touch-action:none}
+.sample-loupe {pointer-events:none;position:fixed;z-index:2;top:0;left:0;padding:6px;border-radius:8px;background:var(--panel);box-shadow:0 0 0 1px var(--border),0 8px 30px #0006}
+.sample-loupe canvas {display:block;width:72px;height:72px;image-rendering:pixelated;border-radius:6px}
+.sample-loupe i {position:absolute;top:6px;left:6px;width:72px;height:72px;background:linear-gradient(to right,#0002 1px,transparent 1px),linear-gradient(to bottom,#0002 1px,transparent 1px);background-size:8px 8px}
+.sample-loupe i::after {content:"";position:absolute;top:32px;left:32px;width:8px;height:8px;box-shadow:0 0 0 1px black,0 0 0 2px white}
+.sample-loupe span {display:flex;align-items:center;gap:6px;margin-top:6px;font:11px/16px monospace}
+.sample-loupe span::before {content:"";width:12px;height:12px;background:var(--sample);border-radius:2px;box-shadow:inset 0 0 0 1px #0002}
 .paint-picker div {display:flex;gap:4px;margin-top:8px}
 .paint-picker input[type="range"] {appearance:none;display:block;width:100%;height:12px;padding:0;margin:14px 0;touch-action:none;cursor:pointer;border-radius:8px;background:var(--fade,linear-gradient(to right,transparent,var(--paint))),repeating-conic-gradient(#ccc 0 25%,white 0 50%) 0/8px 8px}
 .paint-picker input[data-test-id="color-slider-hue"] {background:linear-gradient(to right,red,#ff0,#0f0,#0ff,blue,#f0f,red)}

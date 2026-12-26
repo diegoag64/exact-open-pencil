@@ -921,6 +921,9 @@ class Workspace {
             <strong></strong>
             <button type="button" data-test-id="color-eyedropper" aria-pressed="false"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6l6 6m-4-4 5-5a1.5 1.5 0 0 1 2 2l-5 5m-3-3-6 6-1 5 5-1 6-6"/></svg></button>
             <span class="sample-target" hidden></span>
+            <span class="sample-loupe" data-test-id="eyedropper-loupe" hidden aria-hidden="true">
+              <canvas width="9" height="9"></canvas><i></i><span data-test-id="eyedropper-loupe-value"></span>
+            </span>
             <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><canvas width="64" height="64" aria-hidden="true" hidden></canvas></button>
             <input type="range" min="0" max="360" data-test-id="color-slider-hue">
             <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
@@ -1178,7 +1181,14 @@ class Workspace {
     // A press on this transparent part of the popover samples the canvas
     // without light-dismiss, caret movement or selecting the sampled layer.
     let sampling;
+    const loupe = picker.querySelector(".sample-loupe");
+    const hideLoupe = () => {
+      if (sampling) sampling.hover = null;
+      target.style.cursor = "";
+      loupe.hidden = true;
+    };
     const cancelSample = () => {
+      hideLoupe();
       sampling = null;
       this.finishSampleEdit?.(true);
       this.finishSampleEdit = null;
@@ -1228,26 +1238,71 @@ class Workspace {
       event.stopPropagation();
       cancelSample();
     };
+    const currentSample = request => sampling === request && request.worker === this.worker &&
+      request.state === this.state && request.label === this.textSelection &&
+      !this.closed && !pick.disabled && picker.matches(":popover-open");
+    const sampleAt = ({ pane, worker, state }, point, op) => {
+      const rect = pane.canvas.getBoundingClientRect();
+      const x = point.clientX - rect.left, y = point.clientY - rect.top;
+      if (x < 0 || x >= rect.width || y < 0 || y >= rect.height) return;
+      return this.ask(worker, { op, page: state.page, revision: state.revision, visit: state.visit,
+        scale: pane.scale, x: (x - pane.left) / pane.scale, y: (y - pane.top) / pane.scale });
+    };
+    // At most one grid request in flight. Skip intermediate pointer moves
+    // and discard replies after leaving the canvas or committing a pick.
+    const drawLoupe = async request => {
+      if (request.ready) await request.ready;
+      if (!currentSample(request) || !request.hover || request.pending) return;
+      const point = request.hover;
+      try {
+        const result = await sampleAt(request, point, "sampleLoupe");
+        if (!currentSample(request) || !request.hover || request.pending) return;
+        if (!result?.pixels) return hideLoupe();
+        const data = new Uint8ClampedArray(result.pixels);
+        const wide = request.state.colorSpace === "display-p3";
+        const image = new ImageData(data, 9, 9, { colorSpace: wide ? "display-p3" : "srgb" });
+        loupe.firstElementChild.getContext("2d").putImageData(image, 0, 0);
+        const color = rgba255ToColor(...data.slice(4 * 40, 4 * 40 + 3));
+        const hex = colorToHexRaw(color);
+        loupe.lastElementChild.textContent = hex;
+        loupe.style.setProperty("--sample", wide ? pickerCSS(color) : "#" + hex);
+        target.style.cursor = "none";
+        loupe.hidden = false;
+      } catch {
+        if (sampling === request) hideLoupe();
+      } finally {
+        request.drawing = false;
+        if (currentSample(request) && !request.pending && request.hover && request.hover !== point)
+          scheduleLoupe(request);
+      }
+    };
+    const scheduleLoupe = request => {
+      if (request.drawing) return;
+      request.drawing = true;
+      requestAnimationFrame(() => drawLoupe(request));
+    };
+    target.onpointerleave = hideLoupe;
+    target.onpointermove = event => {
+      if (!sampling || sampling.pending) return;
+      const { clientX, clientY } = event;
+      if (sampling.hover?.clientX === clientX && sampling.hover.clientY === clientY) return;
+      sampling.hover = { clientX, clientY };
+      loupe.style.transform = "translate(" + (clientX - 42) + "px," + (clientY - 42) + "px)";
+      scheduleLoupe(sampling);
+    };
     target.onpointerdown = async event => {
       event.preventDefault();
       if (event.button || !sampling || sampling.pending) return;
       const request = sampling;
       request.pending = true;
+      hideLoupe();
       if (request.ready) await request.ready;
       if (sampling !== request) return;
-      const { pane, worker, state, label } = request;
-      const current = () => sampling === request && worker === this.worker && state === this.state &&
-        label === this.textSelection && !this.closed && !pick.disabled && picker.matches(":popover-open");
-      if (!current()) return cancelSample();
-      const rect = pane.canvas.getBoundingClientRect();
-      const x = event.clientX - rect.left, y = event.clientY - rect.top;
-      if (x < 0 || x >= rect.width || y < 0 || y >= rect.height) return cancelSample();
+      if (!currentSample(request)) return cancelSample();
       try {
-        const { color } = await this.ask(worker, { op: "sampleColor", page: state.page,
-          revision: state.revision, visit: state.visit, scale: pane.scale,
-          x: (x - pane.left) / pane.scale, y: (y - pane.top) / pane.scale });
-        if (color && current() && this.shownPaint)
-          applyStyle("decorationColor", { ...color, a: this.shownPaint.a }, pick);
+        const result = await sampleAt(request, event, "sampleColor");
+        if (result?.color && currentSample(request) && this.shownPaint)
+          applyStyle("decorationColor", { ...result.color, a: this.shownPaint.a }, pick);
       } catch {
         // The document may have advanced before the sample reached the worker.
       } finally {
