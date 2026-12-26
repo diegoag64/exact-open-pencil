@@ -512,6 +512,30 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("line height mode fixes automatic pixels and restores Auto on a range", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontSize: 16, textAutoResize: "NONE",
+    styleRuns: [{ start: 1, length: 1, style: { fontSize: 24 } }] });
+  const doc = bindDocument("mode", graph), writer = doc.attach("writer");
+  const mode = (input, start = 0, end = 0) => ({ kind: "formatText", id: node.id, toggle: "lineHeightMode", input, start, end });
+  reject(writer, mode("BAD"), "invalid");
+  send(writer, mode("FIXED", 1, 2));
+  const second = () => getStyleAt(node.styleRuns, 1);
+  equal(second().lineHeight, { value: 29, unit: "PIXELS" });
+  send(writer, { ...mode("FIXED"), layer: true });
+  equal(node.lineHeight, { value: 19, unit: "PIXELS" });
+  equal(second().lineHeight.value, 29);
+  equal(send(writer, mode("FIXED")).revision, 2);
+  send(writer, mode("AUTO", 1, 2));
+  equal(second().lineHeight, null);
+  equal(node.lineHeight.value, 19);
+  send(writer, undo);
+  equal(second().lineHeight.value, 29);
+  send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  doc.close();
+});
+
 test("line height and letter spacing retain units on ranges and layers", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontSize: 16, textAutoResize: "NONE" });
@@ -1785,6 +1809,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 53) throw Error("incomplete session suite");
+if (passed.length !== 54) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

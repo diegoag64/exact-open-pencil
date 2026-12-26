@@ -64,6 +64,7 @@ export function figureProperties(features, available) {
 }
 
 const panelChoices = new Map([
+  ["lineHeightMode", ["AUTO", "FIXED"]],
   ["numberStyle", Object.keys(NUMBER_STYLE_FEATURES)],
   ["numberPosition", ["NORMAL", "SUPS", "SUBS"]],
   ...commonFeatures.map(tag => [tag, [true, false]]),
@@ -219,7 +220,19 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
-    if (featureToggle(toggle) || toggle === "numberStyle" || toggle === "numberPosition") {
+    const heightMode = toggle === "lineHeightMode";
+    if (heightMode) {
+      const offset = start === end ? 0 : start;
+      const [shown] = characterStyles(node, offset, offset + 1);
+      const bindings = start === end ? node.boundVariables : shown.boundVariables;
+      if (input === "FIXED" && (shown.lineHeight || bindings.lineHeight)) return null;
+      patch = { lineHeight: input === "AUTO" ? null :
+        { value: Math.round((shown.fontSize || 14) * 1.2), unit: "PIXELS" } };
+      // LineHeightField sets the base directly for mode changes. Only
+      // the numeric field asks layerChanges to replace every override.
+      layer = false;
+      toggle = "lineHeight";
+    } else if (featureToggle(toggle) || toggle === "numberStyle" || toggle === "numberPosition") {
       const offset = start === end ? 0 : start;
       const [shown] = characterStyles(node, offset, offset + 1);
       const changes = toggle === "numberStyle" ? numberStyleChanges(input)
@@ -248,7 +261,7 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
     else patch = { textCase: input };
     if (toggle === "fontSize" || isTextLength(toggle)) {
       const { state: binding } = numberBinding(graph, node, start, end, toggle);
-      if (binding === "unresolved") return null;
+      if (binding === "unresolved" && !heightMode) return null;
       if (binding !== "unbound") {
         if (start !== end) {
           const { styleRuns } = rangeBindingChanges(graph, node, start, end, toggle, null);
@@ -717,11 +730,13 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (boxTitles.has(intent.toggle)) title = boxTitles.get(intent.toggle);
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";
-        if ((intent.toggle === "fontSize" || isTextLength(intent.toggle)) && content.boundVariables) {
+        if (intent.toggle === "lineHeightMode")
+          title = intent.input === "AUTO" ? "Use automatic line height" : "Set line height";
+        if (content.boundVariables && (intent.toggle === "fontSize" || isTextLength(intent.toggle) || intent.toggle === "lineHeightMode")) {
           // Let Core also record instance claims and refresh bound layouts.
           const { boundVariables, variableBindingScales, ...changes } = content;
           history.runBatch(title, () => {
-            editor.unbindVariable(id, intent.toggle);
+            editor.unbindVariable(id, intent.toggle === "lineHeightMode" ? "lineHeight" : intent.toggle);
             editor.updateNodeWithUndo(id, changes, title);
           });
         } else editor.updateNodeWithUndo(id, content, title);
