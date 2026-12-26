@@ -19667,7 +19667,15 @@ async function labelTextLengths(browser, engine) {
     await tab.getByTestId("undo").click();
     await ready(5);
     assert.notEqual(await tracking.inputValue(), "2px");
-    console.log(engine, "range tracking, typed unit step, relative percent line height and Undo");
+    // The first character still shows zero. Explicit entry clears the
+    // negative range override even when the final number matches zero.
+    await enter(tracking, "1-1", 6);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.press("Shift+ArrowLeft");
+    await tab.waitForFunction(el => el.value === "0%" || el.value === "0px", await tracking.elementHandle());
+    console.log(engine, "range tracking, typed unit step, relative percent height, Undo and same-value reset");
   });
 }
 

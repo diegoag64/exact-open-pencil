@@ -1690,7 +1690,7 @@ class Workspace {
         const style = this.textSelection?.caseStyle ?? this.state;
         const current = field.lengthValue ?? (lines ? 1 : size || length || spacing ? 0 : Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100);
         const mixed = field.dataset.binding === "mixed" || (spacing && field.lengthValue == null);
-        this.styleDraft = { field, key, current, max, mixed, bound: field.dataset.binding === "bound", unit: field.lengthUnit, automatic: field.automatic, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        this.styleDraft = { field, key, current, max, mixed, unit: field.lengthUnit, id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.value = mixed ? "" : String(current);
         field.select();
       };
@@ -1734,7 +1734,7 @@ class Workspace {
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
-            if (draft.mixed || draft.bound || draft.automatic || parsed.suffix || value !== draft.current || field.lengthValue == null)
+            if (length || size || draft.mixed || value !== draft.current || field.lengthValue == null)
               draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget);
           }
           this.inspectTypography();
