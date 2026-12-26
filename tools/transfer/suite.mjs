@@ -528,6 +528,22 @@ test("macOS UTI mapping, Sketch decode and permission use the injected pasteboar
   await refused(session, document(), "PERMISSION_DENIED");
 });
 
+test("macOS paste skips Sketch when no decoder is available", async () => {
+  for (const uti of ["com.bohemiancoding.sketch.v3", "com.bohemiancoding.sketch.v2"]) {
+    const pasteboard = {
+      readTypes: () => ({ types: [uti, "public.utf8-plain-text"] }),
+      read(type) {
+        assert.equal(type, "public.utf8-plain-text");
+        return "fallback";
+      },
+    };
+    const session = new TransferSession({ provider: new MacOSTransferProvider({ pasteboard }) });
+    const pasted = await pasteInto(session, document());
+    assert.equal(pasted.flavor, "text");
+    assert.equal(pasted.inserted[0].text, "fallback");
+  }
+});
+
 if (process.platform === "darwin") {
   test("background named NSPasteboard round-trip, fallback, size bound and cleanup", async () => {
     const pasteboard = createNamedMacOSPasteboard();

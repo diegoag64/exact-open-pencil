@@ -233,8 +233,8 @@ export class BrowserTransferProvider extends HostTransferProvider {
 }
 
 const macTypes = new Map([
-  ["public.html", htmlType], ["com.bohemiancoding.sketch.v3", "com.bohemiancoding.sketch.v3"],
-  ["com.bohemiancoding.sketch.v2", "com.bohemiancoding.sketch.v2"], ["public.svg-image", svgType],
+  ["public.html", htmlType], ["com.bohemiancoding.sketch.v3", "sketch-macos"],
+  ["com.bohemiancoding.sketch.v2", "sketch-macos"], ["public.svg-image", svgType],
   ...images.map(type => ["public." + type.split("/")[1], type]),
   ["com.compuserve.gif", "image/gif"], ["org.webmproject.webp", "image/webp"],
   ["public.file-url", "files"], ["public.utf8-plain-text", textType],
@@ -267,6 +267,7 @@ export class MacOSTransferProvider extends HostTransferProvider {
     const entries = types.flatMap(uti => {
       const type = macTypes.get(uti);
       if (!type || (type === "files" && !this.pasteboard.readFiles)) return [];
+      if (type === "sketch-macos" && typeof this.decodeSketch !== "function") return [];
       const read = (maxBytes, signal) => {
         const options = { maxBytes, signal, changeCount };
         return type === "files" ? this.pasteboard.readFiles(options) : this.pasteboard.read(uti, options);
