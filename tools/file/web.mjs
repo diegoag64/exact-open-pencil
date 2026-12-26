@@ -16938,7 +16938,7 @@ async function labelTripleClickPendingUndo(browser, engine) {
   });
 }
 
-async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false) {
+async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false, selectLast = false, noChange = false) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     await canvas.click({ position: await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
@@ -16951,20 +16951,25 @@ async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false) {
     await input.press("ArrowLeft");
     await input.evaluate(el => el.select());
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 7]);
-    await tab.evaluate(() => {
+    await tab.evaluate(noChange => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function(message, ...args) {
+        if (noChange && message.intent?.toggle === "italic") {
+          Worker.prototype.postMessage = post;
+          message.intent.toggle = "outdent";
+        }
         if (message.intent?.toggle !== "underline") return post.call(this, message, ...args);
-        Worker.prototype.postMessage = post;
+        if (!noChange) Worker.prototype.postMessage = post;
         window.releaseFormat = () => post.call(this, message, ...args);
       };
-    });
+    }, noChange);
     await tab.keyboard.press("ControlOrMeta+u");
     await tab.waitForFunction(() => !!window.releaseFormat);
     await tab.keyboard.type("X");
-    for (const key of ["ControlOrMeta+i", "ControlOrMeta+z", "ControlOrMeta+z"])
-      await tab.keyboard.press(key);
+    for (const key of ["ControlOrMeta+i", "ControlOrMeta+z"]) await tab.keyboard.press(key);
+    if (!noChange) await tab.keyboard.press("ControlOrMeta+z");
     if (typeAfterUndo) {
+      if (selectLast) await tab.keyboard.press("Shift+ArrowLeft");
       await tab.keyboard.type("Z");
       await tab.keyboard.press("Escape");
     }
@@ -16980,10 +16985,12 @@ async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false) {
         return style?.textDecoration ?? node.textDecoration;
       })];
     });
-    assert.deepEqual(content, [typeAfterUndo ? "AB testZ" : "AB test", false, Array(typeAfterUndo ? 8 : 7).fill("UNDERLINE")]);
-    assert.equal(await settled.getAttribute("data-revision"), typeAfterUndo ? "6" : "5");
+    const expected = selectLast ? "AB tesZ" : typeAfterUndo ? "AB testZ" : "AB test";
+    assert.deepEqual(content, [expected, false, Array(expected.length).fill("UNDERLINE")]);
+    assert.equal(await settled.getAttribute("data-revision"), noChange ? "4" : typeAfterUndo ? "6" : "5");
     await tab.screenshot({ path: capture + "/" + engine + "-queued-typing-undo.png" });
-    console.log(engine, typeAfterUndo ? "typing after two queued Undos builds on restored text" :
+    console.log(engine, selectLast ? "Shift+Left after queued Undo replaces only the restored last character" :
+      typeAfterUndo ? "typing after two queued Undos builds on restored text" :
       "two queued Undos restore underlined AB test");
   });
 }
@@ -22615,8 +22622,10 @@ async function labelBoxOptions(browser, engine) {
     await tab.keyboard.press("ControlOrMeta+z");
     await input.evaluate(el => el.setSelectionRange(1, 2, "forward"));
     await tab.keyboard.press("Shift+ArrowLeft");
-    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3],
-      "queued Undo must not cross the typing commit and reverse RTL");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2],
+      "the caret must wait for queued Undo to restore the text");
+    await tab.keyboard.type("Z");
+    await tab.keyboard.press("Escape");
     await tab.evaluate(() => window.directionReply());
     await tab.waitForFunction(() => !!window.undoReply);
     await tab.evaluate(() => {
@@ -22626,7 +22635,11 @@ async function labelBoxOptions(browser, engine) {
     });
     await tab.waitForFunction(() => !!window.undoReply);
     await tab.evaluate(() => window.undoReply());
-    await check(12, "RTL", "CAP_HEIGHT");
+    await check(13, "RTL", "CAP_HEIGHT");
+    assert.equal(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    }), "AZtest", "movement on the restored text must still use RTL");
     console.log(engine, "direction, RTL range movement, cap height and Undo");
   });
 }
@@ -25513,6 +25526,8 @@ async function paintOverlap(browser, engine) {
   await labelRedoPendingFormat(browser, engine);
   await labelQueuedTypingUndo(browser, engine);
   await labelQueuedTypingUndo(browser, engine, true);
+  await labelQueuedTypingUndo(browser, engine, true, true);
+  await labelQueuedTypingUndo(browser, engine, true, true, true);
   await labelEscapeFormatUndo(browser, engine);
   await labelEscapeFormatUndo(browser, engine, true);
   await labelEscapeFormatUndo(browser, engine, false, true);

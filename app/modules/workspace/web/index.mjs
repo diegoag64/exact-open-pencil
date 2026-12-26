@@ -2649,8 +2649,11 @@ class Workspace {
         beginLabelRange(selection);
         const pending = selection.point;
         if (pending?.history && !pending.edits.length && !motion) {
-          this.moveLabelCaret(selection, left, extend);
-          return;
+          const { direction, restoresText } = this.queuedLabelHistory(selection);
+          if (!restoresText) {
+            this.moveLabelCaret(selection, left, extend, direction);
+            return;
+          }
         }
         if (pending) pending.edits.push(motion ? { motion, extend } : { left, extend });
         else if (motion) selection.point = { motion, extend, edits: [] };
@@ -2690,9 +2693,10 @@ class Workspace {
   labelDirection(label) {
     return (this.state?.textTarget === label.id ? this.state.textDirection : label.direction) ?? "AUTO";
   }
-  queuedLabelDirection(label) {
+  queuedLabelHistory(label) {
     let direction = this.labelDirection(label);
-    if (!label.formats) return direction;
+    let restoresText = false;
+    if (!label.formats) return { direction, restoresText };
     const { undo, redo } = label.formatHistory;
     const history = { undo: undo.slice(), redo: redo.slice() };
     const pending = new Set(label.rich?.steps);
@@ -2701,14 +2705,17 @@ class Workspace {
       if (!action) continue;
       if (action.steps?.filter(step => pending.delete(step)).length) {
         if (!action.history) history.undo.length = 0;
-        history.undo.push({ direction });
+        history.undo.push({ direction, typing: true });
         history.redo.length = 0;
       }
       if (action.history) {
         const stack = history[action.history];
-        if (stack.length) {
-          history[action.history === "undo" ? "redo" : "undo"].push({ direction });
-          direction = stack.pop().direction;
+        // An unacknowledged format can be a no-op, exposing an earlier typing entry.
+        restoresText ||= stack.some(entry => entry.typing);
+        const entry = stack.pop();
+        if (entry) {
+          history[action.history === "undo" ? "redo" : "undo"].push({ ...entry, direction });
+          direction = entry.direction;
         }
         continue;
       }
@@ -2718,14 +2725,14 @@ class Workspace {
         if (action.toggle === "textDirection") direction = action.input;
       }
     }
-    return direction;
+    return { direction, restoresText };
   }
-  moveLabelCaret(selection, left, extend) {
+  moveLabelCaret(selection, left, extend, direction = this.queuedLabelHistory(selection).direction) {
     const { input } = selection;
     const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
     const reverse = selectionDirection === "backward";
     const cursor = reverse ? start : end;
-    const forward = left === (resolveTextDirection(this.queuedLabelDirection(selection), value) === "RTL");
+    const forward = left === (resolveTextDirection(direction, value) === "RTL");
     const next = !extend && start !== end ? (left ? start : end)
       : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
     const anchor = extend ? (reverse ? end : start) : next;
