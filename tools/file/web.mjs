@@ -24099,10 +24099,32 @@ async function paintLostWave(browser, engine) {
 }
 
 async function paintPendingWave(browser, engine) {
+  const install = () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.shaderEvents = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          if (event.data?.progress?.phase === "drawing-shaders" || event.data?.procedural)
+            window.shaderEvents.push(event.data.progress?.phase ?? "render");
+          if (!event.data?.procedural?.input) return;
+          event.stopImmediatePropagation();
+          window.pendingWave = event.ports[0];
+          window.failPendingWave = () => this.dispatchEvent(new MessageEvent("message", {
+            data: { error: "Test page preparation failed" },
+          }));
+        });
+      }
+    };
+  };
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
-    if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped pending wave without GPU interface");
     const worker = tab.workers()[0];
     const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+    const board = tab.locator("[data-page][aria-busy]");
+    await tab.waitForTimeout(200);
+    assert.deepEqual(await tab.evaluate(() => window.shaderEvents), [], engine + " background shader work");
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " phase before page navigation");
     await canvas.press("PageDown");
     await tab.waitForFunction(() => !!window.pendingWave);
     // Like Core's delayed rasterizer, keep the drawing in progress
@@ -24112,6 +24134,10 @@ async function paintPendingWave(browser, engine) {
       [node.getAttribute("data-page"), node.getAttribute("aria-busy")]);
     console.log(engine, "pending wave", pending, pages);
     assert.deepEqual(pending, [pages[0], "true"], engine + " page settled before wave reply");
+    const phase = await board.getAttribute("data-phase");
+    console.log(engine, "pending wave phase", phase);
+    assert.equal(phase, "drawing-shaders", engine + " missing drawing-shaders phase");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-page-pending.png" });
     const reply = await tab.evaluate(() => {
       const surface = document.createElement("canvas");
       surface.width = 80;
@@ -24125,6 +24151,7 @@ async function paintPendingWave(browser, engine) {
       return [...bytes];
     });
     await tab.locator('[data-page="' + pages[1] + '"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " stale phase after navigation");
     const stored = await worker.evaluate(page => {
       const graph = self.viewportTestGraph();
       const card = graph.getChildren(page).find(node => node.effects.length);
@@ -24134,18 +24161,25 @@ async function paintPendingWave(browser, engine) {
     const samples = (await shaderSamples(canvas)).slice(0, 2);
     console.log(engine, "settled wave", stored.length, JSON.stringify(samples));
     assert.deepEqual(samples, Array(2).fill([0, 0, 255, 255]));
-  }, { install: () => {
-    window.Worker = class extends Worker {
-      constructor(...args) {
-        super(...args);
-        this.addEventListener("message", event => {
-          if (!event.data?.procedural?.input) return;
-          event.stopImmediatePropagation();
-          window.pendingWave = event.ports[0];
-        });
-      }
-    };
-  } });
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-page-settled.png" });
+
+    await tab.evaluate(() => { window.shaderEvents.length = 0; });
+    await canvas.press("PageUp");
+    await tab.locator('[data-page="' + pages[0] + '"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.shaderEvents), [], engine + " shader work on a plain page");
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " phase on a plain page");
+  }, { install });
+  await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
+    const board = tab.locator("[data-page][aria-busy]");
+    const start = await board.getAttribute("data-page");
+    await canvas.press("PageDown");
+    await tab.waitForFunction(() => !!window.pendingWave);
+    assert.equal(await board.getAttribute("data-phase"), "drawing-shaders");
+    await tab.evaluate(() => window.failPendingWave());
+    await tab.locator('[data-page="' + start + '"][aria-busy="false"]').waitFor();
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " stale phase after request error");
+    console.log(engine, "failed page request cleared shader phase");
+  }, { install });
 }
 
 async function paintPathClip(browser, engine) {
