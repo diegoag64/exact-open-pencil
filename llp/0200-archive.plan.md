@@ -29,6 +29,8 @@ Reproduce the [schema case](../evidence/README.md#heavy-source-checks-and-one-co
 
 [Six-file results and reproduction](../evidence/0200/README.md) cover first-page renames, lazy population, raw retained records, schema extension and failure controls. The port keeps the pinned Core reader, writer and dependency closure. The browser and macOS hosts share the archive adapter. UI page navigation remains in 0201 and persistent recovery in 0202.
 
-[Layer hyperlinks](../evidence/0206.md#keep-a-removed-layer-link-out-of-the-saved-fig) checks removal across a retained archive patch while preserving unrelated fields.
+[Layer hyperlinks](../evidence/0206.md#keep-a-removed-layer-link-out-of-the-saved-fig) checks removal and typing into an empty linked label across a retained archive patch while preserving unrelated fields.
+
+On Linux x86-64, `python3 tools/parity/scratch.py run python3 tools/file.py` stopped before the web checks because the pinned Exact SDK checkout `157af20c` was absent. Prepare that revision and its release CLI, then rerun the web file check.
 
 [Edits on pages loaded after the first edit](../evidence/0200/README.md#edits-on-pages-loaded-after-the-first-edit) keeps unknown and untouched fields on the edited layers ([#46](https://github.com/diegoag64/exact-open-pencil/issues/46)).

@@ -242,8 +242,7 @@ function interceptPatches(graph, written) {
       for (const field of patch.fields ?? []) {
         if (!field.set.textData) continue;
         const original = before?.get(guidToString(field.guid));
-        if (original?.type === "TEXT" && original.styleRuns.some(run => run.style.hyperlink))
-          field.unset.push("hyperlink");
+        if (original?.type === "TEXT") field.unset.push("hyperlink");
       }
       return archive.patch(patch, input);
     },
@@ -275,10 +274,18 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   });
   const written = new Set();
   interceptPatches(graph, written);
-  // Like Core's resize tool, retire the original FIG box when its
-  // center changes. All writers must compute the new transform pivot,
-  // including whole records for pages loaded after the first edit.
   graph.emitter.on("node:updated", (id, changes) => {
+    if ("textTruncation" in changes && changes.derivedTextGlyphs === null && !("source" in changes)) {
+      const node = graph.getNode(id);
+      if (node?.type === "TEXT" && "derivedTextData" in node.source.fig.rawNodeFields) {
+        const fields = { ...node.source.fig.rawNodeFields };
+        delete fields.derivedTextData;
+        node.source.fig.rawNodeFields = fields;
+      }
+    }
+    // Like Core's resize tool, retire the original FIG box when its
+    // center changes. All writers must compute the new transform pivot,
+    // including whole records for pages loaded after the first edit.
     if (!("width" in changes || "height" in changes || "strokeGeometry" in changes)) return;
     const node = graph.getNode(id);
     if (node?.type !== "TEXT" || graph.getNode(node.parentId)?.type !== "CANVAS") return;

@@ -17,6 +17,7 @@ import {
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 
 const uuid = () => crypto.randomUUID();
@@ -257,6 +258,12 @@ export function lengthProperties(graph, node, start, end, shown) {
   return result;
 }
 
+function layerStyleChanges(graph, node, patch) {
+  const changes = layerTextStyleChanges(node, patch);
+  if (!("fontSize" in patch) || !changes.styleRuns) return changes;
+  return { ...changes, ...resolvedRunBindings(graph, { ...node, ...changes }) };
+}
+
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }, graph) {
@@ -279,8 +286,12 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
       return isEqual(node.textParagraphs, textParagraphs) ? null : { textParagraphs };
     }
     // Box properties apply to the whole layer even when text is selected.
-    if (boxTitles.has(toggle))
-      return node[toggle] === input ? null : { [toggle]: input };
+    if (boxTitles.has(toggle)) {
+      if (node[toggle] === input) return null;
+      if (toggle === "textTruncation")
+        return { textTruncation: input, derivedTextGlyphs: null, derivedLayout: null, textPicture: null };
+      return { [toggle]: input };
+    }
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
@@ -355,13 +366,13 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
         delete variableBindingScales[toggle];
         // Match the provider's detach before Core drops redundant overrides.
         const detached = { boundVariables, variableBindingScales };
-        return { ...detached, ...(layer ? layerTextStyleChanges({ ...node, ...detached }, patch) : patch) };
+        return { ...detached, ...(layer ? layerStyleChanges(graph, { ...node, ...detached }, patch) : patch) };
       }
     }
     // An inspector change on a closed layer clears overrides for that field.
     // During editing a caret changes the base, leaving ranges intact.
     const changes = start === end
-      ? (layer ? layerTextStyleChanges(node, patch) : patch)
+      ? (layer ? layerStyleChanges(graph, node, patch) : patch)
       : { styleRuns: styleRunsWithPatch(node, start, end, patch) };
     return Object.keys(changes).some(key => !isEqual(node[key], changes[key])) ? changes : null;
   }

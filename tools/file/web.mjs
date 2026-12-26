@@ -14593,6 +14593,59 @@ async function paintRetry(browser, engine) {
   }
 }
 
+async function paintRetryOutlined(browser, engine) {
+  const fixture = "retry-outlined", saved = engine + "-" + fixture + "-saved";
+  const price = tab => tab.workers()[0].evaluate(() => {
+    const graph = self.viewportTestGraph();
+    const node = [...graph.getAllNodes()].find(node => node.name === "Outlined price");
+    return { height: node.source.fig.rawSize.y, edited: node.source.editedFields };
+  });
+  await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
+    const drawn = await tab.workers()[0].evaluate(async () => {
+      const graph = self.viewportTestGraph();
+      const wave = [...graph.getAllNodes()].find(node => node.name === "Wave");
+      const bytes = graph.images.get(self.testShaderOfEffect(wave, wave.effects[0]).image);
+      const bitmap = await createImageBitmap(new Blob([bytes]));
+      try { return [bitmap.width, bitmap.height]; }
+      finally { bitmap.close(); }
+    });
+    assert.deepEqual(drawn, [80, 80], engine + " stored a new effect frame");
+    await canvas.press("PageDown");
+    await tab.locator("#page").filter({ hasText: "Bold" }).waitFor();
+    await tab.locator('[aria-busy="false"][data-page]').waitFor();
+    assert.deepEqual(await price(tab), { height: 57, edited: [] }, engine + " outlined price after another weight loads");
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
+  }, { install: () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const request = event.data?.procedural;
+          if (!request?.input) return;
+          event.stopImmediatePropagation();
+          const canvas = document.createElement("canvas");
+          canvas.width = request.width;
+          canvas.height = request.height;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "blue";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          event.ports[0].postMessage(Uint8Array.from(atob(canvas.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
+        });
+      }
+    };
+  } });
+  await withPaintFixture(browser, engine, saved, async (_canvas, tab) => {
+    assert.deepEqual(await price(tab), { height: 57, edited: [] }, engine + " reopened outlined price");
+  }, { disableGPU: true });
+}
+
 // Effects run in order with their default settings.
 async function paintFillKinds(browser, engine) {
   let name = "fills", first;
@@ -17799,13 +17852,14 @@ async function replaceLabel(browser, engine, preview = false) {
     const skewGrow = preview ? [] : [...await readFile(capture + "/overlap-grow-skew.fig")];
     const turnedGrow = preview ? [] : [...await readFile(capture + "/overlap-grow-turned.fig")];
     const grow = preview ? [] : [...await readFile(capture + "/overlap-grow.fig")];
-    const boundSize = preview ? [] : [...await readFile(capture + "/overlap-bound-size.fig")];
+    const boundSizes = preview ? [] : await Promise.all(["bound-size", "mixed-height"].map(async name =>
+      [...await readFile(capture + "/overlap-" + name + ".fig")]));
     const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
     const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
     const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, turnedGrow, skewGrow, wide, mirrored, boundSize, narrow, mixed: samples, truncated }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, turnedGrow, skewGrow, wide, mirrored, boundSizes, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17976,7 +18030,7 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(listed, listAgain.images.find(i => i.id === mixed))) throw Error("Reopened bullets changed");
         worker.terminate();
         start();
-        {
+        for (const boundSize of boundSizes) {
           const bound = await ask({ op: "open", name: "Bound.fig", data: new Uint8Array(boundSize).buffer });
           const boundId = bound.rows.find(row => row.name === "Bound").id;
           const selectBound = () => ask({ intent: { kind: "select", ids: [boundId] } });
@@ -17990,7 +18044,9 @@ async function replaceLabel(browser, engine, preview = false) {
             throw Error("Bound size detach");
           const restored = await ask({ intent: { kind: "undo" } });
           if (restored.sizeBinding !== "bound" || !same(boundInk(bound), boundInk(restored))) throw Error("Undo size detach");
-          await ask({ intent: { kind: "redo" } });
+          const redone = await ask({ intent: { kind: "redo" } });
+          if (redone.sizeBinding !== "unbound" || redone.fontSize !== 24 || !same(boundInk(detached), boundInk(redone)))
+            throw Error("Redo size detach");
           const detachedFile = await ask({ op: "save" });
           await ask({ op: "ack", written: true });
           worker.terminate();
@@ -18550,7 +18606,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, grow, turnedGrow, skewGrow, wide, mirrored, boundSize, narrow, mixed, truncated });
+    }, { data: [...bytes], preview, runs, tasks, grow, turnedGrow, skewGrow, wide, mirrored, boundSizes, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
@@ -23595,6 +23651,7 @@ async function paintOverlap(browser, engine) {
   await paintBoxes(browser, engine);
   await paintWording(browser, engine);
   await paintRetry(browser, engine);
+  await paintRetryOutlined(browser, engine);
   await paintFaces(browser, engine);
   await paintFaces(browser, engine, "axes");
   await paintFaces(browser, engine, "features");
