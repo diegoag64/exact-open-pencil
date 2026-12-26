@@ -188,7 +188,8 @@ export function sizeBinding(graph, node, start, end) {
 }
 
 export function lengthProperties(graph, node, start, end, shown) {
-  const result = {};
+  const bindings = start === end ? node.boundVariables : shown.boundVariables;
+  const result = { lineHeightMode: shown.lineHeight || bindings.lineHeight ? "FIXED" : "AUTO" };
   for (const key of ["lineHeight", "letterSpacing"]) {
     const { state, value } = numberBinding(graph, node, start, end, key);
     result[key + "Binding"] = state;
@@ -221,11 +222,14 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
     // underline shortcut below instead tests the entire selected range.
     let patch;
     const heightMode = toggle === "lineHeightMode";
+    let detach = !heightMode;
     if (heightMode) {
       const offset = start === end ? 0 : start;
       const [shown] = characterStyles(node, offset, offset + 1);
       const bindings = start === end ? node.boundVariables : shown.boundVariables;
       if (input === "FIXED" && (shown.lineHeight || bindings.lineHeight)) return null;
+      // The mode menu only unbinds when Auto replaces a displayed binding.
+      detach = input === "AUTO" && !!bindings.lineHeight;
       patch = { lineHeight: input === "AUTO" ? null :
         { value: Math.round((shown.fontSize || 14) * 1.2), unit: "PIXELS" } };
       // LineHeightField sets the base directly for mode changes. Only
@@ -259,7 +263,7 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
     else if (isTextLength(toggle)) patch = { [toggle]: { value: input.value, unit: input.unit } };
     else if (toggle === "fontSize" || underlineLengths.has(toggle)) patch = { [toggle]: input };
     else patch = { textCase: input };
-    if (toggle === "fontSize" || isTextLength(toggle)) {
+    if (detach && (toggle === "fontSize" || isTextLength(toggle))) {
       const { state: binding } = numberBinding(graph, node, start, end, toggle);
       if (binding === "unresolved" && !heightMode) return null;
       if (binding !== "unbound") {

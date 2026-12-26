@@ -1433,7 +1433,8 @@ async function caretPoints(graph, page, labels, name, positions) {
     description: "", hiddenFromPublishing: false });
   graph.createNode("TEXT", page, { name: "Bound", text: "Sample", x: 20, y: 10, width: 460, height: 140,
     textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32, fontWeight: 400, fills: [ink(0, 0, 0)],
-    boundVariables: { fontSize: id } });
+    boundVariables: { fontSize: id },
+    styleRuns: [{ start: 5, length: 1, style: { boundVariables: { fontSize: id, lineHeight: id } } }] });
   await Bun.write(path + "-bound-size.fig", (await figFormat.writeDocument(graph)).data);
 }
 

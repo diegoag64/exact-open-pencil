@@ -4388,8 +4388,7 @@ class Workspace {
     this.maxLines.parentElement.hidden = this.boxMenus[2].value !== "ENDING";
     this.maxLines.lengthValue = pending("maxLines") ?? style.maxLines;
     if (this.styleDraft?.field !== this.maxLines) this.maxLines.value = String(this.maxLines.lengthValue ?? 1);
-    this.heightMode.value = pending("lineHeightMode") ??
-      (!style.lineHeight && style.lineHeightBinding === "unbound" ? "AUTO" : "FIXED");
+    this.heightMode.value = pending("lineHeightMode") ?? style.lineHeightMode;
     for (const field of [this.fontSize, ...this.textLengthInputs, ...this.spacingInputs]) {
       const key = field.dataset.property;
       field.lengthValue = pending(key) ?? style[key];

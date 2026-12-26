@@ -2,7 +2,7 @@ import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-ch
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { bindDocument, decorationColor, figureProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, figureProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { receive } from "../../engine/projection.mjs";
 
 const passed = [];
@@ -518,6 +518,18 @@ test("line height mode fixes automatic pixels and restores Auto on a range", () 
     styleRuns: [{ start: 1, length: 1, style: { fontSize: 24 } }] });
   const doc = bindDocument("mode", graph), writer = doc.attach("writer");
   const mode = (input, start = 0, end = 0) => ({ kind: "formatText", id: node.id, toggle: "lineHeightMode", input, start, end });
+  const mixed = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontSize: 16,
+    styleRuns: [{ start: 1, length: 1, style: { boundVariables: { lineHeight: "height" } } }] });
+  const display = lengthProperties(graph, mixed, 0, 2, mixed);
+  equal([display.lineHeightMode, display.lineHeightBinding], ["AUTO", "mixed"]);
+  const fix = { ...mode("FIXED", 0, 2), id: mixed.id };
+  send(writer, fix);
+  equal(getStyleAt(mixed.styleRuns, 1).boundVariables.lineHeight, "height");
+  send(writer, { ...fix, input: "AUTO" });
+  equal(getStyleAt(mixed.styleRuns, 1).boundVariables.lineHeight, "height");
+  send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal(getStyleAt(mixed.styleRuns, 1).boundVariables.lineHeight, "height");
   reject(writer, mode("BAD"), "invalid");
   send(writer, mode("FIXED", 1, 2));
   const second = () => getStyleAt(node.styleRuns, 1);
@@ -525,7 +537,7 @@ test("line height mode fixes automatic pixels and restores Auto on a range", () 
   send(writer, { ...mode("FIXED"), layer: true });
   equal(node.lineHeight, { value: 19, unit: "PIXELS" });
   equal(second().lineHeight.value, 29);
-  equal(send(writer, mode("FIXED")).revision, 2);
+  equal(send(writer, mode("FIXED")).revision, 6);
   send(writer, mode("AUTO", 1, 2));
   equal(second().lineHeight, null);
   equal(node.lineHeight.value, 19);

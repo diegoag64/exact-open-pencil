@@ -19564,7 +19564,15 @@ async function labelBoundSize(browser, engine) {
     await tab.keyboard.press("Enter");
     await ready(4);
     await tab.waitForFunction(el => el.value === "33", await size.elementHandle());
-    console.log(engine, "bound size cancel, same-value detach, Undo and mixed range stepping");
+    const height = tab.getByRole("textbox", { name: "Line height", exact: true });
+    const mode = tab.getByRole("combobox", { name: "Line height mode", exact: true });
+    await tab.waitForFunction(el => el.dataset.binding === "mixed", await height.elementHandle());
+    assert.equal(await mode.inputValue(), "AUTO");
+    await mode.selectOption("FIXED");
+    await ready(5);
+    await tab.waitForFunction(el => el.value === "FIXED", await mode.elementHandle());
+    assert.equal(await height.getAttribute("data-binding"), "mixed");
+    console.log(engine, "bound size cancel, same-value detach, Undo, mixed range stepping and height mode");
   });
 }
 
