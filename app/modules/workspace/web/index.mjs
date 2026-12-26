@@ -12,13 +12,28 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToHsb, convertToRgb, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToHsb, convertToHsl, convertToRgb, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
-function paintHSB({ r, g, b, a }) {
-  return convertToHsb({ space: "rgb", r: r * 255, g: g * 255, b: b * 255, alpha: a });
+function paintChannels({ r, g, b, a }, format) {
+  const rgb = { space: "rgb", r: r * 255, g: g * 255, b: b * 255, alpha: a };
+  return format === "hsl" ? convertToHsl(rgb) : format === "hsb" ? convertToHsb(rgb) : rgb;
+}
+function paintHSB(color) {
+  return paintChannels(color, "hsb");
+}
+function channelPaint({ color, format, channel }, value) {
+  if (channel === "a") return { ...color, a: value / 100 };
+  if (format === "rgb") return { ...color, [channel]: value / 255 };
+  const model = paintChannels(color, format);
+  // OpenPencil starts HSL saturation at mid-lightness on black or white.
+  if (format === "hsl" && channel === "s" && !model.s && value > 0 && (model.l <= 0 || model.l >= 100))
+    model.l = 50;
+  model[channel] = channel === "h" ? value % 360 : value;
+  const rgb = convertToRgb(model);
+  return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
 }
 function paintWithHue(color, hue) {
   const hsb = paintHSB(color);
@@ -921,7 +936,7 @@ class Workspace {
             <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><canvas width="64" height="64" aria-hidden="true" hidden></canvas></button>
             <input type="range" min="0" max="360" data-test-id="color-slider-hue">
             <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
-            <div>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
+            <div><select data-test-id="color-format-select" aria-label="RGB / HSL / HSB"><option value="rgb">RGB</option><option value="hsl">HSL</option><option value="hsb">HSB</option></select>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
           </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -1095,13 +1110,19 @@ class Workspace {
     this.picker = this.find(".paint-picker");
     this.area = this.picker.querySelector(".paint-area");
     [this.hue, this.alpha] = this.picker.querySelectorAll('[type="range"]');
+    this.paintFormat = this.picker.querySelector("select");
+    this.paintFormat.onchange = () => {
+      // End the old channel draft before relabeling its input.
+      this.paintFormat.focus({ preventScroll: true });
+      this.inspectTypography();
+    };
     this.channels = [...this.picker.querySelectorAll("[data-channel]")];
     this.underlineOptions = this.find(".underline-options");
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.area, this.hue, this.alpha, ...this.channels];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1192,9 +1213,7 @@ class Workspace {
           draft.paint = paintAt(draft.color);
           if (slider === this.hue) this.syncArea(draft.paint);
         }
-        this.channels.forEach((field, i) => {
-          field.value = Math.round(draft.paint[field.dataset.channel] * (i === 3 ? 100 : 255));
-        });
+        this.syncChannels(draft.paint);
         this.syncPickerProfile(draft.paint);
         this.previewStyle(draft, draft.paint);
       };
@@ -1259,7 +1278,6 @@ class Workspace {
       };
     }
     for (const field of this.channels) {
-      const key = field.dataset.channel, max = key === "a" ? 100 : 255;
       field.onpointerdown = event => {
         if (!event.button && root.activeElement !== field) {
           event.preventDefault();
@@ -1269,20 +1287,22 @@ class Workspace {
       field.onfocus = () => {
         const color = this.shownPaint;
         if (!color) return;
-        this.styleDraft = { field, key: "decorationColor", color, current: Math.round(color[key] * max),
+        const channel = field.dataset.channel, format = this.paintFormat.value;
+        const max = channel === "a" ? 100 : format === "rgb" ? 255 : channel === "h" ? 360 : 100;
+        this.styleDraft = { field, key: "decorationColor", color, channel, format, max, current: Number(field.value),
           id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.select();
       };
       const number = draft => {
         const parsed = evaluateNumberExpression(field.value, draft);
-        return parsed.ok ? Math.min(max, Math.max(0, parsed.value)) : undefined;
+        return parsed.ok ? Math.min(draft.max, Math.max(0, parsed.value)) : undefined;
       };
       field.oninput = () => {
         const draft = this.styleDraft;
         if (draft?.field !== field) return;
         draft.changed = true;
         const value = number(draft);
-        if (value !== undefined) this.previewStyle(draft, { ...draft.color, [key]: value / max });
+        if (value !== undefined) this.previewStyle(draft, channelPaint(draft, value));
       };
       field.onkeydown = event => {
         const draft = this.styleDraft;
@@ -1290,7 +1310,7 @@ class Workspace {
         if (["ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
-          field.value = stepNumberValue(number(draft) ?? draft.current, event.key === "ArrowUp" ? 1 : -1, 1, event, 0, max);
+          field.value = stepNumberValue(number(draft) ?? draft.current, event.key === "ArrowUp" ? 1 : -1, 1, event, 0, draft.max);
           field.select();
           field.oninput();
         } else if (["Escape", "Enter"].includes(event.key)) {
@@ -1311,8 +1331,11 @@ class Workspace {
           if (draft.ready && !this.closed) this.paint();
           const value = number(draft);
           if (draft.changed && value !== undefined && value !== draft.current && draft.tab === this.active &&
-              draft.id === this.state?.textTarget && draft.label === this.textSelection)
-            draft.commit = applyStyle("decorationColor", { ...draft.color, [key]: value / max }, event.relatedTarget);
+              draft.id === this.state?.textTarget && draft.label === this.textSelection) {
+            const next = channelPaint(draft, value);
+            if (["r", "g", "b", "a"].some(k => next[k] !== draft.color[k]))
+              draft.commit = applyStyle("decorationColor", next, event.relatedTarget);
+          }
           this.inspectTypography();
         }
         leave(event);
@@ -3865,6 +3888,21 @@ class Workspace {
     this.area.setAttribute("aria-valuenow", Math.round(s));
     this.area.setAttribute("aria-valuetext", saturation + " " + Math.round(s) + "%, " + brightness + " " + Math.round(b) + "%");
   }
+  syncChannels(color) {
+    const format = this.paintFormat.value;
+    const values = color && paintChannels(color, format);
+    const [, red, green, blue, alpha, hue, saturation, brightness, lightness] = pickerLabels[this.language];
+    const names = format === "rgb" ? [red, green, blue, alpha]
+      : [hue, saturation, format === "hsl" ? lightness : brightness, alpha];
+    this.channels.forEach((field, i) => {
+      const key = i === 3 ? "a" : format[i];
+      field.dataset.channel = key;
+      field.parentNode.firstChild.data = i === 3 ? "%" : key.toUpperCase();
+      field.setAttribute("aria-label", names[i]);
+      if (color && this.styleDraft?.field !== field)
+        field.value = Math.round(i === 3 ? color.a * 100 : values[key]);
+    });
+  }
   syncPickerProfile(color) {
     this.alpha.style.setProperty("--paint", "#" + colorToHexRaw(color));
     const wide = this.state.colorSpace === "display-p3";
@@ -3933,11 +3971,7 @@ class Workspace {
     this.picker.setAttribute("aria-label", edit);
     this.paintTrigger.setAttribute("aria-label", edit);
     this.paintTrigger.hidden = !color;
-    this.channels.forEach((field, i) => {
-      field.setAttribute("aria-label", names[i]);
-      if (color && this.styleDraft?.field !== field)
-        field.value = Math.round(color[field.dataset.channel] * (i === 3 ? 100 : 255));
-    });
+    this.syncChannels(color);
     this.colorGroup.firstElementChild.textContent = colorLabel;
     const hex = color && colorToHexRaw(color);
     const swatch = this.colorGroup.querySelector("i");

@@ -18232,6 +18232,77 @@ async function labelPaintProfile(browser, engine) {
   });
 }
 
+async function labelPaintFormats(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const format = tab.getByRole("combobox", { name: "RGB / HSL / HSB" });
+    const choose = async value => {
+      await format.focus();
+      await format.selectOption(value);
+    };
+    const field = name => tab.getByRole("textbox", { name, exact: true });
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    assert.equal(await format.inputValue(), "rgb");
+    await choose("hsl");
+    assert.equal(await field("Lightness").inputValue(), "0");
+    await field("Saturation").fill("25*4");
+    await field("Saturation").press("Enter");
+    await ready(3);
+    assert.equal(await hex.inputValue(), "FF0000");
+    await trigger.click();
+    await choose("hsb");
+    assert.equal(await field("Brightness").inputValue(), "100");
+    await field("Hue").fill("360");
+    await field("Hue").press("Tab");
+    assert.equal(await field("Hue").inputValue(), "0");
+    await field("Brightness").fill("50");
+    await field("Brightness").press("Enter");
+    await ready(4);
+    assert.equal(await hex.inputValue(), "800000");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    await choose("hsb");
+    await field("Hue").fill("180");
+    await field("Hue").press("Enter");
+    await ready(5);
+    assert.equal(await hex.inputValue(), "008080");
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await trigger.click();
+    await choose("hsl");
+    assert.equal(await field("Lightness").inputValue(), "25");
+    await field("Lightness").fill("90");
+    await field("Lightness").press("Escape");
+    await input.waitFor();
+    assert.equal(await hex.inputValue(), "008080");
+    await trigger.click();
+    await choose("rgb");
+    assert.equal(await field("Green").inputValue(), "128");
+    await field("Green").press("Escape");
+    await input.waitFor();
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await tab.getByTestId("undo").click();
+    await ready(6);
+    assert.equal(await hex.inputValue(), "800000");
+    console.log(engine, "HSL saturation from black, HSB brightness, range hue, Escape, RGB and Undo");
+  });
+}
+
 async function labelPaintArea(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21239,6 +21310,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelPaintFormats(browser, engine);
   await labelPaintProfile(browser, engine);
   await labelPaintArea(browser, engine);
   await labelPaintHue(browser, engine);

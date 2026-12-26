@@ -167,8 +167,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .paint-picker button.paint-area {position:relative;display:block;width:100%;height:auto;aspect-ratio:1;padding:0;margin-top:10px;overflow:hidden;touch-action:none;cursor:crosshair;background:linear-gradient(transparent,black),linear-gradient(to right,white,hsl(var(--hue) 100% 50%))}
 .paint-area canvas {pointer-events:none;position:absolute;inset:0}
 .paint-area i {z-index:1;position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:11px;height:11px;border-radius:50%;border:2px solid white;box-shadow:0 0 2px #0009}
+.paint-picker select {align-self:end;width:62px;padding:3px}
 .paint-picker label {display:grid;text-align:center;gap:4px}
-.paint-picker input {width:50px;min-width:0;text-align:center;padding:4px}
+.paint-picker input {width:43px;min-width:0;text-align:center;padding:4px}
 .decoration-color button.paint-trigger {width:22px;padding:3px;margin:0;background:transparent}
 .decoration-color {margin-top:8px;font-size:12px}
 .decoration-color div {display:flex;align-items:center;gap:6px;margin-top:4px}
