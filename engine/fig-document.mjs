@@ -716,8 +716,7 @@ async function textsReady(texts, renderer) {
   const loaded = [...graph.getAllNodes()].filter(node => node.type === "TEXT");
   if (loaded.some(({ text }) => textHasFallbackScript(text))) return false;
   await prepareGraphFonts(graph, loaded.map(({ id }) => id));
-  // Core lays out substituted text again when another face loads, unless its
-  // size is fixed or the file has its outlines.
+  // A fixed box or saved outlines can stand in for a face we lack.
   const settled = node => {
     const readiness = renderer.nodeFontReadiness(node);
     return readiness === "ready" ||
@@ -947,15 +946,21 @@ async function drawPageFrames(page, rasterizer, changedTextIds = []) {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();
       if (!await textsReady(texts, renderer)) return;
-      // Lay out the page as rendering does, so attaching the renderer finds
-      // nothing left to move.
       await renderer.prepareForExport(graph, page, graph.getNode(page).childIds);
       const previous = new Map(changedTextIds.flatMap(id => {
         const node = graph.getNode(id);
         const image = node && shaderEffectChain(node)?.shader.image;
         return image ? [[id, graph.images.get(image)]] : [];
       }));
-      await session.drawPageFrames(page, rasterizer, renderer, ck);
+      // Attaching runs layout synchronously. Keep substituted text out of
+      // Core's retry queue, which can reflow it when another weight loads.
+      let drawing;
+      withTextMeasurer((node, width) => renderer.nodeFontReadiness(node) === "substituted"
+        ? { width: node.width, height: node.height }
+        : renderer.measureTextNode(node, width), () => {
+        drawing = session.drawPageFrames(page, rasterizer, renderer, ck);
+      });
+      await drawing;
       for (const [id, before] of previous) {
         const node = graph.getNode(id);
         const chain = node && shaderEffectChain(node);
