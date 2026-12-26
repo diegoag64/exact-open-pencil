@@ -7,6 +7,7 @@ import { initCodec, getSchemaBytes } from "@open-pencil/kiwi/fig/codec";
 import { compileSchema, decodeBinarySchema, encodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { libraryResourcesPastedTwice } from "@open-pencil/test-support/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 const { openArchive } = await import(process.env.ADAPTER);
 const { bindDocument } = await import(new URL("./session.mjs", import.meta.resolve(process.env.ADAPTER)).href);
 await initCodec();
@@ -227,4 +228,80 @@ for (const late of [true, false]) {
   }
   opened.close();
   console.log("Rotated text resize and restore", late ? "late page" : "full write");
+}
+
+// Layers loaded after the first edit still keep fields the port does not model.
+{
+  const source = new SceneGraph();
+  const first = source.getPages()[0];
+  source.createNode("RECTANGLE", first.id, { name: "Early" });
+  const later = source.addPage("Later");
+  source.createNode("TEXT", later.id, { name: "Linked", text: "AB test", textAutoResize: "NONE", fontFamily: "Inter" });
+  source.createNode("RECTANGLE", later.id, { name: "Resized", width: 40, height: 20 });
+  source.createNode("RECTANGLE", later.id, { name: "Moved" });
+  source.createNode("RECTANGLE", later.id, { name: "Deleted" });
+  source.createNode("RECTANGLE", later.id, { name: "Untouched" });
+  source.createNode("FRAME", later.id, { name: "Folder", width: 200, height: 200 });
+  const card = source.createNode("COMPONENT", later.id, { name: "Card" });
+  source.createNode("TEXT", card.id, { name: "Label", text: "Before" });
+  source.updateNode(source.createInstance(card.id, later.id).id, { name: "Use" });
+  const original = parseFigBuffer((await figFormat.writeDocument(source)).data.slice().buffer);
+  const url = "https://example.invalid/old";
+  for (const record of original.nodeChanges) {
+    record.futureValue = "keep:" + record.name;
+    if (record.name === "Linked") record.hyperlink = { url };
+  }
+  const input = writeFigArchive({
+    schemaDeflated: deflateSync(encodeBinarySchema(schema)),
+    kiwiData: codec.encodeMessage({ type: "NODE_CHANGES", sessionID: 0, ackID: 0, nodeChanges: original.nodeChanges }),
+    thumbnailPNG: original.thumbnailPNG, metaJSON: original.metaJSON, compress: deflateSync,
+  });
+  const values = data => Object.fromEntries(parseFigBuffer(data.slice().buffer).nodeChanges
+    .map(r => [r.name, r.futureValue]));
+  const expected = values(input);
+  delete expected.Deleted;
+  // Loading the page before the edit is the control.
+  for (const late of [false, true]) {
+    const opened = await openArchive(input);
+    const { graph } = opened;
+    const [one, two] = graph.getPages();
+    const named = name => graph.getChildren(two.id).find(n => n.name === name);
+    if (!late) opened.load(two.id);
+    graph.updateNode(graph.getChildren(one.id)[0].id, { x: 5 });
+    assert.equal(opened.pending(two.id), late);
+    opened.load(two.id);
+    const use = named("Use"), moved = named("Moved"), folder = named("Folder");
+    const doc = bindDocument("late", graph);
+    const view = doc.attach("writer");
+    view.apply(view.request({ kind: "page", id: two.id }));
+    view.apply(view.request({ kind: "formatText", toggle: "link", id: named("Linked").id, start: 0, end: 3, input: "" }));
+    graph.updateNode(named("Resized").id, { width: 64 });
+    graph.reparentNode(moved.id, folder.id);
+    graph.deleteNode(named("Deleted").id);
+    graph.updateNode(use.id, { x: 33 });
+    const own = graph.getChildren(use.id)[0].id;
+    graph.updateNode(own, { text: "Own" });
+    recordInstanceOverride(graph, own, ["text"]);
+    let data;
+    for (const round of [1, 2]) {
+      // The second save follows another edit to a layer already saved once.
+      if (round === 2) graph.updateNode(named("Resized").id, { width: 80 });
+      data = (await opened.save()).data;
+      assert.deepEqual(values(data), expected, late ? "late" : "early");
+    }
+    const copy = await openArchive(data);
+    copy.load(copy.graph.getPages()[1].id);
+    const nodes = [...copy.graph.nodes.values()];
+    const read = name => nodes.find(n => n.name === name);
+    assert.equal(read("Resized").width, 80);
+    assert.equal(read("Moved").parentId, read("Folder").id);
+    assert.equal(read("Deleted"), undefined);
+    assert.equal(read("Use").x, 33);
+    assert.equal(copy.graph.getChildren(read("Use").id)[0].text, "Own");
+    assert.deepEqual(read("Linked").styleRuns.filter(r => r.style.hyperlink).map(r => [r.start, r.length]), [[3, 4]]);
+    copy.close();
+    doc.close();
+    opened.close();
+  }
+  console.log("Passed unknown fields on layers edited after a late page load");
 }

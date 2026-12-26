@@ -104,12 +104,13 @@ async function preflight(bytes, budget, signal) {
   return metadata;
 }
 
-// Follow Core's addComponentInstances through nested uses. Only the outer
-// owner has a record, even when a nested instance is the direct user.
-function lateInstanceOwners(graph, late) {
+// Records an edit rewrites on pages loaded after the first edit. Follow
+// Core's addComponentInstances through nested uses. Only the outer owner
+// has a record, even when a nested instance is the direct user.
+function lateOwners(graph, late) {
   const pending = [...archiveChanges(graph).touched];
   const visited = new Set();
-  const owners = new Set();
+  const owners = new Set(pending.map(id => recordOwner(graph, id)).filter(id => late.has(id)));
   while (pending.length) {
     const id = pending.pop();
     const component = graph.closest(id, node => node.type === "COMPONENT");
@@ -125,15 +126,24 @@ function lateInstanceOwners(graph, late) {
   return owners;
 }
 
-// Late instances already reflect component edits. Reconstruct their original
-// subtrees from a temporary reader so Core can diff fields and overrides
-// without replacing the raw records or hiding legitimate derived changes.
+// Core replaces the whole record of an edited late layer and drops the
+// fields it does not model. Late instances also reflect component edits
+// already. Read the original layers with a temporary reader so Core can
+// diff fields and overrides without hiding legitimate derived changes.
 async function restoreBaselines(graph, original) {
   const baseline = archiveBaseline(graph);
   const late = baseline?.loadedAfterEdits;
   if (!late?.size) return false;
   const count = late.size;
-  const owners = lateInstanceOwners(graph, late);
+  // Imported kept masters are their own baseline.
+  for (const page of graph.getPages(true)) {
+    if (!page.internalOnly) continue;
+    for (const node of graph.getChildren(page.id)) {
+      if (node.deletedFrom.length && (node.type === "COMPONENT" || node.type === "COMPONENT_SET"))
+        late.delete(node.id);
+    }
+  }
+  const owners = lateOwners(graph, late);
   if (owners.size) {
     const source = await parseFigFile(original, { populate: "first-page" });
     try {
@@ -144,29 +154,28 @@ async function restoreBaselines(graph, original) {
           const page = await pendingFigPageOfNode(source, id);
           if (page) populateFigPage(source, page);
         }
-        if (!source.getNode(id)) throw Error("Missing original FIG instance " + id);
+        const instance = graph.getNode(id).type === "INSTANCE";
+        if (!source.getNode(id)) {
+          if (instance) throw Error("Missing original FIG instance " + id);
+          // Core can still save the whole record.
+          owners.delete(id);
+          continue;
+        }
         const pending = [id];
         while (pending.length) {
           const key = pending.pop();
-          if (snapshots.has(key)) continue;
           const node = source.getNode(key);
           if (!node) throw Error("Missing original FIG layer " + key);
           snapshots.set(key, structuredClone(node));
-          for (const child of node.childIds) pending.push(child);
+          // Ordinary children have records and baselines of their own.
+          for (const child of node.childIds)
+            if (instance || recordOwner(source, child) === id) pending.push(child);
         }
       }
       for (const [id, node] of snapshots) baseline.before.set(id, node);
       for (const id of owners) late.delete(id);
     } finally {
       stopFigReaderWorker(source);
-    }
-  }
-  // Imported kept masters are their own baseline.
-  for (const page of graph.getPages(true)) {
-    if (!page.internalOnly) continue;
-    for (const node of graph.getChildren(page.id)) {
-      if (node.deletedFrom.length && (node.type === "COMPONENT" || node.type === "COMPONENT_SET"))
-        late.delete(node.id);
     }
   }
   return late.size !== count;
