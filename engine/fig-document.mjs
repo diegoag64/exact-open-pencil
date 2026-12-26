@@ -1317,7 +1317,10 @@ function pathEditorLabel(label) {
         (Number.isInteger(next) && next < label.text.length &&
           detectTextDirection(part.segment) === "LTR" &&
           detectTextDirection(parts.containing(boundary).segment) === "RTL" &&
-          detectTextDirection(parts.containing(next).segment) === "RTL"));
+          // A number can precede the clipped RTL letter visually even
+          // though Core defaults a digit-only segment to LTR.
+          (detectTextDirection(parts.containing(next).segment) === "RTL" ||
+            /[0-9٠-٩۰-۹]/.test(label.text[next]))));
       const end = skipped ? boundary : next;
       const moving = glyphs.slice(i, j).filter(g => g.advance > 0);
       if (!Number.isInteger(end) || end <= start || end > label.text.length || !moving.length) {

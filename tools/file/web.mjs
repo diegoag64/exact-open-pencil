@@ -14811,28 +14811,30 @@ async function pathLabel(browser, engine) {
         graph.updateNode(id, { text: prefix + "שׁב", derivedTextGlyphs: glyphs });
         return;
       }
-      if (mode === "ligature") {
+      if (mode === "ligature" || mode === "ligature-digit") {
         // Two glyphs for two letters with no separate index for i.
         const glyphs = [0, 0, 2].map((firstCharacter, i) => ({
           ...current[0], firstCharacter, x: 12 * i, y: 20, advance: 12, rotation: 0,
         }));
-        graph.updateNode(id, { text: "fiB", derivedTextGlyphs: glyphs });
+        graph.updateNode(id, { text: mode === "ligature" ? "fiB" : "fi1", derivedTextGlyphs: glyphs });
         return;
       }
-      if (mode === "tamil-boundary" || mode === "tamil-clipped" || mode === "tamil-measured" || mode === "emoji-boundary") {
+      const digits = mode === "digits" || mode === "digits-clipped" || mode === "arabic-digits-clipped";
+      if (digits || mode === "tamil-boundary" || mode === "tamil-clipped" || mode === "tamil-measured" || mode === "emoji-boundary") {
         const tamil = mode !== "emoji-boundary";
-        const indices = tamil ? [0, 1, 1, 1, 4, 3] : [0, 0, 5, 4];
+        const indices = digits ? [0, 1, 1, 1, 4, 5, 3] : tamil ? [0, 1, 1, 1, 4, 3] : [0, 0, 5, 4];
         // HarfBuzz advances for Tamil Sangam MN and Lucida Grande at 24 px.
         const widths = mode === "tamil-measured" ? [10, 17.859, 17.098, 12.059, 15.480, 15.480] :
-          tamil ? [10, 20, 2, 2, 10, 10] : [12, 12, 10, 10];
+          tamil ? [10, 20, 2, 2, 10, 10, 10] : [12, 12, 10, 10];
         let x = tamil ? -10 : 0;
         const glyphs = indices.map((firstCharacter, i) => {
           const g = { ...current[0], firstCharacter, x, y: 20, advance: widths[i], rotation: 0 };
           x += g.advance;
           return g;
         });
-        if (mode === "tamil-clipped" || mode === "tamil-measured") glyphs.pop();
-        graph.updateNode(id, { text: tamil ? "Aகொאא" : "👍🏽אב", textDirection: "LTR", derivedTextGlyphs: glyphs });
+        if (mode.endsWith("-clipped") || mode === "tamil-measured") glyphs.pop();
+        const text = mode === "arabic-digits-clipped" ? "Aகொא١٢" : digits ? "Aகொא12" : tamil ? "Aகொאא" : "👍🏽אב";
+        graph.updateNode(id, { text, textDirection: "LTR", derivedTextGlyphs: glyphs });
         return;
       }
       if (mode === "ltr-before-rtl") {
@@ -15086,15 +15088,24 @@ async function pathLabel(browser, engine) {
         for (const [mode, text, start, end, offsets] of [
           ["tamil-boundary", "Aகொאא", 1, 3, "0,1,1,1,4,3"],
           ["tamil-clipped", "Aகொאא", 1, 3, "0,1,1,1,4"],
+          ["digits", "Aகொא12", 1, 3, "0,1,1,1,4,5,3"],
+          ["digits-clipped", "Aகொא12", 1, 3, "0,1,1,1,4,5"],
+          ["arabic-digits-clipped", "Aகொא١٢", 1, 3, "0,1,1,1,4,5"],
           ["emoji-boundary", "👍🏽אב", 0, 4, "0,0,5,4"],
         ]) {
           await window.sharedPath(mixed, mode);
-          if (mode === "tamil-clipped") {
+          if (mode.endsWith("-clipped")) {
             const visible = await ask({ op: "draftText", id: mixed, text, start, end });
             const hidden = await ask({ op: "draftText", id: mixed, text, start: end, end: end + 1 });
             const width = visible.pathQuads.reduce((sum, [a, b]) => sum + b.x - a.x, 0);
             if (Math.abs(width - 24) > 0.01 || hidden.pathQuads.length)
-              throw Error("Clipped RTL successor " + JSON.stringify([width, hidden.pathQuads]));
+              throw Error("Clipped RTL successor " + JSON.stringify([mode, width, hidden.pathQuads]));
+          }
+          if (mode.includes("digits")) {
+            const number = await ask({ op: "draftText", id: mixed, text, start: 4, end: 6 });
+            if (number.pathQuads.length !== 2 || !number.pathQuads.every(([a, b], i) =>
+                Math.abs(a.x - (24 + 10 * i)) < 0.01 && Math.abs(b.x - (34 + 10 * i)) < 0.01))
+              throw Error("Changed digit selection " + JSON.stringify([mode, number.pathQuads]));
           }
           for (const x of [11.5, 12.5, 23.5]) {
             const expected = x < 12 ? start : end, edge = x < 12 ? 0 : 24;
@@ -15116,10 +15127,12 @@ async function pathLabel(browser, engine) {
         const measured = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 1, offset: 3 } });
         if (measured.pathQuads.length !== 3 || Math.abs(measured.pathQuads.at(-1)[1].x - 47.016) > 0.01)
           throw Error("Short Tamil Sangam selection " + JSON.stringify(measured.pathQuads));
-        await window.sharedPath(mixed, "ligature");
-        const firstLetter = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 0, offset: 1 } });
-        if (firstLetter.pathQuads.length !== 1 || Math.abs(firstLetter.pathQuads[0][1].x - 12) > 0.01)
-          throw Error("Ligature split at missing index");
+        for (const mode of ["ligature", "ligature-digit"]) {
+          await window.sharedPath(mixed, mode);
+          const firstLetter = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 0, offset: 1 } });
+          if (firstLetter.pathQuads.length !== 1 || Math.abs(firstLetter.pathQuads[0][1].x - 12) > 0.01)
+            throw Error("Ligature split at missing index");
+        }
         await window.sharedPath(mixed, "ltr-before-rtl");
         for (const [x, expected, edge] of [[13.5, 5, 24], [10.5, 3, 0]]) {
           const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
