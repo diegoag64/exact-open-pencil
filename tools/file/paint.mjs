@@ -1038,7 +1038,7 @@ await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).da
 
 // A Figma reader sees the saved image in a locked rectangle just
 // above the original layer. OpenPencil restores the effect on import.
-for (const kind of ["plain", "glass", "bound", "scaled", "mixed"]) {
+for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {
   const doc = new SceneGraph(), { effect, shader } = waveOf();
   doc.images.set(shader.image, posterBytes);
   const parent = doc.createNode("FRAME", doc.getPages()[0].id, {
@@ -1058,12 +1058,16 @@ for (const kind of ["plain", "glass", "bound", "scaled", "mixed"]) {
   });
   doc.updateNode(card.id, { pluginData: withShaderPaints(card, [], [shader], effects) });
   doc.createNode("RECTANGLE", parent.id, { name: "Below", width: 10, height: 10 });
-  if (["bound", "scaled", "mixed"].includes(kind)) {
+  if (["bound", "scaled", "mixed", "fade"].includes(kind)) {
     const tokens = doc.createCollection("Tokens");
-    doc.bindVariable(card.id, "opacity", doc.createVariable("Fade", "FLOAT", tokens.id, 50).id);
+    const fade = doc.createVariable("Fade", "FLOAT", tokens.id, kind === "fade" ? 80 : 50);
+    doc.bindVariable(card.id, "opacity", fade.id);
     doc.bindVariable(card.id, "effects/2/radius", doc.createVariable("Blur", "FLOAT", tokens.id, 4).id);
-    if (kind === "scaled") doc.updateNode(card.id, { variableBindingScales: { "effects/2/radius": 2 } });
-    doc.updateNode(card.id, { variableModes: { [tokens.id]: doc.createMode(tokens.id, "Dim") } });
+    if (kind === "fade") doc.updateNode(card.id, { variableBindingScales: { opacity: 0.005 } });
+    if (kind === "scaled") doc.updateNode(card.id, { variableBindingScales: { opacity: 0.01, "effects/2/radius": 2 } });
+    const dim = doc.createMode(tokens.id, "Dim");
+    if (kind === "fade") fade.valuesByMode[dim] = 50;
+    doc.updateNode(card.id, { variableModes: { [tokens.id]: dim } });
   }
   await Bun.write(path + "-standin-" + kind + ".fig", (await figFormat.writeDocument(doc)).data);
 }

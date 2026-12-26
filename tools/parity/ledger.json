@@ -747,9 +747,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/effects.test.ts::reading the .fig back keeps the variables of the layer’s opacity and later effects",
       "owner": "0205",
       "expected": "reading the .fig back keeps the variables of the layer’s opacity and later effects",
-      "evidence": "evidence/0205.md#keep-variables-on-the-effects-after-a-shader",
+      "evidence": "evidence/0205.md#restore-the-opacity-expression-from-the-image",
       "target": "python3 tools/file.py --paint",
-      "result": "matched"
+      "result": "different"
     },
     {
       "id": "paint.shader.fig-chain",

@@ -178,6 +178,19 @@ def restore_effect_indexes(script):
             "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
         "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3);":
             "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3); scales = withEffectBindingsShifted(scales, at3);",
+        # The stand-in owns the opacity expression while the original
+        # layer is hidden. Restore its conversion along with the alias.
+        "let frameOpacity = frame3?.boundVariables.opacity;":
+            """let frameOpacity = frame3?.boundVariables.opacity;
+    let frameScale = frame3?.variableBindingScales.opacity;
+    if (frameOpacity && frameScale !== undefined) scales = { ...scales, opacity: frameScale };
+    let fade = frameOpacity ? graph2.resolveNumberVariableForNode(frame3.id, frameOpacity) : undefined;""",
+        # The layout pass can give both nodes a plain percentage even
+        # for an expression. Retain Core's fallback for unresolved values.
+        "...node2.boundVariables.opacity ? {} : { opacity },":
+            """...fade !== undefined && frameScale !== undefined
+        ? { opacity: Math.max(0, Math.min(1, fade * frameScale)) }
+        : node2.boundVariables.opacity ? {} : { opacity },""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }

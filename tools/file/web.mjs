@@ -18715,18 +18715,27 @@ async function paintWave(browser, engine) {
 }
 
 async function paintStandins(browser, engine) {
-  for (const kind of ["plain", "glass", "bound", "scaled", "mixed"]) {
+  for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {
     let name = "standin-" + kind;
     for (const pass of [1, 2]) {
       await withPaintFixture(browser, engine, name, async (_, tab) => {
+        if (["bound", "mixed", "fade"].includes(kind)) {
+          const fade = await tab.workers()[0].evaluate(() => {
+            const graph = self.viewportTestGraph();
+            const card = [...graph.getAllNodes()].find(node => node.name === "Card");
+            return [card.variableBindingScales.opacity, card.opacity];
+          });
+          console.log(engine, "scaled opacity", pass, fade);
+          assert.deepEqual(fade, kind === "fade" ? [0.005, 0.25] : [1, 1], engine + " restored opacity scale");
+        }
         if (kind === "scaled") {
           const scale = await tab.workers()[0].evaluate(() => {
             const graph = self.viewportTestGraph();
             const card = [...graph.getAllNodes()].find(node => node.name === "Card");
-            return [card.variableBindingScales, card.effects[2].radius];
+            return [card.variableBindingScales, card.effects[2].radius, card.opacity];
           });
           console.log(engine, "scaled shadow", pass, scale);
-          assert.deepEqual(scale, [{ opacity: 0.01, "effects/2/radius": 2 }, 8], engine + " restored shadow scale");
+          assert.deepEqual(scale, [{ opacity: 0.01, "effects/2/radius": 2 }, 8, 0.5], engine + " restored shadow scale");
         }
         name = engine + "-standin-" + kind + "-" + pass;
         await tab.getByTestId("insert").click();

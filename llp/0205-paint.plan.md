@@ -308,3 +308,5 @@
 [Keep the multiplier with a restored shadow](../evidence/0205.md#keep-the-multiplier-with-a-restored-shadow) checks graph slots and the FIG expression after two saves.
 
 [Count a Figma custom effect beside a Wave](../evidence/0205.md#count-a-figma-custom-effect-beside-a-wave) checks which effect keeps the Blur variable.
+
+[Restore the opacity expression from the image](../evidence/0205.md#restore-the-opacity-expression-from-the-image) tracks the difference from Core for scaled opacity.
