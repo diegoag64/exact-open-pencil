@@ -52,7 +52,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     zoomKey = nil
     for field in lengthFields + channels { field.cancelDrag() }
     wheelSteps.removeAll()
-    if start != nil { cancelOperation(nil) }
+    if start != nil || rectangleTool { cancelOperation(nil) }
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -61,7 +61,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let center = NotificationCenter.default
     removeCaretObservers()
     center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-    if start != nil { cancelOperation(nil) }
+    if start != nil || rectangleTool { cancelOperation(nil) }
     if let window, !closed {
       center.addObserver(self, selector: #selector(caretEnvironmentChanged(_:)),
                          name: NSWindow.didBecomeKeyNotification, object: window)
@@ -574,6 +574,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     didSet { if oldValue?.axis != guideDrag?.axis { window?.invalidateCursorRects(for: self) } }
   }
   private var marquee: Marquee?
+  private var rectangleTool = false
+  private struct RectangleDraw {
+    let tab, page: String
+    let index, visit, revision: Int
+    let pane: Pane
+    var box: CGRect = .zero
+
+    func bounds(from start: CGPoint, to point: CGPoint) -> CGRect {
+      CGRect(x: (min(start.x, point.x) - pane.origin.x) / pane.scale,
+             y: (min(start.y, point.y) - pane.origin.y) / pane.scale,
+             width: abs(point.x - start.x) / pane.scale,
+             height: abs(point.y - start.y) / pane.scale)
+    }
+  }
+  private var rectangleDraw: RectangleDraw?
   private var moveTarget: Layer?
   private var moveScale: CGFloat = 1
   private var movePane = 0
@@ -3477,7 +3492,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
-      if let rect = zoomRect ?? boxDrag?.rect, !rect.isEmpty {
+      let rectangle = rectangleDraw.flatMap { $0.index == index ? $0.pane.project($0.box) : nil }
+      if let rect = rectangle ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
         Self.selectionColor.withAlphaComponent(0.08).setFill()
         rect.fill()
         Self.selectionColor.setStroke()
@@ -3614,6 +3630,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
        state?.activePane != next.activePane || state?.selection != next.selection {
       selectedGuide = nil
     }
+    if rectangleTool && (replacing || state?.page != next.page || state?.visit != next.visit ||
+                          state?.activePane != next.activePane) { cancelOperation(nil) }
     state = next
     present(next)
   }
@@ -4359,7 +4377,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
+    if flags.isEmpty, typesOther(event, comma: false) ? event.keyCode == 15 : key?.lowercased() == "r" {
+      if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
+        clearHover()
+        rectangleTool = true
+      }
+    } else if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
       if event.isARepeat {
         if guideDrag != nil { cancelOperation(nil) }
       } else { toggleCanvasAid(event.keyCode == 5 ? "view-guides" : "view-rulers") }
@@ -4481,7 +4504,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     clearSelectedText()
     hand = false
     zoomKey = nil
-    if start != nil { cancelOperation(nil) }
+    if start != nil || rectangleTool { cancelOperation(nil) }
     return super.resignFirstResponder()
   }
 
@@ -4714,7 +4737,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     if event.keyCode == 48 && selectionKey(event) { return }
     if traverseStops(event, from: self) { return }
-    if event.keyCode == 53 && start != nil {
+    if event.keyCode == 53 && (start != nil || rectangleTool) {
       cancelOperation(nil)
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
               !hiddenGuides.contains(active), start == nil, resizing == nil,
@@ -5663,6 +5686,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                             source: event.modifierFlags.contains(.option) ? nil : source)
       return
     }
+    if rectangleTool && !secondary && index == (state.activePane ?? 0) {
+      guard !busy, start == nil, pane.scale >= minZoom,
+            window?.makeFirstResponder(self) == true, rectangleTool, !busy else { return }
+      selectedGuide = nil
+      start = p
+      rectangleDraw = RectangleDraw(tab: active, page: state.page, index: index,
+                                    visit: state.visit, revision: state.revision, pane: pane)
+      return
+    }
     selectedGuide = nil
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
@@ -5860,6 +5892,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
+    if let draw = rectangleDraw {
+      rectangleDraw?.box = draw.bounds(from: start, to: p)
+      needsDisplay = true
+      return
+    }
     if var tool = toolZoom {
       tool.out = event.modifierFlags.contains(.option)
       zoomOutCursor = tool.out
@@ -5977,6 +6014,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if labelDrag != nil {
       extendLabelDrag(event)
       labelDrag = nil
+      return
+    }
+    if let draw = rectangleDraw, let start {
+      let box = draw.bounds(from: start, to: convert(event.locationInWindow, from: nil))
+      let surfaces = panes.isEmpty ? [singlePane] : panes
+      cancelOperation(nil)
+      guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,
+            state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
+            surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane,
+            box.width >= 1, box.height >= 1 else { return }
+      apply(["kind": "create", "name": "Rectangle", "x": box.minX, "y": box.minY,
+             "width": box.width, "height": box.height])
       return
     }
     if let tool = toolZoom, let start {
@@ -6097,6 +6146,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   override func cancelOperation(_ sender: Any?) {
     cancelPaintSample()
+    rectangleTool = false
+    rectangleDraw = nil
     labelDrag = nil
     let endingZoom = toolZoom != nil
     if endingZoom {

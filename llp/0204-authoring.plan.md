@@ -19,3 +19,9 @@
 ## Verification
 
 3. Replay a nested frame move, parent reversal, Shift resize, Alt duplicate, repeated nudge, section collapse and a mixed selection numeric edit. Compare bounds, tree order, snap lines, selection and undo depth. Reject a cycle and locked edit without a delta.
+
+## Proof
+
+[Rectangle drawing and position edits](../evidence/0204.md) covers one Step 1 slice: draw a top-level rectangle on a local page and compare its position after a canvas move and an axis-only Properties edit. Web Layers can reselect it without a history entry. The next open Step 1 slice is to add another basic shape through the canvas tool, with its own creation and undo check. The full authoring property remains unmeasured.
+
+First finish the background macOS rectangle witness. On macOS 26.6.2 arm64, `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` reached the Swift compile but the compiler was killed by signal 9. Run the same command alone on a higher-memory Mac to distinguish host resource pressure from a reproducible Swift compiler failure.
