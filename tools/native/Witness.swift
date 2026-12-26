@@ -145,6 +145,10 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if trial == "shortcuts" {
+      completion(folder.appendingPathComponent("shortcut-copy-\(requests.count).fig"))
+      return
+    }
     if trial.hasPrefix("commands-panel-"), let window {
       chooseSaveURL(window, completion: completion)
       return
@@ -209,6 +213,89 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "authoring-rectangle" {
+          newDesign()
+          try await settle()
+          insert()
+          try await settle()
+          guard let before = state, let first = before.rows.first, let window,
+                window.makeFirstResponder(self) else { throw Failure("Rectangle fixture") }
+          @MainActor func key(_ code: UInt16, _ text: String) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+              charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+            let point = singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+              clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          key(15, "r")
+          pointer(.leftMouseDown, 245, 166)
+          pointer(.leftMouseDragged, 180, 120)
+          guard state?.revision == before.revision else { throw Failure("Rectangle draft committed") }
+          pointer(.leftMouseUp, 180, 120)
+          try await settle()
+          guard let created = state, let row = created.rows.last, row.id != first.id,
+                created.rows.map(\.id) == [first.id, row.id], created.page == before.page,
+                created.selection == [row.id], created.revision == before.revision + 1,
+                created.undo == "Create rectangle" else { throw Failure("R drag did not create one rectangle") }
+          @MainActor func check(_ x: CGFloat, _ revision: Int) throws {
+            guard let state, let selected = state.selected, selected.id == row.id,
+                  state.rows.map(\.id) == created.rows.map(\.id), state.revision == revision,
+                  zip([selected.x, selected.y, selected.width, selected.height], [x, 120, 65, 46])
+                    .allSatisfy({ abs($0.0 - $0.1) <= 0.01 }) else { throw Failure("Rectangle bounds or history") }
+          }
+          try check(180, 2)
+          history("undo")
+          try await settle()
+          guard state?.rows.map(\.id) == [first.id], state?.redo == "Create rectangle"
+            else { throw Failure("Rectangle creation undo") }
+          history("redo")
+          try await settle()
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          try check(180, 4)
+          pointer(.leftMouseDown, 210, 140)
+          pointer(.leftMouseDragged, 234, 140)
+          pointer(.leftMouseUp, 234, 140)
+          try await settle()
+          try check(204, 5)
+          guard state?.undo == "Move" else { throw Failure("Canvas move history") }
+          history("undo")
+          try await settle()
+          try check(180, 6)
+          history("redo")
+          try await settle()
+          try check(204, 7)
+          history("undo")
+          try await settle()
+          try check(180, 8)
+          try type("204", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          try check(204, 9)
+          guard state?.undo == "Move" else { throw Failure("Properties move history") }
+          history("undo")
+          try await settle()
+          try check(180, 10)
+          history("redo")
+          try await settle()
+          try check(204, 11)
+          key(15, "r")
+          pointer(.leftMouseDown, 300, 200)
+          pointer(.leftMouseDragged, 350, 220)
+          key(53, "\u{1b}")
+          pointer(.leftMouseUp, 350, 220)
+          try await settle()
+          try check(204, 11)
+          print("Passed background rectangle authoring")
+          return
+        }
         if trial == "revision-panel" {
           let original = filename
           for code in ["fr", "de", "ja", "en"] {
@@ -654,6 +741,8 @@ extension Board {
           guard abs(origin.x - oldX - 16) < 0.01, !sendingWheel, wheelSteps.isEmpty else {
             throw Failure("Lost wheel after commit")
           }
+          guard selectedText?.text == "라", !hasMarkedText() else { throw Failure("Wheel closed the composed label") }
+          key(53)
           key(36)
           try await settle()
           guard selectedText?.text == "라" else { throw Failure("Wheel lost mark") }
@@ -828,6 +917,125 @@ extension Board {
           release(down)
           try await settle()
           print("native label double click passed")
+          return
+        }
+        if trial == "navigate-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else {
+            throw Failure("Missing navigation label")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Navigation focus") }
+          @MainActor func key(_ code: UInt16, _ text: String = "", flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          key(36, "\r")
+          try await settle()
+          key(123)
+          try await settle()
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, selectedText?.caret != nil else {
+            throw Failure("Missing initial caret")
+          }
+          let point = project(CGRect(x: 30, y: 30, width: 0, height: 0)).origin
+          let oldX = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard abs(origin.x - oldX - 16) < 0.01, state?.revision == 0, state?.dirty == false else {
+            throw Failure("Pan did not move the camera without editing")
+          }
+          print("label pan moved the camera")
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, window.firstResponder === self else {
+            throw Failure("Pan closed the label or moved the caret")
+          }
+          key(6, "z")
+          try await settle()
+          guard selectedText?.text == "zAB test", zoomKey == nil else { throw Failure("Typing after pan") }
+          key(124, flags: [.shift])
+          try await settle()
+          guard selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Missing range before zoom")
+          }
+          let beforeZoom = scale
+          magnifyInput(at: point, delta: 0.25)
+          try await settle()
+          guard scale > beforeZoom, state?.revision == 1,
+                selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Zoom changed the text range or did not move the camera")
+          }
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply") }
+          key(7, "x")
+          try await settle()
+          guard selectedText?.text == "zxB test", selectedText?.offset == 2, state?.revision == 2 else {
+            throw Failure("Typing after zoom")
+          }
+          let area = project(CGRect(x: 4, y: 4, width: 235, height: 75)).intersection(singlePane.bounds)
+          guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Navigation crop") }
+          cacheDisplay(in: area, to: rep)
+          guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Navigation pixels") }
+          try png.write(to: folder.appendingPathComponent("navigate-label.png"))
+
+          let afterZoom = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          history("undo")
+          try await settle()
+          guard abs(origin.x - afterZoom - 16) < 0.01, state?.revision == 3,
+                selectedText?.text == "zAB test", selectedText?.anchor == 1, selectedText?.offset == 2 else {
+            throw Failure("Pan lost the queued Undo or its text range")
+          }
+          key(11, "b")
+          try await settle()
+          guard selectedText?.text == "zbB test", state?.revision == 4 else { throw Failure("Typing after Undo") }
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, let pane = state?.activePane else { throw Failure("Missing split") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == "zbB test" else { throw Failure("Split label did not open") }
+          let other = 1 - pane
+          wheelInput(at: CGPoint(x: panes[other].bounds.midX, y: panes[other].bounds.midY), dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard state?.activePane == other, selectedText == nil, state?.revision == 4 else {
+            throw Failure("An inactive pane inherited the open label")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          let activePane = panes[other]
+          wheelInput(at: CGPoint(x: activePane.bounds.midX, y: activePane.bounds.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Save Copy") }
+          key(8, "c")
+          afterInspector { [weak self] in self?.saveCopy() }
+          try await settle()
+          guard state?.revision == 5, state?.dirty == false,
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("closed.fig").path) else {
+            throw Failure("Pan dropped Save Copy queued after typing")
+          }
+          guard window.makeFirstResponder(self) else { throw Failure("Focus after Save Copy") }
+          key(36, "\r")
+          try await settle()
+          key(119)
+          try await settle()
+          guard let savedText = selectedText?.text else { throw Failure("Missing label before Escape") }
+          let paneAfterSave = panes[other].bounds
+          wheelInput(at: CGPoint(x: paneAfterSave.midX, y: paneAfterSave.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Escape") }
+          key(2, "d")
+          key(53, "\u{1b}")
+          guard selectedText == nil else { throw Failure("Escape did not close the label") }
+          try await settle()
+          guard selectedText == nil, state?.revision == 6, state?.dirty == true else {
+            throw Failure("Escape lost queued typing or reopened the label")
+          }
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == savedText + "d" else { throw Failure("Queued typing did not survive reopening") }
+          print("native label navigation passed; changing panes closed the editor")
           return
         }
         if trial == "type-label" {
@@ -1385,6 +1593,8 @@ extension Board {
           print("native label selection passed")
           return
         }
+        if trial == "auto-underline-inspector" { try await testAutoUnderlineLengths(); return }
+        if trial == "range-length-position-focus" { try await testRangeLengthPositionFocus(); return }
         if trial == "case-inspector" || trial == "p3-swatch" {
           guard let rows = state?.rows, rows.count == 3, caseMenu.isHidden else { throw Failure("Case layers") }
           let id = rows[1].id
@@ -1461,6 +1671,7 @@ extension Board {
           let line = decorationButtons[0], strike = decorationButtons[1]
           guard underlineMenu.isHidden, skipInk.isHidden, line.toolTip == "Underline", strike.toolTip == "Strikethrough",
                 !line.isHidden, !strike.isHidden, line.image != nil, strike.image != nil,
+                line.symbolConfiguration == nil, strike.symbolConfiguration == nil,
                 !line.acceptsFirstResponder, !strike.frame.intersects(notice.frame)
             else { throw Failure("Decoration controls") }
           @MainActor func appearanceOfButton(_ button: NSButton) throws -> Data {
@@ -1475,10 +1686,12 @@ extension Board {
           strike.performClick(nil)
           try await checkRange(6, 2, "TITLE")
           guard try appearanceOfButton(strike) != plainStrike, strike.state == .on, line.state == .off, state?.textDecoration == "NONE",
+                strike.symbolConfiguration != nil, line.symbolConfiguration == nil,
                 selectedText?.caseStyle?.textDecoration == "STRIKETHROUGH" else { throw Failure("Range strike") }
           line.performClick(nil)
           try await checkRange(7, 2, "TITLE")
           guard try appearanceOfButton(line) != plainLine, line.state == .on, strike.state == .off else { throw Failure("Range underline") }
+          guard line.symbolConfiguration != nil, strike.symbolConfiguration == nil else { throw Failure("Range decoration symbol") }
           guard !underlineMenu.isHidden, !skipInk.isHidden, !skipInk.acceptsFirstResponder,
                 !underlineMenu.acceptsFirstResponder, !skipInk.frame.intersects(notice.frame),
                 underlineMenu.itemTitles == ["Solid", "Dotted", "Wavy"], skipInk.title == "Skip ink",
@@ -1514,6 +1727,7 @@ extension Board {
           try await settle()
           guard state?.revision == 11, state?.textDecoration == "NONE", strike.state == .off
             else { throw Failure("Undo layer decoration") }
+          guard strike.symbolConfiguration == nil else { throw Failure("Undo decoration symbol") }
           print("native decorations passed")
           line.performClick(nil)
           try await check(12, "TITLE", 3)
@@ -1617,13 +1831,18 @@ extension Board {
           stale.insertText("9", replacementRange: stale.selectedRange())
           chooseLength(0, 0)
           try await check(28, "TITLE", 3)
-          window.makeFirstResponder(self)
-          try await check(28, "TITLE", 3)
           guard state?.textDecorationThickness == nil, lengthFields[0].currentEditor() == nil,
                 lengthModes[0].indexOfSelectedItem == 0 else { throw Failure("Auto after draft") }
-          history("undo")
+          let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
+          print("native layer length mode after abort: firstResponder=\(responder)")
+          guard window.firstResponder === self else { throw Failure("Length mode did not return focus to the board") }
+          guard let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6),
+            window.performKeyEquivalent(with: undo) else { throw Failure("Length mode Cmd+Z") }
           try await check(29, "TITLE", 3)
           guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo explicit Auto") }
+          print("native layer length mode Cmd+Z restored 10.45")
           print("native typed lengths passed")
           guard window.makeFirstResponder(self) else { throw Failure("Range length focus") }
           openLabel(id, in: state?.activePane ?? 0)
@@ -1649,6 +1868,23 @@ extension Board {
           try await checkRange(32, 2, "TITLE")
           guard selectedText?.caseStyle?.textUnderlineOffset == 6.53,
                 selectedText?.caseStyle?.textDecorationThickness == 20.9 else { throw Failure("Range Undo") }
+          let thickness = lengthFields[0]
+          thickness.selectText(nil)
+          guard thickness.currentEditor()?.string == "20.9", styleRange != nil else { throw Failure("Range thickness blur setup") }
+          guard window.makeFirstResponder(self) else { throw Failure("Range thickness blur focus") }
+          await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+          }
+          print("native range thickness after blur: editor=\(thickness.currentEditor() != nil) range=\(lengthModes[0].keepsSelection) mode=\(lengthModes[0].titleOfSelectedItem ?? "?") number=\(thickness.stringValue) layer=10.45")
+          guard state?.revision == 32, state?.textDecorationThickness == 10.45, selectedText == nil,
+                styleRange == nil, thickness.currentEditor() == nil, !lengthModes[0].keepsSelection,
+                lengthModes[0].indexOfSelectedItem == 1, thickness.stringValue == "10.45" else {
+            throw Failure("Range thickness did not restore the layer number after blur")
+          }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(32, 2, "TITLE")
           lengthFields[0].selectText(nil)
           guard let draft = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range draft") }
           draft.insertText("8", replacementRange: draft.selectedRange())
@@ -1686,7 +1922,13 @@ extension Board {
           try await check(35, "TITLE", 3)
           guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo preview commit") }
           print("native length previews passed")
-          @MainActor func dragField(_ field: StyleField, _ dx: CGFloat, cancel: Bool = false) throws {
+          @MainActor func dragEscape(_ type: NSEvent.EventType, repeating: Bool = false) -> NSEvent {
+            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+              characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: repeating, keyCode: 53)!
+          }
+          @MainActor func dragField(_ field: StyleField, _ dx: CGFloat, cancel: Bool = false,
+                                    afterEscape: (() throws -> Void)? = nil) throws {
             let origin = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
             @MainActor func pointer(_ type: NSEvent.EventType, _ delta: CGFloat) -> NSEvent {
               NSEvent.mouseEvent(with: type, location: CGPoint(x: origin.x + delta, y: origin.y), modifierFlags: [],
@@ -1716,7 +1958,10 @@ extension Board {
             guard changedLength == nil, changedColor == nil else { throw Failure("Drag threshold") }
             try route(.leftMouseDragged, dx + 2)
             guard changedLength === field || changedColor === field else { throw Failure("Drag start") }
-            if cancel { editor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+            if let afterEscape {
+              editor.keyDown(with: dragEscape(.keyDown))
+              try afterEscape()
+            } else if cancel { editor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
             try route(.leftMouseUp, dx + 2)
           }
           try dragField(lengthFields[0], 12, cancel: true)
@@ -1735,6 +1980,25 @@ extension Board {
           try await checkRange(38, 2, "TITLE")
           guard selectedText?.caseStyle?.textUnderlineOffset == -3.47, state?.textUnderlineOffset == 6.53
             else { throw Failure("Range offset drag") }
+          for release in [true, false] {
+            try dragField(lengthFields[1], -20, afterEscape: { [self] in
+              guard window.firstResponder === self, selectedText?.selectedString == "test", changedLength == nil,
+                    decorationPicture == nil else { throw Failure("Range drag cancellation") }
+              print("native range drag Escape: responder=Board range=\(selectedText?.selectedString ?? "nil")")
+              keyDown(with: dragEscape(.keyDown, repeating: true))
+              print("native range drag Escape repeat: range=\(selectedText?.selectedString ?? "nil")")
+              guard selectedText?.selectedString == "test" else { throw Failure("Held Escape cleared the restored range") }
+              if release { keyUp(with: dragEscape(.keyUp)) }
+              keyDown(with: dragEscape(.keyDown))
+              guard selectedText == nil else { throw Failure("Fresh Escape did not clear the range") }
+              print("native fresh Escape after range drag: keyUp=\(release) range=nil")
+            })
+            openLabel(id, in: state?.activePane ?? 0)
+            requestLabelSelection(id, engine: engine, edit: .move("right", false))
+            for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+            try await checkRange(38, 2, "TITLE")
+            guard selectedText?.caseStyle?.textUnderlineOffset == -3.47 else { throw Failure("Cancelled range drag changed offset") }
+          }
           print("native length drags passed")
           guard !colorToggle.isHidden, !colorToggle.acceptsFirstResponder, colorToggle.title == "+",
                 colorSwatch.isHidden, !colorToggle.frame.intersects(notice.frame),
@@ -7629,17 +7893,31 @@ extension Board {
     try type("91", into: xField)
     try await press("s", 1)
     try expect(requests == ["save"] && state?.revision == 2 && state?.selected?.x == 91, "save commits X")
+    try type("92", into: xField)
+    try await press("S", 1, [.command, .shift])
+    try expect(requests == ["save", "save"] && state?.revision == 3 && state?.selected?.x == 92, "Save As commits X")
+    try type("93", into: xField)
+    try await press("Ś", 1, [.command, .shift])
+    try expect(requests.count == 2 && state?.revision == 3, "Save As ignores an accented Latin letter")
+    try await press("Ы", 1, [.command, .shift])
+    try expect(requests.count == 3 && state?.revision == 4 && state?.selected?.x == 93, "Save As accepts Russian S")
+    open(folder.appendingPathComponent("shortcut-copy-2.fig"))
+    try await settle()
+    try expect(active != document && state?.rows.contains { $0.name == "Port witness" && $0.x == 92 } == true,
+               "Save As copy reopens with X")
+    try await press("w", 13)
+    try expect(order == [document], "close the saved copy")
     // Control+N moves the caret in Mac text fields.
-    try type("91", into: xField)
+    try type("93", into: xField)
     try await press("\u{e}", 45, .control)
     try expect(order.count == 1, "leaves Control+N alone")
     try await press("o", 31)
-    try expect(requests == ["save", "open"], "open")
+    try expect(requests == ["save", "save", "save", "open"], "open")
     try await press("t", 17)
     let picker = active
     try expect(order.count == 2 && picker != document && state == nil, "new tab")
     try await press("s", 1)
-    try expect(requests.count == 2, "nothing to save")
+    try expect(requests.count == 4, "nothing to save")
     // The new tab focuses its search field, whose editor sees Tab first.
     try expect(window.firstResponder is NSTextView, "search focus")
     try await press("\t", 48, .control)
@@ -7671,15 +7949,27 @@ extension Board {
     try await press("t", 17)
     try await press("w", 13)
     try expect(windowsClosed == 0 && order == [document], "settings keep the keys")
+    try await press("S", 1, [.command, .shift])
+    try await press("Ы", 1, [.command, .shift])
+    try expect(requests.count == 4, "settings block Save As")
     let file = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "File" }?.items ?? []
     print("file menu", file.map { $0.title + ":" + $0.keyEquivalent })
     try expect(["New design", "New tab", "Open…", "Save Copy", "Close tab", "Select previous tab", "Select next tab"]
       .allSatisfy { title in file.contains { $0.title == title } }, "File menu")
+    try expect(file.contains {
+      $0.title == "Save as…" &&
+        (($0.keyEquivalent == "S" && $0.keyEquivalentModifierMask == .command) ||
+         ($0.keyEquivalent.lowercased() == "s" && $0.keyEquivalentModifierMask == [.command, .shift]))
+    }, "File menu has Save As with its key")
     print("shortcuts true")
   }
 
   func testSave() {
-    if trial == "shortcuts" { requests.append("save"); return }
+    if trial == "shortcuts" {
+      requests.append("save")
+      saveCopy()
+      return
+    }
     if trial.hasPrefix("commands-panel-") {
       observePanel(opening: false)
       saveCopy()
@@ -7764,6 +8054,142 @@ extension Board {
       if run > 0 { runs.append(["pathMs": pathMs, "missMs": missMs, "hitMs": hitMs]) }
     }
     try JSONEncoder().encode(runs).write(to: folder.appendingPathComponent("pointer.json"))
+  }
+
+  private func testAutoUnderlineLengths() async throws {
+    guard let window, let id = state?.rows.dropFirst().first?.id else { throw Failure("Auto underline fixture") }
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    decorationButtons[0].performClick(nil)
+    try await settle()
+    guard let engine, let revision = state?.revision, state?.textDecoration == "UNDERLINE",
+          state?.textDecorationThickness == nil, state?.textUnderlineOffset == nil
+      else { throw Failure("Auto underline setup") }
+
+    func focus(_ i: Int, _ expected: String, _ label: String, keyboard: Bool = false) throws -> (NSTextView, Bool) {
+      let field = lengthFields[i]
+      guard field.stringValue.isEmpty, field.placeholderString == "Auto", lengthModes[i].indexOfSelectedItem == 0
+        else { throw Failure("Auto display: \(label)") }
+      if keyboard {
+        guard window.makeFirstResponder(field) else { throw Failure("Keyboard focus: \(label)") }
+      } else { field.selectText(nil) }
+      guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Auto editor: \(label)") }
+      let selection = editor.selectedRange()
+      print("Auto \(label): placeholder=Auto editor=\(editor.string.debugDescription) selected=\(selection.location):\(selection.length) expected=\(expected)")
+      return (editor, editor.string == expected && selection == NSRange(location: 0, length: expected.utf16.count))
+    }
+    func checkAuto(_ i: Int, _ label: String) throws {
+      let field = lengthFields[i]
+      guard state?.revision == revision, state?.textDecorationThickness == nil, state?.textUnderlineOffset == nil,
+            field.currentEditor() == nil, field.stringValue.isEmpty, lengthModes[i].indexOfSelectedItem == 0
+        else { throw Failure("Auto not restored: \(label), display=\(field.stringValue.debugDescription)") }
+      print("Auto \(label): restored without a revision")
+    }
+    let (_, thicknessShown) = try focus(0, "2.19", "layer thickness", keyboard: true)
+    guard window.makeFirstResponder(self) else { throw Failure("Auto thickness blur") }
+    try checkAuto(0, "layer thickness blur")
+    let (offset, offsetShown) = try focus(1, "6.53", "layer offset")
+    offset.insertText("99", replacementRange: offset.selectedRange())
+    offset.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    try checkAuto(1, "layer offset Escape")
+    guard thicknessShown && offsetShown else { throw Failure("Auto underline measurement was not shown and selected") }
+
+    let (invalid, _) = try focus(1, "6.53", "layer invalid offset")
+    invalid.insertText("1/0", replacementRange: invalid.selectedRange())
+    guard window.makeFirstResponder(self) else { throw Failure("Auto invalid offset blur") }
+    try checkAuto(1, "invalid layer offset blur")
+
+    openLabel(id, in: state?.activePane ?? 0)
+    requestLabelSelection(id, engine: engine, edit: .move("right", false))
+    for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+    try await settle()
+    guard selectedText?.selectedString == "test" else { throw Failure("Auto underline range") }
+    let (rangeOffset, rangeShown) = try focus(1, "6.53", "range offset")
+    guard rangeShown else { throw Failure("Range Auto underline measurement was not shown and selected") }
+    rangeOffset.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try checkAuto(1, "range offset Enter without input")
+    guard selectedText?.selectedString == "test", selectedText?.caseStyle?.textUnderlineOffset == nil
+      else { throw Failure("Auto underline range lost on Enter") }
+    let (relative, _) = try focus(1, "6.53", "range relative offset")
+    relative.insertText("*2", replacementRange: relative.selectedRange())
+    relative.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await settle()
+    guard state?.revision == revision + 1, selectedText?.selectedString == "test",
+          selectedText?.caseStyle?.textUnderlineOffset == 13.06, state?.textUnderlineOffset == nil,
+          lengthModes[1].indexOfSelectedItem == 1 else { throw Failure("Relative Auto underline range offset") }
+    print("Auto range offset: relative entry fixed the range at 13.06 and left the layer Auto")
+    clearSelectedText()
+
+    let (step, _) = try focus(0, "2.19", "layer step thickness")
+    step.doCommand(by: #selector(NSResponder.moveUp(_:)))
+    guard Double(step.string) == 2.69 else { throw Failure("Auto thickness step: \(step.string)") }
+    step.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await settle()
+    guard state?.revision == revision + 2, state?.textDecorationThickness == 2.69,
+          lengthModes[0].indexOfSelectedItem == 1 else { throw Failure("Auto thickness step commit") }
+    print("Auto layer thickness: one step fixed it at 2.69")
+
+    let (entry, _) = try focus(1, "6.53", "layer explicit offset")
+    entry.insertText("6.53", replacementRange: entry.selectedRange())
+    entry.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await settle()
+    guard state?.revision == revision + 3, state?.textUnderlineOffset == 6.53,
+          lengthModes[1].indexOfSelectedItem == 1 else { throw Failure("Explicit Auto underline offset") }
+    print("Auto layer offset: explicitly entering 6.53 changed it to Fixed")
+    print("native automatic underline editing passed")
+  }
+
+  private func testRangeLengthPositionFocus() async throws {
+    guard let window, let id = state?.rows.dropFirst().first?.id else { throw Failure("Range length fixture") }
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    applyTypography("decoration", .choice("UNDERLINE"), id: id)
+    try await settle()
+    guard let engine, let revision = state?.revision, state?.textDecoration == "UNDERLINE",
+          state?.textDecorationThickness == nil else { throw Failure("Range length position setup") }
+    for (i, field) in [xField, yField].enumerated() {
+      guard window.makeFirstResponder(self) else { throw Failure("Board focus before opening range") }
+      openLabel(id, in: state?.activePane ?? 0)
+      requestLabelSelection(id, engine: engine, edit: .move("right", false))
+      for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+      try await settle()
+      guard selectedText?.selectedString == "test", !field.isHidden, field.isEnabled
+        else { throw Failure("Range selection before position focus") }
+      lengthFields[0].selectText(nil)
+      guard let editor = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range thickness editor") }
+      editor.insertText(String(12 + i), replacementRange: editor.selectedRange())
+      let accepted = window.makeFirstResponder(field)
+      let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
+      let focused = field.currentEditor().map { window.firstResponder === $0 } == true
+      let axis = i == 0 ? "X" : "Y"
+      print("native range length to \(axis): busy=\(busy) enabled=\(field.isEnabled) accepted=\(accepted) firstResponder=\(responder) focused=\(focused)")
+      guard busy, field.isEnabled, accepted, focused else { throw Failure("First \(axis) focus lost during range length commit") }
+      if i == 1 {
+        guard let position = field.currentEditor() as? NSTextView, let y = Double(position.string), let row = state?.selected
+          else { throw Failure("Y editor during range length commit") }
+        position.selectAll(nil)
+        position.insertText(String(y + 1), replacementRange: position.selectedRange())
+        guard window.makeFirstResponder(self) else { throw Failure("Submit Y during range length commit") }
+        try await settle()
+        guard state?.revision == revision + 3, state?.selected?.box.origin.y == row.box.origin.y + 1,
+              state?.textDecorationThickness == nil else { throw Failure("Y edit during range length commit") }
+        print("native range length to Y: range commit and immediate Y entry both saved")
+        continue
+      }
+      try await settle()
+      guard state?.revision == revision + i + 1, state?.textDecorationThickness == nil,
+            field.isEnabled, field.currentEditor().map({ window.firstResponder === $0 }) == true
+        else { throw Failure("Range length commit during \(axis) focus") }
+      print("native range length to \(axis): revision=\(revision + i + 1) layer=Auto enabled=\(field.isEnabled)")
+    }
+    guard window.makeFirstResponder(self) else { throw Failure("Board focus after position edit") }
+    openLabel(id, in: state?.activePane ?? 0)
+    requestLabelSelection(id, engine: engine, edit: .move("right", false))
+    for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+    try await settle()
+    guard selectedText?.selectedString == "test", selectedText?.caseStyle?.textDecorationThickness == 13
+      else { throw Failure("Range thickness saved after position focus") }
+    print("native range length position focus passed: range=13 layer=Auto")
   }
 
   private func settle() async throws {

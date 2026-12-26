@@ -8,7 +8,7 @@ import { resolve, extname } from "node:path";
 import { fontsource, split } from "./fontsource.mjs";
 
 const [source, dist, fixture, capture] = process.argv.slice(2);
-const { chromium, webkit } = await import(source + "/node_modules/@playwright/test/index.mjs");
+const { chromium, webkit, expect } = await import(source + "/node_modules/@playwright/test/index.mjs");
 const fontRequests = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
@@ -1942,6 +1942,8 @@ async function fileMenu(browser, engine) {
     await ready(1);
     await choose("save-copy");
     await tab.getByText("Copy saved · revision 1").waitFor();
+    await choose("save-as");
+    await tab.getByRole("combobox", { name: "Saved copies" }).getByRole("option", { name: "Copy 2" }).waitFor({ state: "attached" });
     await choose("next-tab");
     await ready(0);
     await choose("new-tab");
@@ -2221,21 +2223,32 @@ async function fileShortcuts(browser, engine) {
       assert.equal(await x.inputValue(), "91");
       await tab.locator("canvas:focus").waitFor();
       // Russian and Arabic layouts type other letters on the same keys.
-      const typed = (key, code, repeat = false) => tab.evaluate(({ key, code, repeat, meta }) => {
-        const event = new KeyboardEvent("keydown", { key, code, repeat, metaKey: meta, ctrlKey: !meta,
+      const typed = (key, code, repeat = false, shiftKey = false) => tab.evaluate(({ key, code, repeat, shiftKey, meta }) => {
+        const event = new KeyboardEvent("keydown", { key, code, repeat, shiftKey, metaKey: meta, ctrlKey: !meta,
           bubbles: true, cancelable: true, composed: true });
         document.activeElement.dispatchEvent(event);
         return event.defaultPrevented;
-      }, { key, code, repeat, meta: mod === "Meta" });
+      }, { key, code, repeat, shiftKey, meta: mod === "Meta" });
       await x.fill("92");
       assert(await typed("ы", "KeyS"));
       await tab.locator('[data-revision="3"][data-saved="3"][aria-busy="false"]').waitFor();
+      await x.fill("93");
+      await press("Shift+s");
+      await tab.locator('[data-revision="4"][data-saved="4"][aria-busy="false"]').waitFor();
+      await x.fill("94");
+      assert(!await typed("Ś", "KeyS", false, true));
+      assert(await typed("Ы", "KeyS", false, true));
+      await tab.locator('[data-revision="5"][data-saved="5"][aria-busy="false"]').waitFor();
       assert(await typed("б", "Comma"));
       await byId("settings").waitFor();
       assert(await typed("س", "KeyS"));
+      assert(await typed("س", "KeyS", false, true));
+      await press("Shift+s");
       assert(!await typed("т", "KeyN"));
       await tab.keyboard.press("Escape");
       await byId("settings").waitFor({ state: "hidden" });
+      const copies = tab.getByRole("combobox", { name: "Saved copies" });
+      assert.equal(await copies.getByRole("option").count(), 4);
       assert(await typed("т", "KeyN", true));
       // Accented Latin letters are not W.
       assert(!await typed("é", "KeyW"));
@@ -2245,6 +2258,9 @@ async function fileShortcuts(browser, engine) {
       await byId("file-menu").click();
       await byId("file-new-tab").waitFor();
       assert.equal(await byId("file-new-tab").innerText().then(text => text.replace(/\s+/g, " ").trim()), "New tab");
+      assert.equal(await byId("file-save-as").getByText("Save as…", { exact: true }).count(), 1);
+      await byId("file-save-as").getByText(platform === "MacIntel" ? "Cmd + Shift + S" : "Ctrl + Shift + S").waitFor();
+      if (platform === "MacIntel") await tab.screenshot({ path: capture + "/" + engine + "-save-as-menu.png" });
       await tab.keyboard.down(mod);
       await tab.keyboard.down("t");
       await tab.keyboard.down("t");
@@ -2258,14 +2274,29 @@ async function fileShortcuts(browser, engine) {
       for (const index of [0, 1, 2]) await reaches("Control+Tab", index);
       for (const index of [1, 0, 2]) await reaches("Control+Shift+Tab", index);
       await press("w");
-      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+      await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+      await tab.locator("canvas:focus").waitFor();
       assert.equal(await tabs.count(), 1);
       const chosen = tab.waitForEvent("filechooser");
       await press("o");
-      await (await chosen).setFiles({ name: "opened.fig", mimeType: "application/octet-stream", buffer: await readFile(fixture) });
+      const original = await readFile(fixture);
+      await (await chosen).setFiles(fixture);
       await tab.locator('[data-nodes="2369"][aria-busy="false"]').waitFor();
       await byId("insert").click();
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await x.fill("95");
+      await press("Shift+s");
+      await tab.locator('[data-revision="2"][data-saved="2"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await readFile(fixture), original);
+      const download = tab.getByRole("link", { name: "Download FIG" });
+      assert.equal(await download.getAttribute("download"), "gold-preview copy.fig");
+      const pending = tab.waitForEvent("download");
+      await download.click();
+      const copy = capture + "/" + engine + "-" + platform.split(" ")[0] + "-save-as.fig";
+      await (await pending).saveAs(copy);
+      await x.fill("96");
+      await x.press("Enter");
+      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
       await press(",");
       await byId("settings").waitFor();
       await tab.keyboard.press("Escape");
@@ -2279,8 +2310,14 @@ async function fileShortcuts(browser, engine) {
       assert.equal(await tabs.count(), 2);
       assert(await byId("unsaved").isVisible());
       await byId("close-discard").click();
-      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+      await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
       assert.equal(await tabs.count(), 1);
+      const reopen = tab.waitForEvent("filechooser");
+      await byId("open").click();
+      await (await reopen).setFiles(copy);
+      await byId("document").filter({ hasText: copy.split("/").at(-1) }).waitFor();
+      await tab.getByRole("button", { name: "Port witness" }).click();
+      await expect(x).toHaveValue("95");
     } catch (error) {
       throw new Error(`${platform}: ${error.message}`, { cause: error });
     } finally {
@@ -5487,9 +5524,10 @@ async function localizedFiles(browser, engine) {
     await byId("home-new-design").click();
     await byId("commands").click();
     assert.equal(await byId("save").textContent(), "Enregistrer une copie");
-    assert.deepEqual((await palette.getByRole("option").allTextContents()).slice(0, 8),
+    assert.deepEqual((await palette.getByRole("option").allTextContents()).slice(0, 9),
       ["Nouveau designCmd + N", "Nouvel ongletCmd + T", "Ouvrir…Cmd + O", "Enregistrer une copieCmd + S",
-       "Fermer l’ongletCmd + W", "Onglet précédentCtrl + Shift + Tab", "Onglet suivantCtrl + Tab", "Paramètres…Cmd + ,"]);
+       "Enregistrer sous…Cmd + Shift + S", "Fermer l’ongletCmd + W", "Onglet précédentCtrl + Shift + Tab",
+       "Onglet suivantCtrl + Tab", "Paramètres…Cmd + ,"]);
     for (const heading of ["Fichier", "Édition"])
       assert(await palette.getByText(heading, { exact: true }).isVisible());
     await palette.screenshot({ path: capture + "/" + engine + "-files-fr.png" });
@@ -25946,6 +25984,177 @@ async function paintOverlap(browser, engine) {
   }
 }
 
+async function drawRectangle(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.rectangleProjection = data.result.rows;
+          });
+        }
+        postMessage(...args) {
+          if (window.rectangleRequests) window.rectangleRequests.push(args[0]);
+          super.postMessage(...args);
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const canvas = tab.getByLabel("Drawing");
+    const board = tab.locator("[data-page]");
+    const snapshot = async revision => {
+      await board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`)).waitFor();
+      return board.evaluate(el => ({ ...el.dataset }));
+    };
+    await snapshot(0);
+    await tab.getByTestId("insert").click();
+    const before = await snapshot(1);
+    const canvasBox = await canvas.boundingBox();
+    const pointer = ([x, y]) => tab.mouse.move(canvasBox.x + 32 + x, canvasBox.y + 40 + y);
+    const press = async (start, end) => {
+      await pointer(start);
+      await tab.mouse.down();
+      await pointer(end);
+    };
+    const actions = id => tab.getByTestId(id).click();
+    const xField = tab.getByRole("spinbutton", { name: "X", exact: true });
+    const yField = tab.getByRole("spinbutton", { name: "Y", exact: true });
+    const near = (actual, expected) => assert(Math.abs(actual - expected) <= 0.01,
+      `rectangle bound: expected ${expected}, got ${actual}`);
+    const geometry = async (x, y, width, height) => {
+      const row = await tab.evaluate(id => window.rectangleProjection?.find(row => row.id === id), created.selection);
+      assert.ok(row, "Rectangle missing from the page projection");
+      assert.equal(row.parentId, created.page);
+      for (const [key, expected] of Object.entries({ x, y, width, height })) near(row[key], expected);
+      near(Number(await xField.inputValue()), x);
+      near(Number(await yField.inputValue()), y);
+    };
+    await canvas.press("r");
+    await press([245, 166], [180, 120]);
+    assert.deepEqual(await snapshot(1), before);
+    await tab.mouse.up();
+    const created = await snapshot(2);
+    assert.notEqual(created.selection, before.selection);
+    assert.equal(created.page, before.page);
+    assert.equal(created.children, before.children + "," + created.selection);
+    assert.equal(created.undo, "Create rectangle");
+    await geometry(180, 120, 65, 46);
+    await assert.rejects(() => geometry(180, 120, 66, 46), /rectangle bound/);
+    console.log("Rectangle negative control caught incorrect width", engine);
+    await actions("undo");
+    assert.equal((await snapshot(3)).children, before.children);
+    await actions("redo");
+    assert.equal((await snapshot(4)).children, created.children);
+    const reselect = async id => {
+      await tab.locator(`[data-layer="${id}"]`).click();
+      await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+      const selected = await snapshot(4);
+      assert.equal(selected.undo, created.undo);
+      assert.equal(selected.children, created.children);
+    };
+    await reselect(before.selection);
+    await reselect(created.selection);
+    await press([210, 140], [234, 140]);
+    await tab.mouse.up();
+    const moved = await snapshot(5);
+    assert.equal(moved.undo, "Move");
+    assert.equal(moved.children, created.children);
+    await geometry(204, 120, 65, 46);
+    await actions("undo");
+    await snapshot(6);
+    await geometry(180, 120, 65, 46);
+    await actions("redo");
+    await snapshot(7);
+    await geometry(204, 120, 65, 46);
+    await actions("undo");
+    await snapshot(8);
+    await xField.fill("204");
+    await xField.press("Enter");
+    const typed = await snapshot(9);
+    assert.deepEqual([typed.children, typed.selection, typed.undo], [moved.children, moved.selection, moved.undo]);
+    await geometry(204, 120, 65, 46);
+    await actions("undo");
+    await snapshot(10);
+    await geometry(180, 120, 65, 46);
+    await actions("redo");
+    const settled = await snapshot(11);
+    await geometry(204, 120, 65, 46);
+    for (const [end, cancel] of [[[350, 220], true], [[300, 220], false]]) {
+      await canvas.press("r");
+      await press([300, 200], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(11), settled);
+    }
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-rectangle.png" });
+    if (engine === "chromium") {
+      const session = await tab.context().newCDPSession(tab);
+      try {
+        await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+        const point = (x, y, id) => ({ x: canvasBox.x + x, y: canvasBox.y + y, id });
+        const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+        const node = await canvas.elementHandle();
+        const initial = await canvas.evaluate(c => c.toDataURL());
+        await canvas.press("r");
+        await touch("touchStart", [point(200, 240, 1)]);
+        await touch("touchMove", [point(240, 270, 1)]);
+        await tab.waitForFunction(([c, image]) => c.toDataURL() !== image, [node, initial]);
+        await touch("touchStart", [point(240, 270, 1), point(340, 270, 2)]);
+        await touch("touchMove", [point(240, 270, 1), point(440, 270, 2)]);
+        await tab.waitForFunction(c => c.getContext("2d").getTransform().a === 2, node, { timeout: 5000 });
+        await touch("touchCancel", []);
+        assert.deepEqual(await snapshot(11), settled);
+        console.log("Rectangle touch draft yields to pinch without a graph edit");
+      } finally {
+        await session.detach();
+      }
+    }
+    await actions("view-menu");
+    await tab.getByRole("menuitem", { name: "Split right", exact: true }).click();
+    const left = tab.getByLabel("Left view", { exact: true });
+    const right = tab.getByLabel("Right view", { exact: true });
+    const rightActive = tab.getByRole("button", { name: "Activate right view", exact: true });
+    await rightActive.and(tab.locator('[aria-pressed="true"]')).waitFor();
+    const split = await snapshot(11);
+    const dragIn = async (pane, x, y, dx) => {
+      const point = await pane.evaluate((c, [x, y]) => {
+        const rect = c.getBoundingClientRect(), transform = c.getContext("2d").getTransform();
+        return { x: rect.x + (transform.a * x + transform.e) * rect.width / c.width,
+          y: rect.y + (transform.d * y + transform.f) * rect.height / c.height };
+      }, [x, y]);
+      await tab.mouse.move(point.x, point.y);
+      await tab.mouse.down();
+      await tab.mouse.move(point.x + dx, point.y);
+      await tab.mouse.up();
+    };
+    await right.press("r");
+    await tab.evaluate(() => { window.rectangleRequests = []; });
+    await dragIn(left, 220, 140, 24);
+    const requests = await tab.evaluate(() => {
+      const requests = window.rectangleRequests;
+      delete window.rectangleRequests;
+      return requests;
+    });
+    assert.deepEqual(requests, [], "An armed rectangle press on an inactive pane must not send an intent");
+    assert.deepEqual(await snapshot(11), split);
+    assert.equal(await rightActive.getAttribute("aria-pressed"), "true");
+    await dragIn(right, 220, 140, 24);
+    const afterCancel = await snapshot(12);
+    assert.equal(afterCancel.children, split.children);
+    assert.equal(afterCancel.undo, "Move");
+    console.log("Inactive pane drag cancels rectangle mode without editing", engine);
+    console.log("Passed rectangle authoring", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function viewportTests(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
@@ -26550,7 +26759,8 @@ async function unsavedTheme(tab, engine) {
 }
 
 const commandHints = [
-  ["New design", "Cmd + N"], ["New tab", "Cmd + T"], ["Open…", "Cmd + O"], ["Save Copy", "Cmd + S"], ["Close tab", "Cmd + W"],
+  ["New design", "Cmd + N"], ["New tab", "Cmd + T"], ["Open…", "Cmd + O"], ["Save Copy", "Cmd + S"],
+  ["Save as…", "Cmd + Shift + S"], ["Close tab", "Cmd + W"],
   ["Select previous tab", "Ctrl + Shift + Tab"], ["Select next tab", "Ctrl + Tab"], ["Settings…", "Cmd + ,"],
   ["Undo", "Cmd + Z"], ["Redo", "Cmd + Shift + Z"],
   ["Select all", "Cmd + A"], ["Select inverse", "Cmd + Shift + A"],
@@ -26618,9 +26828,9 @@ async function checkRanking(tab, engine) {
   const options = tab.getByTestId("palette").getByRole("option");
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
-    ["new", [0, 1]], ["  ZoOm ", [15, 16, 12, 13, 14, 17, 18]], ["zoom ot", [16, 12, 13, 14, 17, 18]], ["zoomout", [16]],
-    ["zoon", []], ["splti", [25, 26]], ["hotkys", [27]], ["help", [27]], ["select", [5, 6, 10, 11, 14]],
-    ["o", [2, 3, 4, 8, 9, 15, 16, 19, 21, 23, 26, 27]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [28]], ["help", [28]], ["select", [6, 7, 11, 12, 15]],
+    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 22, 24, 27, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -26686,7 +26896,7 @@ async function keyboardHelp() {
   await dialog.waitFor();
   await page.locator('[data-testid="shortcuts-done"]:focus').waitFor();
   const list = page.getByTestId("shortcut-list");
-  for (const key of ["Cmd + S", "Cmd + W", "Ctrl + Tab", "Cmd + ,", "Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
+  for (const key of ["Cmd + S", "Cmd + Shift + S", "Cmd + W", "Ctrl + Tab", "Cmd + ,", "Cmd + Z", "Cmd + Shift + Z", "Cmd + Y", "Cmd + =", "Cmd + −", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Cmd + K", "↑  ↓", "Enter", "Esc"])
     assert(await list.getByText(key, { exact: true }).isVisible(), key);
   await page.screenshot({ path: capture + "/shortcuts.png" });
   await page.keyboard.press("Control+k");
@@ -26727,7 +26937,7 @@ async function commandPalette() {
   assert(await search.evaluate(el => el === document.activeElement));
   assert.equal(await options.count(), 12);
   await search.fill("  ZoOm ");
-  assert.deepEqual(await options.allTextContents(), [15, 16, 12, 13, 14, 17, 18].map(i => commandHints[i].join("")));
+  assert.deepEqual(await options.allTextContents(), [16, 17, 13, 14, 15, 18, 19].map(i => commandHints[i].join("")));
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-zoom-in");
   await search.press("ArrowUp");
   assert.equal(await search.getAttribute("aria-activedescendant"), "choice-next-frame");
@@ -27232,9 +27442,11 @@ async function wideZoom() {
 }
 
 const paintOnly = process.argv[6] === "--paint";
+const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
-if (paintOnly || preparePageOnly || cancellationOnly || process.argv[6] === "--viewport") {
+const viewportOnly = process.argv[6] === "--viewport";
+if (paintOnly || preparePageOnly || cancellationOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -27242,13 +27454,14 @@ if (paintOnly || preparePageOnly || cancellationOnly || process.argv[6] === "--v
         if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine);
+        else if (authoringOnly) await drawRectangle(client, engine);
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        console.log(cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
+        if (!authoringOnly) console.log(cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
-      if (!paintOnly && !preparePageOnly && !cancellationOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+      if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
       await wk.close();
     }

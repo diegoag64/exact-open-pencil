@@ -164,8 +164,11 @@ def verify_command_key(product, folder):
 
 
 def verify_file_shortcuts(product, folder):
-    output = launch(product, folder, "shortcuts", "wait:16000", "light")
+    original = (folder / "gold-preview.fig").read_bytes()
+    output = launch(product, folder, "shortcuts", "wait:22000", "light")
     assert "shortcuts true" in output, output
+    assert (folder / "gold-preview.fig").read_bytes() == original
+    assert (folder / "shortcut-copy-2.fig").is_file()
     report = json.loads((folder / "shortcuts.json").read_text())
     assert report["dialogs_presented"] == report["dialogs_open"] == 1, report["dialogs_presented"]
     assert report["focused_test_id"] == "app-settings-done", report["focused_test_id"]
@@ -435,10 +438,11 @@ def verify_palette_hints(product, folder):
     assert report["dialogs_open"] == 1 and report["focused_test_id"] == "command-search"
     labels = report["texts"]
     assert labels[labels.index("File"):labels.index("↑ ↓  Navigate     Enter  Run     Esc  Close")] == [
-        "File", "New design", "Cmd + N", "New tab", "Cmd + T", "Open…", "Cmd + O", "Save Copy", "Cmd + S", "Close tab", "Cmd + W",
+        "File", "New design", "Cmd + N", "New tab", "Cmd + T", "Open…", "Cmd + O", "Save Copy", "Cmd + S",
+        "Save as…", "Cmd + Shift + S", "Close tab", "Cmd + W",
         "Select previous tab", "Ctrl + Shift + Tab", "Select next tab", "Ctrl + Tab", "Settings…", "Cmd + ,",
         "Edit", "Undo", "Cmd + Z", "Redo", "Cmd + Shift + Z",
-        "Select all", "Cmd + A", "Select inverse", "Cmd + Shift + A",
+        "Select all", "Cmd + A",
     ]
 
 
@@ -474,7 +478,7 @@ def verify_shortcuts(product, folder):
         heading = labels.index("Command palette")
         assert labels.index("Canvas focused") < labels.index("Cmd + Y") < labels.index("Split right") < heading
         assert labels[heading + 1] == "Open commands"
-        for text in ["Keyboard shortcuts", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
+        for text in ["Keyboard shortcuts", "Save as…", "Cmd + Shift + S", "Cmd + Shift + Z", "Cmd + Y", "Cmd + 0", "Shift + 1", "Cmd + Shift + Backslash", "Esc"]:
             assert text in report["texts"], text
     launch(product, folder, "shortcuts-return", show + ";press:shortcuts-done;wait:450")
     closed = json.loads((folder / "shortcuts-return.json").read_text())
@@ -1303,6 +1307,15 @@ def verify_label_typing(product, work):
     assert "native label typing passed" in result, result
 
 
+def verify_label_navigation(product, work):
+    target = work / "navigate-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "navigate-label", "wait:7000", "light")
+    assert "native label navigation passed" in result, result
+
+
 def verify_label_delete(product, work):
     target = work / "delete-label"
     target.mkdir()
@@ -1377,6 +1390,20 @@ def verify_label_selection(product, work):
 
 
 def verify_case_inspector(product, work):
+    position = work / "range-length-position-focus"
+    position.mkdir()
+    (position / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", position / "gold-preview.fig")
+    result = launch(product, position, "range-length-position-focus", "wait:5500", "light")
+    assert "native range length position focus passed" in result, result
+
+    automatic = work / "auto-underline-inspector"
+    automatic.mkdir()
+    (automatic / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", automatic / "gold-preview.fig")
+    result = launch(product, automatic, "auto-underline-inspector", "wait:5500", "light")
+    assert "native automatic underline editing passed" in result, result
+
     target = work / "case-inspector"
     target.mkdir()
     (target / "welcome.done").touch()
@@ -1491,6 +1518,7 @@ def verify_paint(product, work):
     verify_label_lists(product, work)
     verify_label_indent(product, work)
     verify_label_caret(product, work)
+    verify_label_navigation(product, work)
     verify_label_clipboard(product, work)
     verify_label_delete(product, work)
     verify_label_marked(product, work)
@@ -2624,6 +2652,13 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
+def verify_authoring(product, folder):
+    (folder / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    result = launch(product, folder, "authoring-rectangle", "wait:9000", "light")
+    assert "Passed background rectangle authoring" in result, result
+
+
 def verify(product, folder, bun):
     verify_welcome_language(product, folder)
     original = folder / "gold-preview.fig"
@@ -2858,6 +2893,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
+    mode.add_argument("--authoring", action="store_true", help="run only the background rectangle drawing test")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -2873,7 +2909,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint:
+        if args.viewport or args.paint or args.authoring:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out)
         if not out:
@@ -2881,6 +2917,8 @@ if __name__ == "__main__":
             print("Capture", folder, flush=True)
             if args.paint:
                 verify_paint(product, folder)
+            elif args.authoring:
+                verify_authoring(product, folder)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)
