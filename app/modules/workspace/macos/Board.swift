@@ -444,6 +444,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func clearSelectedText(keepMark: Bool = false) {
     if !keepMark { discardPreview() }
     if !measuringLabel { typingGroup = nil }
+    if resumingLabelAfterWheel {
+      resumingLabelAfterWheel = false
+      labelEdits.removeAll()
+      afterEdit = nil
+      destinationLabel = nil
+    }
     labelDrag = nil
     openingKeys = nil
     requestingText = false
@@ -3684,10 +3690,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     documentStatus?(filename, next.dirty)
   }
 
-  private func run(onSuccess: (() -> Void)? = nil, _ action: @escaping @MainActor () async throws -> Void) {
+  private func run(onSuccess: (() -> Void)? = nil, keepingLabel: Bool = false,
+                   _ action: @escaping @MainActor () async throws -> Void) {
     guard !closed, !busy, start == nil else { return }
     if !measuringLabel, hasMarkedText() {
-      afterInspector { [weak self] in self?.run(onSuccess: onSuccess, action) }
+      afterInspector { [weak self] in self?.run(onSuccess: onSuccess, keepingLabel: keepingLabel, action) }
       return
     }
     if styleRange != nil {
@@ -3701,7 +3708,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkField.abortEditing()
       rangeLink = nil
     }
-    clearSelectedText(keepMark: measuringLabel)
+    if !keepingLabel { clearSelectedText(keepMark: measuringLabel) }
     busy = true
     if !editingInspector { inspect() }
     if !sendingWheel { showNotice(operationLabels["working"] ?? "Working…", key: "working") }
@@ -4109,8 +4116,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()
-    guard measuringLabel, rangeLink == nil, !closed else { return false }
-    labelEdits.append(.history(kind))
+    guard rangeLink == nil, !closed else { return false }
+    if measuringLabel || resumingLabelAfterWheel {
+      labelEdits.append(.history(kind))
+      return true
+    }
+    guard sendingWheel, afterEdit == nil, canReplaceText, let id = state?.labelTarget, let engine else { return false }
+    requestLabelSelection(id, engine: engine, edit: .history(kind))
     return true
   }
   func history(_ kind: String, fromPalette: Bool = false) {
@@ -4597,7 +4609,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return expected
   }
   func setMarkedText(_ value: Any, selectedRange selected: NSRange, replacementRange: NSRange) {
-    guard canReplaceText, let id = state?.labelTarget, let engine, let expected = inputRange(replacementRange),
+    guard canReplaceText, !sendingWheel || resumingLabelAfterWheel || afterEdit == nil,
+          let id = state?.labelTarget, let engine, let expected = inputRange(replacementRange),
           let text = (value as? NSAttributedString)?.string ?? (value as? String) else { return }
     guard !text.isEmpty else { discardPreview(); return }
     guard !text.utf8.contains(0), selected.location >= 0, selected.location <= text.utf16.count,
@@ -4834,10 +4847,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return true
   }
   private func requestLabelSelection(_ id: String, engine: Engine, edit: LabelEdit? = nil) {
-    // A middle-button pan can leave the selection visible during a drag.
-    // Never create a queue unless run can actually start its consumer.
-    guard !closed, measuringLabel || (!busy && start == nil) else { return }
+    guard !closed, measuringLabel || (!busy && start == nil) ||
+      (sendingWheel && selectedText != nil && edit != nil) else { return }
     if let edit {
+      if sendingWheel && !resumingLabelAfterWheel {
+        guard afterEdit == nil else { return }
+        resumingLabelAfterWheel = true
+        afterEdit = { [weak self] in
+          guard let self, self.canReplaceText, self.selectedText != nil,
+                self.state?.labelTarget == id, !self.labelEdits.isEmpty else {
+            self?.labelEdits.removeAll()
+            return
+          }
+          self.measureLabel(id, engine: engine)
+        }
+      }
       if !edit.isPreview { finishMarkedInput() }
       labelEdits.append(edit)
     }
@@ -4845,7 +4869,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       labelSession = UUID().uuidString
       typingGroup = nil
     }
-    if measuringLabel { return }
+    if !measuringLabel && !sendingWheel { measureLabel(id, engine: engine) }
+  }
+
+  private func measureLabel(_ id: String, engine: Engine) {
     measuringLabel = true
     var current = selectedText
     var beforeHistory: LabelSelection?
@@ -4871,6 +4898,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       // Rebuild the selection after layout changes. Commands received while
       // waiting for Enter or an earlier format keep their own Undo steps.
       while !closed, let state {
+        let typingOrigin = typingGroup?.origin
         if labelEdits.first?.continuesTyping == false { typingGroup = nil }
         if case .history(let kind) = labelEdits.first {
           labelEdits.removeFirst()
@@ -4883,7 +4911,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
               undo.append(change)
               beforeHistory = change.after
             } else {
-              if let current { beforeHistory = current }
+              if let current { beforeHistory = kind == "undo" ? typingOrigin ?? current : current }
               undo.removeAll()
               redo.removeAll()
             }
@@ -5104,8 +5132,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
     finishMarkedInput()
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
-    if requestingText {
-      labelEdits.append(.transfer(cut: cut, write: write))
+    if requestingText || resumingLabelAfterWheel {
+      requestLabelSelection(id, engine: engine, edit: .transfer(cut: cut, write: write))
     } else if !cut || selectedText?.allowsReplacement("") == true, let item = textCopy(), write(item), cut {
       requestLabelSelection(id, engine: engine, edit: .replace(""))
     }
@@ -5196,6 +5224,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return .zero
   }
   private var sendingWheel = false
+  private var resumingLabelAfterWheel = false
 
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
@@ -5312,9 +5341,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let camera = ["x": x, "y": y, "zoom": zoom]
     clearHover(resetPointer: false)
     sendingWheel = true
-    run { [self] in
+    run(keepingLabel: index == (state.activePane ?? 0)) { [self] in
       defer {
         sendingWheel = false
+        resumingLabelAfterWheel = false
         if pendingPan != nil {
           pendingPan = nil
           needsDisplay = true
@@ -5326,6 +5356,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         guard !closed else { return }
         anchors.removeValue(forKey: index)
         try show(result)
+        if selectedText != nil { inputContext?.invalidateCharacterCoordinates() }
         // Give the first queued command priority over residual momentum.
         if afterEdit == nil {
           afterEdit = { [weak self] in self?.flushWheel() }
@@ -5334,6 +5365,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
       } catch {
         wheelSteps.removeAll()
+        if !labelEdits.isEmpty {
+          labelEdits.removeAll()
+          destinationLabel = nil
+          discardPreview()
+        }
         throw error
       }
     }
@@ -5467,6 +5503,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func placeLabelCaret(_ event: NSEvent, preview: LabelPreview?) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
+          !sendingWheel || resumingLabelAfterWheel || afterEdit == nil,
           let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.first(where: { $0.id == id }),
           let engine else { return false }
     let index = state.activePane ?? 0

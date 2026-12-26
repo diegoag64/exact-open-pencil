@@ -654,6 +654,8 @@ extension Board {
           guard abs(origin.x - oldX - 16) < 0.01, !sendingWheel, wheelSteps.isEmpty else {
             throw Failure("Lost wheel after commit")
           }
+          guard selectedText?.text == "라", !hasMarkedText() else { throw Failure("Wheel closed the composed label") }
+          key(53)
           key(36)
           try await settle()
           guard selectedText?.text == "라" else { throw Failure("Wheel lost mark") }
@@ -828,6 +830,92 @@ extension Board {
           release(down)
           try await settle()
           print("native label double click passed")
+          return
+        }
+        if trial == "navigate-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else {
+            throw Failure("Missing navigation label")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Navigation focus") }
+          @MainActor func key(_ code: UInt16, _ text: String = "", flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          key(36, "\r")
+          try await settle()
+          key(123)
+          try await settle()
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, selectedText?.caret != nil else {
+            throw Failure("Missing initial caret")
+          }
+          let point = project(CGRect(x: 30, y: 30, width: 0, height: 0)).origin
+          let oldX = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard abs(origin.x - oldX - 16) < 0.01, state?.revision == 0, state?.dirty == false else {
+            throw Failure("Pan did not move the camera without editing")
+          }
+          print("label pan moved the camera")
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, window.firstResponder === self else {
+            throw Failure("Pan closed the label or moved the caret")
+          }
+          key(6, "z")
+          try await settle()
+          guard selectedText?.text == "zAB test", zoomKey == nil else { throw Failure("Typing after pan") }
+          key(124, flags: [.shift])
+          try await settle()
+          guard selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Missing range before zoom")
+          }
+          let beforeZoom = scale
+          magnifyInput(at: point, delta: 0.25)
+          try await settle()
+          guard scale > beforeZoom, state?.revision == 1,
+                selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Zoom changed the text range or did not move the camera")
+          }
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply") }
+          key(7, "x")
+          try await settle()
+          guard selectedText?.text == "zxB test", selectedText?.offset == 2, state?.revision == 2 else {
+            throw Failure("Typing after zoom")
+          }
+          let area = project(CGRect(x: 4, y: 4, width: 235, height: 75)).intersection(singlePane.bounds)
+          guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Navigation crop") }
+          cacheDisplay(in: area, to: rep)
+          guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Navigation pixels") }
+          try png.write(to: folder.appendingPathComponent("navigate-label.png"))
+
+          let afterZoom = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          history("undo")
+          try await settle()
+          guard abs(origin.x - afterZoom - 16) < 0.01, state?.revision == 3,
+                selectedText?.text == "zAB test", selectedText?.anchor == 1, selectedText?.offset == 2 else {
+            throw Failure("Pan lost the queued Undo or its text range")
+          }
+          key(11, "b")
+          try await settle()
+          guard selectedText?.text == "zbB test", state?.revision == 4 else { throw Failure("Typing after Undo") }
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, let pane = state?.activePane else { throw Failure("Missing split") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == "zbB test" else { throw Failure("Split label did not open") }
+          let other = 1 - pane
+          wheelInput(at: CGPoint(x: panes[other].bounds.midX, y: panes[other].bounds.midY), dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard state?.activePane == other, selectedText == nil, state?.revision == 4 else {
+            throw Failure("An inactive pane inherited the open label")
+          }
+          print("native label navigation passed; changing panes closed the editor")
           return
         }
         if trial == "type-label" {
