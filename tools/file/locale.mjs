@@ -19,7 +19,7 @@ import { typographyPanelMessageDefaults } from "./packages/vue/src/i18n/messages
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -154,6 +154,13 @@ for (const code of AVAILABLE_LOCALES) {
     typography.addDecorationColor, typography.removeDecorationColor]);
   assert.deepEqual(faceLabels[code], [menu.bold, menu.italic]);
   assert.deepEqual(decorationLabels[code], [menu.underline, menu.strikethrough]);
+  assert.deepEqual(figureLabels[code], {
+    numberStyle: typography.numberStyle, numberPosition: typography.numberPosition,
+    DEFAULT: typography.numberStyleDefault, PNUM_LNUM: typography.proportionalLining,
+    TNUM_LNUM: typography.tabularLining, PNUM_ONUM: typography.proportionalOldstyle,
+    TNUM_ONUM: typography.tabularOldstyle, NORMAL: typography.positionNormal,
+    SUPS: typography.positionSuperscript, SUBS: typography.positionSubscript,
+  });
   assert.equal(openTypeLabels[code], panels.openTypeFeatures);
   assert.deepEqual(featureLabels[code], [panels.standardLigatures, panels.contextualAlternates, panels.kerning]);
   assert.deepEqual(spacingLabels[code], [panels.listSpacing, panels.paragraphSpacing, panels.paragraphIndent, panels.mixed]);

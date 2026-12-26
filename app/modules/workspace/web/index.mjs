@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -960,6 +960,8 @@ class Workspace {
             <button type="button" role="switch" data-feature="LIGA"></button>
             <button type="button" role="switch" data-feature="CALT"></button>
             <button type="button" role="switch" data-feature="KERN"></button>
+            <label hidden><span></span><select data-property="numberStyle"></select></label>
+            <label hidden><span></span><select data-property="numberPosition"></select></label>
           </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -1184,11 +1186,12 @@ class Workspace {
     this.underlineOptions = this.find(".underline-options");
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.features = this.find(".font-features");
+    this.figureMenus = [...this.features.querySelectorAll("select")];
     this.featureButtons = [...this.features.querySelectorAll("button")];
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, this.maxLines, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, this.maxLines, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, ...this.figureMenus, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1230,7 +1233,7 @@ class Workspace {
       // Another relative entry can start before the worker replies.
       if (toggle === "decorationColor" || toggle === "maxLines" || this.spacingInputs.some(field => field.dataset.property === toggle) || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
-    for (const menu of this.boxMenus) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
+    for (const menu of [...this.boxMenus, ...this.figureMenus]) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
     this.hangingList.onclick = () => {
       const on = this.hangingList.getAttribute("aria-pressed") !== "true";
       applyStyle("hangingList", on);
@@ -2983,6 +2986,10 @@ class Workspace {
     const [styleLabel, solid, dotted, wavy, skipInk] = underlineLabels[code];
     this.underlineOptions.querySelector("span").textContent = styleLabel;
     this.underlineStyle.replaceChildren(new Option(solid, "SOLID"), new Option(dotted, "DOTTED"), new Option(wavy, "WAVY"));
+    for (const menu of this.figureMenus) {
+      menu.previousElementSibling.textContent = figureLabels[code][menu.dataset.property];
+      menu.replaceChildren();
+    }
     this.features.setAttribute("aria-label", openTypeLabels[code]);
     this.featureButtons.forEach((button, i) => { button.textContent = featureLabels[code][i]; });
     this.skipInk.textContent = skipInk;
@@ -4342,6 +4349,14 @@ class Workspace {
       field.lengthValue = value;
       if (this.styleDraft?.field !== field)
         field.value = value == null ? mode.options[0].text : normalizeNumberValue(value) + " px";
+    }
+    for (const menu of this.figureMenus) {
+      const key = menu.dataset.property;
+      const values = style[key + "s"];
+      menu.parentElement.hidden = !values.length;
+      if (menu.options.length !== values.length || values.some((value, i) => menu.options[i].value !== value))
+        menu.replaceChildren(...values.map(value => new Option(figureLabels[this.language][value], value)));
+      menu.value = pending(key) ?? style[key] ?? "";
     }
     for (const button of this.featureButtons) {
       const tag = button.dataset.feature;

@@ -524,6 +524,21 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const figureLabels = {
+  "en": {"numberStyle":"Number style","numberPosition":"Position","DEFAULT":"Font default","PNUM_LNUM":"Proportional lining","TNUM_LNUM":"Tabular lining","PNUM_ONUM":"Proportional old-style","TNUM_ONUM":"Tabular old-style","NORMAL":"Normal","SUPS":"Superscript","SUBS":"Subscript"},
+  "ar": {"numberStyle":"نمط الأرقام","numberPosition":"الموضع","DEFAULT":"الافتراضي للخط","PNUM_LNUM":"أرقام متناسبة على السطر","TNUM_LNUM":"أرقام جدولية على السطر","PNUM_ONUM":"أرقام متناسبة قديمة الطراز","TNUM_ONUM":"أرقام جدولية قديمة الطراز","NORMAL":"عادي","SUPS":"مرتفع","SUBS":"منخفض"},
+  "de": {"numberStyle":"Ziffernstil","numberPosition":"Position","DEFAULT":"Schriftstandard","PNUM_LNUM":"Proportionale Versalziffern","TNUM_LNUM":"Tabellarische Versalziffern","PNUM_ONUM":"Proportionale Mediävalziffern","TNUM_ONUM":"Tabellarische Mediävalziffern","NORMAL":"Normal","SUPS":"Hochgestellt","SUBS":"Tiefgestellt"},
+  "es": {"numberStyle":"Estilo de números","numberPosition":"Posición","DEFAULT":"Predeterminado de la fuente","PNUM_LNUM":"Alineados proporcionales","TNUM_LNUM":"Alineados tabulares","PNUM_ONUM":"Elzevirianos proporcionales","TNUM_ONUM":"Elzevirianos tabulares","NORMAL":"Normal","SUPS":"Superíndice","SUBS":"Subíndice"},
+  "fr": {"numberStyle":"Style des chiffres","numberPosition":"Position","DEFAULT":"Par défaut de la police","PNUM_LNUM":"Chiffres alignés proportionnels","TNUM_LNUM":"Chiffres alignés tabulaires","PNUM_ONUM":"Chiffres elzéviriens proportionnels","TNUM_ONUM":"Chiffres elzéviriens tabulaires","NORMAL":"Normale","SUPS":"Exposant","SUBS":"Indice"},
+  "it": {"numberStyle":"Stile dei numeri","numberPosition":"Posizione","DEFAULT":"Predefinito del font","PNUM_LNUM":"Allineati proporzionali","TNUM_LNUM":"Allineati tabulari","PNUM_ONUM":"Elzeviriani proporzionali","TNUM_ONUM":"Elzeviriani tabulari","NORMAL":"Normale","SUPS":"Apice","SUBS":"Pedice"},
+  "ja": {"numberStyle":"数字のスタイル","numberPosition":"位置","DEFAULT":"フォントの既定","PNUM_LNUM":"プロポーショナルライニング数字","TNUM_LNUM":"等幅ライニング数字","PNUM_ONUM":"プロポーショナルオールドスタイル数字","TNUM_ONUM":"等幅オールドスタイル数字","NORMAL":"標準","SUPS":"上付き","SUBS":"下付き"},
+  "ko": {"numberStyle":"숫자 스타일","numberPosition":"위치","DEFAULT":"글꼴 기본값","PNUM_LNUM":"비례 라이닝 숫자","TNUM_LNUM":"고정폭 라이닝 숫자","PNUM_ONUM":"비례 올드스타일 숫자","TNUM_ONUM":"고정폭 올드스타일 숫자","NORMAL":"표준","SUPS":"위 첨자","SUBS":"아래 첨자"},
+  "pl": {"numberStyle":"Styl cyfr","numberPosition":"Położenie","DEFAULT":"Domyślny kroju","PNUM_LNUM":"Wersalikowe proporcjonalne","TNUM_LNUM":"Wersalikowe tabelaryczne","PNUM_ONUM":"Nautyczne proporcjonalne","TNUM_ONUM":"Nautyczne tabelaryczne","NORMAL":"Normalne","SUPS":"Indeks górny","SUBS":"Indeks dolny"},
+  "pt-BR": {"numberStyle":"Estilo dos números","numberPosition":"Posição","DEFAULT":"Padrão da fonte","PNUM_LNUM":"Alinhados proporcionais","TNUM_LNUM":"Alinhados tabulares","PNUM_ONUM":"Elzevirianos proporcionais","TNUM_ONUM":"Elzevirianos tabulares","NORMAL":"Normal","SUPS":"Sobrescrito","SUBS":"Subscrito"},
+  "ru": {"numberStyle":"Стиль цифр","numberPosition":"Положение","DEFAULT":"Как в шрифте","PNUM_LNUM":"Пропорциональные прописные","TNUM_LNUM":"Моноширинные прописные","PNUM_ONUM":"Пропорциональные строчные","TNUM_ONUM":"Моноширинные строчные","NORMAL":"Обычное","SUPS":"Надстрочное","SUBS":"Подстрочное"},
+  "zh-CN": {"numberStyle":"数字样式","numberPosition":"位置","DEFAULT":"字体默认","PNUM_LNUM":"比例等高数字","TNUM_LNUM":"等宽等高数字","PNUM_ONUM":"比例旧式数字","TNUM_ONUM":"等宽旧式数字","NORMAL":"正常","SUPS":"上标","SUBS":"下标"},
+};
+
 export const openTypeLabels = {
   "en": "Font features",
   "ar": "ميزات الخط",

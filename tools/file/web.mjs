@@ -19276,6 +19276,41 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelFigures(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const input = tab.locator("textarea.label-input:focus");
+    const group = tab.getByRole("group", { name: "Font features", exact: true });
+    const style = group.getByRole("combobox", { name: "Number style", exact: true });
+    const placement = group.getByRole("combobox", { name: "Position", exact: true });
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.type("101010101");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("Shift+ArrowLeft");
+    await placement.selectOption("SUPS");
+    await ready(2);
+    await tab.waitForFunction(el => el.value === "SUPS", await placement.elementHandle());
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [6, 9]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await placement.inputValue(), "NORMAL");
+    await style.selectOption("TNUM_LNUM");
+    await ready(3);
+    assert.equal(await style.inputValue(), "TNUM_LNUM");
+    await tab.screenshot({ path: capture + "/" + engine + "-figures.png" });
+    await style.selectOption("DEFAULT");
+    await ready(4);
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    assert.equal(await style.inputValue(), "TNUM_LNUM");
+    console.log(engine, "superscript range, tabular lining, font default and Undo");
+  });
+}
+
 async function labelFeatures(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22115,6 +22150,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelFigures(browser, engine);
   await labelFeatures(browser, engine);
   await labelSpacing(browser, engine);
   await labelLists(browser, engine);
