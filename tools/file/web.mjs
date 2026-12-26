@@ -17699,7 +17699,8 @@ async function typeLabel(browser, engine) {
     await input.evaluate(el => el.blur());
     await wait(4, true);
     assert.equal(await contents(), "Fast");
-    const oversized = "Alpha beta\nGamma delta\n" + ("Correction text ".repeat(4).trimEnd() + "\n").repeat(88);
+    const keycap = "#\uFE0F\u20E3";
+    const oversized = "Alpha beta\nGamma delta\n" + keycap + " " + ("Correction text ".repeat(4).trimEnd() + "\n").repeat(88);
     for (const exit of ["Escape", "blur"]) {
       await canvas.press("Enter");
       await input.waitFor();
@@ -17732,6 +17733,14 @@ async function typeLabel(browser, engine) {
         await tab.keyboard.press("ArrowDown");
         await tab.waitForFunction(() => window.oversizedMoves.length === 5);
         assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [oversized.length, oversized.length]);
+        const start = oversized.indexOf(keycap);
+        const end = start + keycap.length;
+        await input.evaluate((el, start) => el.setSelectionRange(start, start), start);
+        await tab.keyboard.press("Alt+ArrowRight");
+        await tab.waitForFunction(() => window.oversizedMoves.length === 6);
+        assert.deepEqual(await tab.evaluate(() => window.oversizedMoves.at(-1)), ["wordRight", "text-too-large"]);
+        assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [end, end],
+          "#34: forward word motion passes a keycap in a rejected draft");
       }
       if (exit === "Escape") await tab.keyboard.press("Escape");
       else await input.evaluate(el => el.blur());

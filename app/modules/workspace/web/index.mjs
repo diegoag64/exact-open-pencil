@@ -147,7 +147,10 @@ function unmeasuredLabelMotion({ text, motion, offset, anchor, extend }, directi
     const target = motion === "up" ? (start ? lineStart(start - 1) : null) : (end < text.length ? end + 1 : null);
     if (target !== null) cursor = Math.min(target + offset - start, lineEnd(target));
   } else return null;
-  if (cursor < text.length) cursor = previousGraphemeBoundary(text, cursor + 1);
+  if (cursor < text.length) {
+    const start = previousGraphemeBoundary(text, cursor + 1);
+    cursor = motion === "wordRight" && start < cursor ? nextGraphemeBoundary(text, cursor) : start;
+  }
   return { offset: cursor, anchor: extend ? anchor : null };
 }
 
