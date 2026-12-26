@@ -1236,28 +1236,29 @@ function checklistTargets(renderer, node) {
   }
 }
 
-async function render(rows) {
+async function render(rows, scene = graph) {
   const images = [], clearedImages = [];
+  const cached = id => scene === graph && rendered.has(id);
   // Look fonts up for the whole page. Online ones come in many small files that
   // Core would ask for again with each layer.
   let fontsReady = !installedFonts && !keptFonts && !onlineFontsAllowed();
   for (const row of rows) {
-    if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
+    if (cached(row.id) || !scene.getNode(row.id).visible) continue;
     // Bounds, budget and raster must see the same glyph ink. A fixed text
     // box can extend well beyond its centered glyphs (or vice versa).
-    const node = graph.getNode(row.id);
+    const node = scene.getNode(row.id);
     const ids = [row.id];
     await withHeadlessExport(async (renderer, ck) => {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();
       if (!fontsReady) {
         fontsReady = true;
-        const drawn = rows.filter(row => !rendered.has(row.id) && graph.getNode(row.id).visible);
-        await prepareGraphFonts(graph, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
+        const drawn = rows.filter(row => !cached(row.id) && scene.getNode(row.id).visible);
+        await prepareGraphFonts(scene, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
       }
-      await renderer.prepareForExport(graph, node.parentId, ids);
+      await renderer.prepareForExport(scene, node.parentId, ids);
       withTextInkMeasurer(text => measureInk(renderer, text), () => {
-        const ink = exportBounds(graph, ids);
+        const ink = exportBounds(scene, ids);
         const bounds = node.type === "TEXT" ? alignedInk(ink) : ink;
         // Keep unpainted layers selectable without an empty PNG.
         if (!bounds && (pageLeaf(node) || container(node))) {
@@ -1268,7 +1269,7 @@ async function render(rows) {
         if (!bounds) throw Error("Layer has no render bounds");
         if (!chapters && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
           throw new UnsupportedPage();
-        const data = node.type === "TEXT" ? renderLabel(ck, renderer, ids, bounds) : renderNodesToImage(ck, renderer, graph, node.parentId, ids, {
+        const data = node.type === "TEXT" ? renderLabel(ck, renderer, ids, bounds, scene) : renderNodesToImage(ck, renderer, scene, node.parentId, ids, {
           scale: 1, format: "PNG", trimTransparent: false,
         });
         if (!data) throw Error("Cannot render layer");
@@ -1677,6 +1678,15 @@ async function transfer(message, state) {
   const controller = new WorkspaceTransferController({ provider });
   const doc = figTransferDocument({
     graph, view, state, handleStore: controller.getHandleStore(state.doc),
+    async validateRaster(created, images) {
+      const scene = createDocumentGraph("design", "light");
+      scene.documentColorSpace = graph.documentColorSpace;
+      const [page] = scene.getPages();
+      for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
+      for (const [id, { type, parent, props }] of created)
+        scene.createNode(type, parent === state.page ? page.id : parent, props, id);
+      await render(scene.getChildren(page.id), scene);
+    },
     async decodeImage(bytes, type) {
       const bitmap = await createImageBitmap(new Blob([bytes], { type }));
       bitmap.close();

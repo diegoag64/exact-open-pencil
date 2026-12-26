@@ -77,7 +77,7 @@ function capture(node, graph) {
   return { kind: "layer", type: node.type, props, assets };
 }
 
-export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage }) {
+export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster }) {
   const { doc: id, page } = state;
   const issued = new Set();
   const ensureActive = () => {
@@ -148,6 +148,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         } else throw unsupported();
         created.set(node.id, { parent, type, props: { ...props, x: node.x, y: node.y } });
       }
+      await validateRaster?.(created, images);
       ensureActive();
       const addedImages = [];
       try {

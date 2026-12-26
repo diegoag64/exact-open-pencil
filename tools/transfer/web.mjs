@@ -4,6 +4,13 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { encodeTransferDocument } from "../../engine/transfer-providers.mjs";
+
+const paste = (target, representations) => target.evaluate((element, data) => {
+  const clipboardData = new DataTransfer();
+  for (const [type, value] of Object.entries(data)) clipboardData.setData(type, value);
+  return !element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, composed: true, cancelable: true }));
+}, representations);
 
 const [dist, proof] = process.argv.slice(2).map(path => resolve(path));
 const source = resolve(".parity/source");
@@ -58,8 +65,21 @@ try {
     return board.evaluate(el => ({ ...el.dataset }));
   };
   await snapshot(0);
+  const fill = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 };
+  const layer = (id, parentId, type, x) => ({
+    id, parentId, kind: "layer", type, x, y: 0,
+    props: { width: 100, height: 100, fills: [fill] },
+  });
+  const oversized = encodeTransferDocument({ sourcePageId: "source", nodes: [
+    layer("frame", "source", "FRAME", 0), layer("overflow", "frame", "RECTANGLE", 9000),
+  ] });
+  await canvas.focus();
+  assert.equal(await paste(canvas, { "text/html": oversized }), true);
+  await page.locator('output[role="status"]').filter({ hasText: "This page has unsupported layers." }).waitFor();
+  assert.equal((await snapshot(0)).children, "");
   await page.getByTestId("insert").click();
   const original = await snapshot(1);
+  console.log("PASS oversized paste rejected and the next edit succeeded");
   assert.ok(original.selection);
   await canvas.focus();
   const mod = process.platform === "darwin" ? "Meta" : "Control";
@@ -73,11 +93,6 @@ try {
   });
   assert.match(clipboard["text/html"], /figmeta/);
   assert.ok(clipboard["text/plain"]);
-  const paste = (target, representations) => target.evaluate((element, data) => {
-    const clipboardData = new DataTransfer();
-    for (const [type, value] of Object.entries(data)) clipboardData.setData(type, value);
-    return !element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, composed: true, cancelable: true }));
-  }, representations);
   assert.equal(await paste(canvas, clipboard), true);
   const pasted = await snapshot(2);
   assert.equal(pasted.children.split(",").length, 2);
