@@ -17,6 +17,7 @@ export function createAutosaveController({
   const disposed = { ok: false, status: "disposed" };
   const dirty = isDirty ?? (() => true);
   let current = idle, saveFailure, draftFailure, reloadInterrupted = false;
+  let boundHandleId = doc.handleId;
   let tail = Promise.resolve(), busy = 0, pending = false, paused = false, timer, closed = false;
 
   function publish() {
@@ -95,6 +96,7 @@ export function createAutosaveController({
 
   function acknowledge(result) {
     if (!result.acknowledged) throw new StorageError("stale-workspace");
+    boundHandleId = doc.handleId;
     if (!closed && session.ready().revision === result.revision) pending = false;
     return result;
   }
@@ -128,7 +130,7 @@ export function createAutosaveController({
         if (closed) return;
       }
       const { revision } = session.ready();
-      const target = choice === "overwrite" ? options.target ?? doc.handleId : doc.handleId;
+      const target = choice === "overwrite" ? options.target ?? boundHandleId : boundHandleId;
       let reopened;
       try {
         reopened = await storage.open(doc.docId, target);
@@ -152,11 +154,16 @@ export function createAutosaveController({
         // The host must attach a new session before editing the reloaded bytes.
         return { doc, bytes: doc.bytes, draft: doc.draft, recovery: doc.recovery };
       }
-      const result = acknowledge(await (doc.handleId === null
-        ? doc.saveAs(session, target, capture, null)
-        : doc.save(session, capture)));
-      reloadInterrupted = false;
-      return result;
+      try {
+        const result = acknowledge(await (doc.handleId === null
+          ? doc.saveAs(session, target, capture, null)
+          : doc.save(session, capture)));
+        reloadInterrupted = false;
+        return result;
+      } catch (error) {
+        if (doc.handleId !== boundHandleId) reloadInterrupted = true;
+        throw error;
+      }
     }, choice === "reload");
   }
 
