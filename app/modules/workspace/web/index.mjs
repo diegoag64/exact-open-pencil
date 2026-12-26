@@ -2194,6 +2194,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = () => {
+      this.rectangleTool = false;
       this.clearHover();
       this.releaseZoom();
       this.cancelWheel();
@@ -4247,6 +4248,7 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
+      if (this.rectangleTool) this.cancelMove();
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -4626,6 +4628,8 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
+    if (this.rectangleTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
+        this.state?.activePane !== state.activePane)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -5464,7 +5468,7 @@ class Workspace {
       }
       ctx.restore();
     }
-    const marquee = this.drag?.canvas === canvas && this.drag.marquee;
+    const marquee = this.drag?.canvas === canvas && (this.drag.rectangle?.box ?? this.drag.marquee);
     if (marquee && marquee.width > 0 && marquee.height > 0) {
       const { x, y, width, height } = marquee;
       // A pending zoom can put the marquee in a newer camera than the
@@ -6444,6 +6448,21 @@ class Workspace {
         }
         return;
       }
+      if (this.rectangleTool && e.button === 0) {
+        e.preventDefault();
+        if (index !== (this.state.activePane ?? 0)) return this.cancelMove();
+        if (this.busy || pane.scale < minZoom) return;
+        c.focus();
+        if (!this.rectangleTool || this.busy) return;
+        const { left, top, scale } = pane;
+        const { page, visit, revision } = this.state;
+        c.setPointerCapture(e.pointerId);
+        this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
+          pressView: { left, top, scale },
+          rectangle: { tab: this.active, worker: this.worker, page, visit, revision,
+            x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
+        return;
+      }
       if (this.tabs.get(this.active)?.selectedGuide) {
         delete this.tabs.get(this.active).selectedGuide;
         this.paint();
@@ -6581,6 +6600,11 @@ class Workspace {
       }
       beginMove(e, hit, false, origin);
     };
+    const rectangleBounds = (e, { rectangle, pressView: { left, top, scale } }) => {
+      const x = (e.offsetX - left) / scale, y = (e.offsetY - top) / scale;
+      return { x: Math.min(x, rectangle.x), y: Math.min(y, rectangle.y),
+        width: Math.abs(x - rectangle.x), height: Math.abs(y - rectangle.y) };
+    };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (!this.drag) {
@@ -6606,6 +6630,10 @@ class Workspace {
         return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.rectangle) {
+        this.drag.rectangle.box = rectangleBounds(e, this.drag);
+        return this.paintPane(pane, index);
+      }
       if (this.drag.guideAxis) {
         const { guideAxis: axis, startX, startY } = this.drag;
         if (!this.drag.dragStarted && !isPastPointerDragThreshold(startX, startY, e.clientX, e.clientY)) return;
@@ -6688,6 +6716,17 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.rectangle) {
+        const { rectangle, pressView } = this.drag;
+        const box = rectangleBounds(e, this.drag);
+        this.cancelMove();
+        if (this.busy || this.active !== rectangle.tab || this.worker !== rectangle.worker ||
+            index !== (this.state.activePane ?? 0) || this.state.page !== rectangle.page ||
+            this.state.visit !== rectangle.visit || this.state.revision !== rectangle.revision ||
+            pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
+            !(box.width >= 1 && box.height >= 1)) return;
+        return this.apply({ kind: "create", name: "Rectangle", ...box });
+      }
       if (this.drag.tick) {
         c.onpointermove(e);
         const { dragStarted, tick, page, tab } = this.drag;
@@ -6782,7 +6821,8 @@ class Workspace {
       if (this.hand === c) this.releaseHand();
       // A preceding zoom reply can transfer focus during the next press.
       if (this.drag?.zoomTool && this.drag.canvas === e.relatedTarget) return;
-      if (this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds) this.cancelMove();
+      if (this.rectangleTool || this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds)
+        this.cancelMove();
     };
     // Losing the pointer ends the preview. Only key-up or focus loss ends
     // a held tool, so the next press cannot become an unintended layer edit.
@@ -6848,10 +6888,23 @@ class Workspace {
       }
       if (e.key === "Alt") zoomAlt(true);
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
+      if (e.key === "Escape" && !e.isComposing && this.rectangleTool) {
+        e.preventDefault();
+        return this.cancelMove();
+      }
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
+      if (!mod && !e.shiftKey && letter === "r" && !this.textSelection &&
+          index === (this.state.activePane ?? 0)) {
+        e.preventDefault();
+        if (!e.repeat && !this.drag && !this.busy) {
+          this.clearHover();
+          this.rectangleTool = true;
+        }
+        return;
+      }
       // Keep Backspace repeats on the canvas, including Shift for forward history.
       if (!mod && e.code === "Backspace") e.preventDefault();
       // Ignore another sibling step until the worker returns the new

@@ -233,6 +233,13 @@ export function localStorage(provider, { validate } = {}) {
             const { revision } = requireSession(session);
             await storeDraft(copyBytes(capture(revision)));
           },
+          discardDraft(session) {
+            requireSession(session);
+            return drafts(docId, () => {
+              active();
+              return provider.remove(draftKey);
+            });
+          },
           close,
         };
       } finally {

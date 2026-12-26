@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { createAutosaveController } from "../../engine/autosave.mjs";
 import { fileStorage } from "../../engine/storage-file.mjs";
 import { localStorage, memoryStorage, StorageError, versionOf } from "../../engine/storage.mjs";
 
@@ -42,7 +44,14 @@ if (mode === "--crash-child") {
   });
   const doc = await storage.open("workspace", "original");
   const { openDocument } = await import("../../engine/session.mjs");
-  const { session, capture } = editedSession(openDocument, doc.docId);
+  const { session, capture, dirty } = editedSession(openDocument, doc.docId);
+  if (boundary === "draft") {
+    const controller = createAutosaveController({ storage, doc, session, capture, isDirty: dirty });
+    controller.notifyEdit();
+    assert.deepEqual(await controller.flush(), { ok: true });
+    assert.equal(dirty(), true);
+    process.kill(process.pid, "SIGKILL");
+  }
   await doc.save(session, capture);
   throw Error("the crash child returned");
 }
@@ -62,6 +71,7 @@ function editedSession(openDocument, id = "workspace") {
     capture: () => fixture(view.snapshot().rows[0].x),
     dirty: () => view.snapshot().dirty,
     move: x => dispatch({ kind: "move", id: created, x, y: 20 }),
+    undo: () => dispatch({ kind: "undo" }),
   };
 }
 
@@ -376,6 +386,363 @@ sessionTest("external modification during validation refuses overwrite and keeps
   assert.equal(reopened.recovery, "changed");
 });
 
+async function autosave(open, provider, options = {}, handle = "original") {
+  const storage = storageFor(provider);
+  const doc = handle === null ? await storage.new("workspace") : await storage.open("workspace", handle);
+  const { session, capture, dirty, move, undo } = editedSession(open);
+  const states = [];
+  const controller = createAutosaveController({
+    storage, doc, session, capture, isDirty: dirty, onState: state => states.push(state), ...options,
+  });
+  return { controller, doc, storage, session, capture, dirty, move, undo, states };
+}
+
+sessionTest("autosave debounces edits and writes one latest draft after a slow draft", async open => {
+  const backing = memoryStorage(), first = gate(), latest = Promise.withResolvers(), writes = [];
+  await seed(backing);
+  const provider = {
+    ...backing,
+    async put(id, value) {
+      await backing.put(id, value);
+      if (id !== record("draft", "workspace")) return;
+      writes.push(text(value));
+      if (writes.length === 1) await first.pause();
+      if (writes.length === 2) latest.resolve();
+    },
+  };
+  const { controller, dirty, move } = await autosave(open, provider, { delayMs: 10 });
+  controller.notifyEdit();
+  move(24);
+  controller.notifyEdit();
+  assert.deepEqual(writes, []);
+  await first.reached;
+  try {
+    move(30);
+    controller.notifyEdit();
+    move(32);
+    controller.notifyEdit();
+    assert.deepEqual(writes, [text(fixture(24))]);
+  } finally {
+    first.release();
+  }
+  await latest.promise;
+  assert.deepEqual(await controller.flush(), { ok: true });
+  assert.deepEqual(writes, [text(fixture(24)), text(newer)]);
+  assert.equal(dirty(), true);
+  checkBytes(await backing.read("original"), old);
+  controller.dispose();
+});
+
+sessionTest("pausing cancels the timer and resuming writes the gesture's latest edit", async open => {
+  const backing = memoryStorage(), written = Promise.withResolvers(), draftKey = record("draft", "workspace");
+  await seed(backing);
+  const provider = {
+    ...backing,
+    async put(id, value) {
+      await backing.put(id, value);
+      if (id === draftKey) written.resolve();
+    },
+  };
+  const { controller, move } = await autosave(open, provider, { delayMs: 5 });
+  controller.notifyEdit();
+  controller.pause();
+  move(32);
+  controller.notifyEdit();
+  await wait(20);
+  assert.equal(await backing.get(draftKey), null);
+  controller.resume();
+  await written.promise;
+  await controller.flush();
+  checkBytes(await backing.get(draftKey), newer);
+  controller.dispose();
+});
+
+sessionTest("clean close needs no prompt; cancel keeps the draft and discard removes it", async open => {
+  const backing = memoryStorage(), draftKey = record("draft", "workspace");
+  await seed(backing);
+  const a = await autosave(open, backing);
+  assert.deepEqual(await a.controller.flush(), { ok: true });
+  assert.equal(await backing.get(draftKey), null);
+  a.controller.notifyEdit();
+  await a.controller.flush();
+  const prompt = a.controller.requestClose();
+  assert.deepEqual([prompt.action, prompt.reason, prompt.status, prompt.error],
+    ["prompt", "unsaved-changes", "idle", undefined]);
+  assert.deepEqual(prompt.cancel(), { closed: false });
+  assert.equal(a.dirty(), true);
+  checkBytes(await backing.get(draftKey), edit);
+  assert.deepEqual(await prompt.discardAndClose(), { closed: true });
+  assert.equal(await backing.get(draftKey), null);
+  checkBytes(await backing.read("original"), old);
+  await assert.rejects(a.doc.persistDraft(a.session, a.capture), { code: "stale-workspace" });
+  const b = await autosave(open, backing);
+  assert.equal((await b.controller.save()).ok, true);
+  b.move(32);
+  b.controller.notifyEdit();
+  await b.controller.flush();
+  checkBytes(await backing.get(draftKey), newer);
+  b.undo();
+  b.controller.notifyEdit();
+  await b.controller.flush();
+  assert.equal(await backing.get(draftKey), null);
+  assert.equal(b.dirty(), false);
+  assert.deepEqual(b.controller.requestClose(), { action: "close" });
+  await assert.rejects(b.doc.persistDraft(b.session, b.capture), { code: "stale-workspace" });
+});
+
+sessionTest("save and close acknowledges only the saved revision, writing a later draft", async open => {
+  const backing = memoryStorage(), write = gate(), draft = gate();
+  await seed(backing);
+  const provider = {
+    ...backing,
+    async put(id, value) {
+      if (id === record("draft", "workspace") && text(value) === text(edit)) await draft.pause();
+      await backing.put(id, value);
+    },
+    async replace(...args) {
+      await backing.replace(...args);
+      if (text(args[2]) === text(edit)) await write.pause();
+    },
+  };
+  const { controller, dirty, move } = await autosave(open, provider);
+  controller.notifyEdit();
+  const flushing = controller.flush();
+  await draft.reached;
+  const closing = controller.requestClose().saveAndClose();
+  try {
+    checkBytes(await backing.read("original"), old);
+    assert.equal(dirty(), true);
+  } finally {
+    draft.release();
+  }
+  await flushing;
+  await write.reached;
+  move(32);
+  controller.notifyEdit();
+  write.release();
+  assert.deepEqual(await closing, { closed: false });
+  assert.equal(dirty(), true);
+  await controller.flush();
+  checkBytes(await backing.get(record("draft", "workspace")), newer);
+  assert.deepEqual(await controller.requestClose().saveAndClose(), { closed: true });
+  assert.equal(dirty(), false);
+  checkBytes(await backing.read("original"), newer);
+});
+
+for (const [status, error] of [
+  ["revoked-scope", new StorageError("revoked-scope")],
+  ["out-of-space", Object.assign(new Error("disk full"), { code: "ENOSPC" })],
+  ["out-of-space", new DOMException("storage full", "QuotaExceededError")],
+  ["error", new Error("write failed")],
+]) {
+  sessionTest("autosave close keeps the window and draft after " + error.message, async open => {
+    const backing = memoryStorage();
+    await seed(backing);
+    const a = await autosave(open, { ...backing, replace() { throw error; } });
+    assert.deepEqual(await a.controller.requestClose().saveAndClose(), { closed: false, status, error });
+    assert.deepEqual(a.states, [{ ok: false, status, error }]);
+    assert.deepEqual(a.controller.state(), { ok: false, status, error });
+    a.move(32);
+    a.controller.notifyEdit();
+    await a.controller.flush();
+    const prompt = a.controller.requestClose();
+    assert.deepEqual([prompt.action, prompt.reason, prompt.status, prompt.error],
+      ["prompt", "save-failed", status, error]);
+    assert.equal(a.dirty(), true);
+    checkBytes(await backing.read("original"), old);
+    checkBytes(await backing.get(record("draft", "workspace")), newer);
+    a.controller.dispose();
+  });
+}
+
+sessionTest("save without a destination stores recovery and requests Save As", async open => {
+  const backing = memoryStorage();
+  const a = await autosave(open, backing, {}, null);
+  const result = await a.controller.save();
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "needs-destination");
+  assert.equal(result.error.code, "no-destination");
+  assert.equal(a.dirty(), true);
+  checkBytes(await backing.get(record("draft", "workspace")), edit);
+  assert.equal((await a.controller.resolveConflict("save-as", { target: "copy" })).ok, true);
+  assert.equal(a.dirty(), false);
+  assert.deepEqual(a.controller.state(), { status: "idle" });
+  checkBytes(await backing.read("copy"), edit);
+});
+
+for (const choice of ["save-as", "reload", "overwrite"]) {
+  sessionTest("autosave conflict can " + choice + " without silently replacing external bytes", async open => {
+    const provider = memoryStorage();
+    await seed(provider);
+    const a = await autosave(open, provider);
+    await seed(provider, "original", external);
+    const failure = await a.controller.requestClose().saveAndClose();
+    assert.deepEqual([failure.closed, failure.status, failure.error.code], [false, "conflict", "conflict"]);
+    checkBytes(await provider.read("original"), external);
+    checkBytes(await provider.get(record("draft", "workspace")), edit);
+    assert.equal(a.dirty(), true);
+    a.move(32);
+    a.controller.notifyEdit();
+    const result = await a.controller.resolveConflict(choice, choice === "save-as" ? { target: "copy" } : {});
+    assert.equal(result.ok, true);
+    assert.deepEqual(a.controller.state(), { status: "idle" });
+    if (choice === "reload") {
+      checkBytes(result.bytes, external);
+      checkBytes(result.draft, newer);
+      assert.equal(result.recovery, null);
+      assert.notEqual(result.doc, a.doc);
+      assert.equal(a.dirty(), true);
+      assert.deepEqual(await a.controller.save(), { ok: false, status: "disposed" });
+      result.doc.close();
+    } else {
+      assert.equal(a.dirty(), false);
+      assert.equal(await provider.get(record("draft", "workspace")), null);
+    }
+    checkBytes(await provider.read("original"), choice === "overwrite" ? newer : external);
+    checkBytes(await provider.read("copy"), choice === "save-as" ? newer : null);
+    a.controller.dispose();
+  });
+}
+
+sessionTest("explicit overwrite of a conflicted Save As targets the copy, not the original", async open => {
+  const provider = memoryStorage();
+  await seed(provider);
+  await seed(provider, "copy", external);
+  const a = await autosave(open, provider);
+  assert.equal((await a.controller.resolveConflict("save-as", { target: "copy" })).status, "conflict");
+  assert.equal((await a.controller.resolveConflict("overwrite", { target: "copy" })).ok, true);
+  checkBytes(await provider.read("original"), old);
+  checkBytes(await provider.read("copy"), edit);
+  a.move(32);
+  assert.equal((await a.controller.save()).ok, true);
+  checkBytes(await provider.read("copy"), newer);
+});
+
+sessionTest("explicit overwrite recreates a deleted bound file", open =>
+  withFiles(async directory => {
+    const provider = filesystem(directory);
+    await seed(provider);
+    const a = await autosave(open, provider);
+    await rm(join(directory, "original.fig"));
+    assert.equal((await a.controller.save()).status, "conflict");
+    checkBytes(await provider.get(record("draft", "workspace")), edit);
+    assert.equal((await a.controller.resolveConflict("overwrite")).ok, true);
+    assert.equal(a.dirty(), false);
+    checkBytes(await provider.read("original"), edit);
+    a.move(32);
+    assert.equal((await a.controller.save()).ok, true);
+    checkBytes(await provider.read("original"), newer);
+  }));
+
+sessionTest("undo to clean after a save conflict removes the abandoned recovery draft", async open => {
+  const provider = memoryStorage(), draftKey = record("draft", "workspace");
+  await seed(provider);
+  const a = await autosave(open, provider);
+  assert.equal((await a.controller.save()).ok, true);
+  a.move(32);
+  await seed(provider, "original", external);
+  assert.equal((await a.controller.save()).status, "conflict");
+  checkBytes(await provider.get(draftKey), newer);
+  a.undo();
+  assert.equal(a.dirty(), false);
+  a.controller.notifyEdit();
+  assert.deepEqual(await a.controller.flush(), { ok: true });
+  assert.equal(await provider.get(draftKey), null);
+  assert.equal(a.controller.state().status, "conflict");
+  const result = await a.controller.resolveConflict("reload");
+  assert.equal(result.ok, true);
+  checkBytes(result.bytes, external);
+  assert.equal(result.draft, null);
+  result.doc.close();
+});
+
+sessionTest("reload refuses to abandon the latest edit when its draft cannot be written", async open => {
+  const backing = memoryStorage(), draftKey = record("draft", "workspace");
+  await seed(backing);
+  let full = false;
+  const error = new DOMException("storage full", "QuotaExceededError");
+  const a = await autosave(open, { ...backing, put(id, value) {
+    if (full && id === draftKey) throw error;
+    return backing.put(id, value);
+  } });
+  await seed(backing, "original", external);
+  assert.equal((await a.controller.save()).status, "conflict");
+  a.move(32);
+  full = true;
+  a.controller.notifyEdit();
+  assert.equal((await a.controller.flush()).status, "out-of-space");
+  assert.deepEqual(await a.controller.resolveConflict("reload"), { ok: false, status: "out-of-space", error });
+  assert.equal(a.dirty(), true);
+  checkBytes(await backing.get(draftKey), edit);
+  full = false;
+  const result = await a.controller.resolveConflict("reload");
+  assert.equal(result.ok, true);
+  checkBytes(result.bytes, external);
+  checkBytes(result.draft, newer);
+  result.doc.close();
+});
+
+sessionTest("a newer edit interrupts reload without authorizing overwrite", async open => {
+  const backing = memoryStorage(), reading = gate();
+  await seed(backing);
+  let hold = false;
+  const a = await autosave(open, { ...backing, async read(id) {
+    if (hold) await reading.pause();
+    return backing.read(id);
+  } });
+  await seed(backing, "original", external);
+  assert.equal((await a.controller.save()).status, "conflict");
+  hold = true;
+  const reload = a.controller.resolveConflict("reload");
+  await reading.reached;
+  a.move(32);
+  a.controller.notifyEdit();
+  hold = false;
+  reading.release();
+  assert.equal((await reload).status, "conflict");
+  assert.equal((await a.controller.save()).status, "conflict");
+  await a.controller.flush();
+  assert.equal(a.dirty(), true);
+  checkBytes(await backing.read("original"), external);
+  checkBytes(await backing.get(record("draft", "workspace")), newer);
+  a.controller.dispose();
+});
+
+sessionTest("a failed in-flight draft stays recoverable and a disposed controller ignores the reply", async open => {
+  const backing = memoryStorage(), draftKey = record("draft", "workspace"), blocked = gate();
+  await seed(backing);
+  const error = new DOMException("storage full", "QuotaExceededError");
+  let attempts = 0;
+  const a = await autosave(open, { ...backing, async put(id, value) {
+    if (id === draftKey) {
+      attempts++;
+      if (attempts === 2) throw error;
+      if (attempts === 3) {
+        await blocked.pause();
+        throw error;
+      }
+    }
+    await backing.put(id, value);
+  } });
+  a.controller.notifyEdit();
+  await a.controller.flush();
+  a.move(32);
+  a.controller.notifyEdit();
+  assert.deepEqual(await a.controller.flush(), { ok: false, status: "out-of-space", error });
+  assert.equal(a.dirty(), true);
+  checkBytes(await backing.get(draftKey), edit);
+  a.controller.notifyEdit();
+  const flushing = a.controller.flush();
+  await blocked.reached;
+  a.controller.notifyEdit();
+  a.controller.dispose();
+  blocked.release();
+  assert.deepEqual(await flushing, { ok: false, status: "disposed" });
+  assert.equal(a.states.length, 1);
+  assert.equal(attempts, 3);
+  checkBytes(await backing.get(draftKey), edit);
+});
+
 async function withFiles(run) {
   // Keep synthetic files inside the disposable checkout, never the host's documents.
   const directory = await mkdtemp(".storage-probe-");
@@ -439,6 +806,21 @@ for (const boundary of ["before", "after"]) {
       ]);
     }));
 }
+
+sessionTest("SIGKILL after controller autosave recovers the draft without replacing the file", () =>
+  withFiles(async directory => {
+    const provider = filesystem(directory);
+    await seed(provider);
+    const child = spawnSync(process.execPath, [
+      fileURLToPath(import.meta.url), "--crash-child", "draft", directory,
+    ], { encoding: "utf-8", timeout: 15000 });
+    assert.equal(child.signal, "SIGKILL", child.stderr || String(child.error));
+    checkBytes(await readFile(join(directory, "original.fig")), old);
+    const reopened = await storageFor(filesystem(directory)).open("workspace", "original");
+    checkBytes(reopened.bytes, old);
+    checkBytes(reopened.draft, edit);
+    assert.equal(reopened.recovery, null);
+  }));
 
 const cases = tests.filter(({ name, session }) => mode === "--negative-control"
   ? name.startsWith("external modification") : mode !== "--provider-only" || !session);

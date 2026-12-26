@@ -213,6 +213,89 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "authoring-rectangle" {
+          newDesign()
+          try await settle()
+          insert()
+          try await settle()
+          guard let before = state, let first = before.rows.first, let window,
+                window.makeFirstResponder(self) else { throw Failure("Rectangle fixture") }
+          @MainActor func key(_ code: UInt16, _ text: String) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+              charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+            let point = singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+              clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          key(15, "r")
+          pointer(.leftMouseDown, 245, 166)
+          pointer(.leftMouseDragged, 180, 120)
+          guard state?.revision == before.revision else { throw Failure("Rectangle draft committed") }
+          pointer(.leftMouseUp, 180, 120)
+          try await settle()
+          guard let created = state, let row = created.rows.last, row.id != first.id,
+                created.rows.map(\.id) == [first.id, row.id], created.page == before.page,
+                created.selection == [row.id], created.revision == before.revision + 1,
+                created.undo == "Create rectangle" else { throw Failure("R drag did not create one rectangle") }
+          @MainActor func check(_ x: CGFloat, _ revision: Int) throws {
+            guard let state, let selected = state.selected, selected.id == row.id,
+                  state.rows.map(\.id) == created.rows.map(\.id), state.revision == revision,
+                  zip([selected.x, selected.y, selected.width, selected.height], [x, 120, 65, 46])
+                    .allSatisfy({ abs($0.0 - $0.1) <= 0.01 }) else { throw Failure("Rectangle bounds or history") }
+          }
+          try check(180, 2)
+          history("undo")
+          try await settle()
+          guard state?.rows.map(\.id) == [first.id], state?.redo == "Create rectangle"
+            else { throw Failure("Rectangle creation undo") }
+          history("redo")
+          try await settle()
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          try check(180, 4)
+          pointer(.leftMouseDown, 210, 140)
+          pointer(.leftMouseDragged, 234, 140)
+          pointer(.leftMouseUp, 234, 140)
+          try await settle()
+          try check(204, 5)
+          guard state?.undo == "Move" else { throw Failure("Canvas move history") }
+          history("undo")
+          try await settle()
+          try check(180, 6)
+          history("redo")
+          try await settle()
+          try check(204, 7)
+          history("undo")
+          try await settle()
+          try check(180, 8)
+          try type("204", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          try check(204, 9)
+          guard state?.undo == "Move" else { throw Failure("Properties move history") }
+          history("undo")
+          try await settle()
+          try check(180, 10)
+          history("redo")
+          try await settle()
+          try check(204, 11)
+          key(15, "r")
+          pointer(.leftMouseDown, 300, 200)
+          pointer(.leftMouseDragged, 350, 220)
+          key(53, "\u{1b}")
+          pointer(.leftMouseUp, 350, 220)
+          try await settle()
+          try check(204, 11)
+          print("Passed background rectangle authoring")
+          return
+        }
         if trial == "revision-panel" {
           let original = filename
           for code in ["fr", "de", "ja", "en"] {
@@ -658,6 +741,8 @@ extension Board {
           guard abs(origin.x - oldX - 16) < 0.01, !sendingWheel, wheelSteps.isEmpty else {
             throw Failure("Lost wheel after commit")
           }
+          guard selectedText?.text == "라", !hasMarkedText() else { throw Failure("Wheel closed the composed label") }
+          key(53)
           key(36)
           try await settle()
           guard selectedText?.text == "라" else { throw Failure("Wheel lost mark") }
@@ -898,6 +983,125 @@ extension Board {
           release(down)
           try await settle()
           print("native label double click passed")
+          return
+        }
+        if trial == "navigate-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else {
+            throw Failure("Missing navigation label")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Navigation focus") }
+          @MainActor func key(_ code: UInt16, _ text: String = "", flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          key(36, "\r")
+          try await settle()
+          key(123)
+          try await settle()
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, selectedText?.caret != nil else {
+            throw Failure("Missing initial caret")
+          }
+          let point = project(CGRect(x: 30, y: 30, width: 0, height: 0)).origin
+          let oldX = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard abs(origin.x - oldX - 16) < 0.01, state?.revision == 0, state?.dirty == false else {
+            throw Failure("Pan did not move the camera without editing")
+          }
+          print("label pan moved the camera")
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, window.firstResponder === self else {
+            throw Failure("Pan closed the label or moved the caret")
+          }
+          key(6, "z")
+          try await settle()
+          guard selectedText?.text == "zAB test", zoomKey == nil else { throw Failure("Typing after pan") }
+          key(124, flags: [.shift])
+          try await settle()
+          guard selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Missing range before zoom")
+          }
+          let beforeZoom = scale
+          magnifyInput(at: point, delta: 0.25)
+          try await settle()
+          guard scale > beforeZoom, state?.revision == 1,
+                selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Zoom changed the text range or did not move the camera")
+          }
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply") }
+          key(7, "x")
+          try await settle()
+          guard selectedText?.text == "zxB test", selectedText?.offset == 2, state?.revision == 2 else {
+            throw Failure("Typing after zoom")
+          }
+          let area = project(CGRect(x: 4, y: 4, width: 235, height: 75)).intersection(singlePane.bounds)
+          guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Navigation crop") }
+          cacheDisplay(in: area, to: rep)
+          guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Navigation pixels") }
+          try png.write(to: folder.appendingPathComponent("navigate-label.png"))
+
+          let afterZoom = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          history("undo")
+          try await settle()
+          guard abs(origin.x - afterZoom - 16) < 0.01, state?.revision == 3,
+                selectedText?.text == "zAB test", selectedText?.anchor == 1, selectedText?.offset == 2 else {
+            throw Failure("Pan lost the queued Undo or its text range")
+          }
+          key(11, "b")
+          try await settle()
+          guard selectedText?.text == "zbB test", state?.revision == 4 else { throw Failure("Typing after Undo") }
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, let pane = state?.activePane else { throw Failure("Missing split") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == "zbB test" else { throw Failure("Split label did not open") }
+          let other = 1 - pane
+          wheelInput(at: CGPoint(x: panes[other].bounds.midX, y: panes[other].bounds.midY), dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard state?.activePane == other, selectedText == nil, state?.revision == 4 else {
+            throw Failure("An inactive pane inherited the open label")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          let activePane = panes[other]
+          wheelInput(at: CGPoint(x: activePane.bounds.midX, y: activePane.bounds.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Save Copy") }
+          key(8, "c")
+          afterInspector { [weak self] in self?.saveCopy() }
+          try await settle()
+          guard state?.revision == 5, state?.dirty == false,
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("closed.fig").path) else {
+            throw Failure("Pan dropped Save Copy queued after typing")
+          }
+          guard window.makeFirstResponder(self) else { throw Failure("Focus after Save Copy") }
+          key(36, "\r")
+          try await settle()
+          key(119)
+          try await settle()
+          guard let savedText = selectedText?.text else { throw Failure("Missing label before Escape") }
+          let paneAfterSave = panes[other].bounds
+          wheelInput(at: CGPoint(x: paneAfterSave.midX, y: paneAfterSave.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Escape") }
+          key(2, "d")
+          key(53, "\u{1b}")
+          guard selectedText == nil else { throw Failure("Escape did not close the label") }
+          try await settle()
+          guard selectedText == nil, state?.revision == 6, state?.dirty == true else {
+            throw Failure("Escape lost queued typing or reopened the label")
+          }
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == savedText + "d" else { throw Failure("Queued typing did not survive reopening") }
+          print("native label navigation passed; changing panes closed the editor")
           return
         }
         if trial == "type-label" {
@@ -1818,7 +2022,7 @@ extension Board {
           try await check(28, "TITLE", 3)
           guard state?.textDecorationThickness == nil, lengthFields[0].currentEditor() == nil,
                 lengthModes[0].indexOfSelectedItem == 0 else { throw Failure("Auto after draft") }
-          let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+          let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
           print("native layer length mode after abort: firstResponder=\(responder)")
           guard window.firstResponder === self else { throw Failure("Length mode did not return focus to the board") }
           guard let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
@@ -8144,7 +8348,7 @@ extension Board {
       guard let editor = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range thickness editor") }
       editor.insertText(String(12 + i), replacementRange: editor.selectedRange())
       let accepted = window.makeFirstResponder(field)
-      let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+      let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
       let focused = field.currentEditor().map { window.firstResponder === $0 } == true
       let axis = i == 0 ? "X" : "Y"
       print("native range length to \(axis): busy=\(busy) enabled=\(field.isEnabled) accepted=\(accepted) firstResponder=\(responder) focused=\(focused)")
