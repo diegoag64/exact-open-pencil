@@ -14776,6 +14776,18 @@ async function pathLabel(browser, engine) {
     await tab.exposeFunction("sharedPath", (id, mode) => tab.workers().at(-1).evaluate(({ id, mode }) => {
       const graph = self.viewportTestGraph();
       const current = graph.getNode(id).derivedTextGlyphs;
+      if (mode === "lone-rtl" || mode === "latin-prefix" || mode === "zero-mark") {
+        const prefix = mode === "latin-prefix" ? "AAA" : "";
+        const glyphs = [...prefix].map((_, i) => ({
+          ...current[0], firstCharacter: i, x: i * 10 - 20, y: 20, advance: 10, rotation: 0,
+        }));
+        const advances = mode === "zero-mark" ? [24, 0] : [20, 2, 2];
+        glyphs.push(...advances.map((advance, i) => ({
+          ...current[0], firstCharacter: prefix.length, x: [10, 30, 32][i], y: 20, advance, rotation: 0,
+        })));
+        graph.updateNode(id, { text: prefix + "שׁ", textDirection: "LTR", derivedTextGlyphs: glyphs });
+        return;
+      }
       if (mode === "rtl" || mode === "mixed-rtl" || mode === "turned-rtl") {
         const prefix = mode === "mixed-rtl" ? "A" : "";
         const glyphs = [10, 20, 2, 2].map((advance, i) => ({
@@ -15049,16 +15061,21 @@ async function pathLabel(browser, engine) {
         }
         if (String(await window.savedPathOffsets(mixed)) !== "2,3,3,3,1,0") throw Error("Changed mixed offsets");
         // The three boxes of shin with a dot span 10..34 in visual order.
-        for (const [mode, start, offsets] of [
-          ["rtl", 0, "2,0,0,0"], ["mixed-rtl", 1, "0,3,1,1,1"], ["turned-rtl", 0, "2,0,0,0"],
+        for (const [mode, text, start, offsets] of [
+          ["rtl", "שׁב", 0, "2,0,0,0"], ["mixed-rtl", "Aשׁב", 1, "0,3,1,1,1"],
+          ["turned-rtl", "שׁב", 0, "2,0,0,0"], ["latin-prefix", "AAAשׁ", 3, "0,1,2,3,3,3"],
+          ["lone-rtl", "שׁ", 0, "0,0,0"], ["zero-mark", "שׁ", 0, "0,0"],
         ]) {
           await window.sharedPath(mixed, mode);
+          if (mode === "latin-prefix") {
+            const prior = await ask({ op: "textPoint", id: mixed, x: 9, y: 19 });
+            if (prior.offset !== 3 || Math.abs(prior.top.x - 10) > 0.01) throw Error("Changed Latin path edge");
+          }
           const turned = mode === "turned-rtl", axis = turned ? "y" : "x";
           for (const [along, expected, edge] of [[23.5, start, 34], [20.5, start + 2, 10], [33, start, 34]]) {
             const point = turned ? { x: 61, y: along } : { x: along, y: 19 };
             const hit = await ask({ op: "textPoint", id: mixed, ...point });
             const range = await ask({ op: "selectText", id: mixed, point: { ...point, word: false } });
-            const text = (mode === "mixed-rtl" ? "A" : "") + "שׁב";
             const click = await ask({ op: "draftPoint", id: mixed, text, ...point });
             const redraw = await ask({ op: "draftText", id: mixed, text, start: click.offset, pathHit: click.pathHit });
             if (click.offset !== expected || ![redraw.pathCaret.from, redraw.pathCaret.to].every(p => Math.abs(p[axis] - edge) < 0.01))
@@ -15152,7 +15169,7 @@ async function pathLabel(browser, engine) {
     assert.equal(await labelTransfer(canvas, "copy"), "XYZ");
     console.log(engine, "path text selection, replacement, undo and synthetic paste");
   });
-  await withPaintFixture(browser, engine, "path-label", async (canvas, tab) => {
+  for (const text of ["שׁב", "שׁ"]) await withPaintFixture(browser, engine, "path-label", async (canvas, tab) => {
     const position = (x, y) => canvas.evaluate((c, [x, y]) => {
       const { a, e, f } = c.getContext("2d").getTransform();
       return { x: e + x * a, y: f + y * a };
@@ -15165,19 +15182,20 @@ async function pathLabel(browser, engine) {
       const pixels = ctx.getImageData(e + 30 * a - 1, f + 20 * a - 1, 3, 3).data;
       return pixels.some((v, i) => i % 4 === 2 && v - pixels[i - 2] > 60);
     }, await canvas.elementHandle());
-    await tab.workers().at(-1).evaluate(() => {
+    await tab.workers().at(-1).evaluate(text => {
       const graph = self.viewportTestGraph();
       const [node] = graph.getChildren(graph.getPages()[0].id);
-      graph.updateNode(node.id, { text: "שׁב", derivedTextGlyphs: [10, 20, 2, 2].map((advance, i) => ({
+      const glyphs = [10, 20, 2, 2].map((advance, i) => ({
         ...node.derivedTextGlyphs[0], advance, firstCharacter: i ? 0 : 2, x: [0, 10, 30, 32][i], y: 20,
-      })) });
-    });
+      }));
+      graph.updateNode(node.id, { text, derivedTextGlyphs: text === "שׁ" ? glyphs.slice(1) : glyphs });
+    }, text);
     await canvas.press("Enter");
     const input = tab.locator("textarea.label-input:focus");
     await input.waitFor();
     await canvas.click({ position: await position(26, 10) });
-    await tab.waitForFunction(([c, input]) => {
-      if (input.value !== "שׁב" || input.selectionStart !== 0 || input.selectionEnd !== 0) return false;
+    await tab.waitForFunction(([c, input, expected]) => {
+      if (input.value !== expected || input.selectionStart !== 0 || input.selectionEnd !== 0) return false;
       const ctx = c.getContext("2d");
       const { a, e, f } = ctx.getTransform();
       const blue = x => {
@@ -15185,8 +15203,8 @@ async function pathLabel(browser, engine) {
         return pixels.some((v, i) => i % 4 === 2 && v - pixels[i - 2] > 90);
       };
       return blue(34) && !blue(10);
-    }, [await canvas.elementHandle(), await input.elementHandle()]);
-    console.log(engine, "descending draft caret painted");
+    }, [await canvas.elementHandle(), await input.elementHandle(), text]);
+    console.log(engine, text, "RTL draft caret painted");
   });
 }
 

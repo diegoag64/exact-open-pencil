@@ -1104,7 +1104,7 @@ async function draftLabel(node, request) {
       // Revalidate the local click against this draft before using its edge.
       const point = request.pathHit;
       const hit = label.textPathData && start === end && Number.isFinite(point?.x) && Number.isFinite(point?.y)
-        ? descendingPathHit(label, point) : null;
+        ? sharedPathHit(label, point) : null;
       const ink = selectionInk(editor, label, hit?.offset === start ? hit.caret : undefined);
       const offset = start === end ? 0 : start;
       const textLink = textLinkAt(label, offset);
@@ -1341,10 +1341,10 @@ function placeTextCursor(editor, label, local, word = false) {
   // an interior box coordinate.
   if (word) return editor.selectWord(Math.floor(editor.caretIndex));
   if (!label.textPathData) return;
-  const descending = descendingPathHit(label, local);
-  if (descending) {
-    editor.state.cursor = descending.offset;
-    return descending.caret;
+  const shared = sharedPathHit(label, local);
+  if (shared) {
+    editor.state.cursor = shared.offset;
+    return shared.caret;
   }
   if (editor.caretIndex === label.text.length) return;
   const offset = editor.caretIndex;
@@ -1382,9 +1382,9 @@ function pathClusterHit(editor, part, local) {
 // Core ends a box at its visual neighbour's index. In a descending
 // run that can leave a box empty or make it cover unrelated text.
 // Measure in visual order, then map the selected edge back to UTF-16.
-function descendingPathHit(label, local) {
+function sharedPathHit(label, local) {
   const glyphs = label.derivedTextGlyphs;
-  if (!glyphs?.some((g, i) => i && g.firstCharacter < glyphs[i - 1].firstCharacter)) return;
+  if (!glyphs?.some((g, i) => i && g.firstCharacter != null && g.firstCharacter === glyphs[i - 1].firstCharacter)) return;
   const metrics = fontVerticalMetricsSync(label.fontFamily, faceStyleKey(label));
   if (!metrics || glyphs.some(g => !Number.isInteger(g.firstCharacter) || !Number.isFinite(g.advance))) return;
   const moving = glyphs.filter(g => g.advance > 0);
@@ -1396,16 +1396,23 @@ function descendingPathHit(label, local) {
   let i = index, j = index + 1;
   while (i && moving[i - 1].firstCharacter === start) i--;
   while (j < moving.length && moving[j].firstCharacter === start) j++;
-  if (j - i < 2 || !(moving[i - 1]?.firstCharacter > start || moving[j]?.firstCharacter < start)) return;
+  // A combining mark may share the index without adding any width.
+  const sharedMark = j === i + 1 && glyphs.some(g => g.firstCharacter === start && g.advance === 0);
+  if (j === i + 1 && !sharedMark) return;
   const part = pathGraphemes.segment(label.text).containing(start);
   if (part?.index !== start) return;
   const end = start + part.segment.length;
   if (glyphs.some(g => g.firstCharacter > start && g.firstCharacter < end)) return;
+  // A one-grapheme RTL run has no descending pair of its own.
+  // Keep ordinary LTR clusters on Core's existing selection path.
+  const rtl = detectTextDirection(part.segment) === "RTL";
+  const descending = moving[i - 1]?.firstCharacter > start || moving[j]?.firstCharacter < start;
+  if (!rtl && (!descending || sharedMark)) return;
+  // Do not turn a shared ligature spanning several graphemes into
+  // the first grapheme alone.
+  if (!descending && moving[j] && moving[j].firstCharacter !== end) return;
   const { trailing } = measurePathHit(quads.slice(i, j), local);
   const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
-  // A descending neighbour can belong to a different directional run.
-  // Both directions need visual boxes, but only RTL reverses the edges.
-  const rtl = detectTextDirection(part.segment) === "RTL";
   return { offset: trailing === rtl ? start : end, caret: { from, to } };
 }
 
