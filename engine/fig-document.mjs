@@ -15,7 +15,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, readPluginData } from "@open-pencil/scene-grap
 import { readShaderPaints, shaderEffectChain, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import demo from "./demo.fig";
 import { openArchive } from "./archive.mjs";
-import { createDocumentGraph } from "@open-pencil/core";
+import { createDocumentGraph, sampleSceneColor } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { renderToBytes } from "raster-surface";
@@ -1263,6 +1263,16 @@ export async function dispatch(message, rasterizer) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "sampleColor") {
+    const { x, y, scale, page } = message;
+    if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||
+        !Number.isFinite(scale) || scale < 0.02 || scale > 256) throw Error("Invalid sample point");
+    // Projection has already prepared the active page. Ask Core for the
+    // document pixel before the host adds selection outlines or converts it.
+    return withHeadlessExport(async (renderer, kit) => ({
+      color: sampleSceneColor(kit, renderer, graph, page, x, y, scale)
+    }));
+  }
   if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||

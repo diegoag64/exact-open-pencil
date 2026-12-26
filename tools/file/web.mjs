@@ -17372,6 +17372,23 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(pixels(underline), pixels(loaded))) throw Error("Reopened formatting changed");
         await ask({ intent: { kind: "select", ids: [target] } });
         if ((await ask({ op: "selectText", id: target })).text !== "AB test") throw Error("Formatting changed text");
+        const sample = point => ask({ op: "sampleColor", page: loaded.page, x: 450, y: 120, scale: 1, ...point });
+        for (const point of [{ x: NaN }, { y: Infinity }, { scale: 0 }, { scale: 257 }, { page: "other" }])
+          if (await sample(point) !== "Invalid sample point") throw Error("Invalid sample accepted");
+        const white = (await sample({ scale: 2 })).color;
+        const background = (await sample({ x: -40, y: -40 })).color;
+        if (!white || !background || white.a !== 1 || background.a !== 1 ||
+            ["r", "g", "b"].some(key => white[key] !== 1 || Math.abs(background[key] - loaded.pageColor[key]) > 1 / 255))
+          throw Error("Sampled scene mismatch " + JSON.stringify({ white, background, page: loaded.pageColor }));
+        // Look across the first glyph, allowing for host font metrics.
+        let ink = false;
+        for (let x = 10; x < 36 && !ink; x += 2) {
+          const { color } = await sample({ x, y: 30 });
+          ink = color.r < 0.25 && color.g < 0.25 && color.b < 0.25 && color.a === 1;
+        }
+        if (!ink) throw Error("Missing sampled text ink");
+        if (revision !== loaded.revision || (await ask({ op: "selectText", id: target })).text !== "AB test")
+          throw Error("Sampling changed selection or revision");
         // Picker drafts render on an isolated graph. The next real edit
         // must produce identical pixels and a single Undo must restore it.
         const paint = { r: 1, g: 0, b: 0.2, a: 0.6 };
