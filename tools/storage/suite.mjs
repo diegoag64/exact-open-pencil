@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fileStorage } from "../../engine/storage-file.mjs";
@@ -398,6 +398,23 @@ test("filesystem provider creates exclusively, refuses stale bytes and replaces 
     checkBytes(await provider.read("original"), external);
     await seed(provider, "original", edit);
     checkBytes(await readFile(join(directory, "original.fig")), edit);
+  }));
+
+test("filesystem replacement preserves existing permissions and keeps new files and records private", () =>
+  withFiles(async directory => {
+    const provider = filesystem(directory);
+    const original = join(directory, "original.fig");
+    const records = join(directory, "records");
+    const permissions = async path => (await stat(path)).mode & 0o777;
+    await seed(provider);
+    assert.equal(await permissions(original), 0o600);
+    await chmod(original, 0o640);
+    await seed(provider, "original", edit);
+    checkBytes(await readFile(original), edit);
+    assert.equal(await permissions(original), 0o640);
+    await provider.put(record("draft", "workspace"), edit);
+    const [draft] = await readdir(records);
+    assert.equal(await permissions(join(records, draft)), 0o600);
   }));
 
 for (const boundary of ["before", "after"]) {

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, linkSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, fsyncSync, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { StorageError } from "./storage.mjs";
 
@@ -33,13 +33,14 @@ function remove(path) {
   flush(dirname(path));
 }
 
-function publish(path, bytes, commit) {
+function publish(path, bytes, commit, mode) {
   const directory = dirname(path);
   const temporary = join(directory, `.pencil-${randomUUID()}.partial`);
   const fd = openSync(temporary, "wx", 0o600);
   try {
     try {
       writeFileSync(fd, bytes);
+      if (mode !== undefined) fchmodSync(fd, mode);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -70,6 +71,8 @@ export function fileStorage(records, grants) {
     remove: id => remove(record(id)),
     replace(id, expected, bytes) {
       const path = file(id);
+      const existing = expected === null ? null : statSync(path, { throwIfNoEntry: false });
+      if (expected !== null && !existing) throw new StorageError("conflict");
       publish(path, bytes, temporary => {
         if (expected === null) {
           try {
@@ -84,7 +87,7 @@ export function fileStorage(records, grants) {
         const current = read(path);
         if (current === null || digest(current) !== expected) throw new StorageError("conflict");
         renameSync(temporary, path);
-      });
+      }, existing ? existing.mode & 0o777 : undefined);
     },
   };
 }
