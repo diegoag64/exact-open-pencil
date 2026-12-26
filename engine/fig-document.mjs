@@ -1073,10 +1073,11 @@ function selectionInk(editor, label, pointCaret) {
   // Path quads and caret endpoints are local to the same label as the raster.
   // A selection beyond the last visible glyph has no quads. Only a
   // missing caret means Core could not resolve the underlying metrics.
-  const pathCaret = pointCaret ?? editor.getPathCaret();
+  const reordered = range || !pointCaret ? reorderedPathInk(editor, label) : null;
+  const pathCaret = pointCaret ?? reordered?.caret ?? editor.getPathCaret();
   if (!pathCaret) throw Error("Invalid text selection");
   return { caret: null, rects: [], pathCaret: range ? null : pathCaret,
-    pathQuads: range ? editor.getPathSelectionQuads() : [] };
+    pathQuads: range ? reordered?.quads ?? editor.getPathSelectionQuads() : [] };
 }
 
 // A draft owns no revision, undo entry,
@@ -1387,10 +1388,43 @@ function pathClusterHit(editor, part, local) {
   return { offset: trailing ? end : start, count: quads.length, gap };
 }
 
+// Only use whole visual boxes when every grapheme has a stored start.
+// Missing starts may denote ligatures or text clipped by the path.
+function reorderedPathInk(editor, label) {
+  const glyphs = label.derivedTextGlyphs;
+  if (!glyphs?.some((g, i) => i && g.firstCharacter < glyphs[i - 1].firstCharacter)) return;
+  const visual = sharedPathGeometry(label);
+  if (!visual) return;
+  const { moving, quads } = visual;
+  const parts = pathGraphemes.segment(label.text);
+  const range = editor.getSelectionRange();
+  if (range) {
+    const [start, end] = range;
+    const indices = new Set(moving.map(g => g.firstCharacter));
+    if (parts.containing(start)?.index !== start ||
+        (end !== label.text.length && parts.containing(end)?.index !== end)) return;
+    for (const { index } of parts) if (!indices.delete(index)) return;
+    if (indices.size) return;
+    return { quads: quads.filter((_, i) => {
+      const offset = moving[i].firstCharacter;
+      return offset >= start && offset < end;
+    }) };
+  }
+  // At an internal RTL boundary the later logical character ends
+  // visually where the earlier one starts. A click keeps its own edge.
+  const offset = editor.caretIndex;
+  const i = moving.findLastIndex(g => g.firstCharacter === offset);
+  if (i < 0 || !offset || i + 1 === moving.length) return;
+  const before = parts.containing(offset - 1), after = parts.containing(offset);
+  if (after?.index !== offset || before.index !== moving[i + 1].firstCharacter ||
+      detectTextDirection(before.segment) !== "RTL" || detectTextDirection(after.segment) !== "RTL") return;
+  return { caret: { from: quads[i][1], to: quads[i][2] } };
+}
+
 // Core ends a box at its visual neighbour's index. In a descending
 // run that can leave a box empty or make it cover unrelated text.
 // Measure in visual order, then map the selected edge back to UTF-16.
-function sharedPathHit(label, local) {
+function sharedPathGeometry(label) {
   const glyphs = label.derivedTextGlyphs;
   if (!glyphs?.some((g, i) => i && g.firstCharacter != null && g.firstCharacter === glyphs[i - 1].firstCharacter)) return;
   const metrics = fontVerticalMetricsSync(label.fontFamily, faceStyleKey(label));
@@ -1398,6 +1432,14 @@ function sharedPathHit(label, local) {
   const moving = glyphs.filter(g => g.advance > 0);
   const visual = moving.map((g, firstCharacter) => ({ ...g, firstCharacter }));
   const quads = pathTextSelectionQuads(visual, visual.length, 0, visual.length, metrics);
+  return { moving, quads };
+}
+
+function sharedPathHit(label, local) {
+  const visual = sharedPathGeometry(label);
+  if (!visual) return;
+  const { moving, quads } = visual;
+  const glyphs = label.derivedTextGlyphs;
   const { index } = measurePathHit(quads, local);
   if (index < 0) return;
   const start = moving[index].firstCharacter;

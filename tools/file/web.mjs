@@ -15128,6 +15128,21 @@ async function pathLabel(browser, engine) {
                 Math.abs(a[axis] - (10 + 12 * i)) < 0.01 && Math.abs(b[axis] - (22 + 12 * i)) < 0.01))
               throw Error("Short Hebrew selection " + JSON.stringify([mode, pathQuads]));
           }
+          // Bet precedes shin visually, but follows it in UTF-16.
+          for (const [anchor, offset, edges] of [[2, 3, [0, 10]], [3, 0, [0, 10, 10, 22, 22, 34]], [2, 2, []]]) {
+            const selection = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor, offset } });
+            const preview = await ask({ op: "draftText", id: mixed, text: "שׁבA", start: Math.min(anchor, offset), end: Math.max(anchor, offset) });
+            for (const { pathQuads, pathCaret } of [selection, preview]) {
+              const actual = pathQuads.flatMap(([a, b]) => [a[axis], b[axis]]);
+              if (actual.length !== edges.length || !actual.every((v, i) => Math.abs(v - edges[i]) < 0.01) ||
+                  (!edges.length && ![pathCaret.from, pathCaret.to].every(p => Math.abs(p[axis] - 10) < 0.01)))
+                throw Error("Hebrew path boundary " + JSON.stringify([mode, anchor, offset, actual, pathCaret]));
+            }
+          }
+          const edge = turned ? { x: 61, y: 11 } : { x: 11, y: 19 };
+          const drag = await ask({ op: "selectText", id: mixed, point: { ...edge, word: false, anchor: 3 } });
+          if (drag.offset !== 2 || drag.pathQuads.length !== 1 || Math.abs(drag.pathQuads[0][0][axis]) > 0.01 ||
+              Math.abs(drag.pathQuads[0][1][axis] - 10) > 0.01) throw Error("Hebrew path drag " + JSON.stringify(drag));
           for (const [along, expected] of [[11, 2], [33, 0], [35, 3], [43, 4]]) {
             const point = turned ? { x: 61, y: along } : { x: along, y: 19 };
             const hit = await ask({ op: "textPoint", id: mixed, ...point });
