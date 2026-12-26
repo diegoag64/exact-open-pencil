@@ -18220,6 +18220,12 @@ async function labelPaintArea(browser, engine) {
     await area.press("Shift+PageDown");
     await ready(7);
     assert.equal(await hex.inputValue(), "000000");
+    const bounds = await area.boundingBox();
+    await tab.mouse.move(bounds.x + 20, bounds.y + 20);
+    await tab.mouse.down();
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.equal(await area.getAttribute("aria-valuenow"), "100");
     await area.press("Shift+PageUp");
     await ready(8);
     assert.equal(await hex.inputValue(), "00FFFF");
@@ -18251,7 +18257,7 @@ async function labelPaintArea(browser, engine) {
     await area.press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
-    console.log(engine, "saturation and brightness, hue through gray and saturation through black, range drag and keyboard steps");
+    console.log(engine, "saturation and brightness, hue through gray and saturation through black, held Escape, range drag and keyboard steps");
   });
 }
 

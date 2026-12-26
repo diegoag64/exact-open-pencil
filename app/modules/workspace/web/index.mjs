@@ -1166,7 +1166,10 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== slider) return;
         this.styleDraft = null;
-        if (!commit) this.areaHue = draft.areaHue;
+        if (!commit) {
+          this.areaHue = draft.areaHue;
+          this.areaPoint = draft.areaPoint;
+        }
         if (slider.hasPointerCapture(draft.pointer)) slider.releasePointerCapture(draft.pointer);
         draft.raster?.bitmap.close();
         if (draft.ready && !this.closed) this.paint();
@@ -1180,7 +1183,8 @@ class Workspace {
         if (event.button || !event.isPrimary || this.styleDraft?.pointer != null) return;
         slider.focus({ preventScroll: true });
         if (root.activeElement !== slider || !this.shownPaint) return;
-        this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint, areaHue: this.areaHue,
+        this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint,
+          areaHue: this.areaHue, areaPoint: this.areaPoint,
           id: this.state.textTarget, tab: this.active, label: this.textSelection };
         slider.setPointerCapture(event.pointerId);
         moveSlider(event);
