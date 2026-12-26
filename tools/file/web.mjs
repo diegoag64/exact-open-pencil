@@ -19691,8 +19691,12 @@ async function labelFontAxes(browser, engine) {
     await weight.click();
     await tab.keyboard.type("849");
     await tab.keyboard.press("ArrowUp");
-    await tab.keyboard.press("Enter");
+    // Inter lists optical size first, then weight and the mode menu.
+    await tab.keyboard.press("Tab");
     await ready(1);
+    assert.equal(await mode.evaluate(el => el.matches(":focus")), true);
+    await tab.keyboard.press("Escape");
+    await input.waitFor();
     await tab.waitForFunction(el => el.value === "850", await weight.elementHandle());
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [11, 14]);
     await tab.keyboard.press("Escape");

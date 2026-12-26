@@ -4361,8 +4361,8 @@ class Workspace {
     this.axisGroup.hidden = this.textLengths.hidden = this.fontSize.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
-    for (const control of this.typography)
-      control.disabled = disabled && !(this.retainingLabel && control === this.formatDestination && label?.formats);
+    const blocked = control => disabled && !(this.retainingLabel && control === this.formatDestination && label?.formats);
+    for (const control of this.typography) control.disabled = blocked(control);
     this.underlineOptions.hidden = this.caseGroup.hidden || style.textDecoration !== "UNDERLINE";
     this.colorGroup.hidden = this.caseGroup.hidden || !["UNDERLINE", "STRIKETHROUGH"].includes(style.textDecoration);
     if (this.colorGroup.hidden && this.picker.matches(":popover-open")) this.picker.hidePopover();
@@ -4388,14 +4388,14 @@ class Workspace {
       this.axisMode.previousElementSibling.textContent = axisNames.mode;
       this.axisMode.replaceChildren(new Option(auto, "AUTO"), new Option(fixed, "FIXED"));
       this.axisMode.value = automatic ? "AUTO" : "FIXED";
-      this.axisMode.disabled = disabled;
+      this.axisMode.disabled = blocked(this.axisMode);
     }
     axes.forEach(({ tag, name, value }, index) => {
       const field = this.axisFields[index];
       const queued = pending("fontAxis", tag)?.value;
       field.lengthValue = typeof queued === "number" ? queued : value;
       field.previousElementSibling.textContent = tag !== "mode" && Object.hasOwn(axisNames, tag) ? axisNames[tag] : name || tag;
-      field.disabled = disabled && !(this.retainingLabel && field === this.formatDestination && label?.formats);
+      field.disabled = blocked(field);
       if (this.styleDraft?.field !== field)
         field.value = tag === "opsz" && automatic ? auto : String(normalizeNumberValue(field.lengthValue));
     });
