@@ -610,6 +610,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     applyTypography(boxKeys[i], .choice(boxChoices[i][choice]), id: id)
   }
   private let alignValues = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED", "TOP", "CENTER", "BOTTOM"]
+  private let listTypes = ["NONE", "UNORDERED", "ORDERED", "CHECKLIST"]
+  private let listButtons = (0..<5).map { _ in DecorationButton() }
+  func configureLists(_ labels: [String]) {
+    guard labels.count == listButtons.count + 1 else { return }
+    for (i, button) in listButtons.enumerated() {
+      button.toolTip = labels[i + 1]
+      button.setAccessibilityLabel(labels[i + 1])
+    }
+  }
+  @objc private func changeList(_ sender: NSButton) {
+    guard let i = listButtons.firstIndex(where: { $0 === sender }), !sender.isHidden, sender.isEnabled,
+          !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
+          let id = state?.textTarget else { inspectTypography(); return }
+    if i == listTypes.count {
+      applyTypography("hangingList", .flag(sender.state == .on), id: id)
+    } else {
+      sender.state = .on
+      applyTypography("listType", .choice(listTypes[i]), id: id)
+    }
+  }
   private let alignButtons = (0..<7).map { _ in DecorationButton() }
   func configureAlignment(_ labels: [String]) {
     guard labels.count == 8 else { return }
@@ -1174,6 +1194,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func configureCases(_ labels: [String]) {
     guard labels.count == cases.count + 1 else { return }
     caseLabel.stringValue = labels[0]
+    caseLabel.lineBreakMode = .byTruncatingTail
+    caseLabel.toolTip = labels[0]
     caseMenu.setAccessibilityLabel(labels[0])
     caseMenu.removeAllItems()
     caseMenu.addItems(withTitles: Array(labels.dropFirst()))
@@ -1200,6 +1222,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.isEnabled = caseMenu.isEnabled && !measuringLabel
       let value = i < 4 ? state?.textAlignHorizontal : state?.textAlignVertical
       button.state = value == alignValues[i] ? .on : .off
+    }
+    // A nil range style means mixed paragraphs, even on a uniform layer.
+    let listType = style == nil ? state?.listType : style?.listType
+    for (i, button) in listButtons.enumerated() {
+      button.keepsSelection = caseMenu.keepsSelection
+      button.isEnabled = caseMenu.isEnabled && !measuringLabel
+      let active = i == listTypes.count ? state?.hangingList == true : listType == listTypes[i]
+      button.state = active ? .on : .off
     }
     for (i, button) in faceButtons.enumerated() {
       button.keepsSelection = caseMenu.keepsSelection
@@ -1744,6 +1774,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.action = #selector(changeAlignment(_:))
       addSubview(button)
     }
+    let listSymbols = ["minus", "list.bullet", "list.number", "checklist", "decrease.indent"]
+    for (i, button) in listButtons.enumerated() {
+      button.setButtonType(.pushOnPushOff)
+      button.bezelStyle = .accessoryBarAction
+      button.image = NSImage(systemSymbolName: listSymbols[i], accessibilityDescription: nil)
+      button.imagePosition = .imageOnly
+      button.target = self
+      button.action = #selector(changeList(_:))
+      addSubview(button)
+    }
     let formattingSymbols = ["bold", "italic", "underline", "strikethrough"]
     for (i, button) in (faceButtons + decorationButtons).enumerated() {
       button.setButtonType(.pushOnPushOff)
@@ -1769,7 +1809,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         guard let self, let editor = self.lengthFields[i].currentEditor(),
               let base = self.lengthNumber(i, "*1"),
               let value = self.lengthNumber(i, String(base + delta)) else { return }
-        editor.string = String(value)
+        editor.string = self.lengthDraft(i, value)
         self.changedLength = self.lengthFields[i]
         self.previewLength(i, value)
       }
@@ -1786,7 +1826,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       cell.editor.step = { [weak self, weak editor = cell.editor] direction, modifiers in
         guard let self, let editor, let value = self.lengthNumber(i, editor.string, direction: direction,
                                                                 modifiers: modifiers) else { return }
-        editor.string = String(value)
+        editor.string = self.lengthDraft(i, value)
         editor.selectAll(nil)
         self.changedLength = self.lengthFields[i]
         self.previewLength(i, value)
@@ -1931,7 +1971,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     faceButtons[0].nextKeyView = faceButtons[1]
     faceButtons[1].nextKeyView = decorationButtons[0]
     decorationButtons[0].nextKeyView = decorationButtons[1]
-    decorationButtons[1].nextKeyView = underlineMenu
+    decorationButtons[1].nextKeyView = listButtons[0]
+    for (i, button) in listButtons.enumerated() {
+      button.nextKeyView = i + 1 < listButtons.count ? listButtons[i + 1] : underlineMenu
+    }
     underlineMenu.nextKeyView = lengthFields[0]
     lengthFields[0].nextKeyView = lengthModes[0]
     lengthModes[0].nextKeyView = lengthFields[1]
@@ -2247,7 +2290,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       (rangeLink != nil || (selectedText == nil && !measuringLabel && styleRange == nil))
     let showCase = !panelsHidden && state?.tour == false && rangeLink == nil && state?.textCase != nil
     for menu in boxMenus { menu.isHidden = !showCase }
-    for button in alignButtons { button.isHidden = !showCase }
+    for button in alignButtons + listButtons { button.isHidden = !showCase }
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
     for button in faceButtons + decorationButtons { button.isHidden = !showCase }
@@ -2330,8 +2373,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         let x = title.alignment == .right ? left + 140 - CGFloat(i) * 36 : left + CGFloat(i) * 36
         button.frame = CGRect(x: x, y: 208 + shift, width: 32, height: 28)
       }
-      underlineLabel.frame = CGRect(x: left, y: 244 + shift, width: 172, height: 18)
-      underlineMenu.frame = CGRect(x: left - 3, y: 265 + shift, width: 176, height: 26)
+      for (i, button) in listButtons.enumerated() {
+        let x = left + CGFloat((mirrored ? 4 - i : i) * 35)
+        button.frame = CGRect(x: x, y: 238 + shift, width: 32, height: 24)
+      }
+      underlineLabel.frame = CGRect(x: left + (mirrored ? 98 : 0), y: 268 + shift, width: 74, height: 18)
+      underlineLabel.lineBreakMode = .byTruncatingTail
+      underlineLabel.toolTip = underlineLabel.stringValue
+      underlineMenu.frame = CGRect(x: left + (mirrored ? -3 : 74), y: 265 + shift, width: 99, height: 26)
       for (i, menu) in lengthModes.enumerated() {
         let y = 294 + shift + CGFloat(i) * 50
         lengthLabels[i].frame = CGRect(x: left, y: y, width: 172, height: 18)
@@ -2340,7 +2389,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         menu.frame = CGRect(x: left + (rtl ? -3 : 81), y: y + 21, width: 92, height: 26)
       }
       skipInk.frame = CGRect(x: left, y: 394 + shift, width: 172, height: 22)
-      let colorTop: CGFloat = showUnderline ? 424 : 244
+      let colorTop: CGFloat = showUnderline ? 424 : 268
       let rtl = title.alignment == .right
       colorLabel.frame = CGRect(x: left, y: colorTop + shift, width: 172, height: 18)
       colorSwatch.frame = CGRect(x: left + (rtl ? 152 : 0), y: colorTop + shift + 24, width: 18, height: 18)
@@ -2355,7 +2404,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 74, width: 40, height: 16)
         channels[i].frame = CGRect(x: x, y: colorTop + shift + 91, width: 40, height: 22)
       }
-      let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 118) : (showCase ? 244 : (showLink ? 156 : 98))
+      let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 118) : (showCase ? 268 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {
@@ -3431,11 +3480,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     applyingHistory = true
     apply(["kind": kind])
   }
+  private func lengthDraft(_ i: Int, _ value: Double) -> String {
+    i == lineLimit ? String(Int(value)) : String(value)
+  }
   private func stepLength(_ i: Int, _ textView: NSTextView, _ selector: Selector) -> Bool {
     guard selector == #selector(NSResponder.moveUp(_:)) || selector == #selector(NSResponder.moveDown(_:)) else { return false }
     let direction = selector == #selector(NSResponder.moveUp(_:)) ? 1 : -1
     if let value = lengthNumber(i, textView.string, direction: direction) {
-      textView.string = String(value)
+      textView.string = lengthDraft(i, value)
       textView.selectAll(nil)
       changedLength = lengthFields[i]
       previewLength(i, value)

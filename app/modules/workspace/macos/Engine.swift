@@ -433,6 +433,7 @@ struct UnderlineMetrics: Decodable {
 
 struct LabelSelection: Decodable {
   struct CaseStyle: Decodable {
+    let listType: String?
     let bold, italic: Bool
     let textCase, textDecoration, textDecorationStyle: String
     let textDecorationSkipInk: Bool
@@ -549,6 +550,8 @@ struct Snapshot: Decodable {
   struct TextLink: Decodable { let type, value: String }
   struct Paragraph: Decodable { let listType: String }
   let listParagraphs: [Paragraph]?
+  let listType: String?
+  let hangingList: Bool?
   let textTarget: String?
   let bold, italic: Bool?
   let textTruncation: String?

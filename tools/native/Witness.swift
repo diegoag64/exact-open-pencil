@@ -2093,6 +2093,13 @@ extension Board {
             editor.insertText(text, replacementRange: editor.selectedRange())
             editor.doCommand(by: cancel ? #selector(NSResponder.cancelOperation(_:)) : #selector(NSResponder.insertNewline(_:)))
           }
+          limit.selectText(nil)
+          guard let limitEditor = limit.currentEditor() as? NSTextView,
+                stepLength(lineLimit, limitEditor, #selector(NSResponder.moveUp(_:))), limitEditor.string == "2",
+                caseLabel.toolTip == caseLabel.stringValue, caseLabel.lineBreakMode == .byTruncatingTail
+            else { throw Failure("Line draft or case label") }
+          limitEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+          try await check(75, "TITLE", 3)
           try typeLimit("50%", cancel: false)
           try await check(75, "TITLE", 3)
           try typeLimit("3", cancel: true)
@@ -2109,6 +2116,29 @@ extension Board {
           try await check(77, "TITLE", 3)
           guard state?.maxLines == nil, limit.stringValue == "1" else { throw Failure("Undo limit") }
           print("native line limit passed")
+          guard listButtons.allSatisfy({ !$0.isHidden && $0.image != nil && $0.toolTip != nil &&
+                !$0.frame.intersects(strike.frame) && !$0.frame.intersects(underlineMenu.frame) &&
+                !$0.frame.intersects(notice.frame) }), listButtons[0].state == .on
+            else { throw Failure("List row") }
+          listButtons[2].performClick(nil)
+          try await check(78, "TITLE", 3)
+          guard state?.listType == "ORDERED", listButtons[2].state == .on else { throw Failure("Numbering") }
+          listButtons[4].performClick(nil)
+          try await check(79, "TITLE", 3)
+          guard state?.hangingList == true else { throw Failure("Hanging list") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(79, 2, "TITLE")
+          listButtons[3].performClick(nil)
+          try await checkRange(80, 2, "TITLE")
+          guard selectedText?.caseStyle?.listType == "CHECKLIST", listButtons[3].state == .on,
+                !listButtons[3].acceptsFirstResponder else { throw Failure("Range checklist") }
+          clearSelectedText()
+          history("undo")
+          try await check(81, "TITLE", 3)
+          guard state?.listType == "ORDERED", listButtons[4].state == .on else { throw Failure("Undo checklist") }
+          print("native list buttons passed")
           return
         }
         if trial == "small-caps-menu" {
