@@ -104,6 +104,7 @@ export class WorkspaceTransferController {
     const copied = nodes.map(node => node.id);
     let undoGroupId = null;
     if (copied.length) {
+      if (cut) doc.validateRemove?.(copied);
       const parents = nodes.map(node => node.parentId);
       const encode = nodes => encodeTransferDocument({ sourceDocId: doc.id, sourcePageId: pageId, nodes }, {
         handleStore: operation.handleStore, maxBytes: this.maxBytes,

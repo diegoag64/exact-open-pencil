@@ -83,6 +83,24 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
   const ensureActive = () => {
     if (signal?.aborted || handleStore.disposed) throw new TransferError("CANCELLED");
   };
+  const validateRemove = ids => {
+    ensureActive();
+    const selected = new Set(ids);
+    const roots = [];
+    for (const id of ids) {
+      const node = graph.getNode(id);
+      if (!node || graph.pageOf(id) !== page || node.locked) throw unsupported();
+      const parent = graph.getNode(node.parentId);
+      if (!selected.has(parent?.id)) {
+        if (parent?.id !== page && !containers.has(parent?.type)) throw unsupported();
+        roots.push(id);
+      }
+    }
+    const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
+    if (!containers.has(remaining[0]?.type) && remaining.some(node => containers.has(node.type)))
+      throw unsupported();
+    return roots;
+  };
   const preservePageOrder = () => {
     const layers = graph.getChildren(page);
     if (!containers.has(layers[0]?.type)) {
@@ -176,22 +194,9 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         throw error;
       }
     },
+    validateRemove,
     removeBatch(label, ids) {
-      ensureActive();
-      const selected = new Set(ids);
-      const roots = [];
-      for (const id of ids) {
-        const node = graph.getNode(id);
-        if (!node || graph.pageOf(id) !== page || node.locked) throw unsupported();
-        const parent = graph.getNode(node.parentId);
-        if (!selected.has(parent?.id)) {
-          if (parent?.id !== page && !containers.has(parent?.type)) throw unsupported();
-          roots.push(id);
-        }
-      }
-      const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
-      if (!containers.has(remaining[0]?.type) && remaining.some(node => containers.has(node.type)))
-        throw unsupported();
+      const roots = validateRemove(ids);
       return view.recordTransfer(state, label, () => {
         for (const id of roots) graph.deleteNode(id);
         validatePage?.();

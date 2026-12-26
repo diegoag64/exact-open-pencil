@@ -2239,8 +2239,12 @@ test("FIG guide identities stay distinct after transfer", () => {
   const leaf = graph.createNode("RECTANGLE", page.id, { name: "Page leaf" });
   const second = graph.createNode("SECTION", page.id, { name: "Section" });
   const order = () => graph.getChildren(page.id).map(node => node.id);
+  await controller.copy({ ...options(), selectionIds: [leaf.id] });
+  const clipboardBeforeRejectedCut = clipboard;
   send(canvas, select(frame.id));
   await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard.plainText, clipboardBeforeRejectedCut.plainText);
+  equal(clipboard.figmaHtml === clipboardBeforeRejectedCut.figmaHtml, true);
   equal(order(), [frame.id, leaf.id, second.id]);
   send(canvas, select(frame.id, second.id));
   await controller.cut(options());
