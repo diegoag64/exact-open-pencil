@@ -2168,7 +2168,7 @@ extension Board {
           try await check(85, "TITLE", 3)
           guard state?.paragraphIndent == 0 else { throw Failure("Undo indent") }
           print("native paragraph spacing passed")
-          guard !featureMenu.isHidden, featureMenu.isEnabled, featureMenu.numberOfItems == 8,
+          guard !featureMenu.isHidden, featureMenu.isEnabled, featureMenu.numberOfItems == 12,
                 featureMenu.item(at: 0)?.image != nil, !featureMenu.frame.intersects(strike.frame),
                 !featureMenu.frame.intersects(listButtons[4].frame),
                 let kern = featureMenu.item(at: 3), kern.state == .on,
@@ -2211,7 +2211,7 @@ extension Board {
           guard positions.item(at: raised)?.state == .off, styles.item(at: tabular)?.state == .on
             else { throw Failure("Undo superscript") }
           print("native number styles passed")
-          guard let sets = featureMenu.item(at: 6)?.submenu, let variants = featureMenu.item(at: 7)?.submenu,
+          guard let sets = featureMenu.item(at: 9)?.submenu, let variants = featureMenu.item(at: 10)?.submenu,
                 let digits = sets.items.firstIndex(where: { $0.title == "Open digits" }),
                 variants.numberOfItems > 0 else { throw Failure("Named choices") }
           variants.performActionForItem(at: 0)
@@ -2231,6 +2231,28 @@ extension Board {
           guard variants.item(at: 0)?.state == .on, sets.item(at: digits)?.state == .off
             else { throw Failure("Undo set") }
           print("native named features passed")
+          guard let numbers = featureMenu.item(at: 7)?.submenu, let forms = featureMenu.item(at: 6)?.submenu,
+                let zero = numbers.items.firstIndex(where: { $0.title == "Slashed zero" }),
+                let sensitive = forms.items.firstIndex(where: { $0.title == "Case-sensitive forms" })
+            else { throw Failure("Font details") }
+          forms.performActionForItem(at: sensitive)
+          try await check(95, "TITLE", 3)
+          guard state?.letterCase?.first(where: { $0.tag == "CASE" })?.enabled == true
+            else { throw Failure("Case-sensitive forms") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(95, 2, "TITLE")
+          numbers.performActionForItem(at: zero)
+          try await checkRange(96, 2, "TITLE")
+          guard selectedText?.caseStyle?.numbers.first(where: { $0.tag == "ZERO" })?.enabled == true,
+                state?.numbers?.first(where: { $0.tag == "ZERO" })?.enabled == false else { throw Failure("Range zero") }
+          clearSelectedText()
+          history("undo")
+          try await check(97, "TITLE", 3)
+          guard forms.item(at: sensitive)?.state == .on, numbers.item(at: zero)?.state == .off
+            else { throw Failure("Undo zero") }
+          print("native additional features passed")
           return
         }
         if trial == "small-caps-menu" {

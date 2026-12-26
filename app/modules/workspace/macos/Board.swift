@@ -611,6 +611,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let alignValues = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED", "TOP", "CENTER", "BOTTOM"]
   private let featureMenu = CaseMenu(frame: .zero, pullsDown: true)
+  var detailLabels = [String: String]()
   var setLabels = [String]()
   var figureLabels = [String: String]()
   private let figureKeys = ["numberStyle", "numberPosition"]
@@ -628,7 +629,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       item.tag = i
       featureMenu.menu?.addItem(item)
     }
-    for label in figureKeys.map({ figureLabels[$0] ?? $0 }) + [setLabels[1], setLabels[3]] {
+    let groups = ["letterCase", "numbers", "letterforms"].map { detailLabels[$0] ?? $0 }
+      + [setLabels[1], setLabels[3], detailLabels["other"] ?? "other"]
+    for label in figureKeys.map({ figureLabels[$0] ?? $0 }) + groups {
       let item = NSMenuItem(title: label, action: nil, keyEquivalent: "")
       item.submenu = NSMenu(title: item.title)
       featureMenu.menu?.addItem(item)
@@ -649,8 +652,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
     }
     for (choice, feature) in zip(menu.items, features) {
-      let number = String(Int(feature.tag.dropFirst(2)) ?? 0)
-      let fallback = setLabels[2 + 2 * index].replacingOccurrences(of: "{number}", with: number)
+      var fallback = detailLabels[feature.tag] ?? feature.tag.lowercased()
+      if index == 3 || index == 4 {
+        let number = String(Int(feature.tag.dropFirst(2)) ?? 0)
+        fallback = setLabels[index == 3 ? 2 : 4].replacingOccurrences(of: "{number}", with: number)
+      }
       choice.title = feature.name.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
       choice.state = feature.enabled ? .on : .off
     }
@@ -1331,9 +1337,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     featureMenu.keepsSelection = caseMenu.keepsSelection
     featureMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
-    if let features = style?.commonFeatures ?? state?.commonFeatures, featureMenu.numberOfItems == featureTags.count + 3 + figureKeys.count {
-      inspectNamed(0, style?.stylisticSets ?? state?.stylisticSets ?? [])
-      inspectNamed(1, style?.characterVariants ?? state?.characterVariants ?? [])
+    if let features = style?.commonFeatures ?? state?.commonFeatures, featureMenu.numberOfItems == featureTags.count + 7 + figureKeys.count {
+      inspectNamed(0, style?.letterCase ?? state?.letterCase ?? [])
+      inspectNamed(1, style?.numbers ?? state?.numbers ?? [])
+      inspectNamed(2, style?.letterforms ?? state?.letterforms ?? [])
+      inspectNamed(3, style?.stylisticSets ?? state?.stylisticSets ?? [])
+      inspectNamed(4, style?.characterVariants ?? state?.characterVariants ?? [])
+      inspectNamed(5, style?.other ?? state?.other ?? [])
       inspectFigures(0, style?.numberStyles ?? state?.numberStyles ?? [], style?.numberStyle ?? state?.numberStyle)
       inspectFigures(1, style?.numberPositions ?? state?.numberPositions ?? [], style?.numberPosition ?? state?.numberPosition)
       for (i, tag) in featureTags.enumerated() {

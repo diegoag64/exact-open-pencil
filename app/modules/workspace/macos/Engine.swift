@@ -444,7 +444,7 @@ struct LabelSelection: Decodable {
     let commonFeatures: [String: Bool]
     let numberStyle, numberPosition: String?
     let numberStyles, numberPositions: [String]
-    let stylisticSets, characterVariants: [NamedFeature]
+    let letterCase, numbers, letterforms, stylisticSets, characterVariants, other: [NamedFeature]
     let textCase, textDecoration, textDecorationStyle: String
     let textDecorationSkipInk: Bool
     let textDecorationThickness, textUnderlineOffset: Double?
@@ -565,7 +565,7 @@ struct Snapshot: Decodable {
   let commonFeatures: [String: Bool]?
   let numberStyle, numberPosition: String?
   let numberStyles, numberPositions: [String]?
-  let stylisticSets, characterVariants: [NamedFeature]?
+  let letterCase, numbers, letterforms, stylisticSets, characterVariants, other: [NamedFeature]?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
   let textTarget: String?
   let bold, italic: Bool?
