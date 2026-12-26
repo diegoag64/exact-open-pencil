@@ -303,6 +303,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       board.requestActivation(key, focusTab: focusTab)
       return
     }
+    // History can interleave with more formatting before layout replies.
+    if case .undo = command, board.queueLabelHistory("undo") { return }
+    if case .redo = command, board.queueLabelHistory("redo") { return }
     board.afterInspector { [weak board] in
       guard let board else { return }
       switch command {

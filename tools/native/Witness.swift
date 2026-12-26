@@ -628,6 +628,34 @@ extension Board {
           guard shortcut("u", code: 32, flags: .control) else { throw Failure("Control underline") }
           history("undo")
           try await check(8, [4,0,0,2,2,2,2])
+          // Cmd+Z must retain its place even when newer formats arrive.
+          guard shortcut("b", code: 11) else { throw Failure("Queue bold") }
+          history("undo")
+          guard shortcut("i", code: 34) else { throw Failure("Queue italic") }
+          try await check(11, [6,2,2,2,2,2,2])
+          guard shortcut("u", code: 32) else { throw Failure("Queue underline") }
+          history("undo")
+          history("undo")
+          try await check(14, [4,0,0,2,2,2,2])
+          // Use a repeat event so the actual Copy action cannot write.
+          let dvorak = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "c", charactersIgnoringModifiers: "c", isARepeat: true, keyCode: 34)!
+          guard copyKey(dvorak), labelFormat(dvorak, .command) == nil, performKeyEquivalent(with: dvorak) else { throw Failure("Dvorak Copy") }
+          let pan = NSEvent.mouseEvent(with: .otherMouseDown, location: convert(CGPoint(x: 130, y: 130), to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          beginPan(pan, middle: true)
+          guard start != nil, shortcut("b", code: 11), !measuringLabel, labelEdits.isEmpty else {
+            throw Failure("Stuck formatting during pan")
+          }
+          finishPan()
+          var resumed = false
+          afterInspector { resumed = true }
+          guard resumed, shortcut("u", code: 32) else { throw Failure("Stuck after pan") }
+          try await check(15, [5,1,1,3,3,3,3])
+          history("undo")
+          try await check(16, [4,0,0,2,2,2,2])
           print("native label formatting passed")
           return
         }

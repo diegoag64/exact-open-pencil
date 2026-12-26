@@ -2265,11 +2265,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     guard state?.tour != true else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
+  func queueLabelHistory(_ kind: String) -> Bool {
+    guard measuringLabel, !closed else { return false }
+    labelEdits.append(.history(kind))
+    return true
+  }
   func history(_ kind: String, fromPalette: Bool = false) {
-    if measuringLabel {
-      afterInspector { [weak self] in self?.history(kind, fromPalette: fromPalette) }
-      return
-    }
+    if queueLabelHistory(kind) { return }
     guard (kind == "undo" ? state?.undo : state?.redo) != nil else { return }
     if sendingWheel {
       afterInspector { [weak self] in self?.history(kind, fromPalette: fromPalette) }
@@ -2590,7 +2592,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     guard flags == .command, typesOther(event, comma: true) else { return nil }
     return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
   }
-  private func labelFormat(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> String? {
+  private func labelFormat(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags) -> String? {
+    if modifiers == .command && copyKey(event) { return nil }
+    let code = event.keyCode
     if modifiers == .command || modifiers == .control {
       return [11: "bold", 34: "italic", 32: "underline"][code]
     }
@@ -2600,30 +2604,46 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     return nil
   }
   private var measuringLabel = false
-  private var labelFormats = [(toggle: String, tab: NSEvent?)]()
+  private enum LabelEdit {
+    case format(String, NSEvent?)
+    case history(String)
+  }
+  private var labelEdits = [LabelEdit]()
   private func requestLabelSelection(_ id: String, engine: Engine, format: String? = nil, tab: NSEvent? = nil) {
-    if let format { labelFormats.append((format, tab)) }
-    if requestingText { return }
+    // A middle-button pan can leave the selection visible during a drag.
+    // Never create a queue unless run can actually start its consumer.
+    guard !closed, measuringLabel || (!busy && start == nil) else { return }
+    if let format { labelEdits.append(.format(format, tab)) }
+    if measuringLabel { return }
     measuringLabel = true
     var text = selectedText?.text
     run { [self] in
       defer {
         measuringLabel = false
-        labelFormats.removeAll()
+        labelEdits.removeAll()
         requestingText = false
       }
       // Rebuild the selection after layout changes. Commands received while
       // waiting for Enter or an earlier format keep their own Undo steps.
-      while !closed, let state, state.textTarget == id {
-        if let text, !labelFormats.isEmpty {
+      while !closed, let state {
+        if case .history(let kind) = labelEdits.first {
+          labelEdits.removeFirst()
+          if (kind == "undo" ? state.undo : state.redo) != nil {
+            try await submit(["kind": kind])
+            text = nil
+          }
+          continue
+        }
+        guard state.textTarget == id else { return }
+        if let text, case .format(let toggle, let tab) = labelEdits.first {
+          labelEdits.removeFirst()
           let length = text.utf16.count
-          let (toggle, tab) = labelFormats.removeFirst()
           if let tab {
             // A pending list toggle can turn every line plain. Decide
             // against the resulting snapshot before consuming Tab.
             let paragraphs = 1 + text.utf8.dropLast().count(where: { $0 == 10 })
             if state.listParagraphs?.prefix(paragraphs).contains(where: { $0.listType != "NONE" }) != true {
-              if !labelFormats.isEmpty { continue }
+              if !labelEdits.isEmpty { continue }
               if requestingText, afterEdit == nil {
                 afterEdit = { [weak self] in
                   guard let self, self.window?.firstResponder === self else { return }
@@ -2641,7 +2661,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           "revision": state.revision, "visit": state.visit])
         guard !closed else { return }
         text = selection.text
-        if !labelFormats.isEmpty { continue }
+        if !labelEdits.isEmpty { continue }
         showRevision(state)
         guard requestingText, window?.firstResponder === self else { return }
         selectedText = selection
@@ -2672,16 +2692,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-    if !closed, window?.attachedSheet == nil, window?.firstResponder === self,
-       requestingText || selectedText != nil, let id = state?.textTarget, let engine,
-       let toggle = labelFormat(event.keyCode, modifiers) {
-      if !event.isARepeat { requestLabelSelection(id, engine: engine, format: toggle) }
-      return true
-    }
+    // A character shortcut such as Dvorak C can share a physical key
+    // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
        selectedText?.text.isEmpty == false {
       if !event.isARepeat { copy(nil) }
+      return true
+    }
+    if !closed, window?.attachedSheet == nil, window?.firstResponder === self,
+       requestingText || selectedText != nil, let id = state?.textTarget, let engine,
+       let toggle = labelFormat(event, modifiers) {
+      if !event.isARepeat { requestLabelSelection(id, engine: engine, format: toggle) }
       return true
     }
     if !closed, window?.attachedSheet == nil, let command = fileCommand(event) {
