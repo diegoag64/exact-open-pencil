@@ -1380,7 +1380,7 @@ def verify_case_inspector(product, work):
     target.mkdir()
     (target / "welcome.done").touch()
     shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
-    result = launch(product, target, "case-inspector", "wait:5500", "light")
+    result = launch(product, target, "case-inspector", "wait:10000", "light")
     assert "case inspector passed" in result and "range case passed" in result, result
     assert "native decorations passed" in result and "native underline options passed" in result, result
     assert "native underline lengths passed" in result, result
@@ -1414,6 +1414,7 @@ def verify_case_inspector(product, work):
     assert "native text lengths passed" in result, result
     assert "native height mode passed" in result, result
     assert "native font axes passed" in result, result
+    assert "native named font face passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "bound-size"

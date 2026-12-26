@@ -1092,6 +1092,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var styleRange: LabelSelection? {
     didSet { if styleRange == nil { rangeField = nil; rangeColorField = nil } }
   }
+  private let fontFaceMenu = CaseMenu(frame: .zero, pullsDown: false)
+  private let fontFaceLabel = NSTextField(labelWithString: "")
+  func configureFontFace(_ label: String) {
+    fontFaceLabel.stringValue = label
+    fontFaceLabel.lineBreakMode = .byTruncatingTail
+    fontFaceLabel.toolTip = label
+    fontFaceMenu.setAccessibilityLabel(label)
+  }
+  @objc private func changeFontFace(_ sender: NSPopUpButton) {
+    guard !sender.isHidden, sender.isEnabled, !closed, !busy || editingInspector,
+          start == nil, !measuringLabel, markedInput == nil, let id = state?.textTarget,
+          let face = sender.titleOfSelectedItem else { inspectTypography(); return }
+    applyTypography("fontFace", .choice(face), id: id)
+  }
   private let sizeField = 6
   private let sizeIcon = NSImageView()
   func configureFontSize(_ label: String) {
@@ -1590,6 +1604,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !measuringLabel {
         button.state = (style?.textDecoration ?? state?.textDecoration) == decorations[i] ? .on : .off
       }
+    }
+    let faces = style?.faceNames ?? state?.faceNames ?? []
+    fontFaceMenu.keepsSelection = caseMenu.keepsSelection
+    fontFaceMenu.isEnabled = caseMenu.isEnabled && !measuringLabel && !faces.isEmpty
+    if fontFaceMenu.itemTitles != faces {
+      fontFaceMenu.removeAllItems()
+      fontFaceMenu.addItems(withTitles: faces)
+    }
+    if let face = style?.faceName ?? state?.faceName {
+      fontFaceMenu.selectItem(withTitle: face)
+      fontFaceMenu.toolTip = face
     }
     inspectAxes()
     heightMenu.keepsSelection = caseMenu.keepsSelection
@@ -2177,6 +2202,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       addSubview(menu)
       addSubview(lengthLabels[i])
     }
+    fontFaceMenu.target = self
+    fontFaceMenu.action = #selector(changeFontFace(_:))
+    addSubview(fontFaceMenu)
+    addSubview(fontFaceLabel)
     axisMenu.target = self
     axisMenu.action = #selector(changeAxis(_:))
     addSubview(axisMenu)
@@ -2360,7 +2389,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     restorePanels.isHidden = true
     addSubview(restorePanels)
     xField.nextKeyView = yField
-    yField.nextKeyView = lengthFields[sizeField]
+    yField.nextKeyView = fontFaceMenu
+    fontFaceMenu.nextKeyView = lengthFields[sizeField]
     lengthFields[sizeField].nextKeyView = linkField
     linkField.nextKeyView = boxMenus[0]
     boxMenus[0].nextKeyView = boxMenus[1]
@@ -2706,6 +2736,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for button in alignButtons + listButtons { button.isHidden = !showCase }
     for i in spacingFields { lengthFields[i].isHidden = !showCase }
     for icon in spacingIcons { icon.isHidden = !showCase }
+    fontFaceMenu.isHidden = !showCase
+    fontFaceLabel.isHidden = !showCase
     sizeIcon.isHidden = !showCase
     for icon in textLengthIcons { icon.isHidden = !showCase }
     for i in textLengths { lengthFields[i].isHidden = !showCase }
@@ -2768,7 +2800,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       zoomMenus[0].setAccessibilityLabel(paneLabels[""]?["zoom"] ?? "Canvas zoom")
       zoomMenus[0].frame = CGRect(x: left, y: 94, width: 168, height: 28)
     }
-    let shift: CGFloat = count == 0 ? 34 : 0
+    let paneShift: CGFloat = count == 0 ? 34 : 0
     if panelsHidden {
       let space = CGRect(x: 0, y: 0, width: max(0, bounds.width - 32), height: 160)
       let size = notice.cell?.cellSize(forBounds: space) ?? space.size
@@ -2778,6 +2810,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       notice.frame = CGRect(x: x, y: max(0, bounds.height - height - 12), width: width, height: height)
     } else {
       let mirrored = title.alignment == .right
+      fontFaceLabel.frame = CGRect(x: left + (mirrored ? 100 : 0), y: 98 + paneShift, width: 72, height: 18)
+      fontFaceMenu.frame = CGRect(x: left + (mirrored ? -3 : 73), y: 94 + paneShift, width: 102, height: 26)
+      var shift = paneShift + (showCase ? 28 : 0)
       linkLabel.frame = CGRect(x: left + (mirrored && showCase ? 84 : 0), y: 98 + shift, width: showCase ? 88 : 172, height: 18)
       linkLabel.toolTip = linkLabel.stringValue
       linkLabel.lineBreakMode = .byTruncatingTail
@@ -2791,7 +2826,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         let x = left + CGFloat(i * 24 + (i < 4 ? 0 : 4))
         button.frame = CGRect(x: x, y: 178 + shift, width: 23, height: 24)
       }
-      var shift = shift + (showCase ? 56 : 0)
+      if showCase { shift += 56 }
       caseLabel.frame = CGRect(x: left + (mirrored ? 98 : 0), y: 153 + shift, width: 74, height: 18)
       caseMenu.frame = CGRect(x: left + (mirrored ? -3 : 74), y: 150 + shift, width: 99, height: 26)
       let limit = lengthFields[lineLimit]

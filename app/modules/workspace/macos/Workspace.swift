@@ -208,6 +208,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       board.figureLabels = module.forProperty("figureLabels")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
       board.configureFeatures(title, labels)
     }
+    if let label = module.forProperty("fontWeightLabels")?.forProperty(code)?.toString() {
+      board.configureFontFace(label)
+    }
     if let label = module.forProperty("sizeLabels")?.forProperty(code)?.toString() {
       board.configureFontSize(label)
     }

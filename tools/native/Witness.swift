@@ -2392,6 +2392,30 @@ extension Board {
           try await check(112, "TITLE", 3)
           guard currentAxis?.value == 14, !followsSize else { throw Failure("Undo optical size") }
           print("native font axes passed")
+          guard let originalFace = state?.faceName, !fontFaceMenu.isHidden,
+                fontFaceMenu.itemTitles.contains("Medium"), !fontFaceMenu.itemTitles.contains("Italic"),
+                !fontFaceMenu.frame.intersects(sizeControl.frame) else { throw Failure("Named faces") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(112, 2, "TITLE")
+          guard fontFaceMenu.itemTitles.contains("Medium Italic"), !fontFaceMenu.itemTitles.contains("Medium")
+            else { throw Failure("Range slant") }
+          fontFaceMenu.selectItem(withTitle: "Medium Italic")
+          _ = fontFaceMenu.sendAction(fontFaceMenu.action, to: fontFaceMenu.target)
+          try await checkRange(113, 2, "TITLE")
+          guard selectedText?.caseStyle?.faceName == "Medium Italic", state?.faceName == originalFace,
+                currentAxis?.value == 14 else { throw Failure("Range face") }
+          clearSelectedText()
+          try await check(113, "TITLE", 3)
+          fontFaceMenu.selectItem(withTitle: "Light")
+          _ = fontFaceMenu.sendAction(fontFaceMenu.action, to: fontFaceMenu.target)
+          try await check(114, "TITLE", 3)
+          guard state?.faceName == "Light" else { throw Failure("Layer face") }
+          history("undo")
+          try await check(115, "TITLE", 3)
+          guard state?.faceName == originalFace else { throw Failure("Face Undo") }
+          print("native named font face passed")
           return
         }
         if trial == "bound-size" {
