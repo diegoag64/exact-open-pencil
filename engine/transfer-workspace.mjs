@@ -105,7 +105,7 @@ export class WorkspaceTransferController {
     let undoGroupId = null;
     if (copied.length) {
       const parents = nodes.map(node => node.parentId);
-      const encode = nodes => encodeTransferDocument({ sourcePageId: pageId, nodes }, {
+      const encode = nodes => encodeTransferDocument({ sourceDocId: doc.id, sourcePageId: pageId, nodes }, {
         handleStore: operation.handleStore, maxBytes: this.maxBytes,
       });
       const portable = nodes => {

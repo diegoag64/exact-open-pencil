@@ -96,11 +96,12 @@ function checkNode(node) {
 }
 
 export function planPastePlacement({
-  nodes, sourcePageId, targetPageId, existingNodes = [], pasteInPlace = false,
+  nodes, sourcePageId, targetPageId, sourceDocId, targetDocId, existingNodes = [], pasteInPlace = false,
   offset = { x: 16, y: 16 }, nextId,
 }) {
   if (!Array.isArray(nodes)) throw malformed();
-  const samePage = sourcePageId === targetPageId;
+  const samePage = sourcePageId === targetPageId &&
+    (sourceDocId == null || targetDocId == null || sourceDocId === targetDocId);
   const occupied = new Set(existingNodes.filter(node => node.pageId == null || node.pageId === targetPageId)
     .map(({ x, y }) => JSON.stringify([x, y])));
   const ids = new Map();
@@ -154,9 +155,9 @@ export class TransferSession {
     return asset;
   }
 
-  #place(targetDoc, targetPageId, sourcePageId, nodes, pasteInPlace) {
+  #place(targetDoc, targetPageId, { sourcePageId, sourceDocId, nodes }, pasteInPlace) {
     return planPastePlacement({
-      nodes, sourcePageId, targetPageId, pasteInPlace,
+      nodes, sourcePageId, targetPageId, sourceDocId, targetDocId: targetDoc.id, pasteInPlace,
       existingNodes: targetDoc.nodes, nextId: () => targetDoc.nextId(),
     });
   }
@@ -244,12 +245,12 @@ export class TransferSession {
       ensureActive();
       if (this.allowPartialOnError && nodes.length) {
         const partial = nodes.map(({ assets, ...node }) => node);
-        targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, payload.sourcePageId, partial, pasteInPlace));
+        targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, { ...payload, nodes: partial }, pasteInPlace));
       }
       throw error;
     }
     try {
-      const inserted = this.#place(targetDoc, targetPageId, payload.sourcePageId, nodes, pasteInPlace);
+      const inserted = this.#place(targetDoc, targetPageId, { ...payload, nodes }, pasteInPlace);
       const undoGroupId = inserted.length ? targetDoc.commitBatch("Paste", inserted) : null;
       return { bypassed: false, flavor, inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {
@@ -286,7 +287,7 @@ export class TransferSession {
           id: asset.handleId, kind: "file", name: file.name ?? "", x: 0, y: 0, assets: [asset],
         });
       }
-      const inserted = this.#place(targetDoc, targetPageId, undefined, nodes, true);
+      const inserted = this.#place(targetDoc, targetPageId, { nodes }, true);
       const undoGroupId = inserted.length ? targetDoc.commitBatch("Drop files", inserted) : null;
       return { inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {

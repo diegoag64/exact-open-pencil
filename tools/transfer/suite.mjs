@@ -646,6 +646,24 @@ test("workspace paste in place preserves page coordinates of a detached nested s
   controller.dispose();
 });
 
+test("workspace paste distinguishes two documents with the same page ID", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "page-1";
+  const source = workspaceDocument("source", [node("original", 12, 30, { parentId: pageId })], controller);
+  const target = workspaceDocument("target", [node("existing", 12, 30, { parentId: pageId })], controller);
+  await controller.copy({ doc: source, pageId, selectionIds: ["original"] });
+  for (const [doc, coordinates] of [[target, [12, 30]], [source, [28, 46]]]) {
+    const { inserted: [pasted] } = await controller.paste({ doc, pageId, clipboardData: clipboard });
+    assert.deepEqual([pasted.x, pasted.y], coordinates);
+    assert.equal(pasted.parentId, pageId);
+  }
+  controller.dispose();
+});
+
 test("workspace cut publishes one undoable batch only after a successful, current clipboard write", async () => {
   let writes = 0, write = () => { throw new TransferError("PERMISSION_DENIED"); };
   const controller = new WorkspaceTransferController({ provider: { writeTransfer: async () => { writes++; return write(); } } });
