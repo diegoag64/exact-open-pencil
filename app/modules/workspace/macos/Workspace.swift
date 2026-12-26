@@ -149,8 +149,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     if let labels = module.forProperty("underlineLengthLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureLengthModes(labels)
-      board.evaluateNumber = { text, current, minimum, maximum, direction, modifiers in
-        var options = ["current": current]
+      board.evaluateNumber = { text, current, minimum, maximum, step, direction, modifiers in
+        var options: [String: Any] = ["current": current ?? 0, "mixed": current == nil]
         options["max"] = maximum
         guard !text.contains("\0"), let result = module.forProperty("evaluateNumberExpression")?
           .call(withArguments: [text, options]) else { return nil }
@@ -162,7 +162,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         } else {
           let flags = ["shiftKey": modifiers.contains(.shift), "altKey": modifiers.contains(.option)]
           number = module.forProperty("stepNumberValue")?
-            .call(withArguments: [parsed ?? current, direction, maximum == nil ? 0.5 : 1.0, flags, minimum, maximum ?? Double.infinity])?.toDouble()
+            .call(withArguments: [parsed ?? current ?? 0, direction, step, flags, minimum, maximum ?? Double.infinity])?.toDouble()
         }
         guard let number, Float(number).isFinite else { return nil }
         return number
@@ -200,6 +200,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     if let labels = module.forProperty("decorationLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorations(labels)
+    }
+    if let labels = module.forProperty("spacingLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureSpacing(labels)
     }
     if let labels = module.forProperty("listLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureLists(labels)

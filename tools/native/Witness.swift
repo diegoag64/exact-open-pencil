@@ -1489,6 +1489,7 @@ extension Board {
           skipInk.performClick(nil)
           try await checkRange(9, 2, "TITLE")
           guard selectedText?.caseStyle?.textDecorationStyle == "WAVY", underlineMenu.indexOfSelectedItem == 2,
+                underlineMenu.toolTip == underlineMenu.titleOfSelectedItem,
                 selectedText?.caseStyle?.textDecorationSkipInk == false, skipInk.state == .off,
                 state?.textDecorationStyle == "SOLID", state?.textDecorationSkipInk == true
             else { throw Failure("Range underline settings") }
@@ -2139,6 +2140,34 @@ extension Board {
           try await check(81, "TITLE", 3)
           guard state?.listType == "ORDERED", listButtons[4].state == .on else { throw Failure("Undo checklist") }
           print("native list buttons passed")
+          guard spacingIcons.allSatisfy({ $0.image != nil && $0.toolTip != nil && !$0.isHidden }),
+                lengthFields[3].isEnabled, !lengthFields[4].frame.intersects(listButtons[2].frame),
+                !lengthFields[5].frame.intersects(underlineMenu.frame) else { throw Failure("Paragraph row") }
+          @MainActor func typeSpacing(_ i: Int, _ text: String, step: Bool = false) throws {
+            lengthFields[i].selectText(nil)
+            guard let editor = lengthFields[i].currentEditor() as? NSTextView else { throw Failure("Spacing focus") }
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            if step { editor.doCommand(by: #selector(NSResponder.moveUp(_:))) }
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          }
+          try typeSpacing(3, "4+2")
+          try await check(82, "TITLE", 3)
+          guard state?.listSpacing == 6 else { throw Failure("List spacing") }
+          try typeSpacing(4, "2", step: true)
+          try await check(83, "TITLE", 3)
+          guard state?.paragraphSpacing == 3 else { throw Failure("Paragraph spacing") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(83, 2, "TITLE")
+          try typeSpacing(5, "8.5")
+          try await checkRange(84, 2, "TITLE")
+          guard selectedText?.caseStyle?.paragraphIndent == 8.5 else { throw Failure("Range indent") }
+          clearSelectedText()
+          history("undo")
+          try await check(85, "TITLE", 3)
+          guard state?.paragraphIndent == 0 else { throw Failure("Undo indent") }
+          print("native paragraph spacing passed")
           return
         }
         if trial == "small-caps-menu" {
