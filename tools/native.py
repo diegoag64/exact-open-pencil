@@ -1383,6 +1383,7 @@ def verify_case_inspector(product, work):
     result = launch(product, target, "case-inspector", "wait:5500", "light")
     assert "case inspector passed" in result and "range case passed" in result, result
     assert "native decorations passed" in result and "native underline options passed" in result, result
+    assert "native underline lengths passed" in result, result
 
 
 def verify_link_inspector(product, work):

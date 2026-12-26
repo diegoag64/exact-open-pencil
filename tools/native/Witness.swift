@@ -1504,6 +1504,43 @@ extension Board {
           guard state?.textDecorationStyle == "DOTTED", state?.textDecorationSkipInk == true,
                 skipInk.state == .on else { throw Failure("Undo skip ink") }
           print("native underline options passed")
+          @MainActor func chooseLength(_ index: Int, _ mode: Int) {
+            let menu = lengthModes[index]
+            menu.selectItem(at: mode)
+            _ = menu.sendAction(menu.action, to: menu.target)
+          }
+          guard lengthModes.allSatisfy({ !$0.isHidden && $0.itemTitles == ["Auto", "Fixed"] &&
+                  $0.indexOfSelectedItem == 0 && !$0.frame.intersects(skipInk.frame) })
+            else { throw Failure("Length modes") }
+          chooseLength(0, 1)
+          chooseLength(1, 1)
+          try await check(17, "TITLE", 3)
+          guard state?.textDecorationThickness == 2.19, state?.textUnderlineOffset == 6.53,
+                lengthModes.allSatisfy({ $0.indexOfSelectedItem == 1 })
+            else { throw Failure("Fixed lengths") }
+          guard window.makeFirstResponder(self) else { throw Failure("Length focus") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(17, 2, "TITLE")
+          chooseLength(0, 0)
+          try await checkRange(18, 2, "TITLE")
+          guard lengthModes[0].indexOfSelectedItem == 0, lengthModes[1].indexOfSelectedItem == 1,
+                !lengthModes[0].acceptsFirstResponder, selectedText?.caseStyle?.textDecorationThickness == nil,
+                selectedText?.caseStyle?.textUnderlineOffset == 6.53, state?.textDecorationThickness == 2.19
+            else { throw Failure("Range Auto over fixed") }
+          clearSelectedText()
+          try await check(18, "TITLE", 3)
+          guard lengthModes[0].indexOfSelectedItem == 1 else { throw Failure("Restored layer mode") }
+          chooseLength(1, 0)
+          try await check(19, "TITLE", 3)
+          guard state?.textUnderlineOffset == nil, lengthModes[1].indexOfSelectedItem == 0
+            else { throw Failure("Automatic offset") }
+          history("undo")
+          try await check(20, "TITLE", 3)
+          guard state?.textUnderlineOffset == 6.53, lengthModes[1].indexOfSelectedItem == 1
+            else { throw Failure("Undo offset") }
+          print("native underline lengths passed")
           return
         }
         if trial == "small-caps-menu" {

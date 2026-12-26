@@ -147,6 +147,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       guard let value = formatter?.call(withArguments: [revision, nodes]), value.isString else { return nil }
       return value.toString()
     }
+    if let labels = module.forProperty("underlineLengthLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureLengthModes(labels)
+    }
     if let labels = module.forProperty("underlineLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureUnderline(labels)
     }

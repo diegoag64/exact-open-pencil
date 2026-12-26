@@ -131,6 +131,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     linkLabel.alignment = alignment
     caseLabel.alignment = alignment
     underlineLabel.alignment = alignment
+    for label in lengthLabels { label.alignment = alignment }
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
     needsLayout = true
@@ -445,10 +446,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private enum TypographyValue {
     case choice(String)
     case flag(Bool)
+    case fixed(Double)
+    case automatic
     var input: Any {
       switch self {
       case .choice(let value): return value
       case .flag(let value): return value
+      case .fixed(let value): return value
+      case .automatic: return NSNull()
       }
     }
   }
@@ -598,6 +603,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let underlineMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let underlineStyles = ["SOLID", "DOTTED", "WAVY"]
   private let skipInk = DecorationButton()
+  private let lengthLabels = [NSTextField(labelWithString: "Thickness"), NSTextField(labelWithString: "Offset")]
+  private let lengthModes = [CaseMenu(frame: .zero, pullsDown: false), CaseMenu(frame: .zero, pullsDown: false)]
+  func configureLengthModes(_ labels: [String]) {
+    guard labels.count == 6 else { return }
+    for (i, menu) in lengthModes.enumerated() {
+      lengthLabels[i].stringValue = labels[2 * i]
+      menu.setAccessibilityLabel(labels[2 * i + 1])
+      menu.removeAllItems()
+      menu.addItems(withTitles: Array(labels.suffix(2)))
+    }
+    inspectTypography()
+  }
   func configureUnderline(_ labels: [String]) {
     guard labels.count == underlineStyles.count + 2 else { return }
     underlineLabel.stringValue = labels[0]
@@ -613,6 +630,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           !measuringLabel, markedInput == nil, let id = state?.textTarget else { inspectTypography(); return }
     if sender === skipInk {
       applyTypography("decorationSkipInk", .flag(skipInk.state == .on), id: id)
+    } else if let i = lengthModes.firstIndex(where: { $0 === sender }) {
+      guard let metrics = selectedText?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else {
+        inspectTypography()
+        return
+      }
+      let value = i == 0 ? metrics.thickness : metrics.offset
+      // JavaScript Math.round resolves negative ties toward positive infinity.
+      let fixed = floor(value * 100 + 0.5) / 100
+      applyTypography(i == 0 ? "textDecorationThickness" : "textUnderlineOffset",
+                      lengthModes[i].indexOfSelectedItem == 0 ? .automatic : .fixed(fixed), id: id)
     } else if underlineStyles.indices.contains(underlineMenu.indexOfSelectedItem) {
       applyTypography("decorationStyle", .choice(underlineStyles[underlineMenu.indexOfSelectedItem]), id: id)
     }
@@ -638,6 +665,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.isEnabled = caseMenu.isEnabled
       if !measuringLabel {
         button.state = (style?.textDecoration ?? state?.textDecoration) == decorations[i] ? .on : .off
+      }
+    }
+    // A selected range can explicitly choose Auto over a fixed layer.
+    let lengths = style.map { [$0.textDecorationThickness, $0.textUnderlineOffset] }
+      ?? [state?.textDecorationThickness, state?.textUnderlineOffset]
+    for (i, menu) in lengthModes.enumerated() {
+      menu.keepsSelection = caseMenu.keepsSelection
+      menu.isEnabled = caseMenu.isEnabled
+      if !measuringLabel, !editingInspector, menu.numberOfItems == 2 {
+        menu.selectItem(at: lengths[i] == nil ? 0 : 1)
       }
     }
     skipInk.keepsSelection = caseMenu.keepsSelection
@@ -1089,6 +1126,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.action = #selector(changeDecoration(_:))
       addSubview(button)
     }
+    for (i, menu) in lengthModes.enumerated() {
+      menu.target = self
+      menu.action = #selector(changeUnderline(_:))
+      addSubview(menu)
+      addSubview(lengthLabels[i])
+    }
     skipInk.setButtonType(.switch)
     for control in [skipInk, underlineMenu] as [NSControl] {
       control.target = self
@@ -1148,7 +1191,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.nextKeyView = decorationButtons[0]
     decorationButtons[0].nextKeyView = decorationButtons[1]
     decorationButtons[1].nextKeyView = underlineMenu
-    underlineMenu.nextKeyView = skipInk
+    underlineMenu.nextKeyView = lengthModes[0]
+    lengthModes[0].nextKeyView = lengthModes[1]
+    lengthModes[1].nextKeyView = skipInk
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
@@ -1450,6 +1495,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for button in decorationButtons { button.isHidden = !showCase }
     let showUnderline = showCase && decorationButtons[0].state == .on
     for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
+    for label in lengthLabels { label.isHidden = !showUnderline }
+    for menu in lengthModes { menu.isHidden = !showUnderline }
     linkLabel.isHidden = !showLink
     linkField.isHidden = !showLink
     unlink.isHidden = !showLink || inspectedLink == nil
@@ -1500,8 +1547,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       underlineLabel.frame = CGRect(x: left, y: 244 + shift, width: 172, height: 18)
       underlineMenu.frame = CGRect(x: left - 3, y: 265 + shift, width: 176, height: 26)
-      skipInk.frame = CGRect(x: left, y: 294 + shift, width: 172, height: 22)
-      let noticeTop: CGFloat = showUnderline ? 324 : (showCase ? 244 : (showLink ? 156 : 98))
+      for (i, menu) in lengthModes.enumerated() {
+        let y = 294 + shift + CGFloat(i) * 50
+        lengthLabels[i].frame = CGRect(x: left, y: y, width: 172, height: 18)
+        menu.frame = CGRect(x: left - 3, y: y + 21, width: 176, height: 26)
+      }
+      skipInk.frame = CGRect(x: left, y: 394 + shift, width: 172, height: 22)
+      let noticeTop: CGFloat = showUnderline ? 424 : (showCase ? 244 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {

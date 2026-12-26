@@ -427,10 +427,16 @@ struct Layer: Decodable {
   var worldBox: CGRect { localBox.applying(transform(at: box.origin)) }
 }
 
+struct UnderlineMetrics: Decodable {
+  let thickness, offset: Double
+}
+
 struct LabelSelection: Decodable {
   struct CaseStyle: Decodable {
     let textCase, textDecoration, textDecorationStyle: String
     let textDecorationSkipInk: Bool
+    let textDecorationThickness, textUnderlineOffset: Double?
+    let automaticUnderline: UnderlineMetrics
     let smallCaps, forcedSmallCaps: Bool
   }
   let caseStyle: CaseStyle?
@@ -542,6 +548,8 @@ struct Snapshot: Decodable {
   let textTarget: String?
   let textCase, textDecoration, textDecorationStyle: String?
   let textDecorationSkipInk: Bool?
+  let textDecorationThickness, textUnderlineOffset: Double?
+  let automaticUnderline: UnderlineMetrics?
   let smallCaps, forcedSmallCaps: Bool?
   let textLink: TextLink?
   let fontIssues: [FontIssue]
