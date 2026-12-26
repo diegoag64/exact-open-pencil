@@ -1291,17 +1291,33 @@ function pathEditorLabel(label) {
   const boxes = [];
   for (let i = 0; i < glyphs.length;) {
     const start = glyphs[i].firstCharacter;
-    if (!Number.isInteger(start) || start < 0 || start >= label.text.length) return label;
+    if (!Number.isInteger(start) || start < 0 || start >= label.text.length ||
+        (i && start < glyphs[i - 1].firstCharacter)) return label;
     let j = i + 1;
     while (j < glyphs.length && glyphs[j].firstCharacter === start) j++;
     if (j === i + 1) boxes.push(glyphs[i]);
     else {
       const part = parts.containing(start);
-      const end = start + part.segment.length;
-      if (part.index !== start || (j < glyphs.length && glyphs[j].firstCharacter !== end)) return label;
+      const end = j < glyphs.length ? glyphs[j].firstCharacter : part.index + part.segment.length;
       const moving = glyphs.slice(i, j).filter(g => g.advance > 0);
-      if (!moving.length || moving.length > end - start) return label;
-      moving.forEach((g, k) => boxes.push({ ...g, firstCharacter: start + Math.floor(k * (end - start) / moving.length) }));
+      if (!Number.isInteger(end) || end <= start || end > label.text.length || !moving.length) {
+        for (let k = i; k < j; k++) boxes.push(glyphs[k]);
+      } else {
+        // A shaper can expand one character into several glyphs. Subdivide
+        // its unit in the editor so each retains its own path tangent.
+        const units = end - start;
+        moving.forEach((g, k) => {
+          const position = k * units / moving.length;
+          boxes.push({ ...g, firstCharacter: start + (units < moving.length ? position : Math.floor(position)) });
+        });
+        // Core gives the last box one unit by default. End it at the
+        // visible grapheme so a clipped suffix cannot claim any ink.
+        if (j === glyphs.length && end < label.text.length && boxes.at(-1).firstCharacter + 1 !== end) {
+          const last = boxes.at(-1), angle = last.rotation ?? 0;
+          boxes.push({ ...last, firstCharacter: end, advance: 0,
+            x: last.x + last.advance * Math.cos(angle), y: last.y - last.advance * Math.sin(angle) });
+        }
+      }
     }
     i = j;
   }
@@ -1311,8 +1327,12 @@ function pathEditorLabel(label) {
 // Core divides each path advance into UTF-16 units. A click between
 // units of one grapheme must land on an editable boundary, even when
 // the following glyph turns a corner.
-function placeTextCursor(editor, label, local) {
+function placeTextCursor(editor, label, local, word = false) {
+  if (word && !label.textPathData) return editor.selectWordAt(local.x, local.y);
   editor.setCursorAt(local.x, local.y);
+  // Core's word scanner indexes the string directly. Never pass it
+  // an interior box coordinate.
+  if (word) return editor.selectWord(Math.floor(editor.caretIndex));
   if (!label.textPathData || editor.caretIndex === label.text.length) return;
   const part = pathGraphemes.segment(label.text).containing(editor.caretIndex);
   if (!part || part.index === editor.caretIndex) return;
@@ -1321,11 +1341,23 @@ function placeTextCursor(editor, label, local) {
   editor.state.cursor = end;
   const quads = editor.getPathSelectionQuads();
   editor.state.selectionAnchor = null;
-  if (quads.length) {
-    const a = quads[0][0], b = quads.at(-1)[1];
-    const along = (local.x - (a.x + b.x) / 2) * (b.x - a.x) + (local.y - (a.y + b.y) / 2) * (b.y - a.y);
-    if (along < 0) editor.state.cursor = start;
+  // Measure along the path, not across the chord joining its ends.
+  let length = 0, hit = 0, nearest = Infinity;
+  for (const [a, b, , d] of quads) {
+    const width = Math.hypot(b.x - a.x, b.y - a.y);
+    const height = Math.hypot(d.x - a.x, d.y - a.y);
+    if (!width || !height) continue;
+    const x = local.x - a.x, y = local.y - a.y;
+    const along = (x * (b.x - a.x) + y * (b.y - a.y)) / width;
+    const up = (x * (d.x - a.x) + y * (d.y - a.y)) / height;
+    const gap = Math.hypot(Math.max(0, -along, along - width), Math.max(0, -up, up - height));
+    if (gap < nearest) {
+      nearest = gap;
+      hit = length + Math.max(0, Math.min(width, along));
+    }
+    length += width;
   }
+  if (hit < length / 2) editor.state.cursor = start;
 }
 
 // Measure against the live paragraph used during editing. Saved glyphs can
@@ -1355,7 +1387,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
         if (box !== null) return { id, checkAt: textParagraphRanges(label.text)[box].start };
       }
       if (op === "draftPoint" && word === true) {
-        editor.selectWordAt(local.x, local.y);
+        placeTextCursor(editor, label, local, true);
         return { id, offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
       }
       placeTextCursor(editor, label, local);
@@ -1457,7 +1489,7 @@ export async function dispatch(message, rasterizer) {
             throw Error("Invalid text point");
           const local = createSceneGeometry(graph).toLocal(node, { x, y });
           if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
-          if (word) editor.selectWordAt(local.x, local.y);
+          if (word) placeTextCursor(editor, node, local, true);
           else {
             placeTextCursor(editor, node, local);
             editor.state.selectionAnchor = anchor ?? editor.caretIndex;
