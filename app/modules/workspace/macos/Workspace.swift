@@ -198,6 +198,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("decorationLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorations(labels)
     }
+    if let labels = module.forProperty("alignmentLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureAlignment(labels)
+    }
     if let labels = module.forProperty("textCaseLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureCases(labels)
     }

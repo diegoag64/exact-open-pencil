@@ -549,6 +549,7 @@ struct Snapshot: Decodable {
   struct Paragraph: Decodable { let listType: String }
   let listParagraphs: [Paragraph]?
   let textTarget: String?
+  let textAlignHorizontal, textAlignVertical: String?
   let textCase, textDecoration, textDecorationStyle: String?
   let textDecorationSkipInk: Bool?
   let textDecorationThickness, textUnderlineOffset: Double?

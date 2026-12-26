@@ -2016,6 +2016,26 @@ extension Board {
           guard loupePixels == nil, loupePoint == nil, sampleToken == nil else { throw Failure("Loupe cancel") }
           try await check(64, "TITLE", 3)
           print("native decoration loupe passed")
+          guard alignButtons.allSatisfy({ !$0.isHidden && $0.image != nil && $0.toolTip != nil &&
+                  !$0.frame.intersects(caseLabel.frame) && !$0.frame.intersects(linkField.frame) }),
+                alignButtons[0].state == .on, alignButtons[4].state == .on else { throw Failure("Alignment row") }
+          alignButtons[2].performClick(nil)
+          try await check(65, "TITLE", 3)
+          guard state?.textAlignHorizontal == "RIGHT", alignButtons[2].state == .on else { throw Failure("Align right") }
+          guard window.makeFirstResponder(self) else { throw Failure("Alignment focus") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(65, 2, "TITLE")
+          alignButtons[6].performClick(nil)
+          try await checkRange(66, 2, "TITLE")
+          guard state?.textAlignVertical == "BOTTOM", alignButtons[6].state == .on,
+                !alignButtons[6].acceptsFirstResponder else { throw Failure("Align bottom") }
+          clearSelectedText()
+          history("undo")
+          try await check(67, "TITLE", 3)
+          guard alignButtons[2].state == .on, alignButtons[4].state == .on else { throw Failure("Undo alignment") }
+          print("native box alignment passed")
           return
         }
         if trial == "small-caps-menu" {
