@@ -102,6 +102,27 @@ test("v1 recents migrate once without confusing workspace and file IDs", async (
   assert.equal(JSON.parse(text(await provider.get(metadata))).version, 3);
 });
 
+test("opening a file recovers its draft even if recents cannot be updated", async () => {
+  const backing = memoryStorage();
+  await seed(backing);
+  await backing.put(record("draft", "workspace"), edit);
+  const failure = new StorageError("ENOSPC");
+  const provider = {
+    ...backing,
+    put(id, value) {
+      if (id === record("metadata", "")) throw failure;
+      return backing.put(id, value);
+    },
+  };
+  const storage = storageFor(provider);
+  const reopened = await storage.open("workspace", "original");
+  checkBytes(reopened.bytes, old);
+  checkBytes(reopened.draft, edit);
+  assert.equal(reopened.handleId, "original");
+  assert.equal(reopened.maintenanceError, failure);
+  assert.deepEqual(await storage.recent(), []);
+});
+
 sessionTest("Save As binds the destination; Save Copy neither rebinds nor cleans", async open => {
   const provider = memoryStorage(), storage = storageFor(provider);
   const doc = await storage.new("workspace");

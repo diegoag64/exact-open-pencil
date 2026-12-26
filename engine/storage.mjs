@@ -133,7 +133,14 @@ export function localStorage(provider, { validate } = {}) {
         const draftKey = key("draft", docId);
         const draft = await drafts(docId, () => provider.get(draftKey));
         if (opening.request !== request) throw new StorageError("stale-workspace");
-        if (file.handleId !== null) await metadata({ docId, handleId: file.handleId });
+        let maintenanceError;
+        if (file.handleId !== null) {
+          try {
+            await metadata({ docId, handleId: file.handleId });
+          } catch (error) {
+            maintenanceError = error;
+          }
+        }
         if (opening.request !== request) throw new StorageError("stale-workspace");
         opening.close?.();
 
@@ -214,6 +221,7 @@ export function localStorage(provider, { validate } = {}) {
 
         return {
           docId, bytes: file.bytes, draft, recovery: file.recovery,
+          ...(maintenanceError !== undefined && { maintenanceError }),
           get handleId() { return handleId; },
           get version() { return version; },
           save: (session, capture) => save(session, capture, handleId, version, true),
