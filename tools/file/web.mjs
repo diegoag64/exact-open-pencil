@@ -17843,6 +17843,75 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+async function labelDecorations(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const line = tab.getByRole("button", { name: "Underline", exact: true });
+    const strike = tab.getByRole("button", { name: "Strikethrough", exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    const check = async (revision, pattern, pressed) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const g = self.viewportTestGraph(), n = g.getChildren(g.getPages()[0].id)[1];
+        return [n.text, Array.from(n.text, (_, i) =>
+          (n.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style.textDecoration ?? n.textDecoration)[0]).join("")];
+      }), ["AB test", pattern]);
+      await tab.waitForFunction(([a, b, pressed]) =>
+        a.getAttribute("aria-pressed") === String(pressed === "U") &&
+        b.getAttribute("aria-pressed") === String(pressed === "S"),
+        [await line.elementHandle(), await strike.elementHandle(), pressed]);
+    };
+    assert.equal(await line.count(), 0);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
+      await tab.keyboard.press(key);
+    await strike.click();
+    await check(1, "NSSNNNN", "S");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    const cases = tab.getByRole("combobox", { name: "Text case", exact: true });
+    await cases.focus();
+    // WebKit's default Tab order skips buttons.
+    if (engine === "webkit") await line.focus();
+    else await cases.press("Tab");
+    assert(await line.evaluate(el => el.matches(":focus")));
+    await line.press("Space");
+    await check(2, "NUUNNNN", "U");
+    await input.waitFor();
+    await tab.keyboard.press("Escape");
+    await check(2, "NUUNNNN", "N");
+    await strike.click();
+    await check(3, "SSSSSSS", "S");
+    await tab.screenshot({ path: capture + "/" + engine + "-strikethrough.png" });
+    await strike.click();
+    await check(4, "NNNNNNN", "N");
+    await tab.getByTestId("undo").click();
+    await check(5, "SSSSSSS", "S");
+    await tab.getByTestId("undo").click();
+    await check(6, "NUUNNNN", "N");
+    await tab.getByTestId("view-menu").click();
+    await tab.getByTestId("split-right").click();
+    const other = tab.locator("section:not(.current) canvas[tabindex]:visible");
+    await other.waitFor();
+    const active = tab.locator("section.current canvas[tabindex]:visible");
+    await active.click({ position: await active.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + a * 40, y: f + a * 30 };
+    }) });
+    await strike.focus();
+    assert(await strike.evaluate(el => el.matches(":focus")));
+    const target = await other.elementHandle();
+    const top = await target.evaluate(c => c.getContext("2d").getTransform().f);
+    await other.dispatchEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true });
+    await tab.waitForFunction(([c, top]) => c.getContext("2d").getTransform().f !== top,
+      [target, top], { timeout: 3000 });
+    console.log(engine, "range decorations, keyboard, layer replacement, undo and split scroll");
+  });
+}
+
 async function labelCaseRange(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20229,6 +20298,7 @@ async function paintOverlap(browser, engine) {
   await labelClipboard(browser, engine);
   await mirroredLabel(browser, engine);
   await paintEmoji(browser, engine);
+  await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);
   await paintSmallCaps(browser, engine);

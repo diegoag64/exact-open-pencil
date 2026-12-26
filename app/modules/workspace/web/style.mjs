@@ -156,6 +156,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .layers button[aria-pressed=true]{background:var(--selected);color:var(--surface)}
 .layers button::before {content:"□";margin-right:8px}
 .layers button.frame::before {content:"#"}
+.decorations {display:flex;gap:4px;margin-top:8px}
+.decorations button {width:32px;height:32px;text-align:center;font-weight:600}
+.decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 .text-case {display:block;margin-top:12px}
 .text-case select {display:block;margin-top:4px;color:var(--surface)}
 .text-link {display:flex;align-items:end;gap:6px;margin-top:12px}

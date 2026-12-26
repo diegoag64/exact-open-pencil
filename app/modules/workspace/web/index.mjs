@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -855,6 +855,10 @@ class Workspace {
             </button>
           </div>
           <label class="text-case" hidden><span></span><select data-property="text-case"></select></label>
+          <div class="decorations" hidden>
+            <button type="button" value="UNDERLINE" aria-pressed="false"><u>U</u></button>
+            <button type="button" value="STRIKETHROUGH" aria-pressed="false"><s>S</s></button>
+          </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
@@ -1018,37 +1022,46 @@ class Workspace {
     this.file = this.find('[type="file"]');
     this.caseGroup = this.find(".text-case");
     this.caseSelect = this.caseGroup.querySelector("select");
-    this.caseSelect.onpointerdown = () => {
-      // WebKit need not focus a popup on click. Transfer focus explicitly
-      // so the textarea keeps its selection until a choice or dismissal.
-      if (this.textSelection) this.caseSelect.focus({ preventScroll: true });
-    };
-    this.caseSelect.onkeydown = event => {
-      if (event.key === "Escape" && this.textSelection) {
-        event.stopPropagation();
-        this.textSelection.input.focus({ preventScroll: true });
-      }
-    };
-    this.caseSelect.onblur = event => {
-      if (root.activeElement === this.caseSelect) return;
-      const label = this.textSelection;
-      if (label && event.relatedTarget !== label.input) this.finishLabelInput();
-    };
-    this.caseSelect.onchange = () => {
-      const id = this.state?.textTarget, input = this.caseSelect.value;
-      if (!id || (this.busy && !this.editing) || this.caseSelect.selectedOptions[0]?.disabled)
-        return this.inspectCase();
+    this.decorations = this.find(".decorations");
+    this.decorationButtons = [...this.decorations.querySelectorAll("button")];
+    this.typography = [this.caseSelect, ...this.decorationButtons];
+    for (const control of this.typography) {
+      control.onpointerdown = event => {
+        if (!this.textSelection) return;
+        // WebKit blurs a button on mouse down. Keep the editor active
+        // until the click, but let a native popup take focus.
+        if (control === this.caseSelect) control.focus({ preventScroll: true });
+        else event.preventDefault();
+      };
+      control.onkeydown = event => {
+        if (event.key === "Escape" && this.textSelection) {
+          event.stopPropagation();
+          this.textSelection.input.focus({ preventScroll: true });
+        }
+      };
+      control.onblur = event => {
+        if (root.activeElement === control || this.typography.includes(event.relatedTarget)) return;
+        const label = this.textSelection;
+        if (label && event.relatedTarget !== label.input) this.finishLabelInput();
+      };
+    }
+    const applyStyle = (toggle, input) => {
+      const id = this.state?.textTarget;
+      if (!id || (this.busy && !this.editing)) return this.inspectTypography();
       const label = this.textSelection;
       if (label) {
         label.input.focus({ preventScroll: true });
         if (label === this.textSelection && !label.preedit && !label.linking)
-          this.formatLabel(label, "case", undefined, input);
+          this.formatLabel(label, toggle, undefined, input);
         return;
       }
-      const format = { kind: "formatText", id, toggle: "case", layer: true, start: 0, end: 0, input };
+      const format = { kind: "formatText", id, toggle, layer: true, start: 0, end: 0, input };
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
     };
+    this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
+      ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
+    for (const button of this.decorationButtons) button.onclick = () => applyStyle("decoration", button.value);
     this.linkGroup = this.find(".text-link");
     this.linkInput = this.linkGroup.querySelector("input");
     this.unlink = this.linkGroup.querySelector("button");
@@ -1087,7 +1100,7 @@ class Workspace {
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
     this.fields = [...root.querySelectorAll('[type="number"]')];
-    this.inspectorInputs = [...this.fields, this.linkInput, this.caseSelect];
+    this.inspectorInputs = [...this.fields, this.linkInput, ...this.typography];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -1469,7 +1482,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.caseGroup.hidden = true;
+    this.caseGroup.hidden = this.decorations.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -1481,7 +1494,7 @@ class Workspace {
     const showOriginal = () => {
       selection.next = null;
       delete selection.caseStyle;
-      this.inspectCase();
+      this.inspectTypography();
       selection.raster?.bitmap.close();
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
       this.resetCaretBlink(selection);
@@ -1575,7 +1588,7 @@ class Workspace {
       this.previewLabel(selection);
     };
     input.addEventListener("compositionstart", () => {
-      this.caseSelect.disabled = true;
+      for (const control of this.typography) control.disabled = true;
       selection.preedit = { value: input.value, changed: selection.changed, invalid: input.hasAttribute("aria-invalid"),
         start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
     });
@@ -1690,7 +1703,7 @@ class Workspace {
       }
     };
     input.onblur = event => {
-      if (!selection.linking && event.relatedTarget !== this.caseSelect) this.finishLabelInput();
+      if (!selection.linking && !this.typography.includes(event.relatedTarget)) this.finishLabelInput();
     };
     this.host.shadowRoot.append(input);
     input.focus({ preventScroll: true });
@@ -1919,7 +1932,7 @@ class Workspace {
           selection.raster?.bitmap.close();
           Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
           selection.caseStyle = result.caseStyle;
-          this.inspectCase();
+          this.inspectTypography();
           if (selection.linking?.loading) {
             const link = selection.linking;
             link.loading = false;
@@ -2009,7 +2022,7 @@ class Workspace {
     const { value, selectionStart, selectionEnd } = label.input;
     splitLabelTyping(label);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
-    if (toggle === "link" || toggle === "case") action.input = input;
+    if (toggle === "link" || toggle === "case" || toggle === "decoration") action.input = input;
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
@@ -2130,7 +2143,7 @@ class Workspace {
     this.busy = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      this.caseSelect.disabled = true;
+      for (const control of this.typography) control.disabled = true;
       for (const field of this.fields) field.disabled = true;
     }
     this.navigating = navigating;
@@ -2249,11 +2262,15 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
+    this.decorationButtons.forEach((button, i) => {
+      button.title = decorationLabels[code][i];
+      button.setAttribute("aria-label", button.title);
+    });
     const [caseTitle, ...caseNames] = textCaseLabels[code];
     this.caseGroup.querySelector("span").textContent = caseTitle;
     this.caseSelect.replaceChildren(...["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
       .map((value, i) => new Option(caseNames[i], value)));
-    this.inspectCase();
+    this.inspectTypography();
     const [link, placeholder, removeLink] = textLinkLabels[code];
     this.linkGroup.querySelector("span").textContent = link;
     this.linkInput.placeholder = placeholder;
@@ -3368,14 +3385,17 @@ class Workspace {
         .filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
       : row?.name ?? this.panelText.noSelection;
   }
-  inspectCase() {
+  inspectTypography() {
     const state = this.state;
     const label = this.textSelection;
     const style = label?.caseStyle ?? state;
-    this.caseGroup.hidden = !state?.textTarget || !!label?.linking;
-    this.caseSelect.disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
+    this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
+    const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
+    for (const control of this.typography) control.disabled = disabled;
     if (this.caseGroup.hidden) return;
+    for (const button of this.decorationButtons)
+      button.setAttribute("aria-pressed", String(style.textDecoration === button.value));
     const pending = this.pendingEdits.findLast(edit => edit.format?.toggle === "case" && edit.format.id === state.textTarget);
     this.caseSelect.value = pending?.format.input ?? style.textCase;
     for (const option of this.caseSelect.options) {
@@ -3384,7 +3404,7 @@ class Workspace {
     }
   }
   inspectLink() {
-    this.inspectCase();
+    this.inspectTypography();
     const editing = this.textSelection?.linking;
     const link = this.textSelection ? editing?.current : this.state?.textLink;
     if (editing?.typed && link?.type !== "NODE") return;
@@ -4081,7 +4101,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.caseSelect ? !!this.textSelection : this.inspectorInputs.includes(field);
+    return this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field);
   }
   flushWheel() {
     this.wheelFrame = undefined;
@@ -4095,7 +4115,9 @@ class Workspace {
     if (pane.scale < minZoom) return;
     const camera = this.wheelCamera(pane, pending);
     if (camera) {
-      if (this.host.shadowRoot.activeElement === this.caseSelect) pane.canvas.focus({ preventScroll: true });
+      // Focusing the other pane starts a separate activation and loses
+      // the first wheel step. Let navigate activate it with the camera.
+      if (this.typography.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus({ preventScroll: true });
       this.navigate(index, camera);
     }
   }

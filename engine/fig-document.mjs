@@ -917,7 +917,7 @@ function caseAt(node, offset) {
   const [shown] = characterStyles(node, offset, offset + 1);
   const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
   const smallCaps = !!tags?.includes("SMCP");
-  return { textCase: shown.textCase, smallCaps, forcedSmallCaps: smallCaps && tags.includes("C2SC") };
+  return { textCase: shown.textCase, textDecoration: shown.textDecoration, smallCaps, forcedSmallCaps: smallCaps && tags.includes("C2SC") };
 }
 
 function textLinkAt(node, offset) {

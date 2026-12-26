@@ -434,6 +434,21 @@ const revisionLabels = {
   "zh-CN": ["版本", { other: "个节点" }],
 };
 
+export const decorationLabels = {
+  "en": ["Underline", "Strikethrough"],
+  "ar": ["تسطير", "يتوسطه خط"],
+  "de": ["Unterstrichen", "Durchstreichen"],
+  "es": ["Subrayado", "Tachado"],
+  "fr": ["Souligné", "Barré"],
+  "it": ["Sottolineato", "Barrato"],
+  "ja": ["下線", "打ち消し線"],
+  "ko": ["밑줄", "취소선"],
+  "pl": ["Podkreślenie", "Przekreślenie"],
+  "pt-BR": ["Sublinhado", "Tachado"],
+  "ru": ["Подчёркнутый", "Зачёркивание"],
+  "zh-CN": ["下划线", "删除线"],
+};
+
 export const textCaseLabels = {
   "en": ["Text case", "Original", "Uppercase", "Lowercase", "Title case", "Small caps", "Forced small caps"],
   "ar": ["حالة الأحرف", "الأصلية", "أحرف كبيرة", "أحرف صغيرة", "أحرف أولى كبيرة", "أحرف كبيرة صغيرة", "أحرف كبيرة صغيرة إجبارية"],
