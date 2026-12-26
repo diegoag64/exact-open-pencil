@@ -46,6 +46,7 @@ struct Layer: Decodable {
     let start: Point
   }
   let letterPath: LetterPath?
+  let pathInput: Bool?
   let x, y, width, height: CGFloat
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
@@ -499,6 +500,14 @@ struct LabelSelection: Decodable {
   let text: String
   let axes: [CGFloat]
   let rects: [Highlight]
+  struct Segment: Decodable { let from, to: Layer.LetterPath.Point }
+  var pathCaret: Segment? = nil
+  var pathQuads: [[Layer.LetterPath.Point]]? = nil
+  func allowsReplacement(_ value: String) -> Bool {
+    guard pathQuads != nil else { return true }
+    let result = (text as NSString).replacingCharacters(in: NSRange(location: start, length: end - start), with: value)
+    return !result.contains(where: { $0.isNewline }) && result.contains(where: { !$0.isWhitespace })
+  }
 }
 
 struct Checklist: Decodable {
@@ -537,6 +546,8 @@ struct LabelDraft: Decodable {
   let box: Box
   let caret: LabelSelection.Caret?
   let rects: [LabelSelection.Highlight]
+  let pathCaret: LabelSelection.Segment?
+  let pathQuads: [[Layer.LetterPath.Point]]?
   let images: [Raster]
 }
 
@@ -616,6 +627,11 @@ struct Snapshot: Decodable {
   let letterSpacingBinding: String?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
   let textTarget: String?
+  var labelTarget: String? {
+    if let textTarget { return textTarget }
+    guard selection.count == 1, let selected, selected.pathInput == true else { return nil }
+    return selected.id
+  }
   let bold, italic: Bool?
   let textAutoResize: String?
   let textTruncation: String?
@@ -953,7 +969,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
   // and must not be based on pixels from the previous preedit.
   func preview(_ replacement: String, in base: LabelSelection, selected: NSRange,
                state: Snapshot, textSession: String) async throws -> LabelPreview {
-    guard let id = state.textTarget, base.start >= 0, base.end <= base.text.utf16.count,
+    guard let id = state.labelTarget, base.start >= 0, base.end <= base.text.utf16.count,
           selected.location >= 0, selected.location <= replacement.utf16.count,
           selected.length >= 0, selected.length <= replacement.utf16.count - selected.location
       else { throw Failure("Invalid marked text range") }
@@ -961,10 +977,12 @@ private final class Assets: NSObject, WKURLSchemeHandler {
       in: NSRange(location: base.start, length: base.end - base.start), with: replacement)
     let change: [String: Any] = ["start": base.start, "end": base.end, "text": replacement]
     let start = base.start + selected.location, end = start + selected.length
-    let draft: LabelDraft = try await request(["op": "draftText", "id": id, "revision": state.revision,
-      "visit": state.visit, "textSession": textSession, "text": text, "changes": [change], "start": start, "end": end])
+    var message: [String: Any] = ["op": "draftText", "id": id, "revision": state.revision,
+      "visit": state.visit, "textSession": textSession, "text": text, "start": start, "end": end]
+    if state.textTarget == id { message["changes"] = [change] }
+    let draft: LabelDraft = try await request(message)
     let selection = LabelSelection(caseStyle: nil, textLink: nil, caret: draft.caret, offset: end, anchor: start,
-      text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects)
+      text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects, pathCaret: draft.pathCaret, pathQuads: draft.pathQuads)
     return LabelPreview(box: draft.box, id: id, selection: selection, image: draft.images.first)
   }
 

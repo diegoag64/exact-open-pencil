@@ -2499,6 +2499,25 @@ extension Board {
           }
           guard blue(30, 20), blue(60, 60), blue(50, 40), blue(0, 17), !blue(0, 20), !blue(40, 60), !blue(35, 35)
             else { throw Failure("Path selection pixels") }
+          if trial == "path-label" {
+            guard let window, window.makeFirstResponder(self) else { throw Failure("Path focus") }
+            openLabel(row.id, in: state?.activePane ?? 0)
+            try await settle()
+            guard selectedText?.pathQuads?.count == 2 else { throw Failure("Path range") }
+            var wrote = false
+            transferLabel(cut: true) { _ in wrote = true; return true }
+            try await settle()
+            guard !wrote, state?.revision == 0 else { throw Failure("Whole path cut") }
+            setMarkedText("ABC", selectedRange: NSRange(location: 3, length: 0),
+                          replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await settle()
+            guard markedPreview?.selection.pathCaret != nil, state?.revision == 0,
+                  !firstRect(forCharacterRange: selectedRange(), actualRange: nil).isEmpty else { throw Failure("Path preedit") }
+            unmarkText()
+            try await settle()
+            guard selectedText?.text == "ABC", selectedText?.pathCaret != nil, state?.revision == 1
+              else { throw Failure("Path commit") }
+          } else if state?.labelTarget != nil { throw Failure("Mirrored path editable") }
           print("native path selection passed")
           return
         }
