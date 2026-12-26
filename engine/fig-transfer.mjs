@@ -71,7 +71,7 @@ function capture(node, graph) {
     .map(name => {
       const bytes = graph.images.get(name);
       const header = bytes && imageHeader(bytes);
-      if (!header) throw unsupported();
+      if (!header || !fits(header.width, header.height)) throw unsupported();
       return { name, bytes, mimeType: header.type };
     });
   return { kind: "layer", type: node.type, props, assets };

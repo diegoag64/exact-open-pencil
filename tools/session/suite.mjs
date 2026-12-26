@@ -2250,6 +2250,16 @@ test("FIG guide identities stay distinct after transfer", () => {
   equal(order(), [restoredRoots[0], leaf.id, restoredRoots[1]]);
   send(canvas, undo);
   equal(order(), [leaf.id]);
+  const oversized = png.slice();
+  new DataView(oversized.buffer).setUint32(16, 4097);
+  graph.images.set("oversized", oversized);
+  graph.updateNode(leaf.id, { fills: [{ type: "IMAGE", imageHash: "oversized", imageScaleMode: "FILL",
+    color: { r: 0, g: 0, b: 0, a: 0 }, visible: true, opacity: 1 }] });
+  send(canvas, select(leaf.id));
+  const previousClipboard = clipboard;
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard, previousClipboard);
+  equal(order(), [leaf.id]);
   session.close();
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
