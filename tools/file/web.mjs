@@ -19213,6 +19213,11 @@ async function labelTruncation(browser, engine) {
     await canvas.click({ position });
     assert.equal(await menu.inputValue(), "ENDING");
     assert.equal(await limit.inputValue(), "1");
+    await limit.click();
+    await tab.keyboard.type("50%");
+    await tab.keyboard.press("Enter");
+    await ready(0);
+    assert.equal(await limit.inputValue(), "1");
     await secondLine(false);
     await limit.click();
     await tab.keyboard.type("2");

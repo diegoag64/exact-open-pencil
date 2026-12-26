@@ -1641,7 +1641,7 @@ class Workspace {
         if (["ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
-          const parsed = evaluateNumberExpression(field.value, draft);
+          const parsed = evaluateNumberExpression(field.value, { current: draft.current });
           field.value = String(normalize(stepNumberValue(parsed.ok ? parsed.value : draft.current,
             event.key === "ArrowUp" ? 1 : -1, step, event, min, max)));
           draft.changed = true;
@@ -1663,7 +1663,7 @@ class Workspace {
           stopScrub(field, draft);
           draft.raster?.bitmap.close();
           if (draft.ready && !this.closed) this.paint();
-          const parsed = evaluateNumberExpression(field.value, draft);
+          const parsed = evaluateNumberExpression(field.value, { current: draft.current });
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
