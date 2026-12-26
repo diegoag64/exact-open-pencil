@@ -1196,6 +1196,8 @@ class Workspace {
       this.syncPickerProfile(this.shownPaint);
       this.placePicker();
       this.channels[0].focus({ preventScroll: true });
+      // The first field receives keyboard focus before any pointer press.
+      if (this.styleDraft?.field === this.channels[0]) this.styleDraft.opened = true;
     };
     const areaPaint = (color, x, y) => {
       const s = Math.max(0, Math.min(100, x)), b = Math.max(0, Math.min(100, y));
@@ -1297,13 +1299,54 @@ class Workspace {
           applyStyle("decorationColor", paintAt(this.shownPaint), slider);
       };
     }
-    for (const field of this.channels) {
+    const wireScrub = (field, min, step) => {
+      // Only the initial press scrubs. Once editing, use native caret
+      // placement and selection until focus leaves the number.
       field.onpointerdown = event => {
-        if (!event.button && root.activeElement !== field) {
-          event.preventDefault();
-          field.focus({ preventScroll: true });
-        }
+        if (event.button) return;
+        if (this.styleDraft?.drag || event.isPrimary === false) return event.preventDefault();
+        if (root.activeElement === field && !this.styleDraft?.opened) return;
+        event.preventDefault();
+        field.focus({ preventScroll: true });
+        const draft = this.styleDraft;
+        if (draft?.field !== field) return;
+        draft.opened = false;
+        field.setPointerCapture(event.pointerId);
+        draft.drag = { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
       };
+      field.onpointermove = event => {
+        const draft = this.styleDraft, drag = draft?.drag;
+        if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
+        const dx = event.clientX - drag.last;
+        drag.last = event.clientX;
+        if (!drag.moved && Math.abs(event.clientX - drag.start) <= 2) return;
+        field.style.cursor = "ew-resize";
+        drag.moved = true;
+        drag.distance += dx;
+        const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + Math.round(drag.distance) * step)));
+        field.value = String(value);
+        draft.changed = value !== draft.current;
+        this.previewStyle(draft, draft.color ? channelPaint(draft, value) : value);
+      };
+      field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
+        const draft = this.styleDraft, drag = draft?.drag;
+        if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
+        delete draft.drag;
+        if (event.type !== "pointerup") draft.changed = false;
+        else if (!drag.moved) return field.select();
+        if (draft.label) draft.label.input.focus({ preventScroll: true });
+        else field.blur();
+      };
+    };
+    const stopScrub = (field, draft) => {
+      field.style.cursor = "";
+      if (draft.drag) {
+        draft.changed = false;
+        if (field.hasPointerCapture(draft.drag.pointer)) field.releasePointerCapture(draft.drag.pointer);
+      }
+    };
+    for (const field of this.channels) {
+      wireScrub(field, 0, 1);
       field.onfocus = () => {
         const color = this.shownPaint;
         if (!color) return;
@@ -1320,6 +1363,7 @@ class Workspace {
       field.oninput = () => {
         const draft = this.styleDraft;
         if (draft?.field !== field) return;
+        draft.opened = false;
         draft.changed = true;
         const value = number(draft);
         if (value !== undefined) this.previewStyle(draft, channelPaint(draft, value));
@@ -1327,6 +1371,7 @@ class Workspace {
       field.onkeydown = event => {
         const draft = this.styleDraft;
         if (event.isComposing || draft?.field !== field) return;
+        draft.opened = false;
         if (["ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
@@ -1347,6 +1392,7 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field === field) {
           this.styleDraft = null;
+          stopScrub(field, draft);
           draft.raster?.bitmap.close();
           if (draft.ready && !this.closed) this.paint();
           const value = number(draft);
@@ -1401,42 +1447,7 @@ class Workspace {
     this.lengthInputs.forEach((field, i) => {
       const key = this.lengthModes[i].dataset.property;
       const min = i ? -1000 : 0;
-      // Only the initial press scrubs. Once editing, use native caret
-      // placement and selection until focus leaves the number.
-      field.onpointerdown = event => {
-        if (event.button) return;
-        if (this.styleDraft?.drag || event.isPrimary === false) return event.preventDefault();
-        if (root.activeElement === field) return;
-        event.preventDefault();
-        field.focus({ preventScroll: true });
-        const draft = this.styleDraft;
-        if (draft?.field !== field) return;
-        field.setPointerCapture(event.pointerId);
-        draft.drag = { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
-      };
-      field.onpointermove = event => {
-        const draft = this.styleDraft, drag = draft?.drag;
-        if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
-        const dx = event.clientX - drag.last;
-        drag.last = event.clientX;
-        if (!drag.moved && Math.abs(event.clientX - drag.start) <= 2) return;
-        field.style.cursor = "ew-resize";
-        drag.moved = true;
-        drag.distance += dx;
-        const value = normalizeNumberValue(Math.max(min, draft.current + Math.round(drag.distance) * 0.5));
-        field.value = String(value);
-        draft.changed = value !== draft.current;
-        this.previewStyle(draft, value);
-      };
-      field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
-        const draft = this.styleDraft, drag = draft?.drag;
-        if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
-        delete draft.drag;
-        if (event.type !== "pointerup") draft.changed = false;
-        else if (!drag.moved) return field.select();
-        if (draft.label) draft.label.input.focus({ preventScroll: true });
-        else field.blur();
-      };
+      wireScrub(field, min, 0.5);
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
         const current = field.lengthValue ?? Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100;
@@ -1476,11 +1487,7 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field === field) {
           this.styleDraft = null;
-          field.style.cursor = "";
-          if (draft.drag) {
-            draft.changed = false;
-            if (field.hasPointerCapture(draft.drag.pointer)) field.releasePointerCapture(draft.drag.pointer);
-          }
+          stopScrub(field, draft);
           draft.raster?.bitmap.close();
           if (draft.ready && !this.closed) this.paint();
           const parsed = evaluateNumberExpression(field.value, draft);
