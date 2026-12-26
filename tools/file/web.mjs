@@ -19150,6 +19150,43 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelBoxOptions(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const direction = tab.getByRole("combobox", { name: "Direction", exact: true });
+    const trim = tab.getByRole("combobox", { name: "Vertical trim", exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    const check = async (revision, d, t) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      await tab.waitForFunction(([a, b, d, t]) => a.value === d && b.value === t,
+        [await direction.elementHandle(), await trim.elementHandle(), d, t]);
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await check(0, "AUTO", "NONE");
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await direction.selectOption("RTL");
+    await check(1, "RTL", "NONE");
+    await trim.selectOption("CAP_HEIGHT");
+    await check(2, "RTL", "CAP_HEIGHT");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Shift+ArrowLeft");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await direction.selectOption("LTR");
+    await check(3, "LTR", "CAP_HEIGHT");
+    await trim.selectOption("NONE");
+    await check(4, "LTR", "NONE");
+    await tab.getByTestId("undo").click();
+    await check(5, "LTR", "CAP_HEIGHT");
+    console.log(engine, "direction, RTL range movement, cap height and Undo");
+  });
+}
+
 async function labelAlignment(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21688,6 +21725,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelBoxOptions(browser, engine);
   await labelAlignment(browser, engine);
   await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);

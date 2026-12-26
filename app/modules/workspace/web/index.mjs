@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, alignmentLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, alignmentLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -903,6 +903,10 @@ class Workspace {
               </svg>
             </button>
           </div>
+          <div class="text-box-options fields" hidden>
+            <label><span></span><select data-property="textDirection"></select></label>
+            <label><span></span><select data-property="leadingTrim"></select></label>
+          </div>
           <div class="text-alignment" hidden>
             <div role="group" data-property="textAlignHorizontal"></div>
             <div role="group" data-property="textAlignVertical"></div>
@@ -1099,6 +1103,8 @@ class Workspace {
       }
     };
     this.file = this.find('[type="file"]');
+    this.boxOptions = this.find(".text-box-options");
+    this.boxMenus = [...this.boxOptions.querySelectorAll("select")];
     this.alignment = this.find(".text-alignment");
     const [horizontal, vertical] = this.alignment.children;
     const alignButton = (group, value, path) => {
@@ -1147,7 +1153,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.alignButtons, this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, ...this.alignButtons, this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1189,6 +1195,7 @@ class Workspace {
       // Another relative entry can start before the worker replies.
       if (toggle === "decorationColor" || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
+    for (const menu of this.boxMenus) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
     for (const button of this.alignButtons)
       button.onclick = () => applyStyle(button.parentElement.dataset.property, button.value);
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
@@ -2079,7 +2086,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
+    this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2320,7 +2327,8 @@ class Workspace {
     const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
     const reverse = selectionDirection === "backward";
     const cursor = reverse ? start : end;
-    const forward = left === (resolveTextDirection(selection.direction ?? "AUTO", value) === "RTL");
+    const direction = this.state?.textTarget === selection.id ? this.state.textDirection : selection.direction;
+    const forward = left === (resolveTextDirection(direction ?? "AUTO", value) === "RTL");
     const next = !extend && start !== end ? (left ? start : end)
       : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
     const anchor = extend ? (reverse ? end : start) : next;
@@ -2929,6 +2937,12 @@ class Workspace {
       button.title = decorationLabels[code][i];
       button.setAttribute("aria-label", button.title);
     });
+    const [directionLabel, automatic, trimLabel, standard, capHeight] = textBoxLabels[code];
+    const [directionMenu, trimMenu] = this.boxMenus;
+    directionMenu.previousElementSibling.textContent = directionLabel;
+    directionMenu.replaceChildren(new Option(automatic, "AUTO"), new Option("LTR", "LTR"), new Option("RTL", "RTL"));
+    trimMenu.previousElementSibling.textContent = trimLabel;
+    trimMenu.replaceChildren(new Option(standard, "NONE"), new Option(capHeight, "CAP_HEIGHT"));
     const [xTitle, yTitle, left, center, right, top, middle, bottom] = alignmentLabels[code];
     this.alignment.children[0].setAttribute("aria-label", xTitle);
     this.alignment.children[1].setAttribute("aria-label", yTitle);
@@ -4159,7 +4173,7 @@ class Workspace {
     const state = this.state;
     const label = this.textSelection;
     const style = label?.caseStyle ?? state;
-    this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
+    this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     for (const control of this.typography)
@@ -4217,6 +4231,11 @@ class Workspace {
     this.colorToggle.setAttribute("aria-label", this.colorToggle.title);
     for (const button of this.decorationButtons)
       button.setAttribute("aria-pressed", String(style.textDecoration === button.value));
+    for (const menu of this.boxMenus) {
+      const key = menu.dataset.property;
+      menu.value = pending(key) ?? style[key];
+      menu.title = menu.selectedOptions[0]?.text ?? "";
+    }
     for (const button of this.alignButtons) {
       const key = button.parentElement.dataset.property;
       button.setAttribute("aria-pressed", String((pending(key) ?? style[key]) === button.value));

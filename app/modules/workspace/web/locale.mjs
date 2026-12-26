@@ -509,6 +509,21 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const textBoxLabels = {
+  "en": ["Direction", "Auto", "Vertical trim", "Standard", "Cap height to baseline"],
+  "ar": ["الاتجاه", "تلقائي", "القص العمودي", "قياسي", "من ارتفاع الأحرف الكبيرة إلى خط الأساس"],
+  "de": ["Richtung", "Automatisch", "Vertikaler Zuschnitt", "Standard", "Versalhöhe bis Grundlinie"],
+  "es": ["Dirección", "Auto", "Recorte vertical", "Estándar", "Altura de mayúsculas a línea base"],
+  "fr": ["Direction", "Auto", "Rognage vertical", "Standard", "Hauteur des capitales à la ligne de base"],
+  "it": ["Direzione", "Auto", "Ritaglio verticale", "Standard", "Altezza maiuscole fino alla linea di base"],
+  "ja": ["方向", "自動", "垂直トリミング", "標準", "キャップハイトからベースラインまで"],
+  "ko": ["방향", "자동", "세로 트리밍", "표준", "대문자 높이에서 기준선까지"],
+  "pl": ["Kierunek", "Auto", "Przycięcie pionowe", "Standardowe", "Wysokość wersalików do linii bazowej"],
+  "pt-BR": ["Direção", "Automático", "Recorte vertical", "Padrão", "Altura das maiúsculas até a linha de base"],
+  "ru": ["Направление", "Авто", "Вертикальная обрезка", "Стандартная", "От высоты прописных до базовой линии"],
+  "zh-CN": ["方向", "自动", "垂直裁剪", "标准", "从大写字母高度到基线"],
+};
+
 export const alignmentLabels = {
   "en": ["Text alignment", "Vertical text alignment", "Align left", "Align center horizontally", "Align right", "Align top", "Align center vertically", "Align bottom"],
   "ar": ["محاذاة النص", "المحاذاة العمودية للنص", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل"],

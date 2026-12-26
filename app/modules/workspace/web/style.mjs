@@ -197,6 +197,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .underline-options button {display:flex;align-items:center;justify-content:space-between;font-size:12px}
 .underline-options button::after {content:"";width:20px;height:12px;border-radius:6px;background:var(--muted);box-shadow:inset 8px 0 var(--surface)}
 .underline-options button[aria-checked=true]::after {background:var(--primary);box-shadow:inset -8px 0 var(--surface)}
+.text-box-options {margin-top:12px}
+.text-box-options label {min-width:0}
+.text-box-options select {display:block;margin-top:4px;color:var(--surface);text-overflow:ellipsis}
 .text-alignment {display:flex;gap:8px;margin-top:12px;direction:ltr}
 .text-alignment div {display:flex;flex:4;min-width:0}
 .text-alignment div+div {flex:3}
