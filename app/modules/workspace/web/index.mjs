@@ -38,10 +38,11 @@ function smoothOutline(node) {
 
 // Keep native typing groups on their own side of Save or a style
 // shortcut, even if the worker is still processing an earlier request.
-function splitLabelTyping({ input, preedit, point }) {
+function splitLabelTyping({ input, preedit, point }, keepFocus = false) {
   if (preedit || point) return;
   const { selectionStart, selectionEnd, selectionDirection } = input;
-  input.select();
+  if (keepFocus) input.setSelectionRange(0, input.value.length);
+  else input.select();
   input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 }
 
@@ -76,12 +77,13 @@ function labelMovement(e, deleting) {
   return { horizontal, motion, left, extend };
 }
 
-function beginLabelRange(label) {
+function beginLabelRange(label, keepFocus = false) {
   if (label.changed) return;
   label.startedFromText = label.changed = true;
   if (!label.plain) label.rich = { value: label.text, steps: [], redo: [] };
   label.input.value = label.text;
-  label.input.select();
+  if (keepFocus) label.input.setSelectionRange(0, label.text.length);
+  else label.input.select();
 }
 
 // The caret after native input identifies which occurrence changed even
@@ -1038,10 +1040,19 @@ class Workspace {
     this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk];
     for (const control of this.typography) {
       control.onpointerdown = event => {
+        if (this.lengthInputs.includes(control)) {
+          // The first press selects the entire number. Later presses
+          // place the caret without selecting it again.
+          if (!event.button && root.activeElement !== control) {
+            event.preventDefault();
+            control.focus({ preventScroll: true });
+          }
+          return;
+        }
         if (!this.textSelection) return;
         // WebKit blurs a button on mouse down. Keep the editor active
         // until the click, but let a native popup take focus.
-        if (control.matches("select,input")) control.focus({ preventScroll: true });
+        if (control.matches("select")) control.focus({ preventScroll: true });
         else event.preventDefault();
       };
       control.onkeydown = event => {
@@ -1060,12 +1071,13 @@ class Workspace {
         if (label && event.relatedTarget !== label.input) this.finishLabelInput();
       };
     }
-    const applyStyle = (toggle, input) => {
+    const applyStyle = (toggle, input, destination) => {
       const id = this.state?.textTarget;
-      if (!id || (this.busy && !this.editing)) return this.inspectTypography();
+      if (!id || (this.busy && !this.editing && !this.retainingLabel)) return this.inspectTypography();
       const label = this.textSelection;
       if (label) {
-        label.input.focus({ preventScroll: true });
+        if (this.typography.includes(destination)) this.formatDestination = destination;
+        else label.input.focus({ preventScroll: true });
         if (label === this.textSelection && !label.preedit && !label.linking)
           return this.formatLabel(label, toggle, undefined, input);
         return;
@@ -1127,7 +1139,8 @@ class Workspace {
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalizeNumberValue(Math.max(min, parsed.value));
-            if (value !== draft.current) draft.commit = applyStyle(key, value);
+            if (value !== draft.current || field.lengthValue == null)
+              draft.commit = applyStyle(key, value, event.relatedTarget);
           }
           this.inspectTypography();
         }
@@ -2093,7 +2106,7 @@ class Workspace {
       return;
     }
     if (!this.canFormatLabel(label)) return;
-    beginLabelRange(label);
+    beginLabelRange(label, !!this.formatDestination);
     if (!label.rich) {
       // The first range style turns even a plain label into rich text.
       // A pending whole-label Save and any typing after it need separate
@@ -2105,7 +2118,7 @@ class Workspace {
       recordLabelChange(label);
     }
     const { value, selectionStart, selectionEnd } = label.input;
-    splitLabelTyping(label);
+    splitLabelTyping(label, !!this.formatDestination);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
     if (input !== undefined) action.input = input;
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
@@ -2232,7 +2245,7 @@ class Workspace {
     this.busy = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      for (const control of this.typography) control.disabled = true;
+      for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
     }
     this.navigating = navigating;
@@ -2251,6 +2264,7 @@ class Workspace {
       if (this.afterEdit?.[0] === "tour") followUp = this.afterEdit;
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
+      this.formatDestination = null;
       this.activeFormat = null;
       this.pendingEdits.length = 0;
       this.tickingCanvas = null;
@@ -3495,7 +3509,8 @@ class Workspace {
     this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
-    for (const control of this.typography) control.disabled = disabled;
+    for (const control of this.typography)
+      control.disabled = disabled && !(this.retainingLabel && control === this.formatDestination && label?.formats);
     this.underlineOptions.hidden = this.caseGroup.hidden || style.textDecoration !== "UNDERLINE";
     if (this.caseGroup.hidden) return;
     for (const button of this.decorationButtons)

@@ -17851,6 +17851,61 @@ async function saveDecoration(tab, engine, revision, name) {
   await (await pending).saveAs(capture + "/overlap-" + engine + "-" + name + ".fig");
 }
 
+async function labelLengthFocus(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const thickness = tab.getByRole("textbox", { name: "Thickness", exact: true });
+    const offset = tab.getByRole("textbox", { name: "Offset", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await thickness.click();
+    await tab.keyboard.type("7");
+    assert.equal(await thickness.inputValue(), "7");
+    await tab.keyboard.press("Enter");
+    await ready(2);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await thickness.click();
+    await tab.keyboard.type("4");
+    assert.equal(await thickness.inputValue(), "4");
+    await offset.click();
+    await ready(3);
+    assert(await offset.evaluate(el => el.matches(":focus")));
+    await tab.keyboard.type("2.5");
+    await tab.keyboard.press("Enter");
+    await ready(4);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    assert.deepEqual(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const run = n.styleRuns.find(r => r.start === 1);
+      return [n.textDecorationThickness, n.textUnderlineOffset, run?.length, run?.style.textDecorationThickness, run?.style.textUnderlineOffset];
+    }), [7, null, 1, 4, 2.5]);
+    await offset.click();
+    await tab.keyboard.type("6.53");
+    await tab.keyboard.press("Enter");
+    await ready(5);
+    assert.equal(await offset.inputValue(), "6.53 px");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await thickness.click();
+    await tab.keyboard.type("3");
+    await tab.keyboard.press("Tab");
+    await ready(6);
+    assert(await tab.locator(".underline-length :focus").count());
+    assert.deepEqual(await tab.locator("textarea.label-input").evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    console.log(engine, "click and replace, range field traversal, Tab and explicit automatic measurement");
+  });
+}
+
 async function labelUnderlineNumbers(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20591,6 +20646,7 @@ async function paintOverlap(browser, engine) {
   await labelSkipInk(browser, engine);
   await labelUnderlineLengths(browser, engine);
   await labelUnderlineNumbers(browser, engine);
+  await labelLengthFocus(browser, engine);
   await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);
