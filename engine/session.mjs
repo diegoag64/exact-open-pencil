@@ -721,12 +721,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     }
   }
 
-  // Layout walks up through auto layout ancestors and down from the outermost.
+  // A layout edit targets a page child, so its subtree is everything Core lays out.
   function resizesText(id) {
-    let root = graph.getNode(id);
-    for (let node = root; node && node.type !== "CANVAS"; node = graph.getNode(node.parentId))
-      root = node;
-    const pending = [root];
+    const pending = [graph.getNode(id)];
     while (pending.length) {
       const node = pending.pop();
       if (node.type === "TEXT" && node.textAutoResize !== "NONE") return true;
