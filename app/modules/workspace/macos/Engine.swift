@@ -37,6 +37,7 @@ struct Layer: Decodable {
   let guides: [CanvasGuide]?
   let id, name: String
   let hidden, unpainted, locked, textBox, editableText: Bool?
+  let boxHit: Bool?
   struct LetterPath: Decodable {
     struct Box: Decodable { let x, y, width, height: CGFloat }
     struct Point: Decodable { let x, y: CGFloat }
@@ -55,6 +56,7 @@ struct Layer: Decodable {
   let savedCircle: [[CGFloat]]?
   // Selected frames in a closed section have no part of their own.
   let parts, contents, coverage, picked: [Layer]?
+  let selectionParent: String?
   var opened: Bool { parts != nil || contents != nil || picked != nil }
   var selectionRows: [Layer] {
     guard opened else { return [self] }
@@ -266,7 +268,7 @@ struct Layer: Decodable {
     }
     let placement = transform(at: box.origin)
     let local = point.applying(placement.inverted())
-    if textBox == true {
+    if textBox == true || boxHit == true {
       let pad = guide ? 0 : 3.5 / scale
       return local.x >= -pad && local.x <= width + pad &&
         local.y >= -pad && local.y <= height + pad ? self : nil
