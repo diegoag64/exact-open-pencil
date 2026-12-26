@@ -19166,12 +19166,34 @@ async function labelLengthScrub(browser, engine) {
     assert.equal(await offset.inputValue(), "-3.47 px");
     await tab.keyboard.press("Escape");
     assert.equal(await offset.inputValue(), auto);
+    move = await press(thickness);
+    await move(14);
+    await move(0);
+    assert.equal(Number(await thickness.inputValue()), initial);
+    await tab.mouse.up();
+    await ready(5);
+    const mode = tab.getByRole("combobox", { name: "Thickness mode" });
+    assert.equal(await mode.inputValue(), "FIXED");
+    await tab.getByTestId("undo").click();
+    await ready(6);
+    assert.equal(await mode.inputValue(), "AUTO");
     console.log(engine, "underline drag threshold, preview, Escape, clamp, one Undo and signed range offset");
   });
 }
 
 async function labelLengthPreview(browser, engine) {
   await withLengthFixture(browser, engine, async ({ canvas, tab, position, thickness, ready, coverage }) => {
+    const holdFormat = () => tab.evaluate(() => {
+      delete window.resumeFormat;
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...rest) {
+        if (message.intent?.kind !== "formatText") return send.call(this, message, ...rest);
+        Worker.prototype.postMessage = send;
+        window.resumeFormat = fail => fail
+          ? this.dispatchEvent(new MessageEvent("message", { data: { error: "Rejected format" } }))
+          : send.call(this, message, ...rest);
+      };
+    });
     await canvas.click({ position });
     await tab.getByRole("button", { name: "Underline", exact: true }).click();
     await ready(1);
@@ -19200,7 +19222,12 @@ async function labelLengthPreview(browser, engine) {
     await coverage(0, 0);
     await thickness.click();
     await thickness.fill("8");
+    await coverage(10, 30);
+    await holdFormat();
     await tab.keyboard.press("Enter");
+    await tab.waitForFunction(() => !!window.resumeFormat);
+    await coverage(10, 30);
+    await tab.evaluate(() => window.resumeFormat(false));
     await ready(2);
     await coverage(10, 30);
     await tab.keyboard.press("Escape");
@@ -19226,6 +19253,53 @@ async function labelLengthPreview(browser, engine) {
     await ready(4);
     await coverage(0, 0);
     assert.equal(await thickness.inputValue(), "1 px");
+    await tab.evaluate(() => {
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...rest) {
+        if (message.lengthPreview?.input !== 9999) return send.call(this, message, ...rest);
+        Worker.prototype.postMessage = send;
+        window.rejectLength = () => this.dispatchEvent(new MessageEvent("message", { data: { error: "Rejected preview" } }));
+      };
+    });
+    await thickness.fill("9999");
+    await tab.waitForFunction(() => !!window.rejectLength);
+    await thickness.fill("8");
+    await tab.evaluate(() => window.rejectLength());
+    await coverage(90, 95);
+    await holdFormat();
+    await tab.keyboard.press("Enter");
+    await tab.waitForFunction(() => !!window.resumeFormat);
+    await coverage(90, 95);
+    await tab.evaluate(() => window.resumeFormat(true));
+    await ready(4);
+    await coverage(0, 0);
+    assert.equal(await thickness.inputValue(), "1 px");
+    await thickness.fill("8");
+    await coverage(90, 95);
+    await holdFormat();
+    await tab.keyboard.press("Enter");
+    await tab.waitForFunction(() => !!window.resumeFormat);
+    await coverage(90, 95);
+    await tab.evaluate(() => window.resumeFormat(false));
+    await ready(5);
+    await coverage(90, 95);
+    assert.equal(await thickness.inputValue(), "8 px");
+    await tab.screenshot({ path: capture + "/" + engine + "-underline-inspector.png" });
+    await thickness.fill("1");
+    await coverage(0, 0);
+    await holdFormat();
+    await tab.keyboard.press("Enter");
+    await tab.waitForFunction(() => !!window.resumeFormat);
+    await tab.evaluate(() => {
+      const create = window.createImageBitmap;
+      window.createImageBitmap = async () => {
+        window.createImageBitmap = create;
+        throw Error("Rejected committed bitmap");
+      };
+      window.resumeFormat(false);
+    });
+    await ready(6);
+    await coverage(90, 95);
     console.log(engine, "live layer and range thickness, Escape, immediate commit, Undo and late reply");
   });
 }
@@ -19281,6 +19355,42 @@ async function labelLengthFocus(browser, engine) {
     await ready(6);
     assert(await tab.locator(".underline-length :focus").count());
     assert.deepEqual(await tab.locator("textarea.label-input").evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await tab.keyboard.press("Escape");
+    await thickness.fill("2");
+    await thickness.press("Enter");
+    await ready(7);
+    const selectEnding = async count => {
+      await input.press("End");
+      for (let i = 0; i < count; i++) await input.press("Shift+ArrowLeft");
+    };
+    const lastFour = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), node = graph.getChildren(graph.getPages()[0].id)[1];
+      return Array.from({ length: 4 }, (_, i) => {
+        const index = node.text.length - 4 + i;
+        const style = node.styleRuns.find(run => run.start <= index && index < run.start + run.length)?.style;
+        return style?.textDecorationThickness ?? node.textDecorationThickness;
+      });
+    });
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await selectEnding(2);
+    await thickness.fill("8");
+    await thickness.press("Enter");
+    await ready(8);
+    await selectEnding(4);
+    assert.equal(await input.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), "test");
+    assert.deepEqual(await lastFour(), [2, 2, 8, 8]);
+    await thickness.click();
+    assert.equal(await thickness.inputValue(), "2");
+    await tab.keyboard.type("2");
+    await thickness.press("Enter");
+    await ready(9);
+    assert.deepEqual(await lastFour(), [2, 2, 2, 2]);
+    await input.press("Escape");
+    await tab.getByTestId("undo").click();
+    await ready(10);
+    assert.deepEqual(await lastFour(), [2, 2, 8, 8]);
     console.log(engine, "click and replace, range field traversal, Tab and explicit automatic measurement");
   });
 }
@@ -20764,6 +20874,16 @@ async function labelTextLengths(browser, engine) {
     assert.equal(await height.inputValue(), "Auto");
     await tab.getByTestId("undo").click();
     await ready(10);
+    assert.equal(await height.inputValue(), "143%");
+    await height.fill("30px");
+    await height.press("ArrowUp");
+    assert.equal(await height.inputValue(), "31px");
+    await height.fill("*2");
+    await height.press("Enter");
+    await ready(11);
+    assert.equal(await height.inputValue(), "286px");
+    await tab.getByTestId("undo").click();
+    await ready(12);
     assert.equal(await height.inputValue(), "143%");
     console.log(engine, "range tracking, typed units, same-value reset, automatic and fixed height, Undo");
   });

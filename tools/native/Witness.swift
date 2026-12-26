@@ -2476,6 +2476,58 @@ extension Board {
           guard currentAxis?.tag == "wght", shownAxes.first(where: { $0.tag == "opsz" })?.value == 19
             else { throw Failure("Commit prior range axis") }
           print("native axis switch committed")
+          clearSelectedText()
+          try typeLength(0, "2")
+          try await check(124, "TITLE", 3)
+          openLabel(id, in: state?.activePane ?? 0)
+          @MainActor func selectTestSuffix(_ count: Int) async throws {
+            requestLabelSelection(id, engine: engine, edit: .move("all", false))
+            requestLabelSelection(id, engine: engine, edit: .move("right", false))
+            for _ in 0..<count { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+            try await settle()
+            guard selectedText?.selectedString == String("test".suffix(count)) else { throw Failure("Underline range") }
+          }
+          @MainActor func testThicknesses() async throws -> [Double?] {
+            var result = [Double?]()
+            for count in (1...4).reversed() {
+              try await selectTestSuffix(count)
+              result.append(selectedText?.caseStyle?.textDecorationThickness)
+            }
+            return result
+          }
+          try await selectTestSuffix(2)
+          try typeLength(0, "8")
+          try await settle()
+          guard try await testThicknesses() == [2, 2, 8, 8] else { throw Failure("Mixed underline setup") }
+          try await selectTestSuffix(4)
+          try typeLength(0, "2")
+          try await checkRange(126, 2, "TITLE")
+          guard try await testThicknesses() == [2, 2, 2, 2] else { throw Failure("Mixed underline normalization") }
+          clearSelectedText()
+          history("undo")
+          try await check(127, "TITLE", 3)
+          openLabel(id, in: state?.activePane ?? 0)
+          guard try await testThicknesses() == [2, 2, 8, 8] else { throw Failure("Mixed underline Undo") }
+          clearSelectedText()
+          print("native mixed underline normalization and Undo passed")
+          guard state?.lineHeight?.value == 143, state?.lineHeight?.unit == "PERCENT"
+            else { throw Failure("Relative height setup") }
+          lengthFields[heightField].selectText(nil)
+          guard let relativeEditor = lengthFields[heightField].currentEditor() as? NSTextView
+            else { throw Failure("Relative height editor") }
+          relativeEditor.insertText("30px", replacementRange: relativeEditor.selectedRange())
+          relativeEditor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+          guard relativeEditor.string == "31.0px" else { throw Failure("Relative height step") }
+          relativeEditor.insertText("*2", replacementRange: relativeEditor.selectedRange())
+          relativeEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+          try await check(128, "TITLE", 3)
+          guard state?.lineHeight?.value == 286, state?.lineHeight?.unit == "PIXELS"
+            else { throw Failure("Relative height after unit step") }
+          history("undo")
+          try await check(129, "TITLE", 3)
+          guard state?.lineHeight?.value == 143, state?.lineHeight?.unit == "PERCENT"
+            else { throw Failure("Relative height unit Undo") }
+          print("native relative height after unit step and Undo passed")
           return
         }
         if trial == "path-label" || trial == "path-mirror" {

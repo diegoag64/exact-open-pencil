@@ -1505,7 +1505,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func finishRangeLength(_ i: Int, text: String, resume: Bool) {
     guard let range = styleRange else { return }
     let value = changedLength === lengthFields[i] ? lengthNumber(i, text) : nil
-    let previous = inspectedLength(i)
     let input = value.map { lengthValue(i, $0, text) }
     changedLength = nil
     styleRange = nil
@@ -1514,7 +1513,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       window?.makeFirstResponder(self)
     }
     selectedText = range
-    if let input, i == axisField || textLengths.contains(i) || value != previous || (i == sizeField && range.caseStyle?.sizeBinding == "bound"), let id = state?.textTarget, let engine {
+    if let input, let id = state?.textTarget, let engine {
       requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: input))
     }
     if !resume { clearSelectedText() }
