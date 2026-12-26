@@ -18190,6 +18190,65 @@ async function labelUnderlineNumbers(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelPaintAlpha(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const slider = tab.getByRole("slider", { name: "Alpha" });
+    const alpha = tab.getByRole("textbox", { name: "Alpha" });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    const box = await slider.boundingBox();
+    const move = ratio => tab.mouse.move(box.x + box.width * ratio, box.y + box.height / 2);
+    await move(0.8);
+    await tab.mouse.down();
+    await move(0.2);
+    assert.equal(await alpha.inputValue(), "20");
+    await tab.keyboard.down("Escape");
+    await tab.keyboard.down("Escape");
+    await move(0.4);
+    await tab.mouse.up();
+    await tab.keyboard.up("Escape");
+    assert.equal(await alpha.inputValue(), "100");
+    await ready(2);
+    await move(0.2);
+    await tab.mouse.down();
+    await move(0.3);
+    await move(0.5);
+    await tab.mouse.up();
+    await ready(3);
+    assert.equal(await alpha.inputValue(), "50");
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    await trigger.click();
+    assert.equal(await alpha.inputValue(), "100");
+    await tab.keyboard.press("Escape");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    await slider.click();
+    await ready(5);
+    await slider.press("ArrowRight");
+    await ready(6);
+    assert.equal(await slider.inputValue(), "50.1");
+    await slider.press("Escape");
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    console.log(engine, "opacity drag, held Escape, single Undo, range and keyboard step");
+  });
+}
+
 async function labelPaintPicker(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -20996,6 +21055,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelPaintAlpha(browser, engine);
   await labelPaintPicker(browser, engine);
   await labelDecorationHex(browser, engine);
   await labelDecorationColor(browser, engine);
