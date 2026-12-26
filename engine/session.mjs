@@ -3,7 +3,7 @@
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
-import { styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
+import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, withIndentation, withListType } from "@open-pencil/scene-graph/text";
@@ -32,9 +32,16 @@ function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
-  if (toggle === "case") {
-    const patch = { textCase: input };
-    // An inspector change on a closed layer clears its case overrides.
+  if (toggle === "case" || toggle === "decoration") {
+    // The panel toggles based on the first displayed character. The
+    // underline shortcut below instead tests the entire selected range.
+    let patch;
+    if (toggle === "decoration") {
+      const offset = start === end ? 0 : start;
+      const [style] = characterStyles(node, offset, offset + 1);
+      patch = { textDecoration: style.textDecoration === input ? "NONE" : input };
+    } else patch = { textCase: input };
+    // An inspector change on a closed layer clears overrides for that field.
     // During editing a caret changes the base, leaving ranges intact.
     const changes = start === end
       ? (layer ? layerTextStyleChanges(node, patch) : patch)
@@ -296,10 +303,13 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
-          if (toggle === "case")
-            return ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"].includes(intent.input) &&
+          if (toggle === "case" || toggle === "decoration") {
+            const choices = toggle === "case" ? ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
+              : ["UNDERLINE", "STRIKETHROUGH"];
+            return choices.includes(intent.input) &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
               textRange(node.text, start, end) ? null : "invalid";
+          }
           if (toggle === "link")
             // The FIG writer cannot encode embedded NULs. Check that the
             // target survives UTF-8 encoding before adding it to history.
@@ -473,10 +483,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.select([id]);
         editor.deleteSelected();
         break;
-      case "formatText":
-        editor.updateNodeWithUndo(id, content, intent.toggle === "case" ? "Change text case" : intent.toggle === "link"
-          ? (intent.input.trim() ? "Add link" : "Remove link") : "Toggle " + intent.toggle);
+      case "formatText": {
+        let title = "Toggle " + intent.toggle;
+        if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
+        if (intent.toggle === "case") title = "Change text case";
+        if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";
+        editor.updateNodeWithUndo(id, content, title);
         break;
+      }
       case "editText":
       case "replaceText": {
         const replace = ({ start, end, text }) => editor.replaceTextMatches(

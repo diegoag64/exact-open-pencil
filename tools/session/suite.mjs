@@ -386,6 +386,43 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("decoration controls follow the first shown character across mixed runs", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "Ab😀", textAutoResize: "NONE",
+    styleRuns: [{ start: 0, length: 1, style: { textDecoration: "UNDERLINE", italic: true } }],
+  });
+  const doc = bindDocument("decoration", graph), writer = doc.attach("writer");
+  const change = (start, end, input, layer) => ({ kind: "formatText", id: node.id, toggle: "decoration", start, end, input, layer });
+  const shown = () => [0, 1, 2].map(i => getStyleAt(node.styleRuns, i).textDecoration ?? node.textDecoration);
+  const line = "UNDERLINE", strike = "STRIKETHROUGH", none = "NONE";
+  for (const bad of [change(0, 0, none), change(1, 3, line), change(0, 2, strike, true), change(1, 1, line, true)])
+    reject(writer, bad, "invalid");
+  // A caret displays the first character, so removing its underline
+  // from the already plain base leaves both the override and history.
+  equal(send(writer, change(2, 2, line)).revision, 0);
+  equal(shown(), [line, none, none]);
+  send(writer, change(0, 2, line));
+  equal(shown(), [none, none, none]);
+  send(writer, change(1, 4, strike));
+  equal(shown(), [none, strike, strike]);
+  send(writer, change(2, 2, line));
+  equal(node.textDecoration, line);
+  equal(shown(), [line, strike, strike]);
+  send(writer, change(1, 4, strike));
+  equal(shown(), [line, none, none]);
+  send(writer, change(0, 0, strike, true));
+  equal(shown(), [strike, strike, strike]);
+  equal(node.styleRuns, [{ start: 0, length: 1, style: { italic: true } }]);
+  for (let i = 0; i < 4; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal(shown(), [line, none, none]);
+  send(writer, redo);
+  equal(shown(), [none, none, none]);
+  equal(node.text, "Ab😀");
+  doc.close();
+});
+
 test("change displayed case on a range, at a caret and on the whole layer", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, {
@@ -1303,6 +1340,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 37) throw Error("incomplete session suite");
+if (passed.length !== 38) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
