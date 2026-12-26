@@ -1121,6 +1121,7 @@ class Workspace {
     this.paintFormat.onchange = () => {
       // End the old channel draft before relabeling its input.
       this.paintFormat.focus({ preventScroll: true });
+      this.trackEdit = null;
       this.inspectTypography();
       this.placePicker();
     };
@@ -1187,6 +1188,7 @@ class Workspace {
     trigger.onclick = () => {
       if (picker.matches(":popover-open")) return picker.hidePopover();
       if (!this.shownPaint) return;
+      this.trackEdit = null;
       this.areaPoint = null;
       this.areaHue = paintHSB(this.shownPaint).h;
       this.syncArea(this.shownPaint);
@@ -1205,9 +1207,16 @@ class Workspace {
       const paintAt = color => {
         if (slider === this.hue) return paintWithHue(color, slider.valueAsNumber);
         if (slider === this.alpha) return { ...color, a: slider.valueAsNumber / 100 };
-        const model = paintChannels(color, this.paintFormat.value);
-        const rgb = convertToRgb({ ...model, [slider.dataset.axis]: slider.valueAsNumber });
-        return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+        // Reka retains the native channel values on a slider's own
+        // updates. RGB loses hue at gray and saturation at black.
+        const base = this.trackEdit?.slider === slider ? this.trackEdit.model : paintChannels(color, this.paintFormat.value);
+        const model = { ...base, [slider.dataset.axis]: slider.valueAsNumber, alpha: color.a };
+        const rgb = convertToRgb(model);
+        const paint = rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+        const edit = { slider, model, hex: colorToHexRaw(paint) };
+        if (this.styleDraft?.field === slider) this.styleDraft.track = edit;
+        else this.trackEdit = edit;
+        return paint;
       };
       // Keep a press out of history until release. Own the pointer so
       // cancelling also stops the browser from changing the thumb.
@@ -1231,6 +1240,7 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== slider) return;
         this.styleDraft = null;
+        if (commit && draft.track) this.trackEdit = draft.track;
         if (!commit) {
           this.areaHue = draft.areaHue;
           this.areaPoint = draft.areaPoint;
@@ -3911,22 +3921,26 @@ class Workspace {
     if (this.paintTracks.hidden || !color) return;
     const [, , , , , , saturation, brightness, lightness, hslHint, hsbHint] = labels;
     this.paintTracks.lastElementChild.textContent = format === "hsl" ? hslHint : hsbHint;
+    const retained = this.trackEdit?.hex === colorToHexRaw(color) ? this.trackEdit : null;
+    if (this.styleDraft?.pointer == null) this.trackEdit = retained;
+    const edit = this.styleDraft?.track ?? retained;
     this.modelSliders.forEach((slider, i) => {
+      const native = edit?.slider === slider ? edit.model : model;
       const axis = format[i + 1];
       const channel = axis === "s" ? "saturation" : axis === "l" ? "lightness" : "brightness";
       slider.dataset.axis = axis;
       slider.dataset.testId = "color-slider-" + format + "-" + axis;
       slider.previousElementSibling.textContent = axis === "s" ? saturation : axis === "l" ? lightness : brightness;
-      if (this.styleDraft?.field !== slider) slider.value = model[axis];
+      if (this.styleDraft?.field !== slider) slider.value = native[axis];
       if (this.state.colorSpace === "display-p3") {
         // Reka shows HSB saturation along a constant half-lightness track.
-        const base = axis === "s" && format === "hsb" ? { ...paintChannels(color, "hsl"), l: 50 } : model;
+        const base = axis === "s" && format === "hsb" ? { ...convertToHsl(native), l: 50 } : native;
         const steps = axis === "l" ? [0, 50, 100] : [0, 100];
         slider.style.background = pickerGradient(steps.map(value => {
           const rgb = convertToRgb({ ...base, [axis]: value, alpha: 1 });
           return rgba255ToColor(rgb.r, rgb.g, rgb.b, 1);
         }));
-      } else slider.style.background = getSliderGradient(model, channel, format);
+      } else slider.style.background = getSliderGradient(native, channel, format);
     });
   }
   syncChannels(color) {
