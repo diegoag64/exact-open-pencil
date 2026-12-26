@@ -1689,7 +1689,7 @@ class Workspace {
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
         const current = field.lengthValue ?? (lines ? 1 : size || length || spacing ? 0 : Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100);
-        const mixed = (size || length || spacing) && field.lengthValue == null;
+        const mixed = field.dataset.binding === "mixed" || (spacing && field.lengthValue == null);
         this.styleDraft = { field, key, current, max, mixed, bound: field.dataset.binding === "bound", unit: field.lengthUnit, automatic: field.automatic, id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.value = mixed ? "" : String(current);
         field.select();
@@ -1734,7 +1734,7 @@ class Workspace {
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
-            if (draft.bound || draft.automatic || parsed.suffix || value !== draft.current || field.lengthValue == null)
+            if (draft.mixed || draft.bound || draft.automatic || parsed.suffix || value !== draft.current || field.lengthValue == null)
               draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget);
           }
           this.inspectTypography();
@@ -4392,7 +4392,6 @@ class Workspace {
         const binding = pending(key) == null ? style[key === "fontSize" ? "sizeBinding" : key + "Binding"] : "unbound";
         field.dataset.binding = binding;
         field.placeholder = binding === "mixed" ? spacingLabels[this.language][3] : "";
-        if (binding === "mixed") field.lengthValue = null;
         if (binding === "unresolved") {
           field.disabled = true;
           field.value = "—";
@@ -4401,7 +4400,7 @@ class Workspace {
       }
       if (key === "listSpacing" && (pending("listType") ?? style.listType) === "NONE") field.disabled = true;
       if (this.styleDraft?.field !== field)
-        field.value = field.lengthValue == null ? "" : field.automatic ? textLengthLabels[this.language][2] :
+        field.value = field.dataset.binding === "mixed" || field.lengthValue == null ? "" : field.automatic ? textLengthLabels[this.language][2] :
           String(normalizeNumberValue(field.lengthValue)) + (field.lengthUnit ? field.lengthUnit === "PERCENT" ? "%" : "px" : "");
     }
     this.hangingList.setAttribute("aria-pressed", String(pending("hangingList") ?? style.hangingList));

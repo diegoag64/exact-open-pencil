@@ -19544,7 +19544,27 @@ async function labelBoundSize(browser, engine) {
     await tab.getByTestId("undo").click();
     await ready(2);
     assert.equal(await size.getAttribute("data-binding"), "bound");
-    console.log(engine, "bound size cancel, same-value detach and Undo");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.press("Shift+ArrowLeft");
+    await size.click();
+    await tab.keyboard.type("20");
+    await tab.keyboard.press("Enter");
+    await ready(3);
+    await tab.locator('[data-property="fontSize"][data-binding="unbound"]').waitFor();
+    await input.waitFor();
+    await tab.keyboard.press("Shift+ArrowLeft");
+    await tab.locator('[data-property="fontSize"][data-binding="mixed"]').waitFor();
+    await size.click();
+    assert.equal(await size.inputValue(), "");
+    await tab.keyboard.press("ArrowUp");
+    assert.equal(await size.inputValue(), "33");
+    await tab.keyboard.press("Enter");
+    await ready(4);
+    await tab.waitForFunction(el => el.value === "33", await size.elementHandle());
+    console.log(engine, "bound size cancel, same-value detach, Undo and mixed range stepping");
   });
 }
 

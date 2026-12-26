@@ -252,13 +252,16 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
       if (binding !== "unbound") {
         if (start !== end) {
           const { styleRuns } = rangeBindingChanges(graph, node, start, end, toggle, null);
-          return { styleRuns: styleRunsWithPatch({ ...node, styleRuns }, start, end, patch) };
+          const updated = styleRunsWithPatch({ ...node, styleRuns }, start, end, patch);
+          return isEqual(node.styleRuns, updated) ? null : { styleRuns: updated };
         }
         const boundVariables = { ...node.boundVariables };
         const variableBindingScales = { ...node.variableBindingScales };
         delete boundVariables[toggle];
         delete variableBindingScales[toggle];
-        patch = { ...patch, boundVariables, variableBindingScales };
+        // Match the provider's detach before Core drops redundant overrides.
+        const detached = { boundVariables, variableBindingScales };
+        return { ...detached, ...(layer ? layerTextStyleChanges({ ...node, ...detached }, patch) : patch) };
       }
     }
     // An inspector change on a closed layer clears overrides for that field.

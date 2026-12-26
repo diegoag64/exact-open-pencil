@@ -559,6 +559,13 @@ test("size variables detach only on the edited target and return on Undo", () =>
   equal([node.fontSize, node.boundVariables, node.variableBindingScales], [24, {}, {}]);
   equal(send(writer, undo).dirty, false);
   equal([node.fontSize, node.boundVariables, node.variableBindingScales], [32, { fontSize: "size" }, { fontSize: 2 }]);
+  const second = graph.createNode("TEXT", graph.getPages()[0].id, { text: "a\nb", fontSize: 16, textAutoResize: "NONE",
+    boundVariables: { fontSize: "size" }, styleRuns: [{ start: 2, length: 1, style: { boundVariables: {} } }] });
+  const change = { kind: "formatText", id: second.id, toggle: "fontSize", input: 24 };
+  const before = send(writer, select(second.id));
+  equal(send(writer, { ...change, start: 1, end: 2 }).revision, before.revision);
+  send(writer, { ...change, start: 0, end: 0, layer: true });
+  equal(second.styleRuns, []);
   doc.close();
 });
 
