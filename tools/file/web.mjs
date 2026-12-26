@@ -16488,6 +16488,55 @@ async function labelFormatKeys(browser, engine) {
   }, { persistent: true });
 }
 
+async function withPendingLabelUndo(browser, engine, check) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await input.press("ArrowLeft");
+    await input.evaluate(el => el.select());
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle !== "underline") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseFormat = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("ControlOrMeta+u");
+    await tab.waitForFunction(() => !!window.releaseFormat);
+    await tab.keyboard.press("ControlOrMeta+z");
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const node = graph.getChildren(graph.getPages()[0].id)[1];
+      const first = node.styleRuns.find(run => run.start === 0)?.style;
+      return { text: node.text, italic: first?.italic ?? node.italic,
+        textDecoration: first?.textDecoration ?? node.textDecoration };
+    });
+    await check({ canvas, tab, input, position, text });
+  });
+}
+
+async function labelRedoPendingFormat(browser, engine) {
+  await withPendingLabelUndo(browser, engine, async ({ tab, text }) => {
+    const idle = tab.locator('[data-revision][aria-busy="false"]');
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseFormat());
+    await idle.waitFor();
+    assert.deepEqual(await text(), { text: "AB test", italic: false, textDecoration: "NONE" });
+    const revision = Number(await idle.getAttribute("data-revision"));
+    await tab.getByTestId("redo").click();
+    await tab.locator(`[data-revision="${revision + 1}"][aria-busy="false"]`).waitFor();
+    assert.deepEqual(await text(), { text: "AB test", italic: true, textDecoration: "NONE" });
+    console.log(engine, "Redo restores the shortcut entered between queued Undos");
+  });
+}
+
 async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     await canvas.click({ position: await canvas.evaluate(c => {
@@ -23916,6 +23965,7 @@ async function paintOverlap(browser, engine) {
   for (const op of ["draftMove", "draftPoint"])
     for (const command of ["Save", "New Tab"]) await labelNodeLink(browser, engine, op, command);
   await labelFormatKeys(browser, engine);
+  await labelRedoPendingFormat(browser, engine);
   await labelQueuedTypingUndo(browser, engine);
   await labelQueuedTypingUndo(browser, engine, true);
   await labelEscapeFormatUndo(browser, engine);

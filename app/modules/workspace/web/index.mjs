@@ -104,15 +104,16 @@ function undoQueued(point, redo) {
   }
   if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
   const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.undoPress);
-  if (point.edits[last]?.undoPress) return false;
-  if (point.edits[last]?.click?.check || (last < 0 && point.check)) {
-    // Defer native Undo until we know whether the press was a tick.
+  const edit = point.edits[last];
+  if ((point.history && (edit?.toggle || edit?.undoPress)) ||
+      edit?.click?.check || (last < 0 && point.check)) {
+    // Replay document Undo after the formatting or tick it reverses.
     point.edits.push({ undoPress: true });
     return true;
   }
-  if (last < 0) return false;
+  if (!edit || edit.undoPress) return false;
   let first = last;
-  const type = point.edits[last].inputType;
+  const type = edit.inputType;
   while (type && first && point.edits[first - 1].inputType === type) first--;
   (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
   return true;
