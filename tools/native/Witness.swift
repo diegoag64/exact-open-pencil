@@ -2528,6 +2528,25 @@ extension Board {
           guard state?.lineHeight?.value == 143, state?.lineHeight?.unit == "PERCENT"
             else { throw Failure("Relative height unit Undo") }
           print("native relative height after unit step and Undo passed")
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("all", false))
+          requestLabelSelection(id, engine: engine, edit: .move("left", false))
+          requestLabelSelection(id, engine: engine, edit: .move("right", true))
+          try await settle()
+          guard let selection = selectedText, selection.start == 0, selection.end == 1
+            else { throw Failure("Caret underline setup") }
+          try typeLength(0, "8")
+          try await settle()
+          requestLabelSelection(id, engine: engine, edit: .move("left", false))
+          try await settle()
+          guard let caret = selectedText, caret.start == 0, caret.end == 0,
+                caret.caseStyle?.textDecorationThickness == 8 else { throw Failure("Caret underline display") }
+          try typeLength(0, "8")
+          try await settle()
+          guard state?.revision == 130, try await testThicknesses() == [2, 2, 8, 8]
+            else { throw Failure("Caret retyping changed the underline default") }
+          clearSelectedText()
+          print("native caret underline retyping preserved the layer default")
           return
         }
         if trial == "path-label" || trial == "path-mirror" {

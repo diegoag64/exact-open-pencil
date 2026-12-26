@@ -1505,7 +1505,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func finishRangeLength(_ i: Int, text: String, resume: Bool) {
     guard let range = styleRange else { return }
     let value = changedLength === lengthFields[i] ? lengthNumber(i, text) : nil
-    let input = value.map { lengthValue(i, $0, text) }
+    let unchanged = lengthModes.indices.contains(i) && range.start == range.end &&
+      inspectedLength(i).map { lengthNumber(i, String($0)) == value } == true
+    let input = unchanged ? nil : value.map { lengthValue(i, $0, text) }
     changedLength = nil
     styleRange = nil
     if resume {

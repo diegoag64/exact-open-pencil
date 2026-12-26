@@ -1715,6 +1715,7 @@ class Workspace {
       else hexField.blur();
     };
     const wireNumber = (field, i, axis) => {
+      const underline = this.lengthInputs.includes(field);
       const length = this.textLengthInputs.includes(field);
       const size = field === this.fontSize;
       const lines = field === this.maxLines;
@@ -1779,7 +1780,11 @@ class Workspace {
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
-            if (axis || length || size || draft.label || draft.mixed || value !== draft.current || field.lengthValue == null)
+            const selection = draft.label?.input;
+            const shouldApply = underline && selection
+              ? selection.selectionStart !== selection.selectionEnd || field.lengthValue == null || value !== normalize(draft.current)
+              : axis || length || size || draft.label || draft.mixed || value !== draft.current || field.lengthValue == null;
+            if (shouldApply)
               draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget, draft);
           }
           if (this.styleCommitPreview !== draft) {

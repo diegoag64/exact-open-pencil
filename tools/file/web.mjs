@@ -19418,6 +19418,27 @@ async function labelLengthFocus(browser, engine) {
     await tab.getByTestId("undo").click();
     await ready(10);
     assert.deepEqual(await lastFour(), [2, 2, 8, 8]);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await input.press("ArrowLeft");
+    await input.press("Shift+ArrowRight");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 1]);
+    await thickness.fill("8");
+    await thickness.press("Enter");
+    await ready(11);
+    await input.press("ArrowLeft");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 0]);
+    await tab.waitForFunction(el => el.value === "8 px", await thickness.elementHandle());
+    await thickness.fill("8");
+    await thickness.press("Enter");
+    const idle = tab.locator('[data-revision][aria-busy="false"]');
+    await idle.waitFor();
+    assert.deepEqual(await lastFour(), [2, 2, 8, 8]);
+    assert.equal(await idle.getAttribute("data-revision"), "11");
+    await thickness.fill("4");
+    await thickness.press("Enter");
+    await ready(12);
+    assert.deepEqual(await lastFour(), [4, 4, 8, 8]);
     console.log(engine, "click and replace, range field traversal, Tab and explicit automatic measurement");
   });
 }
