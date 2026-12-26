@@ -1,4 +1,5 @@
 import { alignedInk, measureInk } from "./text-ink.mjs";
+import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
 import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -912,7 +913,11 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
   const changed = kind === "formatText" ? formattedContent(original, intent, graph)
     : editedContent(original, ordered ? changes : [{ start, end, text }], insertionStyle);
-  if (changed) preview.updateNode(id, changed);
+  if (changed && original.textPathData) {
+    const reflow = pathTextEditChanges(original, changed);
+    if (!reflow.derivedTextGlyphs?.length) throw Error("Path lettering unavailable");
+    preview.updateNode(id, { ...changed, ...reflow });
+  } else if (changed) preview.updateNode(id, changed);
   let patch;
   if (decoration) {
     patch = formattedContent(preview.getNode(id), decoration, graph);

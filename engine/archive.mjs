@@ -244,10 +244,20 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   // center changes. All writers must compute the new transform pivot,
   // including whole records for pages loaded after the first edit.
   graph.emitter.on("node:updated", (id, changes) => {
-    if (!("width" in changes || "height" in changes)) return;
+    if (!("width" in changes || "height" in changes || "strokeGeometry" in changes)) return;
     const node = graph.getNode(id);
-    if (node?.type === "TEXT" && isTransformed(node) && !node.textPathData &&
-        graph.getNode(node.parentId)?.type === "CANVAS") {
+    if (node?.type !== "TEXT" || graph.getNode(node.parentId)?.type !== "CANVAS") return;
+    // Reflow writes an empty strokeGeometry even on fill-only lettering.
+    // Core otherwise drops vectorData, which stores the baseline path.
+    if (node.textPathData && !node.strokes.length && !node.strokeGeometry.length &&
+        "strokeGeometry" in changes && "text" in changes && node.derivedTextGlyphs?.length) {
+      node.source.editedFields = node.source.editedFields.filter(key => key !== "strokeGeometry");
+      // The reflowed glyphs are relative to the expanded import box.
+      node.source.fig.rawTransform = null;
+      node.source.fig.rawSize = null;
+    }
+    if (!("width" in changes || "height" in changes)) return;
+    if (isTransformed(node) && !node.textPathData) {
       node.source.fig.rawSize = null;
       node.source.fig.rawTransform = null;
     }

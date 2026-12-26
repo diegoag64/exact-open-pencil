@@ -1,6 +1,7 @@
 // One synchronous writer per document. Only the host creates attachments or
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { figmaSchema } from "@open-pencil/kiwi/fig";
+import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
@@ -456,6 +457,16 @@ export function canResizeLabel(node) {
   return node.width > 0 && Math.abs(node.skew) < 90;
 }
 
+// Keep range formatting and host editing gated until their overlays
+// can follow the path. Core needs local outlines to replace lettering.
+function replaceablePath(node, page) {
+  return node?.type === "TEXT" && node.parentId === page && node.visible && !node.locked &&
+    !node.internalOnly && !node.isMask && node.textPathData && node.textPathBox &&
+    node.derivedTextGlyphs?.length && !node.styleRuns.length && !node.textParagraphs.length &&
+    !node.strokes.length && !node.strokeGeometry.length && !node.fillGeometry.length &&
+    !node.rotation && !node.skew && !node.flipX && !node.flipY && isPathTextEditable(node);
+}
+
 export function editableLabel(node, page) {
   return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
     !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
@@ -608,7 +619,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "editText":
       case "replaceText": {
         const node = graph.getNode(id);
-        if (!editableLabel(node, page)) return "unknown-layer";
+        if (!editableLabel(node, page) && !(kind === "replaceText" && replaceablePath(node, page)))
+          return "unknown-layer";
         if (kind === "formatText") {
           const { toggle, start, end } = intent;
           if (toggle === "textAutoResize" && !canResizeLabel(node)) return "invalid";
@@ -641,6 +653,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         }
         const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
         if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";
+        if (node.textPathData && (!result.trim() || /[\r\n]/.test(result))) return "invalid";
         return null;
       }
       case "move":
@@ -736,6 +749,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (textEdits.has(kind)) {
       if (textBudget === measureText) return measureText;
       if (textBudget === false) return refuse("text-too-large");
+      if (graph.getNode(id).textPathData && textBudget !== true) return refuse("unmeasured-text");
       // Never commit estimated dimensions in a session without a renderer.
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }

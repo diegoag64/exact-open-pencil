@@ -14813,7 +14813,7 @@ async function pathLabel(browser, engine) {
             !(firstCaret.top.y < 20 && firstCaret.bottom.y > 20 && nextCaret.top.x > 60 && nextCaret.bottom.x < 60))
           throw Error("Path carets " + JSON.stringify([firstCaret, nextCaret, lastCaret]));
         if (editableText || selected.textTarget ||
-            await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text: "A" } }) !== "unknown-layer" ||
+            await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text: "" } }) !== "invalid" ||
             revision !== 0) throw Error("Path label editable");
         const move = { kind: "move", id, x: x + 20, y: y + 10 };
         await ask({ intent: move });
@@ -14824,9 +14824,43 @@ async function pathLabel(browser, engine) {
         await ask({ op: "ack", written: true });
         const copy = await open(saved.data);
         const last = copy.images[0];
+        const target = copy.rows[0].id;
+        const changed = await ask({ intent: { kind: "replaceText", id: target, start: 0, end: 2, text: "ABC" } });
+        if (!changed.images?.[0] || changed.revision !== 1) throw Error("Path replacement " + String(changed));
+        const undone = await ask({ intent: { kind: "undo" } });
+        if (undone.images[0].data.length !== last.data.length ||
+            !last.data.every((v, i) => v === undone.images[0].data[i])) throw Error("Undo path lettering");
+        await ask({ intent: { kind: "redo" } });
+        const edited = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        const reopened = await open(edited.data);
+        const checkEnd = async state => {
+          const end = await ask({ op: "textPoint", id: state.rows[0].id, x: 90, y: 140 });
+          if (end.offset !== 3 || !end.top || !end.bottom) throw Error("Lost path end " + JSON.stringify(end));
+        };
+        await checkEnd(reopened);
+        const after = reopened.images[0];
+        if (after.data.length === last.data.length || changed.images[0].data.length !== after.data.length ||
+            !after.data.every((v, i) => v === changed.images[0].data[i]) ||
+            reopened.rows[0].x + after.dx !== changed.rows[0].x + changed.images[0].dx ||
+            reopened.rows[0].y + after.dy !== changed.rows[0].y + changed.images[0].dy || reopened.rows[0].editableText)
+          throw Error("Reopened path lettering " + JSON.stringify([changed.rows[0], reopened.rows[0], after.data.length, changed.images[0].data.length]));
+        const again = await ask({ intent: { kind: "replaceText", id: reopened.rows[0].id, start: 0, end: 3, text: "DEF" } });
+        if (again.revision !== 1) throw Error("Second path edit " + String(again));
+        const secondFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        const second = await open(secondFile.data);
+        await checkEnd(second);
+        const origin = state => [state.rows[0].x + state.images[0].dx, state.rows[0].y + state.images[0].dy];
+        if (JSON.stringify(origin(second)) !== JSON.stringify(origin(again)) ||
+            second.images[0].data.length !== again.images[0].data.length ||
+            !second.images[0].data.every((v, i) => v === again.images[0].data[i]))
+          throw Error("Second path reopen " + JSON.stringify([origin(again), origin(second)]));
         const missing = await open(new Uint8Array(absent).buffer);
         if (!missing.images?.length || await ask({ op: "textPoint", id: missing.rows[0].id, x: 90, y: 10 }) !== "Invalid text point")
           throw Error("Missing path metrics");
+        if (await ask({ intent: { kind: "replaceText", id: missing.rows[0].id, start: 0, end: 2, text: "ABC" } }) !== "unknown-layer" ||
+            revision !== 0) throw Error("Missing path font accepted");
         const path = selected.rows[0].letterPath;
         const ends = [path.start, path.points.at(-1)].map(p => [Math.round(p.x), Math.round(p.y)]);
         return { ends, samples, moved: !copy.rows[0].editableText && copy.rows[0].x === move.x && copy.rows[0].y === move.y,
