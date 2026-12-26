@@ -2253,6 +2253,25 @@ extension Board {
           guard forms.item(at: sensitive)?.state == .on, numbers.item(at: zero)?.state == .off
             else { throw Failure("Undo zero") }
           print("native additional features passed")
+          let sizeControl = lengthFields[sizeField]
+          guard !sizeControl.isHidden, sizeIcon.image != nil, sizeControl.toolTip == "Font size",
+                !sizeControl.frame.intersects(linkField.frame), !sizeIcon.frame.intersects(linkLabel.frame)
+            else { throw Failure("Font size field") }
+          try typeSpacing(sizeField, "2.5%")
+          try await check(98, "TITLE", 3)
+          guard state?.fontSize == 25 else { throw Failure("Layer size") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(98, 2, "TITLE")
+          try typeSpacing(sizeField, "18.5", step: true)
+          try await checkRange(99, 2, "TITLE")
+          guard selectedText?.caseStyle?.fontSize == 19.5, state?.fontSize == 25 else { throw Failure("Range size") }
+          clearSelectedText()
+          history("undo")
+          try await check(100, "TITLE", 3)
+          guard sizeControl.stringValue == "25" else { throw Failure("Undo size") }
+          print("native font size passed")
           return
         }
         if trial == "small-caps-menu" {

@@ -1068,7 +1068,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var styleRange: LabelSelection? {
     didSet { if styleRange == nil { rangeField = nil; rangeColorField = nil } }
   }
-  private let lengthFields = (0..<6).map { _ in StyleField() }
+  private let sizeField = 6
+  private let sizeIcon = NSImageView()
+  func configureFontSize(_ label: String) {
+    sizeIcon.image = NSImage(systemSymbolName: "textformat.size", accessibilityDescription: nil)
+    sizeIcon.toolTip = label
+    lengthFields[sizeField].setAccessibilityLabel(label)
+    lengthFields[sizeField].toolTip = label
+  }
+  private let lengthFields = (0..<7).map { _ in StyleField() }
   private let spacingFields = 3...5
   private let spacingIcons = (0..<3).map { _ in NSImageView() }
   func configureSpacing(_ labels: [String]) {
@@ -1161,7 +1169,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private let lengthKeys = ["textDecorationThickness", "textUnderlineOffset", "maxLines",
-                            "listSpacing", "paragraphSpacing", "paragraphIndent"]
+                            "listSpacing", "paragraphSpacing", "paragraphIndent", "fontSize"]
   // A second expression can start before the first worker reply.
   private var pendingLengths = [String: TypographyValue]()
   private func layerLength(_ i: Int) -> Double? {
@@ -1172,6 +1180,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if spacingFields.contains(i) {
         return [state?.listSpacing, state?.paragraphSpacing, state?.paragraphIndent][i - spacingFields.lowerBound]
       }
+      if i == sizeField { return state?.fontSize }
       if i == lineLimit { return state?.maxLines }
       return i == 0 ? state?.textDecorationThickness : state?.textUnderlineOffset
     }
@@ -1198,6 +1207,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if spacingFields.contains(i) {
       return evaluateNumber?(text, inspectedLength(i), 0, nil, 1, direction, modifiers)
     }
+    if i == sizeField {
+      return evaluateNumber?(text, inspectedLength(i), 1, 1000, 1, direction, modifiers)
+    }
     if i == lineLimit {
       // The storage limit is not a percentage base for a line count.
       guard !text.contains("%") else { return nil }
@@ -1216,6 +1228,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return layerLength(i)
     }
+    if i == sizeField { return (styleRange ?? selectedText)?.caseStyle?.fontSize ?? layerLength(i) }
     if i == lineLimit { return layerLength(i) }
     if let style = styleRange?.caseStyle { return i == 0 ? style.textDecorationThickness : style.textUnderlineOffset }
     return layerLength(i)
@@ -1383,7 +1396,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     limit.keepsSelection = selectedText != nil
     limit.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == lineLimit)
     if limit.currentEditor() == nil { limit.stringValue = String(Int(layerLength(lineLimit) ?? 1)) }
-    for i in spacingFields {
+    for i in spacingFields.lowerBound...sizeField {
       let field = lengthFields[i]
       field.keepsSelection = selectedText != nil
       field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == i) &&
@@ -1941,6 +1954,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     truncationMenu.target = self
     truncationMenu.action = #selector(changeTruncation(_:))
     addSubview(truncationMenu)
+    addSubview(sizeIcon)
     for (i, symbol) in ["list.bullet", "arrow.up.and.down", "increase.indent"].enumerated() {
       spacingIcons[i].image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
       addSubview(spacingIcons[i])
@@ -2100,7 +2114,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     restorePanels.isHidden = true
     addSubview(restorePanels)
     xField.nextKeyView = yField
-    yField.nextKeyView = linkField
+    yField.nextKeyView = lengthFields[sizeField]
+    lengthFields[sizeField].nextKeyView = linkField
     linkField.nextKeyView = boxMenus[0]
     boxMenus[0].nextKeyView = boxMenus[1]
     boxMenus[1].nextKeyView = alignButtons[0]
@@ -2439,6 +2454,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for button in alignButtons + listButtons { button.isHidden = !showCase }
     for i in spacingFields { lengthFields[i].isHidden = !showCase }
     for icon in spacingIcons { icon.isHidden = !showCase }
+    sizeIcon.isHidden = !showCase
+    lengthFields[sizeField].isHidden = !showCase
     featureMenu.isHidden = !showCase
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
@@ -2501,10 +2518,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let x = notice.alignment == .right ? bounds.width - width - 16 : 16
       notice.frame = CGRect(x: x, y: max(0, bounds.height - height - 12), width: width, height: height)
     } else {
-      linkLabel.frame = CGRect(x: left, y: 98 + shift, width: 172, height: 18)
+      let mirrored = title.alignment == .right
+      linkLabel.frame = CGRect(x: left + (mirrored && showCase ? 84 : 0), y: 98 + shift, width: showCase ? 88 : 172, height: 18)
+      linkLabel.toolTip = linkLabel.stringValue
+      linkLabel.lineBreakMode = .byTruncatingTail
+      sizeIcon.frame = CGRect(x: left + (mirrored ? 62 : 92), y: 98 + shift, width: 18, height: 16)
+      lengthFields[sizeField].frame = CGRect(x: left + (mirrored ? 0 : 114), y: 95 + shift, width: 58, height: 22)
       linkField.frame = CGRect(x: left, y: 120 + shift, width: unlink.isHidden ? 170 : 140, height: 24)
       unlink.frame = CGRect(x: left + 143, y: 118 + shift, width: 28, height: 28)
-      let mirrored = title.alignment == .right
       boxMenus[0].frame = CGRect(x: left + (mirrored ? 99 : -3), y: 150 + shift, width: 74, height: 26)
       boxMenus[1].frame = CGRect(x: left + (mirrored ? -3 : 72), y: 150 + shift, width: 101, height: 26)
       for (i, button) in alignButtons.enumerated() {

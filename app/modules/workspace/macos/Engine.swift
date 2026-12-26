@@ -439,6 +439,7 @@ struct NamedFeature: Decodable {
 struct LabelSelection: Decodable {
   struct CaseStyle: Decodable {
     let listType: String?
+    let fontSize: Double
     let listSpacing, paragraphSpacing, paragraphIndent: Double?
     let bold, italic: Bool
     let commonFeatures: [String: Bool]
@@ -566,6 +567,7 @@ struct Snapshot: Decodable {
   let numberStyle, numberPosition: String?
   let numberStyles, numberPositions: [String]?
   let letterCase, numbers, letterforms, stylisticSets, characterVariants, other: [NamedFeature]?
+  let fontSize: Double?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
   let textTarget: String?
   let bold, italic: Bool?
