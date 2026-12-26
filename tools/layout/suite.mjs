@@ -288,8 +288,16 @@ for (const [label, build, size] of [
 }
 
 {
-  const target = fixture(wrapped);
-  const reference = fixture(wrapped);
+  function wrappedWithGroup(frame, add, page) {
+    const card = wrapped(frame, add, page);
+    const group = add("Overlay", card, {
+      layoutPositioning: "ABSOLUTE", x: 114, y: 52, width: 20, height: 12,
+    }, "GROUP");
+    add("Pinned", group, { width: 20, height: 12, horizontalConstraint: "MAX", verticalConstraint: "MAX" });
+    return card;
+  }
+  const target = fixture(wrappedWithGroup);
+  const reference = fixture(wrappedWithGroup);
   engine.computeFrame(target.graph, target.root.id);
   computeLayout(reference.graph, reference.root.id);
   const { height } = target.root;
@@ -300,7 +308,8 @@ for (const [label, build, size] of [
   assert.equal(target.root.width, size.width);
   assert.equal(target.root.counterAxisSizing, "HUG");
   assert.ok(target.root.height < height);
-  console.log("Changing only width preserves the other axis's HUG sizing");
+  assert.deepEqual(box(target.nodes.Overlay), { x: 234, y: 52, width: 20, height: 12 });
+  console.log("Width-only resize: absolute group follows the edited width but stays put on the HUG axis");
 }
 
 function visual(panels) {

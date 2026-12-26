@@ -118,7 +118,7 @@ export function createLayoutEngine({ textMeasurer } = {}) {
         function placeChildren() {
           if (!originals) return [];
           const moved = [];
-          for (const [id, changes] of computeConstrainedResizeChanges(graph, frameId, before, frame, originals)) {
+          for (const [id, changes] of computeConstrainedResizeChanges(graph, frameId, before, patch, originals)) {
             const node = graph.getNode(id);
             if (fields.some((field) => field in changes && changes[field] !== node[field])) moved.push(id);
             graph.updateNode(id, changes);
@@ -127,7 +127,7 @@ export function createLayoutEngine({ textMeasurer } = {}) {
         }
         graph.updateNode(frameId, patch);
         const roots = runDirty(graph, [frameId, ...placeChildren()]);
-        // A flow child's final size can differ from its size in the provisional resize plan.
+        // Replan for settled flow children, keeping the root resize at its authored size.
         const moved = placeChildren();
         const fitted = originals && fitPlacedBooleans(graph, originals);
         return [...new Set([...roots, ...runDirty(graph, [...moved, ...(fitted?.after.keys() ?? [])])])];
