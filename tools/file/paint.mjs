@@ -1038,7 +1038,7 @@ await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).da
 
 // A Figma reader sees the saved image in a locked rectangle just
 // above the original layer. OpenPencil restores the effect on import.
-for (const kind of ["plain", "glass", "bound", "scaled"]) {
+for (const kind of ["plain", "glass", "bound", "scaled", "mixed"]) {
   const doc = new SceneGraph(), { effect, shader } = waveOf();
   doc.images.set(shader.image, posterBytes);
   const parent = doc.createNode("FRAME", doc.getPages()[0].id, {
@@ -1046,13 +1046,19 @@ for (const kind of ["plain", "glass", "bound", "scaled"]) {
   });
   const shadow = { ...soft("DROP_SHADOW", 4), color: { r: 0, g: 0, b: 0, a: 0.25 } };
   const effects = [shadow, effect, { ...shadow, type: "INNER_SHADOW" }];
+  if (kind === "mixed") {
+    effects[0] = { ...shadow, type: "SHADER", customEffectAssetRef: { key: "abc", version: "v1" } };
+    // Without a later effect a wrong index can miss the array entirely
+    // and the preserved raw record still has the correct alias.
+    effects.push({ ...shadow, type: "LAYER_BLUR", radius: 7 });
+  }
   if (kind === "glass") effects.push({ ...shadow, type: "GLASS" });
   const card = doc.createNode("RECTANGLE", parent.id, {
     name: "Card", width: 120, height: 80, opacity: 0.8, effects,
   });
   doc.updateNode(card.id, { pluginData: withShaderPaints(card, [], [shader], effects) });
   doc.createNode("RECTANGLE", parent.id, { name: "Below", width: 10, height: 10 });
-  if (kind === "bound" || kind === "scaled") {
+  if (["bound", "scaled", "mixed"].includes(kind)) {
     const tokens = doc.createCollection("Tokens");
     doc.bindVariable(card.id, "opacity", doc.createVariable("Fade", "FLOAT", tokens.id, 50).id);
     doc.bindVariable(card.id, "effects/2/radius", doc.createVariable("Blur", "FLOAT", tokens.id, 4).id);

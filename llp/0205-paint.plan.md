@@ -306,3 +306,5 @@
 [Keep variables on the effects after a shader](../evidence/0205.md#keep-variables-on-the-effects-after-a-shader) checks Figma records and the restored Core graph after two web saves.
 
 [Keep the multiplier with a restored shadow](../evidence/0205.md#keep-the-multiplier-with-a-restored-shadow) checks graph slots and the FIG expression after two saves.
+
+[Count a Figma custom effect beside a Wave](../evidence/0205.md#count-a-figma-custom-effect-beside-a-wave) checks which effect keeps the Blur variable.

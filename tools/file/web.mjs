@@ -18715,7 +18715,7 @@ async function paintWave(browser, engine) {
 }
 
 async function paintStandins(browser, engine) {
-  for (const kind of ["plain", "glass", "bound", "scaled"]) {
+  for (const kind of ["plain", "glass", "bound", "scaled", "mixed"]) {
     let name = "standin-" + kind;
     for (const pass of [1, 2]) {
       await withPaintFixture(browser, engine, name, async (_, tab) => {

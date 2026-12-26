@@ -155,7 +155,7 @@ import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
 import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
 
 await initCodec();
-for (const kind of ["plain", "glass", "bound", "scaled"]) {
+for (const kind of ["plain", "glass", "bound", "scaled", "mixed"]) {
   let original;
   for (const name of ["standin-" + kind, ...["chromium", "webkit"].flatMap(engine =>
     [1, 2].map(pass => engine + "-standin-" + kind + "-" + pass))]) {
@@ -167,7 +167,8 @@ for (const kind of ["plain", "glass", "bound", "scaled"]) {
     const below = nodeChanges.find(row => row.name === "Below");
     const glass = kind === "glass" ? ["GLASS"] : [];
     assert.equal(layer.opacity, 0, name);
-    assert.deepEqual(layer.effects.map(e => e.type), ["DROP_SHADOW", "INNER_SHADOW", ...glass], name);
+    assert.deepEqual(layer.effects.map(e => e.type), kind === "mixed"
+      ? ["CUSTOM", "INNER_SHADOW", "FOREGROUND_BLUR"] : ["DROP_SHADOW", "INNER_SHADOW", ...glass], name);
     assert.equal(frame.type, "RECTANGLE");
     assert.equal(frame.stackPositioning, "ABSOLUTE");
     assert.deepEqual(frame.size, layer.size);
@@ -176,20 +177,29 @@ for (const kind of ["plain", "glass", "bound", "scaled"]) {
     assert.deepEqual(below.parentIndex.guid, layer.parentIndex.guid);
     assert.ok(layer.parentIndex.position < frame.parentIndex.position && frame.parentIndex.position < below.parentIndex.position);
     assert.deepEqual(frame.fillPaints.map(p => p.type), ["IMAGE"]);
-    assert.deepEqual(frame.effects.map(e => e.type), ["DROP_SHADOW", ...glass]);
+    assert.deepEqual((frame.effects ?? []).map(e => e.type), kind === "mixed" ? ["FOREGROUND_BLUR"] : ["DROP_SHADOW", ...glass]);
     assert.ok(frame.pluginData.some(entry => entry.pluginID === OPEN_PENCIL_PLUGIN_ID));
     const graph = await parseFigFile(data);
     const restored = [...graph.getAllNodes()].filter(node => node.name === "Card");
     assert.equal(restored.length, 1, name);
     const [card] = restored;
-    assert.deepEqual(card.effects.map(e => e.type), ["DROP_SHADOW", "SHADER", "INNER_SHADOW", ...glass]);
+    assert.deepEqual(card.effects.map(e => e.type), kind === "mixed"
+      ? ["SHADER", "SHADER", "INNER_SHADOW", "FOREGROUND_BLUR"] : ["DROP_SHADOW", "SHADER", "INNER_SHADOW", ...glass]);
+    if (kind === "mixed") {
+      const asset = { key: "abc", version: "v1" };
+      assert.deepEqual(layer.effects[0].customEffectId?.assetRef, asset, name);
+      assert.deepEqual(card.effects[0].customEffectAssetRef, asset, name);
+      assert.equal(card.effects[0].shader, undefined, name);
+      assert.equal(card.effects[3].radius, 7, name);
+      assert.equal(card.boundVariables["effects/3/radius"], undefined, name);
+    }
     const shader = shaderOfEffect(card, card.effects[1]);
     assert.deepEqual(shader.preset, { components: [{ type: "WaveDistortion" }] });
     const bytes = graph.images.get(shader.image);
     assert.ok(bytes?.length);
     original ??= bytes;
     assert.deepEqual(bytes, original, name);
-    if (kind === "bound" || kind === "scaled") {
+    if (["bound", "scaled", "mixed"].includes(kind)) {
       const hasOpacity = row => [...(row.variableConsumptionMap?.entries ?? []),
         ...(row.parameterConsumptionMap?.entries ?? [])].some(entry => entry.variableField === "OPACITY");
       assert.ok(hasOpacity(frame) && !hasOpacity(layer), name);
