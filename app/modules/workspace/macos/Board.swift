@@ -1201,8 +1201,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let pane = surfaces[index]
     if p.y >= pane.bounds.maxY - 132, (p.x >= pane.bounds.maxX - 172 || p.x <= pane.bounds.minX + 180),
        overview(pane, index, state)?.map.bounds.contains(p) == true { clearHover(); return }
-    let editable = index == (state.activePane ?? 0) && !hiddenGuides.contains(active)
-      && (!state.framed || (state.rows.first?.parts != nil && state.rows.first?.section != true))
+    let editable = editableGuides(in: index, state: state)
     let left = p.x < pane.bounds.minX + 20, top = p.y < pane.bounds.minY + 20
     if rulersVisible && (left || top) {
       clearHover()
@@ -1371,6 +1370,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let owner: String?
     let index: Int
     let axis: String
+  }
+
+  private func editableGuides(in index: Int, state: Snapshot) -> Bool {
+    index == (state.activePane ?? 0) && !hiddenGuides.contains(active) &&
+      (!state.framed || (state.rows.first?.parts != nil && state.rows.first?.section != true))
   }
 
   private func guideHit(_ p: CGPoint, in pane: Pane, state: Snapshot) -> GuideHit? {
@@ -3307,7 +3311,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let pane = surfaces[index], p = convert(event.locationInWindow, from: nil)
     guard pane.bounds.contains(p), pane.scale >= minZoom,
           overview(pane, index, state)?.map.bounds.contains(p) != true,
-          hiddenGuides.contains(active) || guideHit(p, in: pane, state: state) == nil,
+          busy || !editableGuides(in: index, state: state) || guideHit(p, in: pane, state: state) == nil,
           !rulersVisible || (p.x >= pane.bounds.minX + 20 && p.y >= pane.bounds.minY + 20) else { return false }
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
@@ -3462,8 +3466,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     if rulersVisible && (p.x < pane.bounds.minX + 20 || p.y < pane.bounds.minY + 20) {
       if let active = state.activePane, active != index {
         paneCommand("focusPane", index: index)
-      } else if !secondary, !busy, !hiddenGuides.contains(active),
-                !state.framed || (state.rows.first?.parts != nil && state.rows.first?.section != true),
+      } else if !secondary, !busy, editableGuides(in: index, state: state),
                 (p.x < pane.bounds.minX + 20) != (p.y < pane.bounds.minY + 20),
                 window?.makeFirstResponder(self) == true, !busy {
         start = p
@@ -3471,8 +3474,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       }
       return
     }
-    if !secondary, !busy, index == (state.activePane ?? 0), !hiddenGuides.contains(active),
-       !state.framed || (state.rows.first?.parts != nil && state.rows.first?.section != true), let source = guideHit(p, in: pane, state: state) {
+    if !secondary, !busy, editableGuides(in: index, state: state),
+       let source = guideHit(p, in: pane, state: state) {
       guard window?.makeFirstResponder(self) == true, !busy else { return }
       if !state.selection.isEmpty {
         let visibility = guideVisibility
