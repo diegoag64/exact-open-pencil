@@ -353,6 +353,7 @@ function toolbar(frame, add, page) {
 }
 
 const layoutFields = ["x", "y", "width", "height", "layoutMode", "primaryAxisSizing", "counterAxisSizing",
+  "primaryAxisAlign", "counterAxisAlign", "relativeWidth", "relativeHeight",
   "itemSpacing", "gridColumnGap", "gridRowGap", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
   "boundVariables"];
 const state = ({ graph, nodes }) => Object.fromEntries(Object.entries(nodes).map(([name, { id }]) => {
@@ -553,6 +554,105 @@ function settledFixture(build, changes) {
   console.log("Auto-resizing text: refused without a measurer, laid out with one");
 }
 
+const step3 = [];
+{
+  const column = (frame, add, page) => {
+    const root = frame("Column", page, { layoutMode: "VERTICAL", width: 180, height: 110, itemSpacing: 8 });
+    add("Icon", root, { width: 30, height: 20 });
+    add("Title", root, { width: 56, height: 16 });
+    return root;
+  };
+  const { target, reference, core, view, edit, send, settled, session } = transaction(column);
+  const before = state(target);
+  const checkpoints = [before];
+  step3.push(["Fixed column · before", target, bounds(target)]);
+  const changes = [
+    ["alignment", { primary: "MAX", counter: "CENTER" }, { primaryAxisAlign: "MAX", counterAxisAlign: "CENTER" }],
+    ["alignment", { primary: "SPACE_BETWEEN", counter: "CENTER" }, { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "CENTER" }],
+    ["widthSizing", "HUG", { counterAxisSizing: "HUG" }],
+    ["heightSizing", "HUG", { primaryAxisSizing: "HUG" }],
+  ];
+  for (const [field, value, patch] of changes) {
+    core.updateNodeWithUndo(reference.root.id, patch);
+    assert.equal(edit(field, value).reason, undefined, field);
+    settled(field);
+    checkpoints.push(state(target));
+    assert.equal(edit(field, value).revision, checkpoints.length - 1, field + " no-op");
+    if (checkpoints.length === 2) {
+      assert.notEqual(target.nodes.Icon.x, before.Icon.x);
+      assert.notEqual(target.nodes.Icon.y, before.Icon.y);
+      step3.push(["Bottom centre · both axes", target, bounds(target)]);
+    }
+  }
+  assert.ok(target.root.width < before.Column.width && target.root.height < before.Column.height);
+  step3.push(["Hug width and height", target, bounds(target)]);
+  for (let index = changes.length - 1; index >= 0; index--) {
+    assert.equal(send({ kind: "undo" }).reason, undefined);
+    core.undo.undo();
+    settled("alignment/sizing undo " + index);
+    assert.deepEqual(state(target), checkpoints[index]);
+  }
+  assert.equal(view.snapshot().undo, null);
+  assert.equal(view.snapshot().dirty, false);
+  for (let index = 1; index < checkpoints.length; index++) {
+    assert.equal(send({ kind: "redo" }).reason, undefined);
+    core.undo.redo();
+    settled("alignment/sizing redo " + index);
+    assert.deepEqual(state(target), checkpoints[index]);
+  }
+  session.close();
+  console.log("Flex alignment and sizing: both axes moved in one edit; width and height hugged and each edit undid and redid");
+}
+
+{
+  const { target, reference, core, view, edit, send, settled, session } = transaction(grid);
+  const before = state(target);
+  assert.equal(edit("alignment", { primary: "MAX", counter: "MIN" }).reason, "invalid");
+  assert.equal(edit("heightSizing", "FILL").reason, "invalid");
+  assert.equal(view.snapshot().undo, null);
+  assert.deepEqual(state(target), before);
+  core.updateNodeWithUndo(reference.root.id, { primaryAxisSizing: "HUG" });
+  assert.equal(edit("widthSizing", "HUG").reason, undefined);
+  settled("grid hug width");
+  core.updateNodeWithUndo(reference.root.id, { primaryAxisSizing: "FIXED" });
+  assert.equal(edit("widthSizing", "FIXED").reason, undefined);
+  settled("grid fix width");
+  send({ kind: "undo" });
+  send({ kind: "undo" });
+  assert.deepEqual(state(target), before);
+  session.close();
+  console.log("Grid sizing: hug and fixed matched Core; invalid alignment and fill left no history");
+}
+
+{
+  const { target, reference, core, view, edit, settled, session } = transaction(wrapped);
+  const before = state(target);
+  for (const value of [null, ["MAX", "CENTER"], { primary: "MAX" },
+    { primary: "MAX", counter: "SPACE_BETWEEN" }, { primary: "SPACE_BETWEEN", counter: "MIN" }])
+    assert.equal(edit("alignment", value).reason, "invalid");
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  core.updateNodeWithUndo(reference.root.id, { primaryAxisAlign: "MAX", counterAxisAlign: "MAX" });
+  assert.equal(edit("alignment", { primary: "MAX", counter: "MAX" }).reason, undefined);
+  settled("wrapped alignment");
+  session.close();
+}
+
+{
+  const { target, reference, core, edit, send, settled, session } = transaction(sizing, ({ root, graph }) => {
+    graph.updateNode(root.id, { relativeWidth: { percent: 50, basis: "VIEWPORT" } });
+  });
+  const before = state(target);
+  core.updateNodeWithUndo(reference.root.id, { relativeWidth: null });
+  assert.equal(edit("widthSizing", "FIXED").reason, undefined);
+  settled("fix relative width");
+  assert.equal(target.root.relativeWidth, null);
+  send({ kind: "undo" });
+  assert.deepEqual(state(target), before);
+  session.close();
+  console.log("Wrapped alignment accepted without auto gap; fixing relative width cleared and restored the relative value");
+}
+
 function visual(panels, heading = "OpenPencil layout parity", step = 1) {
   const palette = ["#a5d6ff", "#89e6cb", "#c9bcff", "#ffda9d", "#fbb8cf"];
   const elements = panels.map(([title, { root, nodes }, boxes], index) => {
@@ -586,6 +686,8 @@ function visual(panels, heading = "OpenPencil layout parity", step = 1) {
 }
 
 if (process.argv[2]) await Bun.write(process.argv[2],
-  process.argv[3] === "2" ? visual(step2, "Layout transactions and undo", 2) : visual(verified));
+  process.argv[3] === "3" ? visual(step3, "Alignment and sizing transactions", 3)
+    : process.argv[3] === "2" ? visual(step2, "Layout transactions and undo", 2) : visual(verified));
 console.log("LLP 0207 Step 1 layout parity passed");
 console.log("LLP 0207 Step 2 layout transaction and undo passed");
+console.log("LLP 0207 alignment and sizing transaction parity passed");
