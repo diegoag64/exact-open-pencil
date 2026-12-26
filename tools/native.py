@@ -1377,6 +1377,20 @@ def verify_label_selection(product, work):
 
 
 def verify_case_inspector(product, work):
+    position = work / "range-length-position-focus"
+    position.mkdir()
+    (position / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", position / "gold-preview.fig")
+    result = launch(product, position, "range-length-position-focus", "wait:5500", "light")
+    assert "native range length position focus passed" in result, result
+
+    automatic = work / "auto-underline-inspector"
+    automatic.mkdir()
+    (automatic / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", automatic / "gold-preview.fig")
+    result = launch(product, automatic, "auto-underline-inspector", "wait:5500", "light")
+    assert "native automatic underline editing passed" in result, result
+
     target = work / "case-inspector"
     target.mkdir()
     (target / "welcome.done").touch()
