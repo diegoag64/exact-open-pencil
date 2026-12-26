@@ -6456,6 +6456,7 @@ class Workspace {
         this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
           pressView: { left, top, scale },
           rectangle: { tab: this.active, worker: this.worker, page, visit, revision,
+            snapToPixels: !this.pixelSnapOff,
             x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
         return;
       }
@@ -6596,10 +6597,22 @@ class Workspace {
       }
       beginMove(e, hit, false, origin);
     };
-    const rectangleBounds = (e, { rectangle, pressView: { left, top, scale } }) => {
-      const x = (e.offsetX - left) / scale, y = (e.offsetY - top) / scale;
-      return { x: Math.min(x, rectangle.x), y: Math.min(y, rectangle.y),
-        width: Math.abs(x - rectangle.x), height: Math.abs(y - rectangle.y) };
+    const rectangleBounds = ({ offsetX, offsetY, shiftKey }, { rectangle, pressView: { left, top, scale } }) => {
+      const snap = rectangle.snapToPixels ? Math.round : value => value;
+      const x = snap(rectangle.x), y = snap(rectangle.y);
+      let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
+      if (shiftKey) {
+        const size = Math.max(Math.abs(dx), Math.abs(dy));
+        dx = Math.sign(dx) * size;
+        dy = Math.sign(dy) * size;
+      }
+      return { x: x + Math.min(0, dx), y: y + Math.min(0, dy), width: Math.abs(dx), height: Math.abs(dy) };
+    };
+    const updateRectangleConstraint = shiftKey => {
+      const drag = this.drag;
+      if (drag?.canvas !== c || !drag.rectangle?.point) return;
+      drag.rectangle.box = rectangleBounds({ ...drag.rectangle.point, shiftKey }, drag);
+      this.paintPane(pane, index);
     };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
@@ -6627,6 +6640,7 @@ class Workspace {
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.rectangle) {
+        this.drag.rectangle.point = { offsetX: e.offsetX, offsetY: e.offsetY };
         this.drag.rectangle.box = rectangleBounds(e, this.drag);
         return this.paintPane(pane, index);
       }
@@ -6808,6 +6822,7 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
+      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -6883,6 +6898,7 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
+      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.key === "Escape" && !e.isComposing && this.rectangleTool) {
         e.preventDefault();

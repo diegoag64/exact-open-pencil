@@ -225,9 +225,10 @@ extension Board {
               timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
               charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
           }
-          @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+          @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat,
+                                  _ modifiers: NSEvent.ModifierFlags = []) {
             let point = singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
-            let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+            let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: modifiers,
               timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
               clickCount: 1, pressure: 1)!
             if type == .leftMouseDown { mouseDown(with: event) }
@@ -293,6 +294,51 @@ extension Board {
           pointer(.leftMouseUp, 350, 220)
           try await settle()
           try check(204, 11)
+
+          @MainActor func checkNewRectangle(_ expected: [CGFloat], _ revision: Int) throws {
+            guard let state, let selected = state.selected, selected.id != row.id,
+                  state.rows.map(\.id) == created.rows.map(\.id) + [selected.id],
+                  state.revision == revision, state.undo == "Create rectangle" else {
+              throw Failure("Expected one new rectangle at revision \(revision)")
+            }
+            let actual = [selected.x, selected.y, selected.width, selected.height]
+            guard actual == expected else { throw Failure("Rectangle bounds: expected \(expected), got \(actual)") }
+          }
+          @MainActor func shift(_ held: Bool) throws {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: held)
+              else { throw Failure("Could not construct Shift event") }
+            event.type = .flagsChanged
+            event.flags = held ? .maskShift : []
+            guard let flags = NSEvent(cgEvent: event) else { throw Failure("Could not bridge Shift event") }
+            flagsChanged(with: flags)
+          }
+          key(15, "r")
+          pointer(.leftMouseDown, 245, 166)
+          pointer(.leftMouseDragged, 180, 212)
+          let unconstrained = CGRect(x: 180, y: 166, width: 65, height: 46)
+          let square = CGRect(x: 180, y: 166, width: 65, height: 65)
+          guard rectangleDraw?.box == unconstrained else { throw Failure("Unconstrained rectangle draft") }
+          try shift(true)
+          let constrained = rectangleDraw?.box
+          try shift(false)
+          guard rectangleDraw?.box == unconstrained else { throw Failure("Shift up did not restore the draft") }
+          try shift(true)
+          guard state?.revision == 11 else { throw Failure("Shift draft committed before release") }
+          pointer(.leftMouseUp, 180, 212, .shift)
+          try await settle()
+          try checkNewRectangle([180, 166, 65, 65], 12)
+          guard constrained == square else { throw Failure("Shift down did not constrain the draft") }
+          history("undo")
+          try await settle()
+          guard state?.rows.map(\.id) == created.rows.map(\.id), state?.revision == 13
+            else { throw Failure("Square creation undo") }
+          key(15, "r")
+          pointer(.leftMouseDown, 180.4, 120.4)
+          pointer(.leftMouseDragged, 245.2, 166)
+          pointer(.leftMouseUp, 245.2, 166)
+          try await settle()
+          try checkNewRectangle([180, 120, 65, 46], 14)
+          print("Passed background Shift constraint, undo, and pixel snapping")
           print("Passed background rectangle authoring")
           return
         }
