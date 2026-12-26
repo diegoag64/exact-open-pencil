@@ -315,4 +315,6 @@
 
 [Keep a sticky note under its saved Wave](../evidence/0205.md#keep-a-sticky-note-under-its-saved-wave) checks top-level note movement and the transparent FIG layer.
 
+[Hit a stroked sticky by its padded box](../evidence/0205.md#hit-a-stroked-sticky-by-its-padded-box) checks that the painted stroke beyond the hit padding leaves the layer behind it selectable.
+
 [Apply the saved opacity scale on ordinary layers](../evidence/0205.md#apply-the-saved-opacity-scale-on-ordinary-layers) checks mode selection, expressions and clamping.
