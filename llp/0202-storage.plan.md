@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `src/app/document/autosave`, `src/app/document/recovery`, `src/app/document/io/watch`, `src/app/storage`, `desktop/src/files`, `tests/e2e/autosave.spec.ts`, `tests/e2e/recovery.spec.ts`, `tests/e2e/storage`
 **Related:** LLP 0200, LLP 0201
-**Governs:** `engine/storage.mjs`, `engine/storage-file.mjs`, `tools/storage.py`, `tools/storage/suite.mjs`, `evidence/0202.md`
+**Governs:** `engine/storage.mjs`, `engine/storage-file.mjs`, `engine/autosave.mjs`, `tools/storage.py`, `tools/storage/suite.mjs`, `evidence/0202.md`
 
 ## Properties
 
@@ -29,7 +29,14 @@ The engine slice covers explicit new/open/save actions, drafts, recent-file
 metadata, and staged, journaled writes through local providers. It does not
 change the workspace UI.
 
-Next open step: connect the storage boundary to browser and macOS hosts. Cover
-IndexedDB lifecycle and eviction, host-granted paths, drop/download and recent
-restoration, then add autosave, close prompts and conflict choices. Repeat the
-interruption and revision races through the shipped hosts for Step 3.
+[Step 2 autosave and recovery controller](../evidence/0202.md#step-2): debounce
+committed edits into local drafts without acknowledging a save. Serialize draft
+and explicit saves, keep close failures actionable, and expose explicit Save As,
+Reload and Overwrite choices. This is a host-independent slice, not a change to
+the browser or macOS workspace.
+
+Next open step: wire the controller to the browser workspace with an IndexedDB
+draft provider and the real FIG snapshot writer. Exercise close and reload
+through a browser restart before adding macOS scoped files, drop/download and
+recent restoration. Repeat the interruption and revision races through the
+shipped hosts for Step 3.
