@@ -1,4 +1,4 @@
-import { headReader, loadInstalledFace, readInstalledFaces } from "@open-pencil/core/text";
+import { fontManager, installedFamilies, headReader, loadInstalledFace, readInstalledFaces } from "@open-pencil/core/text";
 import { normalizeFontFamily } from "@open-pencil/scene-graph/font-style";
 
 // The Mac host lists font files and reads their bytes. Core reads the names and
@@ -6,6 +6,22 @@ import { normalizeFontFamily } from "@open-pencil/scene-graph/font-style";
 // tried again the next time a font is needed, up to three times.
 const known = new Map(), tries = new Map(), absent = new Set();
 let every;
+const catalog = new Map(), refreshed = new Set();
+
+// Publish the same names Core reads from the files the host already
+// listed. A targeted lookup must not trigger an all-font scan.
+function rememberFamilies(faces) {
+  let changed = false;
+  for (const entry of installedFamilies(faces.filter(face => face.drawable))) {
+    const prior = catalog.get(entry.family);
+    if (!refreshed.has(entry.family) || !prior || prior.faces.length < entry.faces.length) {
+      refreshed.add(entry.family);
+      catalog.set(entry.family, entry);
+      changed = true;
+    }
+  }
+  if (changed) fontManager.setHostFontCatalog([...catalog.values()]);
+}
 
 async function list(family) {
   const response = await fetch("fonts" + (family === undefined ? "" : "?family=" + encodeURIComponent(family)));
@@ -48,6 +64,7 @@ async function filesFaces(files) {
 
 function everyFace() {
   every ??= list().then(filesFaces).then(found => {
+    rememberFamilies(found.faces);
     if (found.again) every = undefined;
     return found;
   }, error => { every = undefined; throw error; });
@@ -61,7 +78,9 @@ async function data({ file, face }) {
 // List the fonts again, in case one was installed since.
 export function forgetInstalledFonts() {
   every = undefined;
-  for (const found of [known, tries, absent]) found.clear();
+  // Core keeps already loaded fonts. Preserve their menus until the next
+  // lookup replaces the metadata, even if that lookup finds fewer faces.
+  for (const found of [known, tries, absent, refreshed]) found.clear();
 }
 
 export async function loadInstalledFont(family, style = "Regular") {
@@ -69,6 +88,7 @@ export async function loadInstalledFont(family, style = "Regular") {
   if (absent.has(key)) return null;
   const names = [...new Set([family, normalizeFontFamily(family)])];
   const listed = await filesFaces((await Promise.all(names.map(list))).flat());
+  rememberFamilies(listed.faces);
   const font = await loadInstalledFace(listed.faces, family, style, data);
   if (font) return font;
   // A font can name itself apart from the family macOS lists it under.

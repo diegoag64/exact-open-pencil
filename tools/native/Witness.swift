@@ -2506,6 +2506,9 @@ extension Board {
           guard !caseMenu.isHidden, caseMenu.isEnabled, caseMenu.indexOfSelectedItem == 4,
                 caseMenu.item(at: 4)?.isEnabled == true, caseMenu.item(at: 5)?.isEnabled == true
             else { throw Failure("Supported small caps") }
+          guard state?.fontFamily == "Small Caps Test", fontFaceMenu.itemTitles == ["Regular"]
+            else { throw Failure("Installed faces: \(fontFaceMenu.itemTitles)") }
+          print("installed font names passed")
           caseMenu.selectItem(at: 5)
           _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
           try await settle()

@@ -985,6 +985,7 @@ def verify_small_caps(product, work):
         (menu / "welcome.done").touch()
         shutil.copy(work / "overlap-mac-small-caps.fig", menu / "gold-preview.fig")
         result = launch(clone, menu, "small-caps-menu", "wait:4000", "light")
+        assert "installed font names passed" in result, result
         assert "small caps menu passed" in result, result
     for picture in ("direct", "roots"):
         shown = page_reader(target, picture)
