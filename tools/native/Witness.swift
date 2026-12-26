@@ -1487,7 +1487,17 @@ extension Board {
           guard !underlineMenu.isHidden, !skipInk.isHidden, !skipInk.acceptsFirstResponder,
                 !underlineMenu.acceptsFirstResponder, !skipInk.frame.intersects(notice.frame),
                 underlineMenu.itemTitles == ["Solid", "Dotted", "Wavy"], skipInk.title == "Skip ink",
+                underlineLabel.frame.width == 172, underlineMenu.frame.width == 172,
+                underlineLabel.frame.maxY <= underlineMenu.frame.minY,
                 underlineMenu.indexOfSelectedItem == 0, skipInk.state == .on else { throw Failure("Underline options") }
+          let underlineLabels = [underlineLabel.stringValue] + underlineMenu.itemTitles + [skipInk.title]
+          configureUnderline(Array(underlineLabels.dropLast()) + ["Обходить выносные элементы"])
+          layoutSubtreeIfNeeded()
+          guard skipInk.frame.height > 22, skipInk.frame.maxY < colorLabel.frame.minY,
+                skipInk.toolTip == skipInk.title, skipInk.accessibilityLabel() == skipInk.title
+            else { throw Failure("Wrapped Skip ink") }
+          configureUnderline(underlineLabels)
+          layoutSubtreeIfNeeded()
           underlineMenu.selectItem(at: 2)
           _ = underlineMenu.sendAction(underlineMenu.action, to: underlineMenu.target)
           try await checkRange(8, 2, "TITLE")
@@ -1834,6 +1844,20 @@ extension Board {
           guard measuringLabel, !colorHex.isEnabled else { throw Failure("Hex enabled during range measurement") }
           colorHex.mouseDown(with: press)
           guard colorHex.currentEditor() == nil, window.firstResponder === self else { throw Failure("Hex took pending range") }
+          let requesting = requestingText
+          let inspectorPoint = convert(CGPoint(x: inspectorScroll.frame.midX, y: inspectorScroll.frame.midY), to: nil)
+          for count in 1...2 {
+            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: inspectorPoint, modifierFlags: [],
+              timestamp: press.timestamp, windowNumber: window.windowNumber, context: nil,
+              eventNumber: count, clickCount: count, pressure: 1)!
+            for control in [alignButtons[0], boxMenus[0]] as [NSControl] {
+              guard !control.isEnabled else { throw Failure("Inspector enabled during measurement") }
+              control.mouseDown(with: click)
+            }
+            mouseDown(with: click)
+            guard requestingText == requesting, window.firstResponder === self
+              else { throw Failure("Inspector press took pending range") }
+          }
           try await checkRange(46, 2, "TITLE")
           print("native pending hex press ignored")
           try enterHex("0f0", cancel: true)
@@ -1862,12 +1886,22 @@ extension Board {
           guard channels.map({ $0.stringValue }) == ["255", "0", "0", "100"],
                 channels[2].toolTip == "Blue" else { throw Failure("Channel values") }
           let savedSize = inspectorScroll.frame.size
-          for height: CGFloat in [582, 740, 768] {
+          for height: CGFloat in [480, 582, 600, 740, 768] {
             inspectorScroll.setFrameSize(NSSize(width: savedSize.width, height: height - inspectorScroll.frame.minY))
-            channels[3].scrollToVisible(channels[3].bounds)
-            guard inspectorContent.visibleRect.contains(channels[3].frame) else { throw Failure("Channel scroll reach") }
+            for channel in channels {
+              channel.scrollToVisible(channel.bounds)
+              guard inspectorContent.visibleRect.contains(channel.frame) else { throw Failure("Channel scroll reach") }
+            }
             fontFamilyMenu.scrollToVisible(fontFamilyMenu.bounds)
             guard inspectorContent.visibleRect.contains(fontFamilyMenu.frame) else { throw Failure("Family scroll reach") }
+            guard window.makeFirstResponder(channels[2]), let blueEditor = channels[2].currentEditor()
+              else { throw Failure("Channel focus") }
+            blueEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+            guard let alphaEditor = channels[3].currentEditor(), inspectorContent.visibleRect.contains(channels[3].frame)
+              else { throw Failure("Channel Tab reveal") }
+            alphaEditor.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+            guard channels[2].currentEditor() != nil, inspectorContent.visibleRect.contains(channels[2].frame),
+                  window.makeFirstResponder(self) else { throw Failure("Channel Backtab reveal") }
           }
           inspectorScroll.setFrameSize(savedSize)
           print("native inspector scroll passed")
@@ -2104,6 +2138,9 @@ extension Board {
           guard alignButtons[2].state == .on, alignButtons[4].state == .on else { throw Failure("Undo alignment") }
           print("native box alignment passed")
           guard boxMenus[0].titleOfSelectedItem == "Auto", boxMenus[1].titleOfSelectedItem == "Standard",
+                boxMenus[0].toolTip == "Direction: Auto", boxMenus[1].toolTip == "Vertical trim: Standard",
+                boxLabels.map({ $0.stringValue }) == ["Direction", "Vertical trim"],
+                zip(boxLabels, boxMenus).allSatisfy({ $0.frame.maxY <= $1.frame.minY && $1.frame.width == 172 }),
                 !boxMenus[0].frame.intersects(boxMenus[1].frame), !boxMenus[0].frame.intersects(alignButtons[0].frame)
             else { throw Failure("Box options") }
           openLabel(id, in: state?.activePane ?? 0)
@@ -2836,6 +2873,48 @@ extension Board {
           try await check(11, "")
           history("undo")
           try await check(12, "https://one.invalid")
+
+          let invalid = "not a destination"
+          @MainActor func blurInvalidLink() throws {
+            try type(invalid, into: linkField)
+            guard window.makeFirstResponder(self) else { throw Failure("Invalid Link blur") }
+          }
+          try type("23", into: yField)
+          try blurInvalidLink()
+          guard busy, state?.revision == 12, linkField.textColor == .systemRed else {
+            throw Failure("Expected invalid Link draft before position reply")
+          }
+          try await settle()
+          guard state?.revision == 13, state?.selected?.y == 23,
+                state?.textLink?.value == "https://one.invalid", linkField.currentEditor() == nil else {
+            throw Failure("Expected position reply without a link mutation")
+          }
+          guard linkField.stringValue == invalid, linkField.textColor == .systemRed else {
+            throw Failure("Position reply discarded invalid Link draft")
+          }
+          guard window.makeFirstResponder(linkField), let draftEditor = linkField.currentEditor() as? NSTextView,
+                draftEditor.string == invalid else { throw Failure("Expected draft for Escape") }
+          draftEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+          try await check(13, "https://one.invalid")
+          guard linkField.textColor == .labelColor else { throw Failure("Escape left invalid Link color") }
+
+          try blurInvalidLink()
+          try type("corrected.invalid", into: linkField)
+          window.makeFirstResponder(self)
+          try await check(14, "https://corrected.invalid")
+          guard linkField.textColor == .labelColor else { throw Failure("Correction left invalid Link color") }
+
+          try blurInvalidLink()
+          afterInspector { [weak self] in self?.apply(["kind": "select", "ids": [rows[2].id]]) }
+          try await settle()
+          guard state?.textTarget == rows[2].id, linkField.stringValue.isEmpty,
+                linkField.textColor == .labelColor else { throw Failure("New layer inherited invalid Link draft") }
+          apply(["kind": "select", "ids": [id]])
+          try await check(14, "https://corrected.invalid")
+          try blurInvalidLink()
+          unlink.performClick(nil)
+          try await check(15, "")
+          guard linkField.textColor == .labelColor else { throw Failure("Remove left invalid Link color") }
           print("link inspector passed")
           return
         }

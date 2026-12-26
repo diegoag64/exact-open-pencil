@@ -16343,19 +16343,19 @@ async function labelLinkRedraw(browser, engine) {
   }, { install });
 }
 
-async function holdLinkDraft(tab) {
-  await tab.evaluate(() => {
+async function holdLinkDraft(tab, op = "draftText") {
+  await tab.evaluate(op => {
     delete window.releaseLink;
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function(message, ...args) {
-      if (message.op !== "draftText") return post.call(this, message, ...args);
+      if (message.op !== op) return post.call(this, message, ...args);
       Worker.prototype.postMessage = post;
       window.releaseLink = () => post.call(this, message, ...args);
     };
-  });
+  }, op);
 }
 
-async function labelNodeLink(browser, engine) {
+async function labelNodeLink(browser, engine, op, command) {
   await withPaintFixture(browser, engine, "node-link", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
@@ -16380,6 +16380,30 @@ async function labelNodeLink(browser, engine) {
     await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
     await canvas.dblclick({ position });
     await input.waitFor();
+    if (op) {
+      await tab.keyboard.press("ArrowLeft");
+      await tab.keyboard.press("ArrowRight");
+      assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 1]);
+      await holdLinkDraft(tab, op);
+      if (op === "draftMove") await tab.keyboard.press("Shift+End");
+      else await canvas.click({ position: { x: position.x + 230, y: position.y }, modifiers: ["Shift"] });
+      await tab.waitForFunction(() => !!window.releaseLink);
+      await tab.keyboard.press("ControlOrMeta+k");
+      await field.and(tab.locator(":focus")).waitFor();
+      await tab.keyboard.insertText("blocked.invalid");
+      await tab.keyboard.press(command === "Save" ? "ControlOrMeta+s" : "ControlOrMeta+t");
+      await tab.evaluate(() => window.releaseLink());
+      if (command === "Save") {
+        await tab.locator('[data-revision="1"][data-saved="1"][data-dirty="false"][aria-busy="false"]').waitFor();
+        await input.waitFor();
+      } else {
+        await tab.getByTestId("home-new-design").waitFor();
+        assert.equal(await input.count(), 0);
+      }
+      await check(true);
+      console.log(engine, command, "after delayed", op, "retains layer link");
+      return;
+    }
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
       await tab.keyboard.press(key);
     for (const key of ["Enter", "ControlOrMeta+s"]) {
@@ -16506,6 +16530,87 @@ async function labelRangeLink(browser, engine) {
     await check(11, ["https://open.invalid", "", "", "", "", "", ""]);
     console.log(engine, "Mod+K across runs, window blur, focus, caret, Save, remove, undo typing and Open");
   }, { persistent: true });
+}
+
+async function labelRangeLinkClick(browser, engine, other, savePending) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const { x, y } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 10, y: f + 30 };
+    });
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.dblclick({ position: { x: x + 30, y } });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "ControlOrMeta+k"])
+      await tab.keyboard.press(key);
+    await tab.locator('[data-property="text-link"]:focus').fill("click.invalid");
+    const position = other ? { x: x + 1, y: y + 90 } : { x: x + 260, y };
+    if (savePending) {
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.intent?.toggle !== "link") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.releaseLink = () => post.call(this, message, ...args);
+        };
+      });
+      await canvas.click({ position });
+      await tab.waitForFunction(() => !!window.releaseLink);
+      await tab.keyboard.type("G");
+      if (savePending === "toolbar") await tab.getByTestId("save").click();
+      else await tab.keyboard.press("ControlOrMeta+s");
+      await tab.evaluate(() => window.releaseLink());
+      await tab.locator('[data-saved][data-dirty="false"][aria-busy="false"]').waitFor();
+      const readLabels = worker => worker.evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [first, second] = graph.getChildren(graph.getPages()[0].id).slice(1);
+        return [first.styleRuns.find(r => r.style.hyperlink)?.style.hyperlink.value, second.text];
+      });
+      const expected = ["https://click.invalid", "G1️⃣ Step"];
+      assert.deepEqual(await readLabels(tab.workers()[0]), expected);
+      const downloading = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const path = capture + "/" + engine + "-link-switch-save.fig";
+      await (await downloading).saveAs(path);
+      const reopening = tab.waitForEvent("filechooser");
+      await tab.getByTestId("open").click();
+      await (await reopening).setFiles(path);
+      await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await readLabels(tab.workers().at(-1)), expected);
+      console.log(engine, "Save includes the link and pending destination typing");
+      return;
+    }
+    await canvas.click({ position });
+    const before = other ? "1️⃣ Step" : "AB test";
+    const caret = other ? 0 : before.length;
+    await input.waitFor();
+    await tab.waitForFunction(({ el, before, caret }) =>
+      el.value === before && el.selectionStart === caret && el.selectionEnd === caret,
+    { el: await input.elementHandle(), before, caret });
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [first, second] = graph.getChildren(graph.getPages()[0].id).slice(1);
+      return [first.text, second.text, first.styleRuns.filter(r => r.style.hyperlink)
+        .map(r => [r.start, r.length, r.style.hyperlink.value])];
+    });
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    await idle(1);
+    const linked = await content();
+    assert.deepEqual(linked, ["AB test", "1️⃣ Step", [[1, 2, "https://click.invalid"]]]);
+    await tab.keyboard.type("X");
+    assert.equal(await input.inputValue(), other ? "X1️⃣ Step" : "AB testX");
+    await tab.keyboard.press("Escape");
+    await idle(2);
+    assert.deepEqual(await content(), other ? ["AB test", "X1️⃣ Step", linked[2]] : ["AB testX", "1️⃣ Step", linked[2]]);
+    if (other) await tab.screenshot({ path: capture + "/" + engine + "-link-click.png" });
+    await tab.getByTestId("undo").click();
+    await idle(3);
+    assert.deepEqual(await content(), linked);
+    await tab.getByTestId("undo").click();
+    await idle(4);
+    assert.deepEqual(await content(), ["AB test", "1️⃣ Step", []]);
+    console.log(engine, "range link click places caret in", other ? "another label" : "the same label", "with separate Undo");
+  }, { persistent: !!savePending });
 }
 
 async function labelLinkField(browser, engine) {
@@ -16770,6 +16875,246 @@ async function labelFormatKeys(browser, engine) {
   }, { persistent: true });
 }
 
+async function withPendingLabelUndo(browser, engine, check) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await input.press("ArrowLeft");
+    await input.evaluate(el => el.select());
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle !== "underline") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseFormat = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.press("ControlOrMeta+u");
+    await tab.waitForFunction(() => !!window.releaseFormat);
+    await tab.keyboard.press("ControlOrMeta+z");
+    const text = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const node = graph.getChildren(graph.getPages()[0].id)[1];
+      const first = node.styleRuns.find(run => run.start === 0)?.style;
+      return { text: node.text, italic: first?.italic ?? node.italic,
+        textDecoration: first?.textDecoration ?? node.textDecoration };
+    });
+    await check({ canvas, tab, input, position, text });
+  });
+}
+
+async function labelRedoPendingFormat(browser, engine) {
+  await withPendingLabelUndo(browser, engine, async ({ tab, text }) => {
+    const idle = tab.locator('[data-revision][aria-busy="false"]');
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseFormat());
+    await idle.waitFor();
+    assert.deepEqual(await text(), { text: "AB test", italic: false, textDecoration: "NONE" });
+    const revision = Number(await idle.getAttribute("data-revision"));
+    await tab.getByTestId("redo").click();
+    await tab.locator(`[data-revision="${revision + 1}"][aria-busy="false"]`).waitFor();
+    assert.deepEqual(await text(), { text: "AB test", italic: true, textDecoration: "NONE" });
+    console.log(engine, "Redo restores the shortcut entered between queued Undos");
+  });
+}
+
+async function labelTripleClickPendingUndo(browser, engine) {
+  await withPendingLabelUndo(browser, engine, async ({ canvas, tab, input, position, text }) => {
+    await canvas.click({ position, clickCount: 3 });
+    await tab.keyboard.type("New");
+    await tab.evaluate(() => window.releaseFormat());
+    await tab.waitForFunction(el => el.value !== "AB test", await input.elementHandle());
+    assert.equal(await input.inputValue(), "New");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await text(), { text: "New", italic: false, textDecoration: "NONE" });
+    console.log(engine, "triple-click while Undo is pending replaces the entire label");
+  });
+}
+
+async function labelQueuedTypingUndo(browser, engine, typeAfterUndo = false, selectLast = false, noChange = false) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    await canvas.click({ position: await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    }) });
+    await tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]').waitFor();
+    await canvas.press("Enter");
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await input.press("ArrowLeft");
+    await input.evaluate(el => el.select());
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 7]);
+    await tab.evaluate(noChange => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (noChange && message.intent?.toggle === "italic") {
+          Worker.prototype.postMessage = post;
+          message.intent.toggle = "outdent";
+        }
+        if (message.intent?.toggle !== "underline") return post.call(this, message, ...args);
+        if (!noChange) Worker.prototype.postMessage = post;
+        window.releaseFormat = () => post.call(this, message, ...args);
+      };
+    }, noChange);
+    await tab.keyboard.press("ControlOrMeta+u");
+    await tab.waitForFunction(() => !!window.releaseFormat);
+    await tab.keyboard.type("X");
+    for (const key of ["ControlOrMeta+i", "ControlOrMeta+z"]) await tab.keyboard.press(key);
+    if (!noChange) await tab.keyboard.press("ControlOrMeta+z");
+    if (typeAfterUndo) {
+      if (selectLast) await tab.keyboard.press("Shift+ArrowLeft");
+      await tab.keyboard.type("Z");
+      await tab.keyboard.press("Escape");
+    }
+    await tab.evaluate(() => window.releaseFormat());
+    if (typeAfterUndo) await input.waitFor({ state: "detached" });
+    const settled = tab.locator('[data-revision][aria-busy="false"]');
+    await settled.waitFor();
+    const content = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const node = graph.getChildren(graph.getPages()[0].id)[1];
+      return [node.text, node.italic, Array.from(node.text, (_, i) => {
+        const style = node.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style;
+        return style?.textDecoration ?? node.textDecoration;
+      })];
+    });
+    const expected = selectLast ? "AB tesZ" : typeAfterUndo ? "AB testZ" : "AB test";
+    assert.deepEqual(content, [expected, false, Array(expected.length).fill("UNDERLINE")]);
+    assert.equal(await settled.getAttribute("data-revision"), noChange ? "4" : typeAfterUndo ? "6" : "5");
+    await tab.screenshot({ path: capture + "/" + engine + "-queued-typing-undo.png" });
+    console.log(engine, selectLast ? "Shift+Left after queued Undo replaces only the restored last character" :
+      typeAfterUndo ? "typing after two queued Undos builds on restored text" :
+      "two queued Undos restore underlined AB test");
+  });
+}
+
+async function labelMoveDuringFormatUndo(browser, engine, command) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    await canvas.dblclick({ position: await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    }) });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.press("ArrowLeft");
+    await input.evaluate(el => el.select());
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const { text, styleRuns } = graph.getChildren(graph.getPages()[0].id)[1];
+      return { text, styleRuns };
+    });
+    const original = await content();
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle === "italic") {
+          window.releaseItalic = () => post.call(this, message, ...args);
+          return;
+        }
+        if (message.intent?.kind !== "undo") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseUndo = () => post.call(this, message, ...args);
+      };
+    });
+    await tab.keyboard.type("X");
+    await input.evaluate(el => el.select());
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.waitForFunction(() => !!window.releaseItalic);
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseItalic());
+    await tab.waitForFunction(() => !!window.releaseUndo);
+    await tab.keyboard.press("ArrowLeft");
+    await tab.keyboard.press(command === "Cut" ? "ControlOrMeta+x" : "ControlOrMeta+z");
+    if (command === "Cut") assert.equal(await input.inputValue(), "X");
+    await tab.evaluate(() => window.releaseUndo());
+    const settled = tab.locator('[data-revision][aria-busy="false"]');
+    await settled.waitFor();
+    if (command === "Cut") {
+      assert.equal((await content()).text, "X");
+      assert.equal(await settled.getAttribute("data-revision"), "3");
+    } else {
+      assert.deepEqual(await content(), original);
+      assert.equal(await settled.getAttribute("data-revision"), "4");
+    }
+    console.log(engine, command, "after moving the caret during a formatting-only Undo");
+  });
+}
+
+async function labelEscapeFormatUndo(browser, engine, noChange = false, typing = false, twice = false) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const revision = () => tab.locator('[data-revision][aria-busy="false"]');
+    await canvas.click({ position: await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    }) });
+    const x = tab.getByRole("spinbutton", { name: "X", exact: true });
+    await x.fill("11");
+    await x.press("Enter");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await canvas.press("Enter");
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const { x, text, fontWeight, styleRuns } = graph.getChildren(graph.getPages()[0].id)[1];
+      return { x, text, fontWeight, styleRuns };
+    });
+    const original = await content();
+    await tab.evaluate(noChange => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle !== "bold") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        const reply = this.onmessage;
+        this.onmessage = event => {
+          if (!event.data.result) return reply.call(this, event);
+          this.onmessage = reply;
+          window.releaseFormat = () => reply.call(this, event);
+        };
+        // Outdenting plain text produces a successful reply without an edit.
+        if (noChange) message.intent.toggle = "outdent";
+        return post.call(this, message, ...args);
+      };
+    }, noChange);
+    await tab.keyboard.press("ControlOrMeta+b");
+    await tab.waitForFunction(() => !!window.releaseFormat);
+    const formatted = typing ? await content() : original;
+    if (typing) {
+      assert.notDeepEqual(formatted, original);
+      await tab.keyboard.type("Z");
+    }
+    await tab.keyboard.press("Escape");
+    assert(await canvas.evaluate(el => el === el.getRootNode().activeElement));
+    await tab.keyboard.press("ControlOrMeta+z");
+    if (twice) await tab.keyboard.press("ControlOrMeta+z");
+    await tab.evaluate(() => window.releaseFormat());
+    await revision().waitFor();
+    assert.deepEqual(await content(), twice ? original : formatted);
+    assert.equal(await revision().getAttribute("data-revision"), twice ? "5" : noChange ? "1" : typing ? "4" : "3");
+    await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    if (twice) {
+      await tab.getByTestId("redo").click();
+      await tab.locator('[data-revision="6"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await content(), formatted);
+    }
+    if (typing) {
+      await tab.getByTestId("redo").click();
+      await tab.locator(`[data-revision="${twice ? 7 : 5}"][aria-busy="false"]`).waitFor();
+      assert.equal((await content()).text, "Z");
+    }
+    if (!noChange) await tab.screenshot({ path: capture + "/" + engine + "-escape-format-undo.png" });
+    console.log(engine, twice ? "two Undos after Escape reverse typing and pending Bold" :
+      typing ? "Undo after Escape reverses typing before pending Bold" :
+      noChange ? "Undo after Escape preserves an unrelated move on a no-op" : "Undo after Escape removes pending Bold");
+  });
+}
+
 async function styledLabelKeys(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -17031,20 +17376,98 @@ async function switchLabelAtPoint(browser, engine) {
     await tab.keyboard.press("ControlOrMeta+s");
     await canvas.click({ position: { x: x + 100, y: y + 59 } });
     await tab.evaluate(() => window.resumeSwitch());
-    await tab.locator('[data-revision="13"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="14"][data-dirty="false"][aria-busy="false"]').waitFor();
     await tab.locator("textarea.label-input").waitFor({ state: "detached" });
     await holdSwitch("Sixth");
     await canvas.click({ position: { x: x + 300, y: y + 90 } });
     await tab.evaluate(() => window.resumeSwitch());
-    await at("GGo 1️⃣ Step", "GGo 1️⃣ Step".length);
+    await at("GGGo 1️⃣ Step", "GGGo 1️⃣ Step".length);
     await tab.keyboard.press("Escape");
     await holdSwitch("Seventh");
     await canvas.click({ position: { x: x + 90, y: y + 90 }, clickCount: 3 });
     await tab.evaluate(() => window.resumeSwitch());
     await input.waitFor();
     await tab.waitForFunction(el => el.selectionStart === 0 && el.selectionEnd === el.value.length &&
-      el.value === "GGo 1️⃣ Step", await input.elementHandle());
+      el.value === "GGGo 1️⃣ Step", await input.elementHandle());
     console.log(engine, "switch at clicked caret, double-click word, Undo and Save during switch");
+  }, { persistent: true });
+}
+
+async function leavePendingLabelSwitch(browser, engine, target) {
+  await withPaintFixture(browser, engine, "runs", async (canvases, tab) => {
+    if (target === "pane") {
+      await tab.getByTestId("view-menu").click();
+      await tab.getByTestId("split-right").click();
+      await canvases.nth(1).waitFor();
+    }
+    const canvas = target === "pane" ? tab.locator("section.current canvas[tabindex]:visible") : canvases;
+    const { x, y } = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 10, y: f + 30 };
+    });
+    await canvas.dblclick({ position: { x: x + 30, y } });
+    const input = tab.locator("textarea.label-input");
+    await tab.locator("textarea.label-input:focus").waitFor();
+    await tab.keyboard.type("First");
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.kind !== "replaceText") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseSwitch = () => post.call(this, message, ...args);
+      };
+    });
+    await canvas.click({ position: { x: x + 1, y: y + 90 } });
+    await tab.waitForFunction(() => !!window.releaseSwitch);
+    await tab.keyboard.type("G");
+    await tab.keyboard.press("ControlOrMeta+s");
+    let focused = canvas;
+    if (target === "pane") {
+      const other = tab.locator("section:not(.current) canvas[tabindex]:visible");
+      focused = canvases.nth(await canvases.first().evaluate(c => c.matches("section.current canvas") ? 1 : 0));
+      await other.click({ position: { x: 70, y: 70 } });
+    } else if (target === "toolbar") {
+      focused = tab.getByTestId("view-menu");
+      await focused.focus();
+    } else {
+      await canvas.click({ position: { x: x + 100, y: y + 59 } });
+    }
+    await tab.evaluate(() => {
+      window.reopenedEditor = false;
+      document.addEventListener("focusin", e => {
+        if (e.composedPath()[0].matches("textarea.label-input")) window.reopenedEditor = true;
+      });
+      window.releaseSwitch();
+    });
+    if (target === "pane")
+      await tab.waitForFunction(c => c.matches("section.current canvas"), await focused.elementHandle());
+    const settled = tab.locator('[data-saved][data-dirty="false"][aria-busy="false"]');
+    await settled.waitFor();
+    await input.waitFor({ state: "detached" });
+    assert(await focused.evaluate(el => el === el.getRootNode().activeElement));
+    assert.equal(await tab.evaluate(() => window.reopenedEditor), false);
+    const readLabels = worker => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id).slice(1).map(n => n.text);
+    });
+    const expected = ["First", "G1️⃣ Step"];
+    assert.deepEqual(await readLabels(tab.workers()[0]), expected);
+    await tab.screenshot({ path: capture + "/" + engine + "-switch-" + target + ".png" });
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const path = capture + "/" + engine + "-switch-" + target + ".fig";
+    await (await pending).saveAs(path);
+    if (target !== "pane") {
+      await tab.getByTestId("undo").click();
+      await tab.locator('[data-revision="3"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await readLabels(tab.workers()[0]), ["First", "1️⃣ Step"]);
+    }
+    const reopening = tab.waitForEvent("filechooser");
+    await tab.getByTestId("open").click();
+    await (await reopening).setFiles(path);
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await readLabels(tab.workers().at(-1)), expected);
+    console.log(engine, "preserved queued label edit and saved copy after leaving for", target);
   }, { persistent: true });
 }
 
@@ -22250,12 +22673,24 @@ async function labelBoxOptions(browser, engine) {
     await tab.keyboard.press("ControlOrMeta+z");
     await input.evaluate(el => el.setSelectionRange(1, 2, "forward"));
     await tab.keyboard.press("Shift+ArrowLeft");
-    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3],
-      "queued Undo must not cross the typing commit and reverse RTL");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2],
+      "the caret must wait for queued Undo to restore the text");
+    await tab.keyboard.type("Z");
+    await tab.keyboard.press("Escape");
     await tab.evaluate(() => window.directionReply());
     await tab.waitForFunction(() => !!window.undoReply);
+    await tab.evaluate(() => {
+      const reply = window.undoReply;
+      delete window.undoReply;
+      reply();
+    });
+    await tab.waitForFunction(() => !!window.undoReply);
     await tab.evaluate(() => window.undoReply());
-    await check(11, "RTL", "CAP_HEIGHT");
+    await check(13, "RTL", "CAP_HEIGHT");
+    assert.equal(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id)[1].text;
+    }), "AZtest", "movement on the restored text must still use RTL");
     console.log(engine, "direction, RTL range movement, cap height and Undo");
   });
 }
@@ -23664,10 +24099,32 @@ async function paintLostWave(browser, engine) {
 }
 
 async function paintPendingWave(browser, engine) {
+  const install = () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.shaderEvents = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          if (event.data?.progress?.phase === "drawing-shaders" || event.data?.procedural)
+            window.shaderEvents.push(event.data.progress?.phase ?? "render");
+          if (!event.data?.procedural?.input) return;
+          event.stopImmediatePropagation();
+          window.pendingWave = event.ports[0];
+          window.failPendingWave = () => this.dispatchEvent(new MessageEvent("message", {
+            data: { error: "Test page preparation failed" },
+          }));
+        });
+      }
+    };
+  };
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
-    if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped pending wave without GPU interface");
     const worker = tab.workers()[0];
     const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+    const board = tab.locator("[data-page][aria-busy]");
+    await tab.waitForTimeout(200);
+    assert.deepEqual(await tab.evaluate(() => window.shaderEvents), [], engine + " background shader work");
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " phase before page navigation");
     await canvas.press("PageDown");
     await tab.waitForFunction(() => !!window.pendingWave);
     // Like Core's delayed rasterizer, keep the drawing in progress
@@ -23677,6 +24134,10 @@ async function paintPendingWave(browser, engine) {
       [node.getAttribute("data-page"), node.getAttribute("aria-busy")]);
     console.log(engine, "pending wave", pending, pages);
     assert.deepEqual(pending, [pages[0], "true"], engine + " page settled before wave reply");
+    const phase = await board.getAttribute("data-phase");
+    console.log(engine, "pending wave phase", phase);
+    assert.equal(phase, "drawing-shaders", engine + " missing drawing-shaders phase");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-page-pending.png" });
     const reply = await tab.evaluate(() => {
       const surface = document.createElement("canvas");
       surface.width = 80;
@@ -23690,6 +24151,7 @@ async function paintPendingWave(browser, engine) {
       return [...bytes];
     });
     await tab.locator('[data-page="' + pages[1] + '"][data-dirty="false"][aria-busy="false"]').waitFor();
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " stale phase after navigation");
     const stored = await worker.evaluate(page => {
       const graph = self.viewportTestGraph();
       const card = graph.getChildren(page).find(node => node.effects.length);
@@ -23699,18 +24161,25 @@ async function paintPendingWave(browser, engine) {
     const samples = (await shaderSamples(canvas)).slice(0, 2);
     console.log(engine, "settled wave", stored.length, JSON.stringify(samples));
     assert.deepEqual(samples, Array(2).fill([0, 0, 255, 255]));
-  }, { install: () => {
-    window.Worker = class extends Worker {
-      constructor(...args) {
-        super(...args);
-        this.addEventListener("message", event => {
-          if (!event.data?.procedural?.input) return;
-          event.stopImmediatePropagation();
-          window.pendingWave = event.ports[0];
-        });
-      }
-    };
-  } });
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-page-settled.png" });
+
+    await tab.evaluate(() => { window.shaderEvents.length = 0; });
+    await canvas.press("PageUp");
+    await tab.locator('[data-page="' + pages[0] + '"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.shaderEvents), [], engine + " shader work on a plain page");
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " phase on a plain page");
+  }, { install });
+  await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
+    const board = tab.locator("[data-page][aria-busy]");
+    const start = await board.getAttribute("data-page");
+    await canvas.press("PageDown");
+    await tab.waitForFunction(() => !!window.pendingWave);
+    assert.equal(await board.getAttribute("data-phase"), "drawing-shaders");
+    await tab.evaluate(() => window.failPendingWave());
+    await tab.locator('[data-page="' + start + '"][aria-busy="false"]').waitFor();
+    assert.equal(await board.getAttribute("data-phase"), null, engine + " stale phase after request error");
+    console.log(engine, "failed page request cleared shader phase");
+  }, { install });
 }
 
 async function paintPathClip(browser, engine) {
@@ -25134,7 +25603,22 @@ async function paintOverlap(browser, engine) {
   await labelLinkRedraw(browser, engine);
   await labelRangeLink(browser, engine);
   await labelNodeLink(browser, engine);
+  for (const other of [false, true]) await labelRangeLinkClick(browser, engine, other);
+  for (const save of ["shortcut", "toolbar"]) await labelRangeLinkClick(browser, engine, true, save);
+  for (const op of ["draftMove", "draftPoint"])
+    for (const command of ["Save", "New Tab"]) await labelNodeLink(browser, engine, op, command);
   await labelFormatKeys(browser, engine);
+  await labelRedoPendingFormat(browser, engine);
+  await labelQueuedTypingUndo(browser, engine);
+  await labelQueuedTypingUndo(browser, engine, true);
+  await labelQueuedTypingUndo(browser, engine, true, true);
+  await labelQueuedTypingUndo(browser, engine, true, true, true);
+  await labelMoveDuringFormatUndo(browser, engine, "Cut");
+  await labelMoveDuringFormatUndo(browser, engine, "Undo");
+  await labelEscapeFormatUndo(browser, engine);
+  await labelEscapeFormatUndo(browser, engine, true);
+  await labelEscapeFormatUndo(browser, engine, false, true);
+  await labelEscapeFormatUndo(browser, engine, false, true, true);
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);
   await labelCheckBoxes(browser, engine);
@@ -25146,7 +25630,9 @@ async function paintOverlap(browser, engine) {
   await styledLabelKeys(browser, engine);
   await styledLabelPointer(browser, engine);
   await switchLabelAtPoint(browser, engine);
+  for (const target of ["canvas", "toolbar", "pane"]) await leavePendingLabelSwitch(browser, engine, target);
   await labelTripleClick(browser, engine);
+  await labelTripleClickPendingUndo(browser, engine);
   await labelWords(browser, engine);
   await labelClicks(browser, engine);
   await labelDeletion(browser, engine);
@@ -26680,18 +27166,21 @@ async function wideZoom() {
 }
 
 const paintOnly = process.argv[6] === "--paint";
-if (paintOnly || process.argv[6] === "--viewport") {
+const preparePageOnly = process.argv[6] === "--paint-prepare-page";
+if (paintOnly || preparePageOnly || process.argv[6] === "--viewport") {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (paintOnly) await paintOverlap(client, engine);
+        if (preparePageOnly) await paintPendingWave(client, engine);
+        else if (paintOnly) await paintOverlap(client, engine);
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        console.log(paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
+        console.log(preparePageOnly ? "Passed paint prepare-page" :
+          paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
-      if (!paintOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+      if (!paintOnly && !preparePageOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
       await wk.close();
     }

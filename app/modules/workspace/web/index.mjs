@@ -93,6 +93,9 @@ function splitLabelTyping({ input, preedit, point }, keepFocus = false) {
   input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 }
 
+const endsLabelInput = ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
+  "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"];
+
 function undoQueued(point, redo) {
   if (!point) return false;
   if (redo && point.redo?.length) {
@@ -107,14 +110,14 @@ function undoQueued(point, redo) {
     return point.edits.some(edit => edit.inputType || edit.toggle);
   }
   const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.history);
-  if (point.edits[last]?.history || point.edits[last]?.click?.check || (last < 0 && point.check)) {
-    // Defer history until we know whether the press was a tick.
+  const edit = point.edits[last];
+  if (edit?.history || (point.history && edit?.toggle) || edit?.click?.check || (last < 0 && point.check)) {
     point.edits.push({ history: "undo" });
     return true;
   }
-  if (last < 0) return false;
+  if (!edit) return false;
   let first = last;
-  const type = point.edits[last].inputType;
+  const type = edit.inputType;
   while (type && first && point.edits[first - 1].inputType === type) first--;
   (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
   return true;
@@ -2425,7 +2428,7 @@ class Workspace {
       this.paintPane(this.panes[index], index);
     }, 530);
   }
-  startLabelInput(canvas, id, result, rejected) {
+  startLabelInput(canvas, id, result, rejected, detached = false) {
     const input = document.createElement("textarea");
     input.className = "label-input";
     input.tabIndex = -1;
@@ -2433,6 +2436,10 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
+    if (detached) {
+      selection.detached = true;
+      return;
+    }
     this.axisGroup.hidden = this.textLengths.hidden = this.fontFace.parentElement.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
@@ -2460,7 +2467,10 @@ class Workspace {
       // history still owns any input typed after the most recent toggle.
       if (selection.formats && (!rich.steps.length || rich.steps.at(-1) === selection.formatTail)) {
         event.preventDefault();
-        if (event.type === "keydown" || !rich.undoing) selection.formats.push({ history: "undo" });
+        if (event.type === "keydown" || !rich.undoing) {
+          selection.formats.push({ history: "undo" });
+          selection.point ??= { history: true, edits: [] };
+        }
         return true;
       }
       if (rich.saving && rich.steps.length === rich.saving.length &&
@@ -2638,6 +2648,13 @@ class Workspace {
         e.preventDefault();
         beginLabelRange(selection);
         const pending = selection.point;
+        if (pending?.history && !pending.edits.length && !motion) {
+          const { direction, restoresText } = this.queuedLabelHistory(selection);
+          if (!restoresText) {
+            this.moveLabelCaret(selection, left, extend, direction);
+            return;
+          }
+        }
         if (pending) pending.edits.push(motion ? { motion, extend } : { left, extend });
         else if (motion) selection.point = { motion, extend, edits: [] };
         else this.moveLabelCaret(selection, left, extend);
@@ -2676,40 +2693,52 @@ class Workspace {
   labelDirection(label) {
     return (this.state?.textTarget === label.id ? this.state.textDirection : label.direction) ?? "AUTO";
   }
-  queuedLabelDirection(label) {
+  queuedLabelHistory(label) {
     let direction = this.labelDirection(label);
-    if (!label.formats) return direction;
+    let restoresText = false;
+    let pendingFormat = false;
+    if (!label.formats) return { direction, restoresText };
     const { undo, redo } = label.formatHistory;
     const history = { undo: undo.slice(), redo: redo.slice() };
     const pending = new Set(label.rich?.steps);
     // The caret can move before either a format or its Undo is acknowledged.
     for (const action of [label.formatAction, ...label.formats]) {
       if (!action) continue;
+      if (action.steps?.filter(step => pending.delete(step)).length) {
+        if (!action.history) {
+          history.undo.length = 0;
+          pendingFormat = false;
+        }
+        history.undo.push({ direction, typing: true });
+        history.redo.length = 0;
+      }
       if (action.history) {
         const stack = history[action.history];
-        if (stack.length) {
-          history[action.history === "undo" ? "redo" : "undo"].push(direction);
-          direction = stack.pop();
+        // An unacknowledged format can be a no-op, exposing an earlier typing entry.
+        restoresText ||= pendingFormat && stack.some(entry => entry.typing);
+        const entry = stack.pop();
+        if (entry) {
+          restoresText ||= !!entry.typing;
+          history[action.history === "undo" ? "redo" : "undo"].push({ ...entry, direction });
+          direction = entry.direction;
         }
         continue;
       }
-      for (const step of action.steps) {
-        if (pending.delete(step)) history.undo.length = history.redo.length = 0;
-      }
       if (action.toggle !== "textDirection" || action.input !== direction) {
-        history.undo.push(direction);
+        pendingFormat = true;
+        history.undo.push({ direction });
         history.redo.length = 0;
         if (action.toggle === "textDirection") direction = action.input;
       }
     }
-    return direction;
+    return { direction, restoresText };
   }
-  moveLabelCaret(selection, left, extend) {
+  moveLabelCaret(selection, left, extend, direction = this.queuedLabelHistory(selection).direction) {
     const { input } = selection;
     const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
     const reverse = selectionDirection === "backward";
     const cursor = reverse ? start : end;
-    const forward = left === (resolveTextDirection(this.queuedLabelDirection(selection), value) === "RTL");
+    const forward = left === (resolveTextDirection(direction, value) === "RTL");
     const next = !extend && start !== end ? (left ? start : end)
       : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
     const anchor = extend ? (reverse ? end : start) : next;
@@ -2765,7 +2794,7 @@ class Workspace {
     if (!word) selection.press = check ? {} : null;
     const press = selection.press;
     if (word && press?.box) return true;
-    if (selection.point?.edits.length || selection.point?.check || selection.point?.command) {
+    if (selection.point?.edits.length || selection.point?.check || selection.point?.history || selection.point?.command) {
       const click = { x, y, word, check, press, shift: event.shiftKey };
       selection.point.edits.push({ click });
       if (!word && selection.drag?.pointer === event.pointerId) selection.drag.queued = click;
@@ -2852,13 +2881,22 @@ class Workspace {
       input.setRangeText(text, start, end, "end");
       recordLabelChange(selection, inputType);
     }
-    // Let the reply handler finish any blur first. Commands then see the
-    // replayed buffer or join the ordinary committed-edit queue.
     if (!selection.formats) delete selection.formatHistory;
-    if (point.command?.[0] === "undo" && selection.formats && this.active === point.tab) {
-      selection.formats.push({ history: "undo", command: point.command });
-      return;
+    if (selection.detached) return;
+    if (point.command && selection.formats && this.active === point.tab) {
+      const [name] = point.command;
+      if (name === "undo" || name === "redo") {
+        selection.formats.push({ history: name, command: point.command });
+        return;
+      }
+      const endsText = endsLabelInput.includes(name);
+      if (endsText || name === "saveCopy" || name === "openSelected") {
+        if (endsText) selection.finish = true;
+        this.afterEdit ??= point.command;
+        return;
+      }
     }
+    // Let the reply handler finish any blur before replaying other commands.
     if (point.command) queueMicrotask(() => {
       if (this.closed || this.active !== point.tab) return;
       if (this.retainingLabel && ["saveCopy", "undo"].includes(point.command[0])) this.afterEdit ??= point.command;
@@ -2926,6 +2964,11 @@ class Workspace {
   }
   async previewLabel(selection) {
     const { input, id } = selection;
+    if (selection.point?.history) {
+      if (!selection.point.ready || selection.preedit) return;
+      this.replayLabelEdits(selection, selection.point);
+      if (selection.finish && !selection.point && !this.retainingLabel) return this.finishLabelInput();
+    }
     const hit = selection.pathHit;
     if (hit && (selection.point || hit.text !== input.value ||
         hit.offset !== input.selectionStart || hit.offset !== input.selectionEnd)) delete selection.pathHit;
@@ -3128,30 +3171,52 @@ class Workspace {
       while (label.formats.length && !this.closed) {
         label.formatAction = label.formats.shift();
         const { toggle, start, end, value, steps, history: command, input, preview, command: deferredCommand } = label.formatAction;
+        // Commit the typing captured by this shortcut or dismissal Undo.
+        const pending = new Set(label.rich.steps);
+        const changes = steps?.filter(step => pending.has(step)).map(step => step.change);
+        const before = label.text;
+        if (changes?.length) {
+          const revision = this.state.revision;
+          const directionBeforeTyping = this.labelDirection(label);
+          await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
+          if (!command) history.undo.length = 0;
+          history.redo.length = 0;
+          if (this.state.revision !== revision)
+            history.undo.push({ direction: directionBeforeTyping, typing: { before, after: value, changes } });
+        }
         if (command) {
           // Never undo a different document action for a no-op toggle.
           const stack = history[command];
-          if (!stack.length) {
-            if (plainTab && deferredCommand) this.afterEdit ??= deferredCommand;
-            delete label.formatAction;
-            continue;
-          }
-          const direction = this.labelDirection(label);
-          await this.applyOnce({ kind: command });
-          stack.pop();
-          history[command === "undo" ? "redo" : "undo"].push(direction);
+          const entry = stack.at(-1);
+          if (entry) {
+            const direction = this.labelDirection(label);
+            await this.applyOnce({ kind: command });
+            stack.pop();
+            history[command === "undo" ? "redo" : "undo"].push({ ...entry, direction });
+            if (entry.typing) {
+              const { input, rich } = label;
+              const { before, after, changes } = entry.typing;
+              let { selectionStart, selectionEnd, selectionDirection } = input;
+              const reversing = command === "undo";
+              for (const { start, end, text } of reversing ? changes.slice().reverse() : changes) {
+                const from = reversing ? start + text.length : end;
+                const to = reversing ? end : start + text.length;
+                const offset = position => position <= start ? position
+                  : position < from ? Math.min(position, to) : position + to - from;
+                selectionStart = offset(selectionStart);
+                selectionEnd = offset(selectionEnd);
+              }
+              label.text = rich.value = input.value = reversing ? before : after;
+              input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+              rich.redo.length = 0;
+            }
+          } else if (plainTab && deferredCommand) this.afterEdit ??= deferredCommand;
+          // Input after Undo belongs to the range restored by history.
+          if (label.point?.history && !label.formats.some(action => action.history)) label.point.ready = true;
           delete label.formatAction;
           this.previewLabel(label);
-          if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
+          if (entry && !label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
           continue;
-        }
-        // Commit only the input that preceded this shortcut. The user
-        // can keep typing or send another shortcut during measurement.
-        const pending = new Set(label.rich.steps);
-        const changes = steps.filter(step => pending.has(step)).map(step => step.change);
-        if (changes.length) {
-          history.undo.length = history.redo.length = 0;
-          await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
         }
         if (this.closed || value !== label.text) break;
         // Check the committed range after preceding typing, even if the
@@ -3188,7 +3253,7 @@ class Workspace {
         } finally {
           delete label.formatAction;
           if (!this.closed && this.state.revision !== revision) {
-            history.undo.push(direction);
+            history.undo.push({ direction });
             history.redo.length = 0;
             label.rich.saved = label.startedFromText = true;
             label.rich.redo.length = 0;
@@ -3197,6 +3262,7 @@ class Workspace {
         }
       }
     } finally {
+      if (label.point?.history) label.point.ready = true;
       delete label.formatAction;
       if (!label.point || this.closed) delete label.formatHistory;
       delete label.pendingList;
@@ -3212,7 +3278,8 @@ class Workspace {
     const draft = this.styleDraft;
     if (selection && draft?.label === selection) selection.input.focus({ preventScroll: true });
     if (selection?.point && selection.preedit) selection.endComposition();
-    if (selection && (this.retainingLabel || selection.point?.check || selection.point?.edits.length || selection.point?.command)) {
+    if (selection && (this.retainingLabel || selection.point?.check || selection.point?.edits.length ||
+        selection.point?.command || selection.point?.history)) {
       selection.finish = true;
       return draft?.commit;
     }
@@ -3305,15 +3372,17 @@ class Workspace {
       // Undo that revision only if no subsequent typing has superseded it.
       const requestedUndo = retained.undoAfterSave;
       delete retained.undoAfterSave;
-      if (requestedUndo && !retained.rich.steps.length && !retained.point?.edits.length && !retained.point?.command && !retained.preedit) {
+      if (requestedUndo && !retained.rich.steps.length && !retained.point?.edits.length &&
+          !retained.point?.command && !retained.point?.history && !retained.preedit) {
         this.clearTextSelection();
         await this.apply({ kind: "undo" });
         if (failure && !this.closed) this.notice(failure instanceof DocumentFailure ? failure : failure.message, true);
-      } else if (retained.finish && !retained.point?.check && !retained.point?.edits.length && !retained.point?.command) {
+      } else if (retained.finish && !retained.point?.check && !retained.point?.edits.length &&
+          !retained.point?.command && !retained.point?.history) {
         await this.finishLabelInput();
         if (retained.traverse && this.host.shadowRoot.activeElement === retained.canvas)
           await retained.canvas.onkeydown(retained.traverse);
-      } else if (retained.next) this.previewLabel(retained);
+      } else if (retained.next || retained.point?.history) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
     this.openDrops(failure);
@@ -3711,8 +3780,7 @@ class Workspace {
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
     }
-    const endsText = ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
-      "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name);
+    const endsText = endsLabelInput.includes(name);
     if ((name === "saveCopy" || endsText) && this.styleDraft) this.styleDraft.field.blur();
     if ((name === "saveCopy" || endsText) && this.textSelection?.linking) {
       this.endRangeLink();
@@ -3725,6 +3793,17 @@ class Workspace {
         return;
       }
     }
+    const destination = this.switchingLabel;
+    if (destination?.edits.length && !destination.attached && (name === "saveCopy" || name === "focusPane")) {
+      if (name === "saveCopy") {
+        destination.tab = this.active;
+        destination.command ??= [name, args];
+      } else {
+        destination.pane ??= args;
+        this.selectingText = null;
+      }
+      return;
+    }
     if ((name === "saveCopy" || name === "openSelected") && this.textSelection?.formats) {
       this.afterEdit ??= [name, args];
       return;
@@ -3733,9 +3812,19 @@ class Workspace {
     // worker. Replay it after typing at the destination, as for a click.
     const point = this.textSelection?.point ?? (name === "saveCopy" && this.switchingLabel?.canvas === this.selectingText
       ? this.switchingLabel : null);
-    if ((point?.check || point?.edits.length || point?.command) && name !== "choose") {
+    if ((point?.check || point?.edits.length || point?.command || point?.history) && name !== "choose") {
       point.tab = this.active;
       point.command ??= [name, args];
+      return;
+    }
+    // Escape can return focus to the canvas before formatting settles.
+    if (name === "undo" && this.textSelection?.finish && this.textSelection.formats) {
+      const label = this.textSelection;
+      const steps = label.rich.steps;
+      if (steps.length && steps.at(-1) !== label.formatTail) {
+        label.formatTail = steps.at(-1);
+        label.formats.push({ history: name, value: label.input.value, steps: steps.slice() });
+      } else label.formats.push({ history: name });
       return;
     }
     if (this.textSelection && endsText) this.finishLabelInput();
@@ -3894,7 +3983,7 @@ class Workspace {
         };
       }
       const id = this.active;
-      return void this.apply(null, request).then(() => {
+      return this.apply(null, request).then(() => {
         if (this.closed || this.active !== id) return;
         if (name === "focusPane" && this.hand) this.focusAfterPan(this.activeCanvas());
         else this.activeCanvas().focus();
@@ -4076,8 +4165,13 @@ class Workspace {
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
-    return new Promise((resolve, reject) => {
+    const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
+    const reply = new Promise((resolve, reject) => {
       worker.onmessage = ({ data, ports }) => {
+        if (data.progress) {
+          if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
+          return;
+        }
         if (data.procedural) {
           this.drawProcedural(ports[0], data.procedural);
           return;
@@ -4091,11 +4185,12 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (navigator.gpu && (["open", "previousPage", "nextPage"].includes(message.op) ||
+      if (navigator.gpu && (pageSwitch || message.op === "open" ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message);
     });
+    return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
   }
   async open(file, sourceKey, tour = false) {
     if (file && !file.name.toLowerCase().endsWith(".fig"))
@@ -4263,7 +4358,7 @@ class Workspace {
       } catch (error) {
         // A decode failure follows a committed edit. Only restore the
         // draft if the worker refused it before the projection changed.
-        if (draft && !this.closed && this.state === before && this.labelTarget() === draft.id)
+        if (draft && !draft.detached && !this.closed && this.state === before && this.labelTarget() === draft.id)
           this.startLabelInput(draft.canvas, draft.id, { text: draft.text, axes: draft.axes, rects: [],
             direction: draft.direction, pathQuads: draft.pathQuads, plain: draft.plain, rich: draft.rich, startedFromText: draft.startedFromText }, intent.text);
         throw error;
@@ -4933,7 +5028,7 @@ class Workspace {
     this.unlink.hidden = !link;
     this.unlink.disabled = this.busy;
   }
-  endRangeLink({ cancel, blur, remove } = {}) {
+  endRangeLink({ cancel, blur, remove, keepEditing } = {}) {
     const label = this.textSelection;
     const current = label.linking.current;
     const input = remove ? "" : this.linkInput.value;
@@ -4943,8 +5038,9 @@ class Workspace {
     delete label.linking;
     if (!blur) label.input.focus({ preventScroll: true });
     this.inspectLink();
-    if (change && valid) this.formatLabel(label, "link", undefined, input);
-    if (blur) this.finishLabelInput();
+    const commit = change && valid ? this.formatLabel(label, "link", undefined, input) : undefined;
+    if (blur && !keepEditing) this.finishLabelInput();
+    return commit;
   }
   validLink(input) {
     if (input.isWellFormed() && !input.includes("\0") && linkFromInput(input) !== undefined) return true;
@@ -6019,28 +6115,35 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
     };
-    const selectLabel = (id = this.labelTarget(), point) => {
-      return this.run(async () => {
+    const selectLabel = async (id = this.labelTarget(), point, detached = false) => {
+      const opening = () => !detached && !point?.pane && this.selectingText === c &&
+        this.host.shadowRoot.activeElement === c;
+      let draft;
+      await this.run(async () => {
         this.selectingText = c;
         try {
           if (point) await this.applyOnce({ kind: "select", ids: [id] });
-          if (this.closed || this.selectingText !== c || this.labelTarget() !== id) return;
+          if (this.closed || (!opening() && !point?.edits.length) || this.labelTarget() !== id) return;
           const { revision, visit } = this.state;
           const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
-          if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
-              this.labelTarget() !== id) return;
-          this.startLabelInput(c, id, result);
+          if (this.closed || this.labelTarget() !== id) return;
+          const commitOnly = !opening();
+          if (commitOnly && (!point?.edits.length || result.text.includes("\r"))) return;
+          this.startLabelInput(c, id, result, undefined, commitOnly);
           if (point && !result.text.includes("\r")) {
-            beginLabelRange(this.textSelection);
-            point.attached = true;
-            this.textSelection.point = point;
-            if (point.finish) this.textSelection.finish = true;
-            this.previewLabel(this.textSelection);
+            const label = this.textSelection;
+            beginLabelRange(label, commitOnly);
+            point.attached = !commitOnly;
+            label.point = point;
+            if (point.finish || commitOnly) label.finish = true;
+            if (commitOnly) draft = label;
+            else this.previewLabel(label);
           }
         } finally {
           this.selectingText = null;
         }
       }, false, true);
+      if (draft && this.textSelection === draft) await this.previewLabel(draft);
     };
     let choosingLayer, pressedBox;
     c.onclick = e => {
@@ -6055,7 +6158,13 @@ class Workspace {
         return;
       }
       if (e.detail < 3 || selection?.canvas !== c || !selection.changed || selection.preedit ||
-          selection.point?.edits.length || selection.input.hasAttribute("aria-invalid")) return;
+          selection.input.hasAttribute("aria-invalid")) return;
+      if (selection.point?.history) {
+        const click = selection.point.edits.at(-1)?.click;
+        if (click) (click.press ??= {}).all = true;
+        return;
+      }
+      if (selection.point?.edits.length) return;
       // The third press may still have a caret request in flight.
       delete selection.point;
       selection.input.select();
@@ -6214,7 +6323,7 @@ class Workspace {
         e.preventDefault();
         return;
       }
-      if (this.textSelection?.linking) this.endRangeLink({ blur: true });
+      const linkCommit = this.textSelection?.linking && this.endRangeLink({ blur: true, keepEditing: true });
       if (this.placeLabelCaret(c, pane, e)) return;
       // A textarea normalizes CR to LF. Keep whole-label editing for these
       // labels and wait for the mouse click count before dismissing them.
@@ -6246,24 +6355,25 @@ class Workspace {
           return;
         }
         const hit = samePane && this.canvasHit(index, e, false, true, true);
-        if (!this.busy && hit?.editableText && hit.id !== label.id && !tick) {
+        if ((!this.busy || linkCommit) && hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();
           const point = this.switchingLabel = { id: hit.id, canvas: c, outgoing: label,
             x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale,
             anchor: null, edits: [] };
           const tab = this.active, page = this.state.page;
-          const commit = this.finishLabelInput();
+          const commit = this.finishLabelInput() ?? linkCommit;
           if (this.textSelection === label) c.focus({ preventScroll: true });
           this.selectingText = c;
           return Promise.resolve(commit).then(() => {
-            if (this.closed || this.active !== tab || this.state.page !== page || this.textSelection ||
-                this.selectingText !== c || this.host.shadowRoot.activeElement !== c || this.busy) return;
-            return selectLabel(hit.id, point);
-          }).finally(() => {
+            if (this.closed || this.active !== tab || this.state.page !== page || this.textSelection || this.busy) return;
+            const detached = this.selectingText !== c || this.host.shadowRoot.activeElement !== c || !!point.pane;
+            if (!detached || point.edits.length) return selectLabel(hit.id, point, detached);
+          }).finally(async () => {
             if (this.switchingLabel === point) {
               this.switchingLabel = null;
               if (this.selectingText === c) this.selectingText = null;
+              if (point.pane && !this.closed && this.active === tab) await this.command("focusPane", point.pane);
               // If focus moved before the new editor opened, no caret
               // replay will deliver the Save requested for this tab.
               if (!point.attached && point.command && !this.closed && this.active === point.tab)
