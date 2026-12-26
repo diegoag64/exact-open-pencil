@@ -299,4 +299,4 @@
 
 [Redraw a wave after a child changes](../evidence/0205.md#redraw-a-wave-after-a-child-changes) checks placement and content on page return.
 
-[Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks page settlement and the stored reply.
+[Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks page preparation and the stored reply.
