@@ -10414,6 +10414,11 @@ async function rulerTicks(browser, engine) {
   }
 }
 
+function typedCanvasKey(canvas, key, code, shiftKey = false) {
+  return canvas.evaluate((c, init) => !c.dispatchEvent(new KeyboardEvent("keydown",
+    { bubbles: true, cancelable: true, composed: true, ...init })), { key, code, shiftKey });
+}
+
 async function canvasAids(browser, engine) {
   const aids = [["view-rulers", "Shift+r", "Rulers"], ["view-guides", "Shift+g", "Layout guides"],
     ["view-pixel-grid", "Shift+Quote", "Pixel grid"]];
@@ -10480,6 +10485,21 @@ async function canvasAids(browser, engine) {
       await tab.mouse.move(x + 300, y + 400);
       assert.equal(await picture(), hidden, engine + " hide " + id);
       await tab.keyboard.press(key);
+    }
+    await canvas.focus();
+    assert.equal(await typedCanvasKey(canvas, "P", "KeyR", true), false, engine + " remapped physical R");
+    assert.equal(await typedCanvasKey(canvas, "I", "KeyG", true), false, engine + " remapped physical G");
+    assert.deepEqual(await checks(), [true, true, true]);
+    for (const [letter, code, fallback, physical, hidden] of [
+      ["R", "KeyO", "К", "KeyR", [false, true, true]],
+      ["G", "KeyU", "П", "KeyG", [true, false, true]],
+    ]) {
+      await canvas.focus();
+      assert(await typedCanvasKey(canvas, letter, code, true), engine + " remapped Shift+" + letter);
+      assert.deepEqual(await checks(), hidden, engine + " remapped Shift+" + letter);
+      await canvas.focus();
+      assert(await typedCanvasKey(canvas, fallback, physical, true), engine + " fallback Shift+" + letter);
+      assert.deepEqual(await checks(), [true, true, true]);
     }
     // Commands run them too, and each design keeps its own.
     await byId("commands").click();
@@ -10592,12 +10612,52 @@ async function frameZoom(browser, engine, scene = "frame-tour") {
       await tab.keyboard.press("n");
       await board.waitFor();
       assert.equal(await name(), "One");
+      const one = await camera(single);
+      await tab.keyboard.press("Tab");
+      await board.waitFor();
+      assert.equal(await name(), "Two", engine + " Tab in closed section");
+      assert.equal(await canvas.count(), 1, engine + " Tab keeps canvas focus");
+      assert.deepEqual(await camera(single), one, engine + " Tab keeps the camera");
+      await tab.keyboard.press("Shift+Tab");
+      await board.waitFor();
+      assert.equal(await name(), "One", engine + " Shift+Tab in closed section");
+      assert.equal(await canvas.count(), 1, engine + " Shift+Tab keeps canvas focus");
+      await tab.keyboard.press("Tab");
+      await board.waitFor();
+      assert.equal(await name(), "Two");
+      await tab.keyboard.press("Shift+2");
+      await board.waitFor();
+      await tab.screenshot({ path: capture + "/" + engine + "-closed-section-tab.png" });
       await tab.keyboard.press("Shift+Enter");
       await board.waitFor();
       assert.equal(await name(), "Screens");
       await tab.keyboard.press("Escape");
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
+      const two = await camera(single);
+      await single.click({ position: { x: two.panX + 660 * two.zoom, y: two.panY + 140 * two.zoom } });
+      await board.waitFor();
+      assert.equal(await name(), "Screens", engine + " pointer still hits the closed section");
+      await tab.keyboard.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      assert(await typedCanvasKey(canvas, "n", "KeyL"), engine + " remapped N");
+      await board.waitFor();
+      assert.equal(await name(), "Cover", engine + " remapped N selects the first frame");
+      assert.equal(await typedCanvasKey(canvas, "b", "KeyN"), false, engine + " remapped physical N");
+      assert.equal(await name(), "Cover", engine + " B leaves the selection alone");
+      assert(await typedCanvasKey(canvas, "т", "KeyN"), engine + " Cyrillic N fallback");
+      await board.waitFor();
+      assert.equal(await name(), "One", engine + " Cyrillic N selects the next frame");
+      assert(await typedCanvasKey(canvas, "N", "KeyL", true), engine + " remapped Shift+N");
+      await board.waitFor();
+      assert.equal(await name(), "Cover", engine + " remapped Shift+N selects the previous frame");
+      await tab.keyboard.press("Shift+N");
+      await board.waitFor();
+      assert.equal(await name(), "Deep");
+      await tab.keyboard.press("Tab");
+      assert.equal(await name(), "Deep", engine + " Tab with no sibling keeps the selection");
+      assert.equal(await canvas.count(), 0, engine + " Tab with no sibling allows focus traversal");
       return;
     }
     // A split keeps the other view where it was.
@@ -14346,6 +14406,34 @@ async function paintHiddenPhoto(browser, engine) {
   }, { persistent: true });
 }
 
+async function paintAuroraPhoto(browser, engine) {
+  const replacement = [...await readFile(capture + "/overlap-next.png")];
+  await withPaintFixture(browser, engine, "aurora-photo", async (canvas, tab) => {
+    const pixels = (await shaderSamples(canvas)).slice(0, 2);
+    const requests = await tab.evaluate(() => window.auroraPhotoDraws);
+    console.log(engine, "Aurora photo", requests, JSON.stringify(pixels));
+    assert.deepEqual(pixels, [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " Aurora replaced the photo");
+    assert.equal(requests, 0, engine + " requested a fill frame for the photo");
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + engine + "-aurora-photo-saved.fig");
+  }, { persistent: true, installArg: replacement, install: bytes => {
+    // Return a different image if Core mistakes the photo for a shader fill.
+    Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => null } });
+    window.auroraPhotoDraws = 0;
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (data, ...args) {
+      if (data !== null) return send.call(this, data, ...args);
+      window.auroraPhotoDraws++;
+      return send.call(this, new Uint8Array(bytes));
+    };
+  } });
+}
+
 // A distorted shape keeps its own outline.
 async function paintOutlines(browser, engine) {
   let name = "outlines", first;
@@ -14825,10 +14913,10 @@ async function pathLabel(browser, engine) {
     await tab.goto(origin);
     await tab.exposeFunction("savedPathOffsets", id => tab.workers().at(-1).evaluate(id =>
       self.viewportTestGraph().getNode(id).derivedTextGlyphs.map(g => g.firstCharacter), id));
-    const arabic = "/System/Library/Fonts/SFArabic.ttf";
-    if (!existsSync(arabic)) console.log(engine, "skip SF Arabic path ligature (font unavailable)");
+    const arabic = ["/System/Library/Fonts/SFArabic.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].find(existsSync);
+    if (!arabic) console.log(engine, "skip joined Arabic path ligature (font unavailable)");
     await tab.exposeFunction("loadPathArabic", async () => {
-      if (!existsSync(arabic)) return false;
+      if (!arabic) return false;
       await tab.workers().at(-1).evaluate(encoded =>
         self.testPathFont(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer),
         (await readFile(arabic)).toString("base64"));
@@ -15290,7 +15378,7 @@ async function pathLabel(browser, engine) {
           if (String(await window.savedPathOffsets(mixed)) !== offsets) throw Error("Changed descending offsets");
         }
         // The same stored mark and base can end before a clipped letter.
-        const sfArabic = await window.loadPathArabic();
+        const joinedArabic = await window.loadPathArabic();
         for (const [family, text, rtlOffsets, start, end] of [
           ["Inter", "שׁA", [0, 0], 0, 2],
           ["Noto Naskh Arabic", "لَا", [0, 0], 0, 2],
@@ -15304,6 +15392,8 @@ async function pathLabel(browser, engine) {
           ["Path Arabic", "لَا", [2, 0, 0], 0, 2], // imported alef has its own box
           // Another script first must not decide how the Arabic is shaped.
           ["Path Arabic", "AB لَا", [0, 1, 2, 3, 3], 3, 6],
+          ["Path Arabic", "AB لَا CD", [0, 1, 2, 3, 3, 6, 7, 8], 3, 6],
+          ["Path Arabic", "لَا CD", [0, 0, 3, 4, 5], 0, 3],
           ["Path Arabic", "AB سلَا", [0, 1, 2, 4, 4, 3], 4, 7],
           ["Path Arabic", "AB سلَاب", [0, 1, 2, 7, 4, 4, 3], 4, 7],
           ["Path Arabic", "AB سلَاب", [0, 1, 2, 4, 4, 3], 4, 7], // clipped beh
@@ -15312,7 +15402,7 @@ async function pathLabel(browser, engine) {
           ["Path Arabic", "AB سلَا", [0, 1, 2, 6, 4, 4, 3], 4, 6], // imported alef has its own box
           ["Noto Naskh Arabic", "AB سلَا", [0, 1, 2, 4, 4, 3], 4, 6], // clipped alef
         ]) {
-          if (family === "Path Arabic" && !sfArabic) continue;
+          if (family === "Path Arabic" && !joinedArabic) continue;
           const mode = { family, text, rtlOffsets, start };
           await window.sharedPath(mixed, mode);
           for (const [x, expected, edge] of [[32, start, 34], [12, end, 10]]) {
@@ -17515,6 +17605,14 @@ async function labelInputKeys(browser, engine) {
       const g = self.viewportTestGraph();
       return g.getChildren(g.getPages()[0].id)[1].text;
     });
+    const ink = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const { data } = ctx.getImageData(e + 30, f + 94, 28, 140);
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i + 3] && data[i] < 80) dark++;
+      return dark;
+    });
+    const decodeError = tab.locator("output.error").filter({ hasText: "Decode unavailable" });
     await canvas.dblclick({ position });
     await input.waitFor();
     await tab.keyboard.press("Tab");
@@ -17547,28 +17645,63 @@ async function labelInputKeys(browser, engine) {
     await tab.keyboard.press("Escape");
     await wait(2);
     assert.equal(await text(), "Hello there");
+    const painted = await ink();
     await canvas.press("Enter");
     await input.waitFor();
     await tab.keyboard.press("Backspace");
     await tab.keyboard.press("Escape");
     await wait(3);
     assert.equal(await text(), "");
-    await canvas.press("Enter");
-    await input.waitFor();
-    await tab.keyboard.type("Hello there");
-    await tab.evaluate(() => {
-      const create = window.createImageBitmap;
-      window.restoreDecoder = () => { window.createImageBitmap = create; };
-      window.createImageBitmap = async () => { throw new DOMException("Decode unavailable", "InvalidStateError"); };
-    });
-    await tab.keyboard.press("ControlOrMeta+s");
-    await wait(4);
-    await tab.evaluate(() => window.restoreDecoder());
-    await input.waitFor();
-    await tab.keyboard.press("Escape");
-    await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+    const blank = await ink();
+    assert(painted > blank, engine + " reference label has ink");
+    for (const [rev, value, recover] of [[4, "Hello there", true], [5, "Still broken", false]]) {
+      await canvas.press("Enter");
+      await input.waitFor();
+      await tab.keyboard.type(value);
+      await tab.evaluate(() => {
+        const create = window.createImageBitmap;
+        window.decodeAttempts = [];
+        window.restoreDecoder = () => { window.createImageBitmap = create; };
+        window.createImageBitmap = async png => {
+          window.decodeAttempts.push(png);
+          throw new DOMException("Decode unavailable", "InvalidStateError");
+        };
+      });
+      await tab.keyboard.press("ControlOrMeta+s");
+      await wait(rev);
+      await decodeError.waitFor();
+      assert(await tab.evaluate(() => {
+        const last = window.decodeAttempts.slice(-2);
+        return last.length === 2 && last[0] === last[1];
+      }), engine + " Save failed through retry");
+      assert.equal(await text(), value);
+      if (recover) {
+        await tab.evaluate(() => window.restoreDecoder());
+      } else await tab.evaluate(() => { window.decodeAttempts.length = 0; });
+      await input.waitFor();
+      await tab.keyboard.press("Escape");
+      await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+      await wait(rev);
+      assert.equal(await text(), value);
+      const pixels = await ink();
+      const error = await decodeError.isVisible();
+      console.log(engine, "Save decode exit", { rev, pixels, blank, painted, error });
+      assert.equal(pixels, recover ? painted : blank, engine + " committed label ink after Escape");
+      assert.equal(error, !recover);
+      if (recover) await canvas.screenshot({ path: capture + "/" + engine + "-decode-recovered.png" });
+      else {
+        const attempts = await tab.evaluate(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const attempts = window.decodeAttempts.length;
+          window.restoreDecoder();
+          return attempts;
+        });
+        assert.equal(attempts, 2, engine + " one failed projection and its retry on exit");
+      }
+    }
+    await tab.getByTestId("undo").click();
+    await wait(6);
     assert.equal(await text(), "Hello there");
-    await wait(4);
     console.log(engine, "typing across undo, wheel and save, deliberate clear, failed decode");
   });
 }
@@ -17839,6 +17972,124 @@ async function labelClipboard(browser, engine) {
     }
     console.log(engine, "plain text paste, cut and history");
   });
+}
+
+async function textShadows(browser, engine) {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.goto(origin);
+    const specs = JSON.parse(await readFile(capture + "/overlap-text-shadows.json", "utf8"));
+    const fixtures = await Promise.all(specs.map(async spec => ({
+      ...spec, fig: [...await readFile(capture + "/overlap-" + spec.name + ".fig")],
+      original: [...await readFile(capture + "/overlap-" + spec.name + "-original.png")],
+      edited: [...await readFile(capture + "/overlap-" + spec.name + "-edited.png")],
+    })));
+    const result = await tab.evaluate(async fixtures => {
+      let worker, revision;
+      function start() {
+        worker?.terminate();
+        worker = new Worker("/engine/worker.js", { type: "module" });
+        revision = 0;
+      }
+      const ask = args => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("Text shadow timeout")), 15000);
+        worker.onerror = event => reject(Error(event.message));
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (data.error) return reject(Error(data.error));
+          revision = data.result.revision ?? revision;
+          resolve(data.result);
+        };
+        worker.postMessage({ op: "apply", requestId: crypto.randomUUID(), revision, ...args });
+      });
+      const card = async (width, height, source, x = 0, y = 0) => {
+        const c = document.createElement("canvas");
+        c.width = width;
+        c.height = height;
+        const bitmap = await createImageBitmap(new Blob([new Uint8Array(source)], { type: "image/png" }));
+        const ctx = c.getContext("2d", { willReadFrequently: true });
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(bitmap, x, y);
+        bitmap.close();
+        return c;
+      };
+      const gallery = document.createElement("main");
+      gallery.style.cssText = "display: flex; gap: 20px; background: white; color: black; padding: 12px";
+      document.body.replaceChildren(gallery);
+      const results = [];
+      try {
+        for (const { name, text, change, width, height, x, y, fig, original, edited } of fixtures) {
+          start();
+          const open = data => ask({ op: "open", name: name + ".fig", data });
+          const apply = intent => ask({ intent });
+          const opened = await open(new Uint8Array(fig).buffer);
+          const id = opened.rows.find(row => row.name === name).id;
+          const select = () => apply({ kind: "select", ids: [id] });
+          await select();
+          const partial = change.start !== 0;
+          const draft = await ask({ op: "draftText", id, text, ...(partial && { changes: [change] }) });
+          const commit = await apply(partial
+            ? { kind: "editText", id, text, changes: [change] }
+            : { kind: "replaceText", id, ...change });
+          const undo = await apply({ kind: "undo" });
+          const redo = await apply({ kind: "redo" });
+          const saved = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          start();
+          const reopened = await open(saved.data);
+          const expected = await card(width, height, edited);
+          const before = await card(width, height, original);
+          const pixels = c => c.getContext("2d").getImageData(0, 0, width, height).data;
+          const initial = opened.images.find(image => image.id === id);
+          const initialPixels = pixels(await card(width, height, initial.data, x + initial.dx, y + initial.dy));
+          const column = document.createElement("section"), heading = document.createElement("h2");
+          heading.textContent = name;
+          column.append(heading);
+          gallery.append(column);
+          const result = { name };
+          for (const [stage, reply] of Object.entries({ draft, commit, undo, redo, reopened })) {
+            const image = reply.images.find(image => image.id === id);
+            if (!image) throw Error("Missing " + stage + " raster for " + name);
+            const actual = await card(width, height, image.data, x + image.dx, y + image.dy);
+            const ref = pixels(stage === "undo" ? before : expected), data = pixels(actual);
+            if (stage === "undo" && data.some((value, i) => value !== initialPixels[i]))
+              throw Error("Undo did not restore original pixels for " + name);
+            let shadow = 0, lost = 0, diff = 0;
+            for (let i = 0; i < ref.length; i += 4) {
+              // Text is black and the shadow is warm. Count its lower pixels
+              // separately from differences in the glyphs' black ink.
+              if (i >= width * (y + 24) * 4 && ref[i] - ref[i + 2] > 12) {
+                shadow++;
+                if (data[i] - data[i + 2] <= 12) lost++;
+              }
+              if ([0, 1, 2].some(offset => Math.abs(ref[i + offset] - data[i + offset]) > 12)) diff++;
+            }
+            result[stage] = { shadow, lost, diff };
+            if (stage === "commit") column.append(actual);
+          }
+          results.push(result);
+        }
+        return results;
+      } finally {
+        worker?.terminate();
+      }
+    }, fixtures);
+    for (const row of result) console.log(engine, "text shadows", JSON.stringify(row));
+    for (const { name, ...stages } of result) {
+      assert(stages.draft.shadow > 0, engine + " pinned Core lower shadow " + name);
+      for (const [stage, pixels] of Object.entries(stages)) {
+        assert.equal(pixels.lost, 0, engine + " missing lower shadow pixels: " + name + " " + stage);
+        // The full Core canvas and the tightly cropped raster can differ by
+        // a few resampled edge pixels when comparing the shorter original.
+        assert(pixels.diff <= (stage === "undo" ? 2 : 0), engine + " differs from Core: " + name + " " + stage);
+      }
+    }
+    await tab.locator("main").screenshot({ path: capture + "/" + engine + "-text-shadows.png" });
+  } finally {
+    await tab.close();
+  }
 }
 
 async function replaceLabel(browser, engine, preview = false) {
@@ -19020,6 +19271,51 @@ async function forgetFonts(tab) {
   await tab.close();
 }
 
+async function fontNoticeParents(browser, engine) {
+  const profile = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  try {
+    const tab = await fontWindow(profile, [], () => "offline");
+    await tab.getByTestId("welcome-skip").click();
+    await openFile(tab, capture + "/overlap-font-parent.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const selected = tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]');
+    const expect = async name => {
+      await selected.waitFor();
+      assert.equal(await tab.locator("#name").textContent(), name, engine + " selected layer");
+      assert.equal(await selected.getAttribute("data-revision"), "0");
+      assert.equal(await selected.getAttribute("data-dirty"), "false");
+    };
+    const clickMono = async () => {
+      const point = await canvas.evaluate(c => {
+        const { a, e, f } = c.getContext("2d").getTransform(), rect = c.getBoundingClientRect();
+        return { x: rect.x + (e + 24 * a) * rect.width / c.width, y: rect.y + (f + 72 * a) * rect.height / c.height };
+      });
+      await tab.mouse.click(point.x, point.y);
+    };
+    await clickMono();
+    await expect("Board");
+    await tab.getByTestId("font-status-select").click();
+    await expect("Mono");
+    assert(await canvas.evaluate(c => c.matches(":focus")));
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    await tab.keyboard.press("Shift+Enter");
+    await expect("Card");
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    await tab.screenshot({ path: capture + "/" + engine + "-font-notice-parent.png" });
+    await tab.keyboard.press("Shift+Enter");
+    await expect("Board");
+    await tab.keyboard.press("Shift+Enter");
+    await expect("Board");
+    await tab.keyboard.press("Escape");
+    await selected.waitFor({ state: "hidden" });
+    await clickMono();
+    await expect("Board");
+    console.log(engine, "font notice selected Mono, Card, Board without changing the document or pointer hits");
+  } finally {
+    await profile.close();
+  }
+}
+
 // The list of missing fonts matches Core's for the same file.
 async function paintMissingFonts(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", colorScheme: "light", viewport: { width: 1400, height: 900 } });
@@ -19591,6 +19887,28 @@ async function labelPaintTracks(browser, engine) {
     await slider("Saturation").press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await trigger.click();
+    await choose("hsb");
+    const track = await brightness.boundingBox();
+    await tab.mouse.move(track.x + track.width * 0.8, track.y + track.height / 2);
+    await tab.mouse.down();
+    await tab.mouse.move(track.x + track.width * 0.25, track.y + track.height / 2);
+    await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await ready(13);
+    await tab.mouse.up();
+    await brightness.press("Escape");
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await tab.getByTestId("undo").click();
+    await ready(14);
+    const range = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const paint = n.styleRuns.find(run => run.start === 1).style.textDecorationFills[0];
+      return [paint.color.r, paint.color.g, paint.color.b].map(v => Math.round(v * 255));
+    });
+    assert.deepEqual(range, [64, 128, 128]);
     console.log(engine, "independent sliders through white and black, saturation through gray, Undo and held Escape");
   });
 }
@@ -19894,6 +20212,26 @@ async function labelPaintArea(browser, engine) {
     await area.press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await hex.fill("00FFFF");
+    await hex.press("Enter");
+    await ready(13);
+    await trigger.click();
+    await area.press("Shift+PageDown");
+    await ready(14);
+    assert.equal(await hex.inputValue(), "000000");
+    assert.equal(await area.getAttribute("aria-valuenow"), "100");
+    await area.press("Shift+PageUp");
+    await ready(15);
+    assert.equal(await hex.inputValue(), "00FFFF");
+    await hex.fill("000");
+    await hex.press("Enter");
+    await ready(16);
+    assert.equal(await area.getAttribute("aria-valuenow"), "0");
+    await area.press("Shift+PageUp");
+    await ready(17);
+    assert.equal(await hex.inputValue(), "FFFFFF");
     console.log(engine, "saturation and brightness, hue through gray and saturation through black, held Escape, range drag and keyboard steps");
   });
 }
@@ -19945,6 +20283,12 @@ async function labelPaintHue(browser, engine) {
       return [paint.color.r, paint.color.g, paint.color.b].map(v => Math.round(v * 255));
     });
     assert.deepEqual(range, [64, 128, 128]);
+    await trigger.click();
+    for (const [i, [key, expected]] of [["Shift+ArrowRight", "10"], ["Shift+ArrowLeft", "0"], ["PageUp", "10"], ["PageDown", "0"]].entries()) {
+      await hue.press(key);
+      await ready(8 + i);
+      assert.equal(await hue.inputValue(), expected);
+    }
     console.log(engine, "hue from black, retained saturation and brightness, wraparound, Undo");
   });
 }
@@ -19982,8 +20326,9 @@ async function labelPaintAlpha(browser, engine) {
     await tab.mouse.down();
     await move(0.3);
     await move(0.5);
-    await tab.mouse.up();
+    await tab.evaluate(() => window.dispatchEvent(new Event("blur")));
     await ready(3);
+    await tab.mouse.up();
     assert.equal(await alpha.inputValue(), "50");
     await tab.keyboard.press("Escape");
     await tab.getByTestId("undo").click();
@@ -20021,6 +20366,14 @@ async function labelPaintAlpha(browser, engine) {
     await slider.press("Escape");
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await trigger.click();
+    for (const [i, [key, expected]] of [["Shift+ArrowDown", "99"], ["Shift+ArrowUp", "100"], ["PageDown", "99"], ["PageUp", "100"]].entries()) {
+      await slider.press(key);
+      await ready(16 + i);
+      assert.equal(await slider.inputValue(), expected);
+    }
     console.log(engine, "opacity drag, held Escape, single Undo, range and keyboard step");
   });
 }
@@ -20033,12 +20386,21 @@ async function labelPaintPicker(browser, engine) {
     });
     const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
     const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const dialog = tab.getByRole("dialog", { name: "Edit color", exact: true });
     const channel = name => tab.getByRole("textbox", { name, exact: true });
     await canvas.click({ position });
     await tab.getByRole("button", { name: "Underline", exact: true }).click();
     await ready(1);
     await tab.getByRole("button", { name: "Add decoration color" }).click();
     await ready(2);
+    await trigger.click();
+    await dialog.waitFor();
+    await trigger.click();
+    await dialog.waitFor({ state: "hidden" });
+    await trigger.click();
+    await dialog.waitFor();
+    await tab.locator(".decoration-color > span").click();
+    await dialog.waitFor({ state: "hidden" });
     await trigger.click();
     await channel("Red").fill("300");
     const red = () => canvas.evaluate(c => {
@@ -20052,6 +20414,7 @@ async function labelPaintPicker(browser, engine) {
     assert(await red() > 80);
     await ready(2);
     await tab.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     assert.equal(await red(), 0);
     await trigger.click();
     await channel("Red").fill("255");
@@ -20064,6 +20427,12 @@ async function labelPaintPicker(browser, engine) {
     const input = tab.locator("textarea.label-input:focus");
     await input.waitFor();
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    await dialog.waitFor();
+    await trigger.click();
+    await dialog.waitFor({ state: "hidden" });
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await trigger.click();
     assert.equal(await channel("Alpha").inputValue(), "50");
     await tab.screenshot({ path: capture + "/" + engine + "-picker.png" });
@@ -20098,6 +20467,21 @@ async function labelPaintPicker(browser, engine) {
     });
     await ready(11);
     assert.equal(await channel("Decoration color").inputValue(), "000000");
+    await tab.setViewportSize({ width: 640, height: 700 });
+    const design = tab.locator('.drawer button[aria-controls="design-panel"]');
+    if (await design.getAttribute("aria-expanded") !== "true") await design.click();
+    await trigger.click();
+    await dialog.waitFor();
+    await tab.getByTestId("color-format-select").focus();
+    await tab.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await design.getAttribute("aria-expanded"), "true");
+    assert(await trigger.evaluate(el => el.matches(":focus")));
+    await ready(11);
+    await tab.keyboard.press("Escape");
+    assert.equal(await design.getAttribute("aria-expanded"), "false");
+    assert(await design.evaluate(el => el.matches(":focus")));
+    await ready(11);
     console.log(engine, "RGB preview, Escape, layer alpha, range channel step, Undo and rapid edits");
   }, { persistent: true });
 }
@@ -21079,6 +21463,55 @@ async function labelBoxOptions(browser, engine) {
     await check(4, "LTR", "NONE");
     await tab.getByTestId("undo").click();
     await check(5, "LTR", "CAP_HEIGHT");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        const key = message.intent?.toggle === "textDirection" ? "direction" :
+          message.intent?.kind === "undo" ? "undo" : "";
+        if (key) {
+          const reply = this.onmessage;
+          this.onmessage = event => {
+            if (event.data.procedural || event.data.installedFonts) return reply.call(this, event);
+            window[key + "Reply"] = () => reply.call(this, event);
+          };
+        }
+        post.call(this, message, ...args);
+      };
+    });
+    await direction.selectOption("RTL");
+    await tab.waitForFunction(() => !!window.directionReply);
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press("Shift+ArrowRight");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3],
+      "queued Undo must reverse the pending RTL direction before the direction reply");
+    await tab.evaluate(() => window.directionReply());
+    await tab.waitForFunction(() => !!window.undoReply);
+    await tab.keyboard.press("Shift+ArrowLeft");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2],
+      "queued Undo must still determine the direction while the Undo reply is held");
+    await tab.evaluate(() => window.undoReply());
+    await check(7, "LTR", "CAP_HEIGHT");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.evaluate(() => { delete window.directionReply; delete window.undoReply; });
+    await direction.selectOption("RTL");
+    await tab.waitForFunction(() => !!window.directionReply);
+    await tab.keyboard.insertText("ABC");
+    await input.evaluate(el => el.setSelectionRange(0, 3));
+    await tab.keyboard.press("ControlOrMeta+i");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press("ControlOrMeta+z");
+    await input.evaluate(el => el.setSelectionRange(1, 2, "forward"));
+    await tab.keyboard.press("Shift+ArrowLeft");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3],
+      "queued Undo must not cross the typing commit and reverse RTL");
+    await tab.evaluate(() => window.directionReply());
+    await tab.waitForFunction(() => !!window.undoReply);
+    await tab.evaluate(() => window.undoReply());
+    await check(11, "RTL", "CAP_HEIGHT");
     console.log(engine, "direction, RTL range movement, cap height and Undo");
   });
 }
@@ -21090,6 +21523,9 @@ async function labelAlignment(browser, engine) {
       return { x: e + 40, y: f + 30 };
     });
     const button = name => tab.getByRole("button", { name, exact: true });
+    const horizontal = tab.locator('.text-alignment [data-property="textAlignHorizontal"]');
+    const vertical = tab.locator('.text-alignment [data-property="textAlignVertical"]');
+    const editor = tab.locator("textarea.label-input");
     const input = tab.locator("textarea.label-input:focus");
     const check = async (revision, x, y) => {
       await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
@@ -21102,7 +21538,18 @@ async function labelAlignment(browser, engine) {
     await input.waitFor();
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
       await tab.keyboard.press(key);
+    assert.equal(await tab.locator(".text-alignment").getByRole("group").count(), 2);
     await check(0, "Align left", "Align top");
+    const stops = group => group.locator('[tabindex="0"]').evaluateAll(els => els.map(el => el.value));
+    assert.deepEqual(await stops(horizontal), ["LEFT"]);
+    assert.deepEqual(await stops(vertical), ["TOP"]);
+    await button("Align left").focus();
+    await tab.keyboard.press("ArrowLeft");
+    assert(await button("Text alignment").evaluate(el => el.matches(":focus")));
+    await check(0, "Align left", "Align top");
+    await tab.keyboard.press("Tab");
+    assert(await button("Align top").evaluate(el => el.matches(":focus")));
+    await tab.keyboard.press("Escape");
     await button("Align right").click();
     await check(1, "Align right", "Align top");
     await button("Align bottom").click();
@@ -21119,6 +21566,33 @@ async function labelAlignment(browser, engine) {
     await check(5, "Text alignment", "Align center vertically");
     await tab.getByTestId("undo").click();
     await check(6, "Align center horizontally", "Align center vertically");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
+      await tab.keyboard.press(key);
+    await button("Align center horizontally").focus();
+    await tab.keyboard.press("ArrowLeft");
+    await tab.keyboard.press("Space");
+    await check(7, "Align left", "Align center vertically");
+    assert(await button("Align left").evaluate(el => el.matches(":focus")));
+    assert.deepEqual(await editor.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    await button("Align top").click();
+    await check(8, "Align left", "Align top");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("commands").click();
+    await tab.getByTestId("palette-settings").click();
+    await tab.getByTestId("settings-language").selectOption("ar");
+    await tab.getByTestId("app-settings-done").click();
+    await tab.waitForFunction(() => document.documentElement.dir === "rtl");
+    const order = group => group.locator("button").evaluateAll(els => els
+      .map(el => [el.getBoundingClientRect().left, el.value]).sort(([a], [b]) => a - b).map(([, value]) => value));
+    assert.deepEqual(await order(horizontal), ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]);
+    assert.deepEqual(await order(vertical), ["BOTTOM", "CENTER", "TOP"]);
+    await vertical.locator('[value="TOP"]').focus();
+    await tab.keyboard.press("ArrowLeft");
+    assert(await vertical.locator('[value="CENTER"]').evaluate(el => el.matches(":focus")));
+    await tab.screenshot({ path: capture + "/" + engine + "-alignment-ar.png" });
     console.log(engine, "box alignment, retained range, closed layer and Undo");
   });
 }
@@ -21710,6 +22184,105 @@ async function onlineFaceMenu(browser, engine, retry = false) {
   }
 }
 
+async function settingsFontNoticeFocus(browser, engine) {
+  const profile = await browser.newContext({ locale: "en", colorScheme: "light", viewport: { width: 1200, height: 800 } });
+  try {
+    const tab = await fontWindow(profile, [], () => "files");
+    await tab.getByTestId("welcome-skip").click();
+    await openFile(tab, capture + "/overlap-font-menu.fig");
+    const notice = tab.getByTestId("font-status-banner");
+    const retry = tab.getByTestId("font-status-retry");
+    const settings = tab.getByTestId("settings");
+    await retry.focus();
+    await tab.keyboard.press("ControlOrMeta+,");
+    await settings.waitFor();
+    await tab.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
+    assert(await retry.evaluate(el => el.matches(":focus")), "Settings did not restore the visible notice opener");
+
+    await tab.keyboard.press("ControlOrMeta+,");
+    await settings.waitFor();
+    await tab.getByTestId("settings-online-fonts").click();
+    await notice.waitFor({ state: "hidden" });
+    await tab.getByTestId("app-settings-done").click();
+    await tab.locator("canvas[tabindex]:focus").waitFor({ timeout: 3000 });
+    await tab.keyboard.press("ControlOrMeta+a");
+    await tab.locator('[data-revision="0"][data-dirty="false"][data-selection]:not([data-selection=""])').waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-settings-font-notice-focus.png" });
+    console.log(engine, "Settings restored visible notice opener and focused canvas after notice disappeared");
+  } finally {
+    await profile.close();
+  }
+}
+
+async function clearDuringFontDownload(browser, engine) {
+  const profile = await browser.newContext();
+  const { promise: requested, resolve: started } = Promise.withResolvers();
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  const fixture = [...await readFile(capture + "/overlap-font-menu.fig")];
+  try {
+    const settings = await fontWindow(profile, [], () => "files");
+    await settings.getByTestId("welcome-skip").click();
+    const open = tab => tab.evaluate(bytes => new Promise((resolve, reject) => {
+      const worker = new Worker("/engine/worker.js", { type: "module" });
+      worker.onerror = event => reject(Error(event.message));
+      worker.onmessage = ({ data }) => {
+        if (data.error) reject(Error(data.error));
+        else resolve(data.result.fontIssues.map(issue => issue.family));
+      };
+      worker.postMessage({ op: "open", name: "Clear.fig", data: new Uint8Array(bytes).buffer, onlineFonts: true });
+    }), fixture);
+    assert.deepEqual(await open(settings), []);
+    await settings.keyboard.press("ControlOrMeta+,");
+    const clear = settings.getByTestId("settings-clear-fonts");
+    await settings.locator('[data-testid="settings-clear-fonts"][aria-disabled="false"]').waitFor();
+    // Keep provider metadata (and one countable file), but make another file miss.
+    await settings.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("open-pencil-fonts");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("items", "readwrite"), store = tx.objectStore("items");
+          const keys = store.getAllKeys(IDBKeyRange.bound("fonts:files:", "fonts:files:￿"));
+          keys.onsuccess = () => {
+            for (const key of keys.result) store.delete(key);
+            store.put(new Uint8Array(1), "fonts:files:seed");
+          };
+          tx.oncomplete = resolve;
+          tx.onabort = () => reject(tx.error);
+        });
+      } finally { db.close(); }
+    });
+    const tab = await fontWindow(profile, [], () => "files");
+    await tab.route("https://cdn.jsdelivr.net/**", async route => {
+      started();
+      await held;
+      const file = await fontsource(route.request().url(), source + "/tests/fixtures/fonts");
+      await route.fulfill({ contentType: file.type, body: file.body, headers: { "Access-Control-Allow-Origin": "*" } });
+    });
+    const opening = open(tab);
+    await Promise.race([requested, opening.then(() => { throw Error("Expected a pending font file"); })]);
+    await clear.click();
+    await settings.getByTestId("font-cache-cleared").waitFor();
+    release();
+    assert.deepEqual(await opening, [], engine + " should still draw the open file");
+    const offline = await fontWindow(profile, [], () => "offline");
+    assert.deepEqual(await open(offline), ["Roboto Mono"]);
+    const files = await settings.getByTestId("font-cache-count").textContent();
+    assert.equal(files, "0 fonts · 0 MB", engine + " kept an offline-unusable file after Clear cache");
+    await settings.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-clear-during-font-download.png" });
+    assert.deepEqual(await open(settings), []);
+    assert.deepEqual(await open(offline), []);
+    console.log(engine, "discarded the pending cache write and kept a fresh offline-readable font");
+  } finally {
+    release();
+    await profile.close();
+  }
+}
+
 // Online fonts stay off until asked for, then draw like Core with the same
 // files. The stand-in answers for Fontsource, so nothing leaves this machine.
 async function paintOnline(browser, engine) {
@@ -22208,6 +22781,144 @@ async function paintLiveWave(browser, engine) {
   }, { disableGPU: true });
 }
 
+async function paintLostWave(browser, engine) {
+  const savedFixture = engine + "-lost-wave-saved";
+  function installRasterizer(failFirstUndo) {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.waveReplies = 0;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", async event => {
+          const input = event.data?.procedural?.input;
+          if (!input) return;
+          event.stopImmediatePropagation();
+          const port = event.ports[0];
+          window.waveReplies++;
+          if (window.dropWaveReplies || (failFirstUndo && window.waveReplies === 3)) port.postMessage(null);
+          else {
+            const bitmap = await createImageBitmap(new Blob([input]));
+            const surface = document.createElement("canvas");
+            surface.width = bitmap.width;
+            surface.height = bitmap.height;
+            const ctx = surface.getContext("2d");
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            ctx.globalCompositeOperation = "source-in";
+            ctx.fillStyle = "#004400";
+            ctx.fillRect(0, 0, surface.width, surface.height);
+            port.postMessage(Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
+          }
+          port.close();
+        });
+      }
+    };
+  }
+  async function frame(tab) {
+    return tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), children = graph.getChildren(graph.getPages()[0].id);
+      const node = children.find(node => node.type === "TEXT");
+      const shader = self.testShaderOfEffect(node, node.effects[0]);
+      const shared = children.find(node => node.name === "Shared frame")?.fills[0].imageHash;
+      return { text: node.text, preset: shader.preset, image: shader.image, frame: shader.frame, imageCount: graph.images.size,
+        bytes: [...graph.images.get(shader.image)], shared: shared && [...graph.images.get(shared)] };
+    });
+  }
+  function rightInk(canvas) {
+    return canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const pixels = ctx.getImageData(e + a * 40, f, a * 90, a * 50).data;
+      return pixels.filter((v, i) => !(i % 4) && v < 80 && pixels[i + 3] > 100).length;
+    });
+  }
+  await withPaintFixture(browser, engine, "live-wave", async (canvas, tab) => {
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const original = await frame(tab);
+    assert.equal(original.text, "MMMM");
+    await canvas.dblclick({ position: await canvas.evaluate(c => {
+      const { e, f, a } = c.getContext("2d").getTransform();
+      return { x: e + a * 10, y: f + a * 20 };
+    }) });
+    await tab.locator("textarea.label-input:focus").waitFor();
+    await tab.keyboard.type("I");
+    await tab.keyboard.press("Escape");
+    await idle(1);
+    const edited = await frame(tab);
+    assert.equal(edited.text, "I");
+    assert.notDeepEqual(edited.bytes, original.bytes);
+    const editedInk = await rightInk(canvas);
+    await tab.workers()[0].evaluate(imageHash => {
+      const graph = self.viewportTestGraph();
+      graph.createNode("RECTANGLE", graph.getPages()[0].id, { name: "Shared frame", y: 100, width: 160, height: 50,
+        fills: [{ type: "IMAGE", imageHash, imageScaleMode: "FILL",
+          color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }] });
+    }, edited.image);
+    await tab.getByTestId("undo").click();
+    await idle(2);
+    const fallback = await frame(tab);
+    const ink = await rightInk(canvas);
+    console.log(engine, "lost wave Undo", fallback.text, "stale", String(fallback.bytes) === String(edited.bytes), "right ink", ink);
+    assert.equal(fallback.text, "MMMM");
+    assert.deepEqual(fallback.preset, original.preset);
+    assert.notDeepEqual(fallback.bytes, edited.bytes, engine + " Undo shows stale I");
+    assert.ok(ink > editedInk + 100, engine + " Undo is missing restored glyphs");
+    assert.notEqual(fallback.image, edited.image);
+    assert.deepEqual(fallback.shared, edited.bytes);
+    await tab.evaluate(() => { window.dropWaveReplies = true; });
+    await tab.getByTestId("redo").click();
+    await idle(3);
+    const narrowFallback = await frame(tab);
+    assert.equal(narrowFallback.text, "I");
+    assert.notDeepEqual(narrowFallback.bytes, fallback.bytes);
+    await tab.getByTestId("undo").click();
+    await idle(4);
+    const repeated = await frame(tab);
+    assert.equal(repeated.text, "MMMM");
+    assert.deepEqual(repeated.bytes, fallback.bytes);
+    assert.deepEqual(repeated.shared, edited.bytes);
+    assert.equal(narrowFallback.imageCount, fallback.imageCount);
+    assert.equal(repeated.imageCount, fallback.imageCount, engine + " repeated failures added obsolete images");
+    console.log(engine, "lost wave image count after repeated failures", repeated.imageCount);
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + savedFixture + ".fig");
+    await withPaintFixture(browser, engine, savedFixture, async (reopenedCanvas, reopenedTab) => {
+      const reopened = await frame(reopenedTab);
+      assert.equal(reopened.text, "MMMM");
+      assert.deepEqual(reopened.preset, fallback.preset);
+      assert.equal(reopened.frame, undefined);
+      assert.deepEqual(reopened.bytes, fallback.bytes);
+      assert.deepEqual(reopened.shared, edited.bytes);
+      assert.ok(await rightInk(reopenedCanvas) > editedInk + 100);
+      console.log(engine, "reopened lost wave with current text and shared frame intact");
+    }, { disableGPU: true });
+    await withPaintFixture(browser, engine, savedFixture, async (_, reopenedTab) => {
+      assert.equal(await reopenedTab.evaluate(() => window.waveReplies), 1, engine + " saved fallback skipped Wave redraw");
+      const reopened = await frame(reopenedTab);
+      assert.equal(reopened.text, "MMMM");
+      assert.ok(reopened.frame);
+      assert.deepEqual(reopened.bytes, original.bytes);
+      assert.deepEqual(reopened.shared, edited.bytes);
+      console.log(engine, "reopened lost wave with working rasterizer and redrew Wave");
+    }, { install: installRasterizer, installArg: false });
+    await tab.evaluate(() => { window.dropWaveReplies = false; });
+    await tab.getByTestId("redo").click();
+    await idle(5);
+    assert.deepEqual((await frame(tab)).bytes, edited.bytes);
+    assert.equal((await frame(tab)).text, "I");
+    await tab.getByTestId("undo").click();
+    await idle(6);
+    const recovered = await frame(tab);
+    assert.equal(recovered.text, "MMMM");
+    assert.deepEqual(recovered.bytes, original.bytes);
+    assert.deepEqual(recovered.shared, edited.bytes);
+    assert.equal(await tab.evaluate(() => window.waveReplies), 7);
+    console.log(engine, "lost wave recovered after Redo and Undo");
+  }, { persistent: true, install: installRasterizer, installArg: true });
+}
+
 async function paintPendingWave(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped pending wave without GPU interface");
@@ -22483,7 +23194,7 @@ async function paintLegacyImages(browser, engine) {
   }
 }
 
-async function moveSticky(browser, engine, fixture, expected, point = [60, 60]) {
+async function moveSticky(browser, engine, fixture, expected, point = [60, 60], targetIndex = 0) {
   await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
     const { x, y, a, pixels } = await canvas.evaluate((c, [px, py]) => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
@@ -22503,17 +23214,21 @@ async function moveSticky(browser, engine, fixture, expected, point = [60, 60]) 
     await tab.mouse.move(x + 30 * a, y + 20 * a, { steps: 5 });
     await tab.mouse.up();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
-    const target = fixture === "hidden-sticky" ? "RECTANGLE" : "STICKY";
-    assert.equal(before[0][0], target);
-    if (fixture === "hidden-sticky") assert.equal(before[1][0], "STICKY");
+    const target = fixture === "hidden-sticky" || (fixture === "stroked-sticky" && targetIndex === 0)
+      ? "RECTANGLE" : "STICKY";
+    assert.equal(before[targetIndex][0], target);
+    if (target === "RECTANGLE") assert.equal(before[1][0], "STICKY");
     const moved = await state();
     // Pixel snapping rounds the outer corner of the rotated 240 square.
     const edge = fixture === "rotated-sticky" ? 120 - 120 * Math.SQRT2 : 0;
     const adjust = Math.round(edge) - edge;
-    assert.ok(Math.abs(moved[0][1] - (30 + adjust)) < 1e-6, fixture);
-    assert.ok(Math.abs(moved[0][2] - (20 + adjust)) < 1e-6, fixture);
-    assert.deepEqual(moved[0][3], before[0][3]);
-    assert.deepEqual(moved.slice(1), before.slice(1));
+    assert.ok(Math.abs(moved[targetIndex][1] - (before[targetIndex][1] + 30 + adjust)) < 1e-6, fixture);
+    assert.ok(Math.abs(moved[targetIndex][2] - (before[targetIndex][2] + 20 + adjust)) < 1e-6, fixture);
+    assert.deepEqual(moved[targetIndex][3], before[targetIndex][3]);
+    if (targetIndex === 0) assert.deepEqual(moved.slice(1), before.slice(1));
+    else assert.deepEqual(moved[0], before[0]);
+    if (fixture === "stroked-sticky" && target === "RECTANGLE")
+      await tab.screenshot({ path: capture + "/" + engine + "-stroked-sticky-drag.png" });
     console.log(engine, fixture, moved.map(row => row.slice(0, 3)));
     await tab.getByTestId("undo").click();
     await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
@@ -23634,6 +24349,7 @@ async function paintGpuCycles(browser, engine) {
 }
 
 async function paintOverlap(browser, engine) {
+  await paintAuroraPhoto(browser, engine);
   await paintGpuCycles(browser, engine);
   await paintProcedural(browser, engine);
   await paintLateFrame(browser, engine);
@@ -23666,6 +24382,7 @@ async function paintOverlap(browser, engine) {
   await snappedText(browser, engine);
   await labelGrowth(browser, engine);
   await labelCarets(browser, engine);
+  await textShadows(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);
@@ -23736,7 +24453,10 @@ async function paintOverlap(browser, engine) {
   await labelCaseField(browser, engine);
   await paintSmallCaps(browser, engine);
   await paintSystemFonts(browser, engine);
+  await fontNoticeParents(browser, engine);
   await paintMissingFonts(browser, engine);
+  await settingsFontNoticeFocus(browser, engine);
+  await clearDuringFontDownload(browser, engine);
   await stopDuringFontList(browser, engine);
   await onlineFaceMenu(browser, engine);
   await onlineFaceMenu(browser, engine, true);
@@ -23750,12 +24470,15 @@ async function paintOverlap(browser, engine) {
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
   await paintLiveWave(browser, engine);
+  await paintLostWave(browser, engine);
   await paintStyledWave(browser, engine);
   await paintShader(browser, engine);
   const noteBlue = [[168, 218, 255, 255], [168, 218, 255, 255]];
   await moveSticky(browser, engine, "plain-sticky", noteBlue);
   await moveSticky(browser, engine, "hidden-sticky", [[255, 0, 0, 255], [255, 0, 0, 255]]);
   await moveSticky(browser, engine, "unfilled-sticky", [[0, 0, 0, 0], [0, 0, 0, 0]]);
+  await moveSticky(browser, engine, "stroked-sticky", [[0, 0, 255, 255], noteBlue[0]], [22, 100]);
+  await moveSticky(browser, engine, "stroked-sticky", [[0, 0, 255, 255], noteBlue[0]], [32, 100], 1);
   await moveSticky(browser, engine, "tall-sticky", noteBlue, [150, 400]);
   await moveSticky(browser, engine, "rotated-sticky", noteBlue, [265, 120]);
   await moveSticky(browser, engine, "standin-sticky", [[0, 255, 0, 255], [0, 0, 255, 255]]);

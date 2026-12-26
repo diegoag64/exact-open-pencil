@@ -2,6 +2,7 @@ import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
 import { getPageColor, setPageBackgrounds } from "@open-pencil/core/figma-api";
 import { encodeImage, imageFill, stripesImage, twoColourImage } from "./packages/core/tests/helpers/images.ts";
 import { LABEL_FONT_SIZE, SIZE_FONT_SIZE } from "@open-pencil/core/constants";
+import { deflateSync } from "fflate";
 // Run inside the pinned checkout. The reference draws both layers together,
 // independently of the port's per-layer worker images.
 import { DEFAULT_ACCENT, accentBaseColor, deriveAccentPalette } from "./src/app/shell/accent/palette.ts";
@@ -9,7 +10,9 @@ import { SkiaRenderer } from "@open-pencil/core/canvas";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { loadShaderCatalog } from "@open-pencil/core/shaders";
 import { encodeVectorNetworkBlob } from "@open-pencil/fig/node-change";
+import { parseFigBuffer, writeFigArchive } from "@open-pencil/fig";
 import { figFormat } from "@open-pencil/core/io";
+import { getCompiledSchema, initCodec } from "@open-pencil/kiwi/fig/codec";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createSticky } from "@open-pencil/scene-graph/generated";
 import { percentLength, pixelLength } from "@open-pencil/scene-graph/text";
@@ -343,6 +346,7 @@ await Bun.write(path + "-mask.json", JSON.stringify(stages));
 // The child extends beyond both sides of its frame. Check the same
 // transformed gradient before and after switching clipping off and on.
 import { renderNodesToPixels, exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
+import { renderToBytes } from "./packages/core/dist/io/formats/raster/surface.js";
 import { createSceneGeometry } from "@open-pencil/core/geometry";
 import { TextEditor, documentFontStatus, fontManager, prepareGraphFonts } from "@open-pencil/core/text";
 const gradients = new SceneGraph();
@@ -637,6 +641,43 @@ const glowEffect = (radius, a) => ({
   type: "DROP_SHADOW", radius, spread: 0, offset: { x: 0, y: 0 },
   color: { r: 1, g: 0.75, b: 0.56, a }, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
 });
+async function writeTextShadows() {
+  const sentence = "A longer sentence that wraps many times in a narrow box";
+  const cases = [
+    ["drop-wrap", "DROP_SHADOW", sentence],
+    ["inner-wrap", "INNER_SHADOW", sentence],
+    ["large-lines", "DROP_SHADOW", "Hi\nTwo\nThree\nFour", 36],
+    ["short-lines", "DROP_SHADOW", "One\nTwo\nThree\nFour"],
+  ];
+  const width = 104, height = 400;
+  const specs = [];
+  for (const [name, type, text, firstSize] of cases) {
+    const graph = new SceneGraph();
+    const page = graph.getPages()[0].id;
+    const styleRuns = firstSize ? [{ start: 0, length: 1, style: { fontSize: firstSize } }] : [];
+    const label = graph.createNode("TEXT", page, { name, text: "Hi", x: 20, y: 20, width: 60, height: 24,
+      textAutoResize: "NONE", fontFamily: "Inter", fontSize: 16, styleRuns, fills: [ink(0, 0, 0)],
+      effects: [{ ...glowEffect(4, 1), type, offset: { x: 1, y: 3 } }] });
+    const file = (await figFormat.writeDocument(graph)).data;
+    await Bun.write(path + "-" + name + ".fig", file);
+    const { graph: saved } = await figFormat.readDocument({ name: name + ".fig", data: file });
+    const pageId = saved.getPages()[0].id, node = saved.getChildren(pageId)[0];
+    const render = () => withHeadlessExport(async (renderer, ck) => {
+      await renderer.prepareForExport(saved, pageId, [node.id]);
+      const size = renderer.measureTextNode(node, node.width);
+      if (!size || size.height + node.y + 20 >= height) throw Error("Shadow reference measurement: " + name);
+      saved.updateNode(node.id, { derivedTextHeight: size.height });
+      return renderToBytes(ck, renderer, { graph: saved, pageId, width, height,
+        setup: canvas => canvas.clear(ck.TRANSPARENT) }, { format: "PNG", quality: 100, trimTransparent: false });
+    });
+    await Bun.write(path + "-" + name + "-original.png", await render());
+    saved.updateNode(node.id, { text, styleRuns, derivedTextGlyphs: null });
+    await Bun.write(path + "-" + name + "-edited.png", await render());
+    specs.push({ name, text, change: { start: firstSize ? 2 : 0, end: label.text.length, text: firstSize ? text.slice(2) : text },
+      width, height, x: label.x, y: label.y });
+  }
+  await Bun.write(path + "-text-shadows.json", JSON.stringify(specs));
+}
 glowGraph.createNode("RECTANGLE", glowFrame.id, {
   x: 100, y: 30, width: 200, height: 20, fills: [ink(1, 1, 1)],
   effects: [glowEffect(16, 0.16), glowEffect(8, 0.1), glowEffect(4, 0.08)],
@@ -1069,6 +1110,34 @@ for (const kind of ["hidden", "tall", "rotated", "unfilled"]) {
   await Bun.write(path + "-" + kind + "-sticky.fig", (await figFormat.writeDocument(doc)).data);
 }
 
+{
+  const doc = new SceneGraph(), page = doc.getPages()[0].id;
+  doc.createNode("RECTANGLE", page, { name: "Behind", width: 320, height: 300, fills: [ink(1, 0, 0)] });
+  createSticky(doc, page, { text: "Note" }, { x: 35, y: 30 });
+  const saved = await figFormat.writeDocument(doc);
+  const parsed = parseFigBuffer(saved.data.slice().buffer);
+  const note = parsed.nodeChanges.find(record => record.type === "STICKY");
+  Object.assign(note, { strokeWeight: 24, strokeAlign: "OUTSIDE", strokePaints: [ink(0, 0, 1)] });
+  await initCodec();
+  const data = writeFigArchive({
+    schemaDeflated: parsed.figSchemaDeflated, thumbnailPNG: parsed.thumbnailPNG, metaJSON: parsed.metaJSON,
+    figKiwiVersion: parsed.figKiwiVersion, kind: parsed.kind, compress: deflateSync,
+    kiwiData: getCompiledSchema().encodeMessage({
+      type: "NODE_CHANGES", sessionID: 0, ackID: 0, nodeChanges: parsed.nodeChanges,
+      blobs: parsed.blobs.map(bytes => ({ bytes })),
+    }),
+  });
+  const name = "stroked-sticky.fig";
+  const { graph } = await figFormat.readDocument({ name, data });
+  if (!graph.getChildren(graph.getPages()[0].id).some(n => n.type === "STICKY" &&
+    n.strokes.some(s => s.align === "OUTSIDE" && s.weight === 24))) throw Error("Missing saved sticky stroke");
+  for (const [x, target] of [[22, "Behind"], [32, "Sticky"], [40, "Sticky"]]) {
+    const hit = graph.hitTestSelectable(x, 100, graph.getPages()[0].id, new Set(), { pad: 3.5 });
+    if (hit?.name !== target) throw Error("Reference sticky hit at " + x + ": " + hit?.name);
+  }
+  await Bun.write(path + "-" + name, data);
+}
+
 // Compare a plain alias with expressions in the default and Dim modes.
 {
   const doc = new SceneGraph(), tokens = doc.createCollection("Opacity");
@@ -1149,6 +1218,15 @@ const veiledCard = veiled.createNode("RECTANGLE", veiled.getPages()[0].id, { nam
   width: 40, height: 20, fills: [{ ...imageFill(posterHash), visible: false }, ink(1, 0, 0)], effects: [veil.effect] });
 veiled.updateNode(veiledCard.id, { pluginData: withShaderPaints(veiledCard, veiledCard.fills, [veil.shader], [veil.effect]) });
 await Bun.write(path + "-veiled.fig", (await figFormat.writeDocument(veiled)).data);
+
+const auroraPhoto = new SceneGraph(), auroraEffect = createShaderEffect(glow.shader.preset);
+for (const image of [posterHash, auroraEffect.shader.image]) auroraPhoto.images.set(image, posterBytes);
+const photoCard = auroraPhoto.createNode("RECTANGLE", auroraPhoto.getPages()[0].id, { name: "Aurora photo",
+  width: 40, height: 20, fills: [imageFill(posterHash)], effects: [auroraEffect.effect] });
+auroraPhoto.updateNode(photoCard.id, {
+  pluginData: withShaderPaints(photoCard, photoCard.fills, [auroraEffect.shader], photoCard.effects),
+});
+await Bun.write(path + "-aurora-photo.fig", (await figFormat.writeDocument(auroraPhoto)).data);
 
 // Each distorted shape sits above a plain copy. The photo's edge shows the wave.
 const outlines = new SceneGraph();
@@ -1783,6 +1861,14 @@ await Bun.write(path + "-emoji.json", JSON.stringify(emojiDrawn));
 
 // Missing fonts in nested, plain and hidden text, and a hidden text whose font
 // the app does have. Core lists what the reopened page lacks.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  const board = graph.createNode("FRAME", page, { name: "Board", width: 400, height: 200, fills: [ink(1, 1, 1)] });
+  const card = graph.createNode("FRAME", board.id, { name: "Card", x: 10, y: 60, width: 300, height: 120, fills: [] });
+  graph.createNode("TEXT", card.id, { name: "Mono", text: "Mono", x: 10, y: 5, width: 130, height: 24,
+    fontFamily: "Roboto Mono", fontWeight: 400, fontSize: 16, fills: [ink(0, 0, 0)] });
+  await Bun.write(path + "-font-parent.fig", (await figFormat.writeDocument(graph)).data);
+}
 const issueGraph = new SceneGraph(), issuePage = issueGraph.getPages()[0].id;
 const issueBoard = issueGraph.createNode("FRAME", issuePage, { name: "Board", width: 400, height: 200, fills: [ink(1, 1, 1)] });
 const issueOther = issueGraph.createNode("FRAME", issuePage, { name: "Other", x: 450, width: 200, height: 100, fills: [ink(1, 1, 1)] });
@@ -1981,3 +2067,4 @@ for (const [i, type] of [
   atlas.updateNode(card.id, { pluginData: withShaderPaints(card, [paint], [shader]) });
 }
 await Bun.write(path + "-procedural.fig", (await figFormat.writeDocument(atlas)).data);
+await writeTextShadows();

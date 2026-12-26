@@ -2,6 +2,7 @@ import { pathTextSelectionQuads } from "../node_modules/@open-pencil/core/dist/t
 import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
+import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
 import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -17,9 +18,10 @@ import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-grap
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
-import { createStillPaint, paintShows, patternSourceIds } from "@open-pencil/scene-graph/paints";
-import { OPEN_PENCIL_PLUGIN_DATA, readPluginData } from "@open-pencil/scene-graph/plugin-data";
-import { readShaderPaints, shaderEffectChain, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
+import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive } from "./archive.mjs";
 import { createDocumentGraph, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
@@ -63,7 +65,7 @@ export function useInstalledFonts(load, forget) {
   fontManager.setFallbackUserAgent(navigator.userAgent);
   fontManager.setHostFontLoader(load);
 }
-let keptFonts = false;
+let keptFonts;
 export function keepOnlineFonts() {
   keptFonts = keepFonts();
 }
@@ -539,19 +541,20 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (graph.getNode(n.parentId)?.type === "CANVAS" && editableLabel(n, n.parentId) && !n.text.includes("\r")) row.editableText = true;
       continue;
     }
+    if (n.type === "STICKY") {
+      row.boxHit = true;
+      row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
+      continue;
+    }
     const visible = { visible: true, opacity: 1 };
     row.outline = {
       ...outlineShape(n),
       independentStrokeWeights: n.independentStrokeWeights, strokeWeight: n.strokeWeight,
       borderTopWeight: n.borderTopWeight, borderRightWeight: n.borderRightWeight,
       borderBottomWeight: n.borderBottomWeight, borderLeftWeight: n.borderLeftWeight,
-      // A sticky still owns the box around its text without a background.
-      fills: n.type === "STICKY" || n.fills.some(paintShows) ? [visible] : [],
+      fills: n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
-    // A generated note has a rectangular surface. Give the hit tester
-    // its shape without changing the document type or exposing children.
-    if (n.type === "STICKY") row.outline.type = "RECTANGLE";
     if (world) row.worldOutline = true;
     if (circle) {
       row.outline.arcData = n.arcData;
@@ -739,8 +742,10 @@ function canDrawEffects(page, texts) {
     const images = new Set(shaders.map(effect => effect.shader?.image));
     const own = [...node.fills, ...node.strokes], paints = own.filter(paint => paint.visible);
     // A paint with an effect's image can be a photo that shared its bytes. A
-    // new frame would replace it, even while hidden.
-    if ([...own, ...partPaints(node)].some(paint => paint.type === "IMAGE" && images.has(paint.imageHash))) return false;
+    // private alias of that poster must still keep its saved frame.
+    const posters = new Set([...images].map(image => graph.images.get(image)).filter(Boolean));
+    if ([...own, ...partPaints(node)].some(paint => paint.type === "IMAGE" &&
+        (images.has(paint.imageHash) || posters.has(graph.images.get(paint.imageHash))))) return false;
     if (!(effectShapes.has(node.type) ? !node.childIds.length && paints.length : effectGroups.has(node.type)) ||
         ++count > 16 || images.size !== shaders.length || paints.length > 8 ||
         !drawablePaints(node) || !drawableContents(node, texts) ||
@@ -767,6 +772,51 @@ function moveShaderFrame(node, shader, bytes, poster) {
     graph.images.set(image, poster);
   }
   graph.updateNode(node.id, { fills, strokes, effects, pluginData });
+}
+
+function storeTextFallback(node, shader, bytes) {
+  const { image } = shader;
+  const fallback = { ...shader, frame: undefined };
+  if (!privateFrames.has(image) ||
+      [...graph.getAllNodes()].some(other =>
+        layerImageHashes(other).filter(hash => hash === image).length > (other.id === node.id ? 1 : 0))) {
+    moveShaderFrame(node, fallback, bytes);
+    return;
+  }
+  graph.images.set(image, bytes);
+  const pluginData = withShaderPaints(node, [...node.fills, ...node.strokes], [fallback], node.effects);
+  graph.updateNode(node.id, { pluginData });
+}
+
+// Core identifies shader fills and strokes by image key. Give a shared
+// poster's effect its own key so a normal paint is never drawn as a shader.
+function separateEffectPosters(page) {
+  for (const node of graph.getAllNodes()) {
+    const images = new Set(shaderEffectImages(node.effects));
+    if (!images.size || !graph.isDescendant(node.id, page)) continue;
+    const shared = new Set([...node.fills, ...node.strokes]
+      .filter(paint => paint.type === "IMAGE" && images.has(paint.imageHash))
+      .map(paint => paint.imageHash));
+    if (!shared.size) continue;
+    const aliases = new Map();
+    const shaders = readShaderPaints(node).map(shader => {
+      const bytes = shared.has(shader.image) && graph.images.get(shader.image);
+      if (!bytes) return shader;
+      if (!aliases.has(shader.image)) {
+        const image = createStillPaint().image;
+        aliases.set(shader.image, image);
+        graph.images.set(image, bytes);
+      }
+      return { ...shader, image: aliases.get(shader.image) };
+    });
+    if (!aliases.size) continue;
+    const effects = node.effects.map(effect => {
+      const image = effect.type === "SHADER" && aliases.get(effect.shader?.image);
+      return image ? { ...effect, shader: { ...effect.shader, image } } : effect;
+    });
+    const pluginData = withAllPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shader, shaders);
+    graph.updateNode(node.id, { effects, pluginData });
+  }
 }
 
 // FIG deduplicates equal poster bytes. Core sees shaders on loaded nodes
@@ -882,8 +932,9 @@ function separateEffectFrames() {
   }
 }
 
-async function drawPageFrames(page, rasterizer) {
+async function drawPageFrames(page, rasterizer, changedTextIds = []) {
   if (!rasterizer) return;
+  separateEffectPosters(page);
   const release = protectPosters(page);
   try {
     // Fills need no layer pixels. Draw them first, since an effect over a fill
@@ -896,6 +947,11 @@ async function drawPageFrames(page, rasterizer) {
       dirtyFrames.clear();
       if (!await textsReady(texts, renderer)) return;
       await renderer.prepareForExport(graph, page, graph.getNode(page).childIds);
+      const previous = new Map(changedTextIds.flatMap(id => {
+        const node = graph.getNode(id);
+        const image = node && shaderEffectChain(node)?.shader.image;
+        return image ? [[id, graph.images.get(image)]] : [];
+      }));
       // Attaching runs layout synchronously. Keep substituted text out of
       // Core's retry queue, which can reflow it when another weight loads.
       let drawing;
@@ -905,6 +961,15 @@ async function drawPageFrames(page, rasterizer) {
         drawing = session.drawPageFrames(page, rasterizer, renderer, ck);
       });
       await drawing;
+      for (const [id, before] of previous) {
+        const node = graph.getNode(id);
+        const chain = node && shaderEffectChain(node);
+        if (!chain || graph.images.get(chain.shader.image) !== before) continue;
+        // Core kept the old frame. Store the current input under a private
+        // key without marking it drawn, so the next attempt can run the shader.
+        const bytes = renderShaderEffectInput(renderer, graph, id, stillFramePixels(node));
+        if (bytes) storeTextFallback(node, chain.shader, bytes);
+      }
     });
   } finally {
     release();
@@ -1247,10 +1312,23 @@ function pickRows(rows, ids) {
     if (!n || !owner) continue;
     const [a, c, x, b, d, y] = getWorldMatrix(n, graph);
     const row = { id, name: n.name, nested: true, locked: n.locked, x, y, width: n.width, height: n.height };
+    if (n.parentId !== owner.id && graph.getNode(n.parentId)?.type === "FRAME")
+      row.selectionParent = n.parentId;
     if (n.type === "TEXT") {
       row.textBox = true;
       row.hidden = !n.visible;
     } else row.frame = true;
+    const parent = graph.getNode(n.parentId);
+    if (parent?.type === "SECTION" && frameTypes.has(n.type)) {
+      const siblings = graph.getChildren(parent.id).filter(node => !node.internalOnly && frameTypes.has(node.type));
+      const i = siblings.findIndex(node => node.id === id);
+      if (i >= 0 && siblings.length > 1) {
+        row.tabSiblings = {
+          next: siblings[(i + siblings.length - 1) % siblings.length].id,
+          previous: siblings[(i + 1) % siblings.length].id,
+        };
+      }
+    }
     const at = panelPosition(n, graph);
     row.panel = { x: panelNumber(at.x), y: panelNumber(at.y), dx: n.x - at.x, dy: n.y - at.y };
     if (a !== 1 || b !== 0 || c !== 0 || d !== 1) {
@@ -1482,15 +1560,10 @@ function sharedPathHit(label, local) {
   const rtl = detectTextDirection(part.segment) === "RTL";
   const descending = moving[i - 1]?.firstCharacter > start || moving[j]?.firstCharacter < start;
   if (!rtl && (!descending || sharedMark)) return;
-  // Do not turn a shared ligature spanning several graphemes into
-  // the first grapheme alone.
-  if (!descending && moving[j] && moving[j].firstCharacter !== end) return;
-  const { trailing } = measurePathHit(quads.slice(i, j), local);
-  const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
-  if (trailing === rtl) return { offset: start, caret: { from, to } };
   // Visual neighbours can precede the ligature in logical order.
   // A saved start inside the shaped cluster takes priority over the
   // local font. A clipped letter can still have its own shaped start.
+  let clusterEnd = end;
   if (rtl && sharedMark && end < label.text.length) {
     const savedEnd = glyphs.reduce((min, g) =>
       g.firstCharacter > start ? Math.min(min, g.firstCharacter) : min, label.text.length);
@@ -1502,11 +1575,15 @@ function sharedPathHit(label, local) {
       if (group?.length === glyphs.filter(g => g.firstCharacter === start).length &&
           group.filter(g => g.advance > 0).length === 1) {
         const limit = run.reduce((min, g) => g.cluster > start ? Math.min(min, g.cluster) : min, base + text.length);
-        if (limit > end && limit <= savedEnd) return { offset: limit, caret: { from, to } };
+        if (limit > end && limit <= savedEnd) clusterEnd = limit;
       }
     }
   }
-  return { offset: end, caret: { from, to } };
+  // A skipped index alone cannot distinguish a ligature from a clipped letter.
+  if (!descending && moving[j] && moving[j].firstCharacter !== end && clusterEnd === end) return;
+  const { trailing } = measurePathHit(quads.slice(i, j), local);
+  const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
+  return { offset: trailing === rtl ? start : clusterEnd, caret: { from, to } };
 }
 
 function measurePathHit(quads, local) {
@@ -1586,6 +1663,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
 export async function dispatch(message, rasterizer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
+  await keptFonts?.();
   // Only the bundled, digest-checked tour may bypass the editable layer subset.
   if (message.op === "tour" && !session) {
     graph = (await openArchive(demo.buffer)).graph;
@@ -1685,6 +1763,7 @@ export async function dispatch(message, rasterizer) {
     });
   }
   if (message.op === "textPoint") return textPoint(message, current.page);
+  if (message.op === "refreshImages") return projection();
   if (message.op === "fonts") {
     if (message.retry) forgetMissingFonts();
     return projection();
@@ -1804,12 +1883,13 @@ export async function dispatch(message, rasterizer) {
   const request = view.request(intent, message.requestId, message.revision);
   // History can change text without naming its layer in the request.
   // Watch the committed graph only, never a draft or a placement edit.
-  const redraw = new Set();
+  const redraw = new Map();
   const release = rasterizer?.effectInput && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
-    if (node?.type === "TEXT" && shaderEffectChain(node) &&
-        textRasterFields.some(key => key in changes))
-      redraw.add(node.parentId);
+    if (node?.type !== "TEXT" || !shaderEffectChain(node) ||
+        !textRasterFields.some(key => key in changes)) return;
+    if (!redraw.has(node.parentId)) redraw.set(node.parentId, new Set());
+    if ("text" in changes) redraw.get(node.parentId).add(id);
   });
   try {
     const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
@@ -1821,10 +1901,10 @@ export async function dispatch(message, rasterizer) {
   } finally {
     if (release) release();
   }
-  for (const page of redraw) {
+  for (const [page, changedTextIds] of redraw) {
     // The edit has already committed. A renderer failure must not hide
     // its new revision from the host.
-    try { await drawPageFrames(page, rasterizer); }
+    try { await drawPageFrames(page, rasterizer, [...changedTextIds]); }
     catch (error) { console.warn("Could not refresh text effects", error); }
   }
   return projection();

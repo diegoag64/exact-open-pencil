@@ -950,7 +950,7 @@ class Workspace {
             <label class="text-resize"><span></span><select data-property="textAutoResize"></select></label>
           </div>
           <div class="text-alignment text-buttons" hidden>
-            <div role="group" data-property="textAlignHorizontal"></div>
+            <div role="group" dir="ltr" data-property="textAlignHorizontal"></div>
             <div role="group" data-property="textAlignVertical"></div>
           </div>
           <div class="text-lists text-buttons" hidden>
@@ -975,9 +975,9 @@ class Workspace {
             <button type="button" role="switch" aria-checked="false" data-property="decoration-skip-ink"></button>
           </div>
           <div class="decoration-color" hidden>
-            <span></span><div><button type="button" class="paint-trigger" aria-haspopup="dialog"><i aria-hidden="true"></i></button><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
+            <span></span><div><button type="button" class="paint-trigger" popovertarget="decoration-picker" aria-haspopup="dialog"><i aria-hidden="true"></i></button><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
           </div>
-          <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
+          <div id="decoration-picker" class="paint-picker" popover="auto" role="dialog" dir="ltr">
             <strong></strong>
             <button type="button" data-test-id="color-eyedropper" aria-pressed="false"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6l6 6m-4-4 5-5a1.5 1.5 0 0 1 2 2l-5 5m-3-3-6 6-1 5 5-1 6-6"/></svg></button>
             <span class="sample-target" hidden></span>
@@ -1024,6 +1024,16 @@ class Workspace {
       this.activeCanvas().focus();
     };
     this.fonts = this.find(".fonts");
+    this.fonts.addEventListener("focusout", event => {
+      const dialog = event.relatedTarget?.closest("dialog[open]");
+      if (!dialog) return;
+      dialog.addEventListener("close", () => {
+        const focused = document.activeElement;
+        if (!this.closed && this.state && this.fonts.hidden &&
+            (focused === document.body || dialog.contains(focused)))
+          this.activeCanvas().focus({ preventScroll: true });
+      }, { once: true });
+    });
     const [selectFonts, retryFonts, toggleFonts] = this.fonts.querySelectorAll("button");
     selectFonts.onclick = () => this.command("selectFontIssues");
     retryFonts.onclick = () => this.command("retryFonts");
@@ -1145,6 +1155,13 @@ class Workspace {
       }
       if (event.key !== "Escape" || !this.compact.matches || !shell.dataset.drawer ||
           !event.target.closest("aside,.drawer")) return;
+      if (this.picker.matches(":popover-open")) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.paintTrigger.focus({ preventScroll: true });
+        this.picker.hidePopover();
+        return;
+      }
       const opener = this.find('.drawer [aria-expanded="true"]');
       opener.focus();
       this.setDrawer("");
@@ -1204,6 +1221,28 @@ class Workspace {
       styleButton(vertical, "CENTER", "M1 8h14M8 0v5M5 2l3 3 3-3M8 16v-5M5 14l3-3 3 3"),
       styleButton(vertical, "BOTTOM", "M1 14h14M8 1v10M4 7l4 4 4-4"),
     ];
+    for (const group of [horizontal, vertical]) {
+      this.alignmentTabStop(group);
+      group.addEventListener("focusin", event => this.alignmentTabStop(group, event.target));
+      group.addEventListener("focusout", event => {
+        if (!group.contains(event.relatedTarget)) this.alignmentTabStop(group);
+      });
+      group.addEventListener("keydown", event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const choices = [...group.querySelectorAll("button:enabled")];
+        const index = choices.indexOf(event.target);
+        if (index < 0) return;
+        let next;
+        if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = choices.length - 1;
+        else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          const forward = (event.key === "ArrowRight") !== (getComputedStyle(group).direction === "rtl");
+          next = (index + (forward ? 1 : -1) + choices.length) % choices.length;
+        } else return;
+        event.preventDefault();
+        choices[next].focus({ preventScroll: true });
+      });
+    }
     this.lists = this.find(".text-lists");
     const group = this.lists.firstElementChild;
     this.listButtons = [
@@ -1300,7 +1339,9 @@ class Workspace {
       applyStyle("hangingList", on);
       if (this.editing) this.hangingList.setAttribute("aria-pressed", String(on));
     };
-    for (const button of [...this.alignButtons, ...this.listButtons])
+    for (const button of this.alignButtons)
+      button.onclick = event => applyStyle(button.parentElement.dataset.property, button.value, event.detail === 0 ? button : null);
+    for (const button of this.listButtons)
       button.onclick = () => applyStyle(button.parentElement.dataset.property, button.value);
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
@@ -1448,8 +1489,12 @@ class Workspace {
         if (sampling === request) cancelSample();
       }
     };
-    trigger.onclick = () => {
-      if (picker.matches(":popover-open")) return picker.hidePopover();
+    trigger.onclick = event => {
+      event.preventDefault();
+      if (picker.matches(":popover-open")) {
+        this.textSelection?.input.focus({ preventScroll: true });
+        return picker.hidePopover();
+      }
       if (!this.shownPaint) return;
       for (const slider of this.modelSliders) slider.edit = null;
       this.areaPoint = null;
@@ -1466,8 +1511,12 @@ class Workspace {
       const s = Math.max(0, Math.min(100, x)), b = Math.max(0, Math.min(100, y));
       this.positionArea(s, b);
       const rgb = convertToRgb({ space: "hsb", h: this.areaHue, s, b, alpha: color.a });
-      return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+      const paint = rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+      this.areaHex = colorToHexRaw(paint);
+      return paint;
     };
+    this.commitPaintPress = () => this.styleDraft?.releaseSlider?.(true);
+    window.addEventListener("blur", this.commitPaintPress);
     for (const slider of [this.area, this.hue, this.alpha, ...this.modelSliders]) {
       const paintAt = color => {
         if (slider === this.hue) return paintWithHue(color, slider.valueAsNumber);
@@ -1509,6 +1558,7 @@ class Workspace {
         if (!commit) {
           this.areaHue = draft.areaHue;
           this.areaPoint = draft.areaPoint;
+          this.areaHex = draft.areaHex;
         }
         if (slider.hasPointerCapture(draft.pointer)) slider.releasePointerCapture(draft.pointer);
         draft.raster?.bitmap.close();
@@ -1524,7 +1574,7 @@ class Workspace {
         slider.focus({ preventScroll: true });
         if (root.activeElement !== slider || !this.shownPaint) return;
         this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint,
-          areaHue: this.areaHue, areaPoint: this.areaPoint,
+          areaHue: this.areaHue, areaPoint: this.areaPoint, areaHex: this.areaHex, releaseSlider,
           id: this.state.textTarget, tab: this.active, label: this.textSelection };
         slider.setPointerCapture(event.pointerId);
         moveSlider(event);
@@ -1534,7 +1584,11 @@ class Workspace {
         if (this.styleDraft?.pointer === event.pointerId) releaseSlider(event.type === "pointerup");
       };
       const leaveSlider = slider.onblur;
-      slider.onblur = event => { releaseSlider(false); leaveSlider(event); };
+      slider.onblur = event => {
+        if (!event.relatedTarget && !document.hasFocus()) return;
+        releaseSlider(false);
+        leaveSlider(event);
+      };
       picker.addEventListener("beforetoggle", event => { if (event.newState === "closed") releaseSlider(false); });
       slider.onkeydown = event => {
         if (event.key === "Escape") {
@@ -1555,6 +1609,16 @@ class Workspace {
           const { s, b } = this.areaPoint;
           const paint = areaPaint(this.shownPaint, s + delta[0] * step, b + delta[1] * step);
           if (this.areaPoint.s !== s || this.areaPoint.b !== b) applyStyle("decorationColor", paint, slider);
+        } else if (slider !== this.area && this.shownPaint) {
+          const page = { PageUp: 1, PageDown: -1 }[event.key];
+          const arrow = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+          const direction = page ?? (event.shiftKey ? arrow : undefined);
+          if (!direction) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const previous = slider.value;
+          slider.stepUp(direction * 10);
+          if (slider.value !== previous) slider.oninput();
         }
       };
       slider.oninput = () => {
@@ -2476,7 +2540,7 @@ class Workspace {
         e.preventDefault();
         e.stopPropagation();
         if (input.hasAttribute("aria-invalid")) this.clearTextSelection();
-        else this.finishLabelInput();
+        else this.finishLabelInput(true);
         // A missed box needs the textarea's native history. Let dismissal
         // move focus to the canvas after replaying the requested Undo.
         if (!selection.point?.edits.some(edit => edit.undoPress)) canvas.focus({ preventScroll: true });
@@ -2493,13 +2557,37 @@ class Workspace {
     if (rejected !== undefined) input.select();
     this.paint();
   }
+  labelDirection(label) {
+    return (this.state?.textTarget === label.id ? this.state.textDirection : label.direction) ?? "AUTO";
+  }
+  queuedLabelDirection(label) {
+    let direction = this.labelDirection(label);
+    if (!label.formats) return direction;
+    const history = label.formatHistory.slice();
+    const pending = new Set(label.rich?.steps);
+    // The caret can move before either a format or its Undo is acknowledged.
+    for (const action of [label.formatAction, ...label.formats]) {
+      if (!action) continue;
+      if (action.history) {
+        direction = history.pop() ?? direction;
+        continue;
+      }
+      for (const step of action.steps) {
+        if (pending.delete(step)) history.length = 0;
+      }
+      if (action.toggle !== "textDirection" || action.input !== direction) {
+        history.push(direction);
+        if (action.toggle === "textDirection") direction = action.input;
+      }
+    }
+    return direction;
+  }
   moveLabelCaret(selection, left, extend) {
     const { input } = selection;
     const { value, selectionStart: start, selectionEnd: end, selectionDirection } = input;
     const reverse = selectionDirection === "backward";
     const cursor = reverse ? start : end;
-    const direction = this.state?.textTarget === selection.id ? this.state.textDirection : selection.direction;
-    const forward = left === (resolveTextDirection(selection.pendingDirection ?? direction ?? "AUTO", value) === "RTL");
+    const forward = left === (resolveTextDirection(this.queuedLabelDirection(selection), value) === "RTL");
     const next = !extend && start !== end ? (left ? start : end)
       : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
     const anchor = extend ? (reverse ? end : start) : next;
@@ -2864,26 +2952,25 @@ class Workspace {
       label.pendingPaint = { start: action.start, end: action.end, value, input };
       this.inspectTypography();
     }
-    // Horizontal arrows can arrive as soon as the menu restores focus,
-    // while the worker is still measuring the previous layout.
-    if (toggle === "textDirection") label.pendingDirection = input;
     if (toggle === "numbers" || toggle === "bullets" || toggle === "listType") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
     label.formats = [action];
+    label.formatHistory = [];
     // A retained Save drains shortcuts after writing its own snapshot.
     if (!this.busy) return this.run(() => this.drainFormats(label), false, false, true);
   }
   async drainFormats(label) {
-    let available = 0;
     try {
       while (label.formats.length && !this.closed) {
-        const { toggle, start, end, value, steps, history, input } = label.formats.shift();
+        label.formatAction = label.formats.shift();
+        const { toggle, start, end, value, steps, history, input } = label.formatAction;
         if (history) {
           // Never undo a different document action for a no-op toggle.
-          if (!available) continue;
+          if (!label.formatHistory.length) continue;
           await this.applyOnce({ kind: history });
-          available--;
+          label.formatHistory.pop();
+          delete label.formatAction;
           this.previewLabel(label);
           if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
           continue;
@@ -2893,8 +2980,8 @@ class Workspace {
         const pending = new Set(label.rich.steps);
         const changes = steps.filter(step => pending.has(step)).map(step => step.change);
         if (changes.length) {
+          label.formatHistory.length = 0;
           await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
-          available = 0;
         }
         if (this.closed || value !== label.text) break;
         // Check the committed range after preceding typing, even if the
@@ -2922,11 +3009,13 @@ class Workspace {
           continue;
         }
         const revision = this.state.revision;
+        const direction = this.labelDirection(label);
         try {
           await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end, input });
         } finally {
+          delete label.formatAction;
           if (!this.closed && this.state.revision !== revision) {
-            available++;
+            label.formatHistory.push(direction);
             label.rich.saved = label.startedFromText = true;
             label.rich.redo.length = 0;
             this.previewLabel(label);
@@ -2934,14 +3023,16 @@ class Workspace {
         }
       }
     } finally {
-      delete label.pendingDirection;
+      delete label.formatAction;
+      delete label.formatHistory;
       delete label.pendingList;
       delete label.formatTail;
       delete label.formats;
     }
   }
-  finishLabelInput() {
+  finishLabelInput(recoverImages = false) {
     const selection = this.textSelection;
+    if (selection && recoverImages) selection.recoverImages = true;
     // Canvas pointerdown can end editing before the field blurs. Submit
     // against the outgoing range and let a destination wait for its reply.
     const draft = this.styleDraft;
@@ -2963,6 +3054,8 @@ class Workspace {
       return this.apply(first, null, null, intent ? selection : null);
     }
     if (intent) return this.apply(intent, null, null, selection);
+    if (selection?.recoverImages && this.tabs.get(this.active)?.missingImages?.includes(selection.id))
+      return this.run(() => this.applyOnce(null, { op: "refreshImages", revision: this.state.revision }, { keepGuide: true }));
   }
   clearTextSelection(repaint = true, keepDestination = false) {
     if (!keepDestination) this.selectingText = null;
@@ -3725,8 +3818,8 @@ class Workspace {
   // Workers keep downloaded fonts in this browser. Count them while Settings shows it.
   async fontStore() {
     if (!this.keptFonts) {
-      const { createIndexedDBFontStore } = await import("./font-store.mjs");
-      this.keptFonts ??= createIndexedDBFontStore();
+      const { createFontCache } = await import("./font-store.mjs");
+      this.keptFonts ??= createFontCache();
     }
     return this.keptFonts;
   }
@@ -4403,13 +4496,18 @@ class Workspace {
     const { h, s, b } = paintHSB(color);
     if (s > 0 && b > 0) this.areaHue = h;
     this.area.style.setProperty("--hue", String(this.areaHue ?? 0));
-    const point = this.areaPoint;
+    const hex = colorToHexRaw(color);
+    const point = this.areaHex === hex ? this.areaPoint : null;
+    this.areaHex = hex;
     const keep = (old, value) => Math.round(old) === Math.round(value) ? old : Math.round(value);
-    // Black has no recoverable saturation. Keep the active area coordinate.
+    // An area edit through black retains saturation that RGB cannot represent.
     this.positionArea(point && b === 0 ? point.s : keep(point?.s, s), keep(point?.b, b));
   }
   get inspectorInputs() {
     return [...this.fields, this.linkInput, ...this.typography];
+  }
+  alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
+    for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
   }
   inspectTypography() {
     const state = this.state;
@@ -4555,6 +4653,9 @@ class Workspace {
       const key = button.parentElement.dataset.property;
       button.setAttribute("aria-pressed", String((pending(key) ?? style[key]) === button.value));
     }
+    const focused = this.host.shadowRoot.activeElement;
+    for (const group of this.alignment.children)
+      this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     this.caseSelect.value = pending("case") ?? style.textCase;
     this.underlineStyle.value = pending("decorationStyle") ?? style.textDecorationStyle;
     for (const mode of this.lengthModes) {
@@ -5106,7 +5207,7 @@ class Workspace {
           const local = new DOMMatrix(r.axes).inverse().transformPoint({ x: dx, y: dy });
           return local.x >= 0 && local.x <= r.width && local.y >= 0 && local.y <= r.height;
         }
-        if (r.textBox) {
+        if (r.textBox || r.boxHit) {
           const point = r.axes ? new DOMMatrix(r.axes).inverse().transformPoint({ x: dx, y: dy }) : { x: dx, y: dy };
           return point.x >= -pad && point.y >= -pad && point.x <= r.width + pad && point.y <= r.height + pad;
         }
@@ -6417,6 +6518,8 @@ class Workspace {
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
       // Keep Backspace repeats on the canvas, including Shift for forward history.
       if (!mod && e.code === "Backspace") e.preventDefault();
       // Ignore another sibling step until the worker returns the new
@@ -6432,7 +6535,7 @@ class Workspace {
           e.preventDefault();
           // The field can already have handed focus back while a click
           // and its typing are pending. Repeat the finish, never discard it.
-          if (this.textSelection) return this.finishLabelInput();
+          if (this.textSelection) return this.finishLabelInput(true);
           return this.apply({ kind: "select", ids: [] });
         }
         const rows = this.state.rows;
@@ -6441,6 +6544,8 @@ class Workspace {
           // including hidden and locked siblings as in selection/navigation.ts.
           const ids = this.state.selection.map(id => {
             const parent = parentOf(rows, id);
+            const tab = parent?.picked?.find(row => row.id === id)?.tabSiblings;
+            if (tab) return e.shiftKey ? tab.previous : tab.next;
             const siblings = parent?.contents ?? parent?.parts ?? rows;
             const i = siblings.findIndex(row => row.id === id);
             return i < 0 ? id : siblings[(i + (e.shiftKey ? 1 : -1) + siblings.length) % siblings.length].id;
@@ -6455,7 +6560,7 @@ class Workspace {
         if (e.key === "Enter" && !e.repeat && rows.some(r => r.parts || r.contents || r.picked)) {
           const selected = this.state.selection;
           const ids = e.shiftKey
-            ? [...new Set(selected.map(id => parentOf(rows, id)?.id ?? id))]
+            ? [...new Set(selected.map(id => findLayer(rows, id)?.selectionParent ?? parentOf(rows, id)?.id ?? id))]
             : selected.flatMap(id => {
               const layer = findLayer(rows, id);
               const children = layer?.parts ?? layer?.contents;
@@ -6487,12 +6592,16 @@ class Workspace {
         if (!e.repeat && !this.drag) this.togglePixelSnap();
         return;
       }
-      if (!mod && e.shiftKey && ["Quote", "KeyR", "KeyG"].includes(e.code)) {
-        e.preventDefault();
-        if (!e.repeat) this.toggleCanvasAid({ KeyR: "view-rulers", KeyG: "view-guides", Quote: "view-pixel-grid" }[e.code], c);
-        return;
+      if (!mod && e.shiftKey) {
+        const aid = letter === "r" ? "view-rulers" : letter === "g" ? "view-guides" :
+          e.code === "Quote" && letter !== "n" ? "view-pixel-grid" : null;
+        if (aid) {
+          e.preventDefault();
+          if (!e.repeat) this.toggleCanvasAid(aid, c);
+          return;
+        }
       }
-      if (!mod && e.key.toLowerCase() === "z") {
+      if (!mod && key === "z") {
         e.preventDefault();
         if (!this.hand && !this.drag && !e.repeat) {
           this.clearHover();
@@ -6510,7 +6619,6 @@ class Workspace {
         }
         return;
       }
-      const key = e.key.toLowerCase();
       if (!mod && !e.shiftKey && (key === "pageup" || key === "pagedown")) {
         e.preventDefault();
         if (index === (this.state.activePane ?? 0))
@@ -6521,10 +6629,10 @@ class Workspace {
       if (mod !== e.shiftKey && ["Digit0", "Digit1", "Digit2"].includes(e.code)) {
         e.preventDefault();
         this.command({ Digit0: "zoom100", Digit1: "zoomFit", Digit2: "zoomSelection" }[e.code]);
-      } else if (mod && (typesLatin(e) ? key === "a" : e.code === "KeyA")) {
+      } else if (mod && letter === "a") {
         e.preventDefault();
         if (!e.repeat) this.command(e.shiftKey ? "selectInverse" : "selectAll");
-      } else if (!mod && e.code === "KeyN") {
+      } else if (!mod && letter === "n") {
         e.preventDefault();
         this.command(e.shiftKey ? "previousFrame" : "nextFrame");
       } else if ((mod || e.shiftKey) && (key === "=" || key === "+" || (e.shiftKey && e.code === "Equal"))) {
@@ -6561,6 +6669,7 @@ class Workspace {
     window.removeEventListener("keydown", this.fileKeys);
     window.removeEventListener("keyup", this.refreshHover);
     window.removeEventListener("blur", this.cancelMove);
+    window.removeEventListener("blur", this.commitPaintPress);
     window.removeEventListener("focus", this.relistFonts);
     if (this.fontAccess) this.fontAccess.onchange = null;
     clearTimeout(this.fontCount);
