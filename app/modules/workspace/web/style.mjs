@@ -192,7 +192,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .underline-options {display:grid;gap:6px;margin-top:8px}
 .underline-options select {margin-top:4px;color:var(--surface)}
 .underline-length {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:4px}
-.paint-picker [data-channel]:not(:focus), .truncation input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
+.paint-picker [data-channel]:not(:focus), .truncation input:not(:focus), .paragraph-lengths input:not(:focus), .underline-length input:not(:focus) {cursor:ew-resize;touch-action:none}
 .underline-length span {overflow-wrap:anywhere}
 .underline-options button {display:flex;align-items:center;justify-content:space-between;font-size:12px}
 .underline-options button::after {content:"";width:20px;height:12px;border-radius:6px;background:var(--muted);box-shadow:inset 8px 0 var(--surface)}
@@ -200,6 +200,8 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-box-options {margin-top:12px}
 .text-box-options label {min-width:0}
 .text-box-options select {display:block;margin-top:4px;color:var(--surface);text-overflow:ellipsis}
+.paragraph-lengths {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px;align-items:end}
+.paragraph-lengths label {min-width:0;overflow-wrap:anywhere}
 .text-buttons {display:flex;gap:8px;margin-top:12px;direction:ltr}
 .text-buttons div {display:flex;flex:4;min-width:0}
 .text-buttons div+div {flex:3}

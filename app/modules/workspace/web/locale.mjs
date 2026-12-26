@@ -524,6 +524,21 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const spacingLabels = {
+  "en": ["List spacing", "Paragraph spacing", "Paragraph indent", "Mixed"],
+  "ar": ["تباعد القائمة", "تباعد الفقرات", "مسافة بادئة للفقرة", "مختلط"],
+  "de": ["Listenabstand", "Absatzabstand", "Absatzeinzug", "Gemischt"],
+  "es": ["Espaciado de lista", "Espaciado de párrafo", "Sangría de párrafo", "Mixto"],
+  "fr": ["Espacement de liste", "Espacement des paragraphes", "Retrait de paragraphe", "Mixte"],
+  "it": ["Spaziatura elenco", "Spaziatura paragrafo", "Rientro paragrafo", "Misto"],
+  "ja": ["リストの間隔", "段落の間隔", "段落のインデント", "複数選択"],
+  "ko": ["목록 간격", "단락 간격", "단락 들여쓰기", "혼합"],
+  "pl": ["Odstęp listy", "Odstęp akapitu", "Wcięcie akapitu", "Mieszane"],
+  "pt-BR": ["Espaçamento da lista", "Espaçamento entre parágrafos", "Recuo do parágrafo", "Misto"],
+  "ru": ["Интервал списка", "Интервал между абзацами", "Отступ абзаца", "Смешанное"],
+  "zh-CN": ["列表间距", "段落间距", "段落缩进", "混合"],
+};
+
 export const listLabels = {
   "en": ["List style", "No list", "Bulleted list", "Numbered list", "Checklist", "Hanging lists"],
   "ar": ["نمط القائمة", "بلا قائمة", "قائمة نقطية", "قائمة مرقّمة", "قائمة مهام", "قوائم معلّقة"],

@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -918,6 +918,11 @@ class Workspace {
           <div class="text-lists text-buttons" hidden>
             <div role="group" data-property="listType"></div>
           </div>
+          <div class="paragraph-lengths" hidden>
+            <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="listSpacing"></label>
+            <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="paragraphSpacing"></label>
+            <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="paragraphIndent"></label>
+          </div>
           <label class="text-case" hidden><span></span><select data-property="text-case"></select></label>
           <div class="decorations" hidden>
             <button type="button" data-face value="BOLD" aria-pressed="false"><b>B</b></button>
@@ -1114,6 +1119,8 @@ class Workspace {
     this.file = this.find('[type="file"]');
     this.boxOptions = this.find(".text-box-options");
     this.truncation = this.find(".truncation");
+    this.paragraphLengths = this.find(".paragraph-lengths");
+    this.spacingInputs = [...this.paragraphLengths.querySelectorAll("input")];
     this.maxLines = this.truncation.querySelector("input");
     this.boxMenus = [...this.boxOptions.querySelectorAll("select"), this.truncation.querySelector("select")];
     this.alignment = this.find(".text-alignment");
@@ -1174,7 +1181,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, this.maxLines, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, this.maxLines, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1214,7 +1221,7 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
       // Another relative entry can start before the worker replies.
-      if (toggle === "decorationColor" || toggle === "maxLines" || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
+      if (toggle === "decorationColor" || toggle === "maxLines" || this.spacingInputs.some(field => field.dataset.property === toggle) || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
     for (const menu of this.boxMenus) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
     this.hangingList.onclick = () => {
@@ -1629,20 +1636,22 @@ class Workspace {
       if (this.textSelection) this.textSelection.input.focus({ preventScroll: true });
       else hexField.blur();
     };
-    [...this.lengthInputs, this.maxLines].forEach((field, i) => {
+    [...this.lengthInputs, this.maxLines, ...this.spacingInputs].forEach((field, i) => {
       const lines = field === this.maxLines;
-      const key = lines ? "maxLines" : this.lengthModes[i].dataset.property;
-      const min = lines ? 1 : i ? -1000 : 0;
+      const spacing = this.spacingInputs.includes(field);
+      const key = field.dataset.property ?? this.lengthModes[i].dataset.property;
+      const min = lines ? 1 : key === "textUnderlineOffset" ? -1000 : 0;
       const max = lines ? 0x7fffffff : undefined;
-      const step = lines ? 1 : 0.5;
+      const step = lines || spacing ? 1 : 0.5;
       const normalize = value => lines ? Math.min(max, Math.max(1, Math.round(value))) :
         normalizeNumberValue(Math.max(min, value));
       wireScrub(field, min, step);
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
-        const current = field.lengthValue ?? (lines ? 1 : Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100);
-        this.styleDraft = { field, key, current, max, id: this.state.textTarget, tab: this.active, label: this.textSelection };
-        field.value = String(current);
+        const current = field.lengthValue ?? (lines ? 1 : spacing ? 0 : Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100);
+        const mixed = spacing && field.lengthValue == null;
+        this.styleDraft = { field, key, current, max, mixed, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        field.value = mixed ? "" : String(current);
         field.select();
       };
       field.oninput = () => {
@@ -1658,7 +1667,7 @@ class Workspace {
         if (["ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
-          const parsed = evaluateNumberExpression(field.value, { current: draft.current });
+          const parsed = evaluateNumberExpression(field.value, { current: draft.current, mixed: draft.mixed });
           field.value = String(normalize(stepNumberValue(parsed.ok ? parsed.value : draft.current,
             event.key === "ArrowUp" ? 1 : -1, step, event, min, max)));
           draft.changed = true;
@@ -1680,7 +1689,7 @@ class Workspace {
           stopScrub(field, draft);
           draft.raster?.bitmap.close();
           if (draft.ready && !this.closed) this.paint();
-          const parsed = evaluateNumberExpression(field.value, { current: draft.current });
+          const parsed = evaluateNumberExpression(field.value, { current: draft.current, mixed: draft.mixed });
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
@@ -2118,7 +2127,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
+    this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2994,6 +3003,10 @@ class Workspace {
     this.alignButtons.forEach((button, i) => {
       button.title = [left, center, right, xTitle, top, middle, bottom][i];
       button.setAttribute("aria-label", button.title);
+    });
+    this.spacingInputs.forEach((field, i) => {
+      field.title = field.previousElementSibling.textContent = spacingLabels[code][i];
+      field.placeholder = spacingLabels[code][3];
     });
     const [listTitle, ...listNames] = listLabels[code];
     this.lists.firstElementChild.setAttribute("aria-label", listTitle);
@@ -4224,7 +4237,7 @@ class Workspace {
     const state = this.state;
     const label = this.textSelection;
     const style = label?.caseStyle ?? state;
-    this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
+    this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     for (const control of this.typography)
@@ -4292,6 +4305,13 @@ class Workspace {
     this.maxLines.parentElement.hidden = this.boxMenus[2].value !== "ENDING";
     this.maxLines.lengthValue = pending("maxLines") ?? style.maxLines;
     if (this.styleDraft?.field !== this.maxLines) this.maxLines.value = String(this.maxLines.lengthValue ?? 1);
+    for (const field of this.spacingInputs) {
+      const key = field.dataset.property;
+      field.lengthValue = pending(key) ?? style[key];
+      if (key === "listSpacing" && (pending("listType") ?? style.listType) === "NONE") field.disabled = true;
+      if (this.styleDraft?.field !== field)
+        field.value = field.lengthValue == null ? "" : String(normalizeNumberValue(field.lengthValue));
+    }
     this.hangingList.setAttribute("aria-pressed", String(pending("hangingList") ?? style.hangingList));
     for (const button of [...this.alignButtons, ...this.listButtons]) {
       const key = button.parentElement.dataset.property;
@@ -5014,7 +5034,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.area || field === this.hue || field === this.alpha || this.modelSliders.includes(field) || this.channels.includes(field) || field === this.colorHex || field === this.maxLines || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return field === this.area || field === this.hue || field === this.alpha || this.modelSliders.includes(field) || this.channels.includes(field) || field === this.colorHex || field === this.maxLines || this.spacingInputs.includes(field) || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;

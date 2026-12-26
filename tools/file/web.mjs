@@ -19238,6 +19238,53 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelSpacing(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const field = name => tab.getByRole("textbox", { name, exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    const list = field("List spacing"), indent = field("Paragraph indent"), gap = field("Paragraph spacing");
+    const enter = async (control, value, revision) => {
+      await control.click();
+      await tab.keyboard.type(value);
+      await tab.keyboard.press("Enter");
+      await ready(revision);
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await tab.locator('[data-property="listSpacing"]:disabled').waitFor();
+    await enter(indent, "8.5", 1);
+    assert.equal(await input.evaluate(el => el.selectionStart), 14);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await indent.inputValue(), "");
+    assert.equal(await indent.getAttribute("placeholder"), "Mixed");
+    await enter(indent, "*2", 1);
+    assert.equal(await indent.inputValue(), "");
+    await enter(indent, "12", 2);
+    await enter(list, "4+2", 3);
+    await gap.click();
+    await tab.keyboard.type("9");
+    await tab.keyboard.press("Escape");
+    await ready(3);
+    assert.equal(await gap.inputValue(), "0");
+    await enter(gap, "4", 4);
+    assert.deepEqual(await Promise.all([list, gap, indent].map(control => control.inputValue())), ["6", "4", "12"]);
+    await tab.screenshot({ path: capture + "/" + engine + "-spacing.png" });
+    for (let revision = 5; revision <= 7; revision++) {
+      await tab.getByTestId("undo").click();
+      await ready(revision);
+    }
+    assert.equal(await indent.inputValue(), "");
+    console.log(engine, "caret indent, plain list guard, mixed expression, spacing, Escape and Undo");
+  });
+}
+
 async function labelLists(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21984,6 +22031,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelSpacing(browser, engine);
   await labelLists(browser, engine);
   await labelTruncation(browser, engine);
   await labelFaceButtons(browser, engine);
