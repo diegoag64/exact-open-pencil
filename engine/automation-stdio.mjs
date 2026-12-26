@@ -1,15 +1,19 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createMcpAdapter } from "./automation.mjs";
+import { createMcpAdapter, listTools } from "./automation.mjs";
 import { openLocalDocument, parseConnection, requestMcpHttp } from "./automation-cli.mjs";
 
 const maxLineBytes = 1024 * 1024;
 const protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const refusalsBeforeExecution = ["wrong_origin", "invalid_credential", "forbidden", "wrong_session"];
 
+const toolNames = new Set(listTools().map(tool => tool.name));
+
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const validId = id => typeof id === "string" || Number.isFinite(id);
 const failure = (code, data) => ({ error: { code, message: data, data: { code: data } } });
+const knownCall = ({ name, arguments: args, ...extra }) =>
+  toolNames.has(name) && (args === undefined || record(args)) && !Object.keys(extra).length;
 
 async function answer(request, method, params) {
   if (method === "initialize") {
@@ -31,7 +35,7 @@ async function answer(request, method, params) {
       : { content: [{ type: "text", text: JSON.stringify(result) }] } };
   }
   const { code } = error;
-  if (code === "invalid_usage") return failure(-32602, code);
+  if (code === "invalid_usage" && !(method === "tools/call" && knownCall(rest))) return failure(-32602, code);
   if (code === "transport_error") return failure(-32603, code);
   if (method === "tools/list" || refusalsBeforeExecution.includes(code)) return failure(-32000, code);
   return { result: { content: [{ type: "text", text: JSON.stringify({ error: code }) }], isError: true } };

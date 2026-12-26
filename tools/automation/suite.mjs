@@ -390,6 +390,22 @@ test("stdio MCP accepts batches only after negotiating 2025-03-26", () => using(
   assert.deepEqual((await f.state()).views[0].result.rows.map(row => row.name), [shape.name]);
 }));
 
+test("stdio MCP reports argument errors of known tools as tool results", () => using({}, async f => {
+  const before = await f.state();
+  const call = (params, id) => rpc("tools/call", params, id);
+  assert.deepEqual(await stdioExchange(f, "edit", [
+    call({ name: "create", arguments: { ...shape, width: 0 } }, 1), call({ name: "create" }, 2),
+    call({ name: "missing", arguments: {} }, 3), call({ name: "create", arguments: [] }, 4),
+    call({ name: "create", arguments: shape, extra: true }, 5),
+  ]), [
+    { jsonrpc: "2.0", id: 1, result: { ...content({ error: "invalid_usage" }), isError: true } },
+    { jsonrpc: "2.0", id: 2, result: { ...content({ error: "invalid_usage" }), isError: true } },
+    stdioError(3, -32602, "invalid_usage"), stdioError(4, -32602, "invalid_usage"),
+    stdioError(5, -32602, "invalid_usage"),
+  ]);
+  assert.deepEqual(await f.state(), before);
+}));
+
 test("stdio MCP subprocess bridges discovery and edits to the live session", () => using({}, async f => {
   const before = await f.state();
   let live;
