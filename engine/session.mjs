@@ -18,6 +18,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
+import { modeError, needsTextMeasurer, resolveOnPage, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 
 const uuid = () => crypto.randomUUID();
@@ -130,7 +131,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -693,6 +694,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
       case "delete":
         return live(page, id) ? null : "unknown-layer";
+      case "variableMode":
+        return modeError(graph, page, intent);
+      case "variableValue":
+        return variableDefinition(graph, intent).reason ?? null;
       case "undo":
         return history.canUndo ? null : "empty-history";
       case "redo":
@@ -722,6 +727,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (kind === "redo") return moveOwners.get(history.peekRedo()) === view.token;
     return kind === "move" || kind === "batch";
   }
+
+  const variableEntries = new WeakSet();
 
   // Only the same view, visit and editing session may continue typing
   // in an emptied label. Any intervening document edit forgets its style.
@@ -776,6 +783,11 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (unchangedVariable(graph, intent)) return metadata(view);
+    const lays = kind === "variableMode" || kind === "variableValue" ||
+      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
+      (kind === "redo" && variableEntries.has(history.peekRedo()));
+    if (lays && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
     sequence++;
     if (kind === "camera") {
       view.camera = { x, y, zoom: intent.zoom };
@@ -908,6 +920,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         );
         break;
       }
+      case "variableMode":
+        setMode(editor, history, intent);
+        break;
+      case "variableValue":
+        setValue(editor, intent);
+        break;
       case "undo":
         history.undo();
         break;
@@ -920,6 +938,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       if ((kind === "move" || kind === "batch") && history.peekUndo()) {
         moveOwners.set(history.peekUndo(), view.token);
       }
+      if (kind === "variableMode" || kind === "variableValue") variableEntries.add(history.peekUndo());
       if (
         kind !== "undo" &&
         kind !== "redo" &&
@@ -1049,6 +1068,11 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         }
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
+      resolveVariable(nodeId, variableId) {
+        if (!active()) return refuse("detached");
+        const result = resolveOnPage(graph, view.page, nodeId, variableId);
+        return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {
         const seen = new Set();
