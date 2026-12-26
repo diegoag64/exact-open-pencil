@@ -1861,7 +1861,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1878,6 +1878,21 @@ export async function dispatch(message, rasterizer, onProgress) {
       return { kind: "move", id, x: node.x + dx, y: node.y + dy };
     });
     intent = { kind: "batch", items };
+  }
+  if (intent.kind === "layout" && graph.getNode(intent.id)?.parentId === current.page) {
+    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [intent.id] });
+    const trial = bindDocument(crypto.randomUUID(), preview);
+    try {
+      const draft = trial.attach("canvas");
+      visit(draft, current.page);
+      const result = draft.apply(draft.request(intent));
+      if (result.reason) throw Error(result.reason);
+      const bounds = exportBounds(preview, [intent.id]);
+      if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
+        throw new UnsupportedPage();
+    } finally {
+      trial.close();
+    }
   }
   const request = view.request(intent, message.requestId, message.revision);
   // History can change text or effects without naming their layer.
