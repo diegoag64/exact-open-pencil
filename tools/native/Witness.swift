@@ -2284,6 +2284,32 @@ extension Board {
           try await check(100, "TITLE", 3)
           guard workingSize == nil else { throw Failure("Stale size preview") }
           print("native size bounds passed")
+          let tracking = textLengths.upperBound
+          guard lengthFields[heightField].toolTip == "Line height",
+                lengthFields[tracking].toolTip == "Letter spacing",
+                !lengthFields[tracking].frame.intersects(lengthFields[heightField].frame),
+                lengthNumber(heightField, "-4px") == 0 else { throw Failure("Length fields") }
+          try typeSpacing(heightField, "130%")
+          try await check(101, "TITLE", 3)
+          guard lengthFields[heightField].stringValue == "130%" else { throw Failure("Layer height unit") }
+          try typeSpacing(heightField, "*1.1")
+          try await check(102, "TITLE", 3)
+          guard state?.lineHeight?.value == 143, state?.lineHeight?.unit == "PERCENT"
+            else { throw Failure("Relative height") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(102, 2, "TITLE")
+          try typeSpacing(tracking, "-2PX", step: true)
+          try await checkRange(103, 2, "TITLE")
+          guard selectedText?.caseStyle?.letterSpacing?.value == -1,
+                selectedText?.caseStyle?.letterSpacing?.unit == "PIXELS",
+                state?.letterSpacing?.value != -1 else { throw Failure("Range tracking") }
+          clearSelectedText()
+          history("undo")
+          try await check(104, "TITLE", 3)
+          guard state?.lineHeight?.value == 143 else { throw Failure("Undo tracking") }
+          print("native text lengths passed")
           return
         }
         if trial == "bound-size" {

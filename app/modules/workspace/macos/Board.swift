@@ -452,6 +452,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case flag(Bool)
     case color(DecorationColor)
     case fixed(Double)
+    case length(Double, String)
     case automatic
     var input: Any {
       switch self {
@@ -459,6 +460,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       case .flag(let value): return value
       case .color(let c): return ["r": c.r, "g": c.g, "b": c.b, "a": c.a]
       case .fixed(let value): return value
+      case .length(let value, let unit): return ["value": value, "unit": unit] as [String: Any]
       case .automatic: return NSNull()
       }
     }
@@ -1076,12 +1078,28 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     lengthFields[sizeField].setAccessibilityLabel(label)
     lengthFields[sizeField].toolTip = label
   }
-  private let lengthFields = (0..<7).map { _ in StyleField() }
+  private let heightField = 7
+  private let textLengths = 7...8
+  private var automaticHeight = "Auto"
+  private let textLengthIcons = (0..<2).map { _ in NSImageView() }
+  func configureTextLengths(_ labels: [String]) {
+    guard labels.count == 5 else { return }
+    automaticHeight = labels[2]
+    for (n, i) in textLengths.enumerated() {
+      let symbol = n == 0 ? "arrow.up.and.down" : "arrow.left.and.right"
+      textLengthIcons[n].image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      textLengthIcons[n].toolTip = labels[n]
+      lengthFields[i].toolTip = labels[n]
+      lengthFields[i].setAccessibilityLabel(labels[n])
+    }
+  }
+  private let lengthFields = (0..<9).map { _ in StyleField() }
   private let spacingFields = 3...5
   private let spacingIcons = (0..<3).map { _ in NSImageView() }
   func configureSpacing(_ labels: [String]) {
     guard labels.count == 4 else { return }
     lengthFields[sizeField].placeholderString = labels[3]
+    for i in textLengths { lengthFields[i].placeholderString = labels[3] }
     for (n, i) in spacingFields.enumerated() {
       spacingIcons[n].toolTip = labels[n]
       lengthFields[i].toolTip = labels[n]
@@ -1112,8 +1130,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   var evaluateNumber: ((String, Double?, Double, Double?, Double, Int, NSEvent.ModifierFlags) -> Double?)?
   private var workingSize: Double?
+  private var workingUnit: String?
   private var changedLength: NSTextField? {
-    didSet { if changedLength == nil { workingSize = nil; clearDecorationPreview() } }
+    didSet { if changedLength == nil { workingSize = nil; workingUnit = nil; clearDecorationPreview() } }
   }
   private var decorationPicture: (id: String, picture: (NSImage, CGPoint)?)?
   private var nextDecorationPreview: (toggle: String, value: TypographyValue)?
@@ -1125,8 +1144,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if decorationPicture != nil { decorationPicture = nil; needsDisplay = true }
   }
   private func previewLength(_ index: Int, _ number: Double) {
-    if index == sizeField { workingSize = number }
-    nextDecorationPreview = (lengthKeys[index], .fixed(number))
+    if index == sizeField || textLengths.contains(index) { workingSize = number }
+    nextDecorationPreview = (lengthKeys[index], lengthValue(index, number, ""))
     drawDecorationPreview()
   }
   private func previewPaint(_ field: StyleField, _ text: String) {
@@ -1172,10 +1191,37 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private let lengthKeys = ["textDecorationThickness", "textUnderlineOffset", "maxLines",
-                            "listSpacing", "paragraphSpacing", "paragraphIndent", "fontSize"]
+                            "listSpacing", "paragraphSpacing", "paragraphIndent", "fontSize", "lineHeight", "letterSpacing"]
   // A second expression can start before the first worker reply.
   private var pendingLengths = [String: TypographyValue]()
+  private func textLength(_ i: Int) -> (length: PanelTextLength?, binding: String?, base: Double) {
+    let style = (styleRange ?? selectedText)?.caseStyle
+    let height = i == heightField
+    let length: PanelTextLength?
+    let binding: String?
+    if let style {
+      length = height ? style.lineHeight : style.letterSpacing
+      binding = height ? style.lineHeightBinding : style.letterSpacingBinding
+    } else if case .length(let value, let unit) = pendingLengths[lengthKeys[i]] {
+      return (PanelTextLength(value: value, unit: unit), "unbound", value)
+    } else {
+      length = height ? state?.lineHeight : state?.letterSpacing
+      binding = height ? state?.lineHeightBinding : state?.letterSpacingBinding
+    }
+    let size = style?.fontSize ?? state?.fontSize ?? 14
+    return (length, binding, length?.value ?? (height ? ((size == 0 ? 14 : size) * 1.2).rounded() : 0))
+  }
+  private func lengthUnit(_ text: String) -> String? {
+    let source = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if source.hasSuffix("%") { return "PERCENT" }
+    return source.hasSuffix("px") ? "PIXELS" : nil
+  }
+  private func lengthValue(_ i: Int, _ value: Double, _ text: String) -> TypographyValue {
+    guard textLengths.contains(i) else { return .fixed(value) }
+    return .length(value, lengthUnit(text) ?? workingUnit ?? textLength(i).length?.unit ?? "PIXELS")
+  }
   private func layerLength(_ i: Int) -> Double? {
+    if textLengths.contains(i) { return textLength(i).base }
     switch pendingLengths[lengthKeys[i]] {
     case .fixed(let value): return value
     case .automatic: return nil
@@ -1207,6 +1253,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private func lengthNumber(_ i: Int, _ text: String, direction: Int = 0, modifiers: NSEvent.ModifierFlags = []) -> Double? {
+    if textLengths.contains(i) {
+      let unit = lengthUnit(text)
+      let count = unit == "PERCENT" ? 1 : unit == "PIXELS" ? 2 : 0
+      let source = String(text.trimmingCharacters(in: .whitespacesAndNewlines).dropLast(count))
+      let minimum: Double = i == heightField ? 0 : -.infinity
+      let initial = inspectedLength(i)
+      if direction != 0 {
+        if let unit { workingUnit = unit }
+        if evaluateNumber?(source, initial, minimum, nil, 1, 0, []) == nil {
+          return evaluateNumber?(String(workingSize ?? textLength(i).base), initial, minimum, nil, 1, direction, modifiers)
+        }
+      }
+      return evaluateNumber?(source, initial, minimum, nil, 1, direction, modifiers)
+    }
     if spacingFields.contains(i) {
       return evaluateNumber?(text, inspectedLength(i), 0, nil, 1, direction, modifiers)
     }
@@ -1232,11 +1292,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                            direction, modifiers)
   }
   private func scrubBase(_ i: Int) -> Double? {
+    if textLengths.contains(i) { return textLength(i).base }
     if i == sizeField { return (styleRange ?? selectedText)?.caseStyle?.fontSize ?? layerLength(i) }
     if spacingFields.contains(i) { return inspectedLength(i) ?? 0 }
     return lengthNumber(i, "*1")
   }
   private func inspectedLength(_ i: Int) -> Double? {
+    if textLengths.contains(i) {
+      let shown = textLength(i)
+      return shown.binding == "mixed" ? nil : shown.base
+    }
     if spacingFields.contains(i) {
       if let style = (styleRange ?? selectedText)?.caseStyle {
         return [style.listSpacing, style.paragraphSpacing, style.paragraphIndent][i - spacingFields.lowerBound]
@@ -1257,6 +1322,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let range = styleRange else { return }
     let value = changedLength === lengthFields[i] ? lengthNumber(i, text) : nil
     let previous = inspectedLength(i)
+    let input = value.map { lengthValue(i, $0, text) }
     changedLength = nil
     styleRange = nil
     if resume {
@@ -1264,8 +1330,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       window?.makeFirstResponder(self)
     }
     selectedText = range
-    if let value, value != previous || (i == sizeField && range.caseStyle?.sizeBinding == "bound"), let id = state?.textTarget, let engine {
-      requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: .fixed(value)))
+    if let input, textLengths.contains(i) || value != previous || (i == sizeField && range.caseStyle?.sizeBinding == "bound"), let id = state?.textTarget, let engine {
+      requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: input))
     }
     if !resume { clearSelectedText() }
     needsDisplay = true
@@ -1280,8 +1346,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     defer { changedLength = nil; inspectTypography() }
     guard changedLength === field, !closed, !busy || editingInspector, start == nil,
           selectedText == nil, let id = state?.textTarget, let value = lengthNumber(i, field.stringValue),
-          value != layerLength(i) || (i == sizeField && state?.sizeBinding == "bound") else { return }
-    applyTypography(lengthKeys[i], .fixed(value), id: id)
+          textLengths.contains(i) || value != layerLength(i) || (i == sizeField && state?.sizeBinding == "bound") else { return }
+    applyTypography(lengthKeys[i], lengthValue(i, value, field.stringValue), id: id)
   }
   private let lengthLabels = [NSTextField(labelWithString: "Thickness"), NSTextField(labelWithString: "Offset")]
   private let lengthModes = [CaseMenu(frame: .zero, pullsDown: false), CaseMenu(frame: .zero, pullsDown: false)]
@@ -1416,12 +1482,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     limit.keepsSelection = selectedText != nil
     limit.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == lineLimit)
     if limit.currentEditor() == nil { limit.stringValue = String(Int(layerLength(lineLimit) ?? 1)) }
-    for i in spacingFields.lowerBound...sizeField {
+    for i in spacingFields.lowerBound...textLengths.upperBound {
       let field = lengthFields[i]
       field.keepsSelection = selectedText != nil
       field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == i) &&
         (i != spacingFields.lowerBound || listType != "NONE")
-      if i == sizeField && (style?.sizeBinding ?? state?.sizeBinding) == "unresolved" {
+      if textLengths.contains(i) {
+        let shown = textLength(i)
+        if shown.binding == "unresolved" {
+          field.isEnabled = false
+          field.stringValue = "—"
+        } else if field.currentEditor() == nil {
+          let suffix = shown.length?.unit == "PERCENT" ? "%" : "px"
+          let display = shown.length == nil && i == heightField ? automaticHeight : NSNumber(value: shown.base).stringValue + suffix
+          field.stringValue = shown.binding == "mixed" ? "" : display
+        }
+      } else if i == sizeField && (style?.sizeBinding ?? state?.sizeBinding) == "unresolved" {
         field.isEnabled = false
         field.stringValue = "—"
       } else if field.currentEditor() == nil {
@@ -1978,6 +2054,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     truncationMenu.action = #selector(changeTruncation(_:))
     addSubview(truncationMenu)
     addSubview(sizeIcon)
+    for icon in textLengthIcons { addSubview(icon) }
     for (i, symbol) in ["list.bullet", "arrow.up.and.down", "increase.indent"].enumerated() {
       spacingIcons[i].image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
       addSubview(spacingIcons[i])
@@ -2157,8 +2234,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.nextKeyView = i + 1 < listButtons.count ? listButtons[i + 1] : lengthFields[spacingFields.lowerBound]
     }
     for i in spacingFields {
-      lengthFields[i].nextKeyView = i == spacingFields.upperBound ? underlineMenu : lengthFields[i + 1]
+      lengthFields[i].nextKeyView = i == spacingFields.upperBound ? lengthFields[heightField] : lengthFields[i + 1]
     }
+    lengthFields[heightField].nextKeyView = lengthFields[textLengths.upperBound]
+    lengthFields[textLengths.upperBound].nextKeyView = underlineMenu
     underlineMenu.nextKeyView = lengthFields[0]
     lengthFields[0].nextKeyView = lengthModes[0]
     lengthModes[0].nextKeyView = lengthFields[1]
@@ -2478,6 +2557,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for i in spacingFields { lengthFields[i].isHidden = !showCase }
     for icon in spacingIcons { icon.isHidden = !showCase }
     sizeIcon.isHidden = !showCase
+    for icon in textLengthIcons { icon.isHidden = !showCase }
+    for i in textLengths { lengthFields[i].isHidden = !showCase }
     lengthFields[sizeField].isHidden = !showCase
     featureMenu.isHidden = !showCase
     caseLabel.isHidden = !showCase
@@ -2576,7 +2657,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         spacingIcons[n].frame = CGRect(x: x + (mirrored ? 42 : 0), y: 269 + shift, width: 14, height: 16)
         lengthFields[i].frame = CGRect(x: x + (mirrored ? 0 : 16), y: 266 + shift, width: 40, height: 22)
       }
-      if showCase { shift += 26 }
+      for (n, i) in textLengths.enumerated() {
+        let x = left + CGFloat((mirrored ? 1 - n : n) * 88)
+        textLengthIcons[n].frame = CGRect(x: x + (mirrored ? 68 : 0), y: 295 + shift, width: 16, height: 16)
+        lengthFields[i].frame = CGRect(x: x + (mirrored ? 0 : 18), y: 292 + shift, width: 66, height: 22)
+      }
+      if showCase { shift += 52 }
       underlineLabel.frame = CGRect(x: left + (mirrored ? 98 : 0), y: 268 + shift, width: 74, height: 18)
       underlineLabel.lineBreakMode = .byTruncatingTail
       underlineLabel.toolTip = underlineLabel.stringValue
@@ -3681,7 +3767,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     apply(["kind": kind])
   }
   private func lengthDraft(_ i: Int, _ value: Double) -> String {
-    i == lineLimit ? String(Int(value)) : String(value)
+    if i == lineLimit { return String(Int(value)) }
+    if textLengths.contains(i), let unit = workingUnit { return String(value) + (unit == "PERCENT" ? "%" : "px") }
+    return String(value)
   }
   private func stepLength(_ i: Int, _ textView: NSTextView, _ selector: Selector) -> Bool {
     guard selector == #selector(NSResponder.moveUp(_:)) || selector == #selector(NSResponder.moveDown(_:)) else { return false }

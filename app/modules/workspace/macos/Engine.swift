@@ -441,6 +441,10 @@ struct LabelSelection: Decodable {
     let listType: String?
     let fontSize: Double
     let sizeBinding: String
+    let lineHeight: PanelTextLength?
+    let lineHeightBinding: String
+    let letterSpacing: PanelTextLength?
+    let letterSpacingBinding: String
     let listSpacing, paragraphSpacing, paragraphIndent: Double?
     let bold, italic: Bool
     let commonFeatures: [String: Bool]
@@ -570,6 +574,10 @@ struct Snapshot: Decodable {
   let letterCase, numbers, letterforms, stylisticSets, characterVariants, other: [NamedFeature]?
   let fontSize: Double?
   let sizeBinding: String?
+  let lineHeight: PanelTextLength?
+  let lineHeightBinding: String?
+  let letterSpacing: PanelTextLength?
+  let letterSpacingBinding: String?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
   let textTarget: String?
   let bold, italic: Bool?
@@ -942,4 +950,9 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     }
     return try JSONDecoder().decode(T.self, from: Data(json.utf8))
   }
+}
+
+struct PanelTextLength: Decodable {
+  let value: Double
+  let unit: String
 }
