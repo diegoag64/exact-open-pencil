@@ -14771,7 +14771,8 @@ async function pathLabel(browser, engine) {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
     const bytes = await readFile(capture + "/overlap-path-label.fig");
-    const result = await tab.evaluate(async data => {
+    const absent = await readFile(capture + "/overlap-path-absent.fig");
+    const result = await tab.evaluate(async ([data, absent]) => {
       let worker, revision;
       const ask = args => new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(Error("Path label timeout")), 15000);
@@ -14804,8 +14805,14 @@ async function pathLabel(browser, engine) {
         const alpha = (u, v) => ctx.getImageData(u - x - first.dx, v - y - first.dy, 1, 1).data[3];
         const samples = [alpha(12, 10), alpha(70, 52), alpha(35, 30)];
         const selected = await ask({ intent: { kind: "select", ids: [id] } });
+        const at = (x, y) => ask({ op: "textPoint", id, x, y });
+        const firstCaret = await at(10, 10), nextCaret = await at(70, 50), lastCaret = await at(70, 62);
+        if (firstCaret.offset !== 0 || nextCaret.offset !== 1 || lastCaret.offset !== 2 ||
+            Math.abs(firstCaret.top.x - 10) > 0.01 || Math.abs(firstCaret.bottom.x - 10) > 0.01 ||
+            Math.abs(nextCaret.top.y - 50) > 0.01 || Math.abs(nextCaret.bottom.y - 50) > 0.01 ||
+            !(firstCaret.top.y < 20 && firstCaret.bottom.y > 20 && nextCaret.top.x > 60 && nextCaret.bottom.x < 60))
+          throw Error("Path carets " + JSON.stringify([firstCaret, nextCaret, lastCaret]));
         if (editableText || selected.textTarget ||
-            await ask({ op: "textPoint", id, x: 12, y: 10 }) !== "Invalid text point" ||
             await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text: "A" } }) !== "unknown-layer" ||
             revision !== 0) throw Error("Path label editable");
         const move = { kind: "move", id, x: x + 20, y: y + 10 };
@@ -14817,13 +14824,16 @@ async function pathLabel(browser, engine) {
         await ask({ op: "ack", written: true });
         const copy = await open(saved.data);
         const last = copy.images[0];
+        const missing = await open(new Uint8Array(absent).buffer);
+        if (!missing.images?.length || await ask({ op: "textPoint", id: missing.rows[0].id, x: 90, y: 10 }) !== "Invalid text point")
+          throw Error("Missing path metrics");
         const path = selected.rows[0].letterPath;
         const ends = [path.start, path.points.at(-1)].map(p => [Math.round(p.x), Math.round(p.y)]);
         return { ends, samples, moved: !copy.rows[0].editableText && copy.rows[0].x === move.x && copy.rows[0].y === move.y,
           same: first.dx === last.dx && first.dy === last.dy && first.data.length === last.data.length &&
             first.data.every((v, i) => v === last.data[i]) };
       } finally { worker?.terminate(); }
-    }, [...bytes]);
+    }, [[...bytes], [...absent]]);
     console.log(engine, "path label", result);
     assert.deepEqual(result, { ends: [[0, 20], [60, 80]], samples: [255, 255, 0], moved: true, same: true });
   } finally { await tab.close(); }

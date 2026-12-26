@@ -1457,6 +1457,9 @@ async function caretPoints(graph, page, labels, name, positions) {
   await Bun.write(path + "-path-label.fig", (await figFormat.writeDocument(graph)).data);
   graph.updateNode(label.id, { flipX: true });
   await Bun.write(path + "-path-mirror.fig", (await figFormat.writeDocument(graph)).data);
+  // Preserve the saved outlines while naming an unavailable face.
+  label.fontFamily = "Absent Path Face";
+  await Bun.write(path + "-path-absent.fig", (await figFormat.writeDocument(graph)).data);
 }
 
 // A page label that grows vertically or in both directions.

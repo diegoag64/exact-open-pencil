@@ -1264,7 +1264,7 @@ function selectAdjacentFrame(page, selection, step) {
 // have different metrics when their original font is unavailable.
 async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   const node = graph.getNode(id);
-  if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || node.textPathData || !node.visible || node.locked ||
+  if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
   return withHeadlessExport(async (renderer, kit) => {
     let label = node, source = graph;
@@ -1291,6 +1291,13 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
         return { id, offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
       }
       editor.setCursorAt(local.x, local.y);
+      if (label.textPathData) {
+        // Missing font metrics must never fall back to a flat paragraph.
+        const path = editor.getPathCaret();
+        if (!path) throw Error("Invalid text point");
+        return { id, offset: editor.caretIndex,
+          top: geometry.toWorld(label, path.to), bottom: geometry.toWorld(label, path.from) };
+      }
       const caret = editor.getCaretRect();
       // Core can resolve an ellipsis to a valid offset beyond the visible line.
       if (!caret) return { id, offset: editor.caretIndex, top: null, bottom: null };
