@@ -525,6 +525,40 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "double-label" {
+          guard let window else { throw Failure("Label window") }
+          @MainActor func click(_ y: CGFloat, _ count: Int, _ flags: NSEvent.ModifierFlags = []) {
+            let p = project(CGRect(x: 40, y: y, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(p, to: nil),
+              modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+            mouseDown(with: event)
+            release(event)
+          }
+          click(30, 1)
+          guard busy else { throw Failure("First press did not select") }
+          click(30, 2)
+          try await settle()
+          guard selectedText?.selectedString == "AB test", start == nil else { throw Failure("Fast double click") }
+          click(120, 1)
+          click(120, 2)
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!)
+          try await settle()
+          guard selectedText == nil else { throw Failure("Late double click") }
+          click(120, 1)
+          try await settle()
+          click(120, 2, .option)
+          try await settle()
+          guard selectedText == nil else { throw Failure("Modified double click") }
+          click(120, 2)
+          try await settle()
+          guard selectedText?.selectedString == "1️⃣ Step", state?.revision == 0, start == nil
+            else { throw Failure("Settled double click") }
+          print("native label double click passed")
+          return
+        }
         if trial == "type-label" {
           guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
           apply(["kind": "select", "ids": [id]])

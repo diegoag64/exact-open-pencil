@@ -420,6 +420,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   private func clearSelectedText() {
     if !measuringLabel { typingGroup = nil }
+    openingLabel = false
     requestingText = false
     if selectedText != nil { selectedText = nil; needsDisplay = true }
   }
@@ -706,6 +707,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     init(_ id: String) { self.id = id }
   }
   private var queuedDrill: DrillTarget?
+  private var labelPress: (index: Int, id: String)?
+  private var openingLabel = false
   private var nestedPress: (index: Int, id: String)?
   private var activatingMap: Int?
   private var mapGrab: (view: Overview, ratio: CGFloat, offset: CGPoint)?
@@ -1936,6 +1939,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       do {
         try await action()
         followUp = onSuccess ?? afterEdit
+        if followUp == nil, openingLabel, let press = labelPress {
+          followUp = { [weak self] in self?.openLabel(press.id, in: press.index) }
+        }
       } catch is UnsupportedPage {
         failure = operationLabels["page"] ?? "This page has unsupported layers."
         if !closed { showNotice(failure!, key: "page") }
@@ -1946,6 +1952,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       busy = false
       steppingSibling = false
       activatingMap = nil
+      labelPress = nil
+      openingLabel = false
       nestedPress = nil
       queuedDrill = nil
       inspectorEdits.removeAll()
@@ -2584,7 +2592,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       interpretKeyEvents([event])
       return
     }
-    if event.keyCode == 53, requestingText || selectedText != nil {
+    if event.keyCode == 53, openingLabel || requestingText || selectedText != nil {
       clearSelectedText()
       if let state { showRevision(state) }
       return
@@ -3240,13 +3248,36 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
   }
 
+  private func openLabel(_ id: String, in index: Int) {
+    guard let state, !state.tour, state.textTarget == id, index == (state.activePane ?? 0),
+          window?.firstResponder === self, !hand, zoomKey == nil, let engine else { return }
+    openingReturn = nil
+    requestLabelSelection(id, engine: engine)
+  }
+
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
     clearSelectedText()
     guard panDrag == nil else { return }
     clearHover()
     guard !secondary || (start == nil && resizing == nil) else { return }
     guard let state, !state.tour else { return }
+    let doubleClick = !secondary && event.clickCount == 2 && start == nil && !hand && zoomKey == nil &&
+      event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
     if busy && !editingInspector && !sendingWheel && ticks == nil {
+      if let press = labelPress, doubleClick, afterEdit == nil {
+        let surfaces = panes.isEmpty ? [singlePane] : panes
+        guard surfaces.indices.contains(press.index) else { return }
+        let pane = surfaces[press.index]
+        let p = convert(event.locationInWindow, from: nil)
+        let delta = displayedPan(in: press.index)
+        let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                            y: (p.y - pane.origin.y - delta.y) / pane.scale)
+        guard pane.bounds.contains(p),
+              let hit = state.layerHit(in: press.index, at: world, scale: pane.scale),
+              hit.id == press.id, checklistHit(world, target: hit, rows: state.rows) == nil else { return }
+        openingLabel = true
+        return
+      }
       // Queue only a selection. Replaying a full press after mouse-up
       // could arm a drag if the second click straddled a layer edge.
       if let frame = nestedPress, !secondary, event.clickCount >= 2, afterEdit == nil || queuedDrill != nil,
@@ -3421,6 +3452,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
     let selected = state.paneSelections?[index] ?? state.selection
     let rows = state.panePages?[index].rows ?? state.rows
+    if doubleClick, let hit, hit.nested != true, state.textTarget == hit.id,
+       index == (state.activePane ?? 0), window?.makeFirstResponder(self) == true {
+      openLabel(hit.id, in: index)
+      return
+    }
     if event.clickCount >= 2, !event.modifierFlags.contains(.shift),
        let hit, hit.nested == true, selected.contains(hit.id), index == (state.activePane ?? 0),
        let target = state.layerHit(in: index, at: world, scale: pane.scale, drill: true) {
@@ -3506,6 +3542,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         paneCommand("focusPane", index: index, ids: moveSelection)
       } else if moveSelection != selected {
         apply(["kind": "select", "ids": moveSelection])
+      }
+      if busy, hit.textBox == true, event.clickCount == 1, moveSelection == [hit.id],
+         event.modifierFlags.isDisjoint(with: [.shift, .command, .option, .control]) {
+        labelPress = (index, hit.id)
       }
       moveScale = pane.scale
       let locked = Set(candidates.filter { $0.locked == true }.map(\.id))
