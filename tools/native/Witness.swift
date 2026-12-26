@@ -1988,6 +1988,20 @@ extension Board {
                   abs(singlePane.origin.x - panOrigin.x - dx) < 0.01 else { throw Failure("Stuck pan while sampling") }
           }
           print("native sampling pan passed")
+          try chooseFormat(1, ["180", "100", "50", "50"], "Lightness")
+          channels[0].selectText(nil)
+          guard let hue = channels[0].currentEditor() as? NSTextView else { throw Failure("Hue focus") }
+          hue.insertText("120", replacementRange: hue.selectedRange())
+          try chooseFormat(0, ["0", "255", "0", "50"], "Blue")
+          try await check(64, "TITLE", 3)
+          guard colorHex.stringValue == "00FF00", channels[0].currentEditor() == nil,
+                changedColor == nil else { throw Failure("Unfinished hue interpreted as red") }
+          try chooseFormat(2, ["120", "100", "100", "50"], "Brightness")
+          channels[0].selectText(nil)
+          try chooseFormat(0, ["0", "255", "0", "50"], "Blue")
+          try await check(64, "TITLE", 3)
+          guard channels[0].currentEditor() == nil else { throw Failure("Stale hue editor") }
+          print("native pending format switch passed")
           return
         }
         if trial == "small-caps-menu" {

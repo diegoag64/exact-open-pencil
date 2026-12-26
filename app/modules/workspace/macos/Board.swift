@@ -690,6 +690,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   @objc private func changeChannelFormat(_ sender: NSPopUpButton) {
     guard !sender.isHidden, sender.isEnabled, let name = sender.titleOfSelectedItem else { return }
+    // A popup action can arrive while the old channel editor is live.
+    // Interpret the draft with the label and limits it was typed under.
+    if let field = channels.first(where: { $0.currentEditor() != nil }), let editor = field.currentEditor() {
+      finishPaint(field, editor.string, resume: true)
+    }
     channelFormat = name.lowercased()
     updateChannelLabels()
     inspectTypography()
