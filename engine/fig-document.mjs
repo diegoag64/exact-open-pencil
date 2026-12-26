@@ -1859,7 +1859,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "setShaderEffect", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1881,12 +1881,15 @@ export async function dispatch(message, rasterizer, onProgress) {
   // History can change text or effects without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
-  const release = (rasterizer?.effectInput || intent.kind === "setShaderEffect") && graph.emitter.on("node:updated", (id, changes) => {
+  const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
+  const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
+  const release = (rasterizer?.effectInput || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
     if (!node) return;
-    if (intent.kind === "setShaderEffect" && id === intent.id && "effects" in changes) {
-      const frame = node.effects[intent.index]?.shader?.image;
-      if (frame && !graph.images.has(frame)) privateFrames.add(frame);
+    if (previousFrames && id === intent.id && "effects" in changes) {
+      for (const frame of shaderEffectImages(node.effects)) {
+        if (!previousFrames.has(frame) && !graph.images.has(frame)) privateFrames.add(frame);
+      }
     }
     if (!rasterizer?.effectInput) return;
     const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
