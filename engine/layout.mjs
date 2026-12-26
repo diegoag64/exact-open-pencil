@@ -3,8 +3,9 @@ import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/
 import {
   CONSTRAINT_PARENT_TYPES, constraintFrame, constraintLayers, isConstraintEligible, sharedConstraint,
 } from "@open-pencil/scene-graph/constraints";
-import { fitPlacedBooleans } from "@open-pencil/scene-graph/group-bounds";
+import { fitEnclosingGroups, fitPlacedBooleans } from "@open-pencil/scene-graph/group-bounds";
 import { layoutSizingUpdates } from "@open-pencil/scene-graph/layout";
+import { FITTED_CONTAINER_TYPES } from "@open-pencil/scene-graph/node-defaults";
 import { collectResizeDescendants, computeConstrainedResizeChanges } from "@open-pencil/scene-graph/resize";
 
 export const PINNED_TAFFY_TAG = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389";
@@ -130,7 +131,13 @@ export function createLayoutEngine({ textMeasurer } = {}) {
         // Replan for settled flow children, keeping the root resize at its authored size.
         const moved = placeChildren();
         const fitted = originals && fitPlacedBooleans(graph, originals);
-        return [...new Set([...roots, ...runDirty(graph, [...moved, ...(fitted?.after.keys() ?? [])])])];
+        const settled = runDirty(graph, [...moved, ...(fitted?.after.keys() ?? [])]);
+        const parent = graph.getNode(frame.parentId);
+        const enclosing = parent && FITTED_CONTAINER_TYPES.has(parent.type)
+          && (frame.width !== before.width || frame.height !== before.height)
+          ? fitEnclosingGroups(graph, [parent.id]) : null;
+        const refitted = enclosing ? runDirty(graph, enclosing.after.keys()) : [];
+        return [...new Set([...roots, ...settled, ...refitted])];
       }));
     },
     inspectConstraints,

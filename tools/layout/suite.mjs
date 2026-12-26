@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { computeAllLayouts, computeLayout } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { fitEnclosingGroups } from "@open-pencil/scene-graph/group-bounds";
 import { constrainedChildRect, collectResizeDescendants, computeConstrainedResizeChanges } from "@open-pencil/scene-graph/resize";
 
 function fixture(build, graph = new SceneGraph(), page = graph.getPages()[0]) {
@@ -310,6 +311,33 @@ for (const [label, build, size] of [
   assert.ok(target.root.height < height);
   assert.deepEqual(box(target.nodes.Overlay), { x: 234, y: 52, width: 20, height: 12 });
   console.log("Width-only resize: absolute group follows the edited width but stays put on the HUG axis");
+}
+
+{
+  function groupedFrame(frame, add, page) {
+    const row = frame("Row", page, { layoutMode: "HORIZONTAL", itemSpacing: 8 });
+    const outer = add("Outer", row, { width: 24, height: 20 }, "GROUP");
+    const inner = add("Inner", outer, { width: 24, height: 20 }, "GROUP");
+    frame("Grouped", inner, { width: 24, height: 20 });
+    add("Sibling", row, { width: 12, height: 12 });
+    return row;
+  }
+  const target = fixture(groupedFrame);
+  const reference = fixture(groupedFrame);
+  for (const { graph } of [target, reference]) computeAllLayouts(graph);
+  const size = { width: 60, height: 28 };
+  reference.graph.updateNode(reference.nodes.Grouped.id, size);
+  fitEnclosingGroups(reference.graph, [reference.nodes.Inner.id]);
+  computeAllLayouts(reference.graph);
+  const { graph, root, nodes } = target;
+  const result = engine.resizeWithConstraints(graph, nodes.Grouped.id, size);
+  assert.deepEqual(compareBounds(bounds(reference), bounds(target)), []);
+  for (const group of [nodes.Inner, nodes.Outer]) assert.deepEqual(box(group), { x: 0, y: 0, ...size });
+  assert.equal(nodes.Sibling.x, 68);
+  assert.deepEqual(result.roots, [root.id]);
+  assert.deepEqual(new Set(result.changedIds), new Set([nodes.Grouped, nodes.Inner, nodes.Outer, nodes.Sibling].map(({ id }) => id)));
+  assert.deepEqual(engine.resizeWithConstraints(graph, nodes.Grouped.id, size), { roots: [root.id], changedIds: [] });
+  console.log("Grouped frame resize: both enclosing groups refit and the outer flow sibling moved");
 }
 
 function visual(panels) {
