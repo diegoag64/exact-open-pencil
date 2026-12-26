@@ -316,3 +316,16 @@ for (const engine of ["chromium", "webkit"]) {
   assert.deepEqual([label.text, label.textCase, label.styleRuns], ["abc", "SMALL_CAPS_FORCED", []]);
   console.log(engine, "saved case replaced range");
 }
+
+for (const engine of ["chromium", "webkit"]) {
+  const file = Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-case-range.fig");
+  const graph = await parseFigFile(await file.arrayBuffer());
+  const label = graph.getChildren(graph.getPages()[0].id)[1];
+  assert.deepEqual([label.text, label.textCase], ["AB test", "UPPER"]);
+  assert.deepEqual(label.styleRuns.map(({ start, length, style }) =>
+    [start, length, style.fontStyle, style.textCase]), [
+    [0, 1, "Bold", undefined], [1, 2, "Regular", "LOWER"],
+    [3, 1, "Italic", "LOWER"], [4, 3, "Italic", undefined],
+  ]);
+  console.log(engine, "saved case range crossed a face change");
+}

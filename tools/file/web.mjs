@@ -17862,6 +17862,15 @@ async function labelCaseRange(browser, engine) {
     const partial = ["", "LOWER", "LOWER", "LOWER", "", "", ""];
     await canvas.dblclick({ position });
     await input.waitFor();
+    // Enter range editing first. Initializing the buffer selects all
+    // and would itself restore focus on the very first canvas press.
+    await tab.keyboard.press("ArrowLeft");
+    await tab.waitForFunction(el => !el.disabled, await field.elementHandle());
+    await field.focus();
+    assert(await field.evaluate(el => el.matches(":focus")));
+    await canvas.click({ position });
+    assert.equal(await input.count(), 1, "caret press returns focus after leaving the popup unchanged");
+    await tab.keyboard.press("Meta+a");
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
       await tab.keyboard.press(key);
     await field.focus();
@@ -17884,8 +17893,18 @@ async function labelCaseRange(browser, engine) {
     await check(3, "ORIGINAL", partial);
     await tab.getByTestId("undo").click();
     await check(4, "ORIGINAL", Array(7).fill(""));
-    console.log(engine, "range and caret case, retained selection, undo");
-  });
+    await tab.getByTestId("redo").click();
+    await check(5, "ORIGINAL", partial);
+    await tab.getByTestId("redo").click();
+    await check(6, "UPPER", partial);
+    await tab.screenshot({ path: capture + "/" + engine + "-case-range.png" });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="6"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + engine + "-case-range.fig");
+    console.log(engine, "range and caret case, retained selection, undo, redo and save");
+  }, { persistent: true });
 }
 
 async function labelCaseField(browser, engine) {
@@ -17914,6 +17933,10 @@ async function labelCaseField(browser, engine) {
     await field.selectOption("UPPER");
     await check(1, "UPPER");
     assert(await field.evaluate(el => el.matches(":focus")));
+    const top = await canvas.evaluate(c => c.getContext("2d").getTransform().f);
+    await canvas.dispatchEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true });
+    await tab.waitForFunction(([c, top]) => c.getContext("2d").getTransform().f !== top,
+      [await canvas.elementHandle(), top], { timeout: 3000 });
     await tab.getByTestId("undo").click();
     await check(2, "ORIGINAL");
     await tab.getByTestId("redo").click();

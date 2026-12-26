@@ -1744,6 +1744,7 @@ class Workspace {
     if (!(local.x >= 0 && local.x <= row.width && local.y >= 0 && local.y <= row.height)) return false;
     event.preventDefault();
     const { input } = selection;
+    input.focus({ preventScroll: true });
     beginLabelRange(selection);
     const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
     if (!word && event.pointerType === "mouse") {
@@ -4076,10 +4077,16 @@ class Workspace {
       pending.dy += step.dy;
     }
   }
+  inspectorBlocksNavigation() {
+    const field = this.host.shadowRoot.activeElement;
+    // A closed-label choice commits immediately. Only an open editor
+    // needs its selection protected while the popup owns focus.
+    return field === this.caseSelect ? !!this.textSelection : this.inspectorInputs.includes(field);
+  }
   flushWheel() {
     this.wheelFrame = undefined;
     if (this.closed || !this.state || this.drag || this.resizing || document.hidden ||
-        this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) return this.cancelWheel();
+        this.inspectorBlocksNavigation()) return this.cancelWheel();
     if (this.busy) return this.scheduleWheel();
     const [index, pending] = this.wheelFrames.entries().next().value;
     this.wheelFrames.delete(index);
@@ -4087,7 +4094,10 @@ class Workspace {
     const pane = this.panes[index];
     if (pane.scale < minZoom) return;
     const camera = this.wheelCamera(pane, pending);
-    if (camera) this.navigate(index, camera);
+    if (camera) {
+      if (this.host.shadowRoot.activeElement === this.caseSelect) pane.canvas.focus({ preventScroll: true });
+      this.navigate(index, camera);
+    }
   }
   wheelCamera(pane, pending) {
     const { dx, dy, point, steps } = pending;
@@ -4328,7 +4338,7 @@ class Workspace {
     // Core applyZoom uses raw deltaY here, including on a plain wheel.
     map.onwheel = e => {
       if (e.defaultPrevented || this.closed || !this.state || this.drag || this.resizing ||
-          !pane.overview || pane.scale < minZoom || this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) return;
+          !pane.overview || pane.scale < minZoom || this.inspectorBlocksNavigation()) return;
       e.preventDefault();
       if (!e.deltaY) return;
       if (this.fling) this.cancelWheel();
@@ -4399,7 +4409,7 @@ class Workspace {
     this.bindMinimap(pane, index);
     const wheelStep = createWheelSteps(undefined, () => Number(this.zoomSpeed ?? 1));
     const canNavigate = () => !this.closed && this.state && !this.state.tour &&
-      !this.drag && !this.resizing && !this.inspectorInputs.includes(this.host.shadowRoot.activeElement) &&
+      !this.drag && !this.resizing && !this.inspectorBlocksNavigation() &&
       pane.scale >= minZoom;
     // WebKit gesture scales are relative to the start, not the last event.
     c.addEventListener("gesturestart", event => {
