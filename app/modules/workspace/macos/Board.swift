@@ -604,6 +604,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let underlineMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let underlineStyles = ["SOLID", "DOTTED", "WAVY"]
   private let skipInk = DecorationButton()
+  private let colorLabel = NSTextField(labelWithString: "")
+  private let colorValue = NSTextField(labelWithString: "")
+  private let colorSwatch = NSView()
+  private let colorToggle = DecorationButton()
+  private var colorLabels = ["Decoration color", "Text color", "Add decoration color", "Remove decoration color"]
+  private var pendingColor: Bool?
+  func configureDecorationColor(_ labels: [String]) {
+    guard labels.count == 4 else { return }
+    colorLabels = labels
+    inspectTypography()
+  }
+  @objc private func changeDecorationColor(_ sender: NSButton) {
+    guard !sender.isHidden, sender.isEnabled, !closed, !busy || editingInspector, start == nil,
+          !measuringLabel, markedInput == nil, let id = state?.textTarget else { inspectTypography(); return }
+    let add = selectedText == nil ? !(pendingColor ?? (state?.decorationColor != nil)) : selectedText?.caseStyle?.decorationColor == nil
+    if selectedText == nil { pendingColor = add }
+    applyTypography("decorationColor", add ? .choice("TEXT") : .automatic, id: id)
+    inspectTypography()
+  }
   // AppKit normally resigns the board before mouseDown. Take the
   // selection first, then let the shared field editor receive focus.
   private final class LengthField: NSTextField {
@@ -877,6 +896,28 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !measuringLabel, !editingInspector, menu.numberOfItems == 2 {
         menu.selectItem(at: lengths[i] == nil ? 0 : 1)
       }
+    }
+    colorToggle.keepsSelection = caseMenu.keepsSelection
+    colorToggle.isEnabled = caseMenu.isEnabled && !measuringLabel
+    if !measuringLabel {
+      // An explicit empty range paint overrides the layer's custom color.
+      let color = style == nil ? state?.decorationColor : style?.decorationColor
+      let custom = pendingColor ?? (color != nil)
+      colorToggle.title = custom ? "−" : "+"
+      colorToggle.toolTip = colorLabels[custom ? 3 : 2]
+      colorToggle.setAccessibilityLabel(colorToggle.toolTip)
+      colorLabel.stringValue = colorLabels[0]
+      colorLabel.toolTip = colorLabels[0]
+      if let color, custom {
+        colorValue.stringValue = [color.r, color.g, color.b].map {
+          String(format: "%02X", Int((max(0, min(1, $0)) * 255).rounded()))
+        }.joined()
+        colorSwatch.layer?.backgroundColor = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a).cgColor
+      } else {
+        colorValue.stringValue = custom ? "…" : colorLabels[1]
+        colorSwatch.layer?.backgroundColor = nil
+      }
+      needsLayout = true
     }
     skipInk.keepsSelection = caseMenu.keepsSelection
     underlineMenu.keepsSelection = caseMenu.keepsSelection
@@ -1366,6 +1407,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].baseWritingDirection = .leftToRight
       addSubview(lengthFields[i])
     }
+    colorSwatch.wantsLayer = true
+    colorSwatch.layer?.cornerRadius = 3
+    colorToggle.target = self
+    colorToggle.action = #selector(changeDecorationColor(_:))
+    for view in [colorLabel, colorValue, colorSwatch, colorToggle] as [NSView] { addSubview(view) }
     skipInk.setButtonType(.switch)
     for control in [skipInk, underlineMenu] as [NSControl] {
       control.target = self
@@ -1729,6 +1775,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
     for button in decorationButtons { button.isHidden = !showCase }
+    let showColor = showCase && decorationButtons.contains { $0.state == .on }
+    for view in [colorLabel, colorValue, colorToggle] as [NSView] { view.isHidden = !showColor }
+    colorSwatch.isHidden = !showColor || colorSwatch.layer?.backgroundColor == nil
     let showUnderline = showCase && decorationButtons[0].state == .on
     for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
     for label in lengthLabels { label.isHidden = !showUnderline }
@@ -1792,7 +1841,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         menu.frame = CGRect(x: left + (rtl ? -3 : 81), y: y + 21, width: 92, height: 26)
       }
       skipInk.frame = CGRect(x: left, y: 394 + shift, width: 172, height: 22)
-      let noticeTop: CGFloat = showUnderline ? 424 : (showCase ? 244 : (showLink ? 156 : 98))
+      let colorTop: CGFloat = showUnderline ? 424 : 244
+      let rtl = title.alignment == .right
+      colorLabel.frame = CGRect(x: left, y: colorTop + shift, width: 172, height: 18)
+      colorSwatch.frame = CGRect(x: left + (rtl ? 152 : 0), y: colorTop + shift + 24, width: 18, height: 18)
+      colorValue.frame = CGRect(x: left + (rtl ? 34 : (colorSwatch.isHidden ? 0 : 24)), y: colorTop + shift + 23,
+                                width: colorSwatch.isHidden ? 136 : 112, height: 22)
+      colorToggle.frame = CGRect(x: left + (rtl ? 0 : 142), y: colorTop + shift + 19, width: 28, height: 28)
+      let noticeTop: CGFloat = showColor ? colorTop + 50 : (showCase ? 244 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {
@@ -2470,6 +2526,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspectorEdits.removeAll()
       pendingPosition = nil
       pendingLengths.removeAll()
+      pendingColor = nil
       pendingLink = nil
       editingInspector = false
       applyingHistory = false

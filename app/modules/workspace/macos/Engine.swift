@@ -436,6 +436,7 @@ struct LabelSelection: Decodable {
     let textCase, textDecoration, textDecorationStyle: String
     let textDecorationSkipInk: Bool
     let textDecorationThickness, textUnderlineOffset: Double?
+    let decorationColor: DecorationColor?
     let automaticUnderline: UnderlineMetrics
     let smallCaps, forcedSmallCaps: Bool
   }
@@ -517,6 +518,8 @@ struct PaneCamera: Decodable {
   let x, y, zoom: CGFloat
 }
 
+struct DecorationColor: Decodable { let r, g, b, a: CGFloat }
+
 struct PagePaint: Decodable {
   let r, g, b: CGFloat
   // Match the editor's opaque page clear without changing the file's alpha.
@@ -549,6 +552,7 @@ struct Snapshot: Decodable {
   let textCase, textDecoration, textDecorationStyle: String?
   let textDecorationSkipInk: Bool?
   let textDecorationThickness, textUnderlineOffset: Double?
+  let decorationColor: DecorationColor?
   let automaticUnderline: UnderlineMetrics?
   let smallCaps, forcedSmallCaps: Bool?
   let textLink: TextLink?

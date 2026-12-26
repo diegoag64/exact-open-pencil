@@ -1711,6 +1711,35 @@ extension Board {
           guard selectedText?.caseStyle?.textUnderlineOffset == -3.47, state?.textUnderlineOffset == 6.53
             else { throw Failure("Range offset drag") }
           print("native length drags passed")
+          guard !colorToggle.isHidden, !colorToggle.acceptsFirstResponder, colorToggle.title == "+",
+                colorSwatch.isHidden, !colorToggle.frame.intersects(notice.frame),
+                !colorLabel.frame.intersects(skipInk.frame) else { throw Failure("Range color controls") }
+          colorToggle.performClick(nil)
+          try await checkRange(39, 2, "TITLE")
+          guard selectedText?.caseStyle?.decorationColor?.a == 1, state?.decorationColor == nil,
+                colorValue.stringValue == "000000", !colorSwatch.isHidden else { throw Failure("Range color") }
+          clearSelectedText()
+          try await check(39, "TITLE", 3)
+          colorToggle.performClick(nil)
+          try await check(40, "TITLE", 3)
+          guard state?.decorationColor?.a == 1, colorToggle.title == "−" else { throw Failure("Layer color") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(40, 2, "TITLE")
+          colorToggle.performClick(nil)
+          try await checkRange(41, 2, "TITLE")
+          guard selectedText?.caseStyle?.decorationColor == nil, state?.decorationColor != nil,
+                colorToggle.title == "+", colorSwatch.isHidden else { throw Failure("Range inheritance") }
+          clearSelectedText()
+          try await check(41, "TITLE", 3)
+          for _ in 0..<2 { _ = colorToggle.sendAction(colorToggle.action, to: colorToggle.target) }
+          try await check(43, "TITLE", 3)
+          guard state?.decorationColor != nil else { throw Failure("Queued color") }
+          history("undo")
+          try await check(44, "TITLE", 3)
+          guard state?.decorationColor == nil else { throw Failure("Undo color") }
+          print("native decoration colors passed")
           return
         }
         if trial == "small-caps-menu" {
