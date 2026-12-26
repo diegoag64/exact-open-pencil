@@ -519,7 +519,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     const circle = coverage && n.type === "ELLIPSE";
     if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle) continue;
-    if (!world && (n.rotation || n.skew || ((circle || n.textPathData) && (n.flipX || n.flipY)))) {
+    if (!world && (n.rotation || n.skew || ((circle || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       Object.assign(row, projectedBox(n, graph, row));
@@ -1085,7 +1085,7 @@ async function draftLabel(node, request) {
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
       const box = { width: label.width, height: label.height };
-      if (label.rotation) Object.assign(box, projectedBox(label, preview, label));
+      if (label.rotation || label.flipX || label.flipY) Object.assign(box, projectedBox(label, preview, label));
       if (!bounds) return { box, caret, rects, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));

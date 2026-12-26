@@ -17233,6 +17233,7 @@ async function replaceLabel(browser, engine, preview = false) {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
+    const mirrored = preview ? [] : [...await readFile(capture + "/overlap-wide-mirror.fig")];
     const wide = preview ? [] : [...await readFile(capture + "/overlap-grow-width.fig")];
     const turnedGrow = preview ? [] : [...await readFile(capture + "/overlap-grow-turned.fig")];
     const grow = preview ? [] : [...await readFile(capture + "/overlap-grow.fig")];
@@ -17242,7 +17243,7 @@ async function replaceLabel(browser, engine, preview = false) {
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
     const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, turnedGrow, wide, boundSize, narrow, mixed: samples, truncated }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, turnedGrow, wide, mirrored, boundSize, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17486,8 +17487,8 @@ async function replaceLabel(browser, engine, preview = false) {
           worker.terminate();
           start();
         }
-        {
-          const one = await ask({ op: "open", name: "Wide.fig", data: new Uint8Array(wide).buffer });
+        for (const fixture of [wide, mirrored]) {
+          const one = await ask({ op: "open", name: "Wide.fig", data: new Uint8Array(fixture).buffer });
           const id = one.rows[0].id;
           await ask({ intent: { kind: "select", ids: [id] } });
           const replace = text => ask({ intent: { kind: "replaceText", id, start: 0, end: 3, text } });
@@ -17498,6 +17499,11 @@ async function replaceLabel(browser, engine, preview = false) {
           const draft = await ask({ op: "draftText", id, text });
           const changed = await replace(text);
           const width = changed.rows?.[0].width;
+          if (fixture === mirrored) {
+            const point = await ask({ op: "draftPoint", id, text, x: width - 10, y: 16 });
+            if (draft.box.axes?.[0] !== -1 || draft.box.axes[4] !== width || point.offset !== 1)
+              throw Error("Reflected draft " + JSON.stringify([draft.box, point]));
+          }
           if (!(width > 160) || changed.rows[0].height !== 32 || draft.box.width !== width ||
               !same(draft.images[0], changed.images[0])) throw Error("Auto width " + JSON.stringify([draft.box, width]));
           const back = await ask({ intent: { kind: "undo" } });
@@ -17508,6 +17514,7 @@ async function replaceLabel(browser, engine, preview = false) {
           worker.terminate();
           start();
           const copy = await ask({ op: "open", name: "Wide.fig", data: saved.data });
+          if (fixture === mirrored && (copy.rows[0].x !== 0 || copy.rows[0].axes?.[4] !== width)) throw Error("Reflected origin");
           if (copy.rows[0].width !== width || !same(copy.images[0], changed.images[0])) throw Error("Auto width reopen " + JSON.stringify([width, copy.rows[0].width]));
           const target = copy.rows[0].id;
           await ask({ intent: { kind: "select", ids: [target] } });
@@ -17981,7 +17988,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, grow, turnedGrow, wide, boundSize, narrow, mixed, truncated });
+    }, { data: [...bytes], preview, runs, tasks, grow, turnedGrow, wide, mirrored, boundSize, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
@@ -18001,7 +18008,7 @@ async function replaceLabel(browser, engine, preview = false) {
 }
 
 async function labelGrowth(browser, engine) {
-  for (const turned of [false, true]) await withPaintFixture(browser, engine, turned ? "grow-turned" : "grow", async (canvas, tab) => {
+  for (const fixture of ["grow", "grow-turned", "grow-mirror"]) await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
     const { e, f, a } = await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), stroke = ctx.strokeRect;
       ctx.strokeRect = function(x, y, w, h) {
@@ -18012,7 +18019,7 @@ async function labelGrowth(browser, engine) {
       return { e, f, a };
     });
     const position = y => {
-      if (!turned) return { x: e + 10 * a, y: f + y * a };
+      if (fixture !== "grow-turned") return { x: e + (fixture === "grow" ? 10 : 150) * a, y: f + y * a };
       const cy = y === 16 ? 16 : 48, cos = Math.cos(Math.PI / 6);
       return { x: e + (260 - 70 * cos - (y - cy) / 2) * a,
         y: f + (130 + cy - 35 + (y - cy) * cos) * a };
@@ -18025,7 +18032,7 @@ async function labelGrowth(browser, engine) {
     await tab.waitForFunction(el => el.matches(":focus") && el.selectionStart === 9,
       await input.elementHandle());
     await tab.locator('[data-revision="0"][data-dirty="false"]').waitFor();
-    console.log(engine, turned, "auto height third line caret", await input.evaluate(el => el.selectionStart));
+    console.log(engine, fixture, "auto height third line caret", await input.evaluate(el => el.selectionStart));
     const menu = tab.getByRole("combobox", { name: "Resizing", exact: true });
     const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
     assert.equal(await menu.inputValue(), "HEIGHT");

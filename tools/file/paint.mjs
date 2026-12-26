@@ -1462,11 +1462,12 @@ async function caretPoints(graph, page, labels, name, positions) {
 // A page label that grows vertically or in both directions.
 for (const [suffix, textAutoResize, rotation = 0] of [
   ["grow", "HEIGHT"], ["grow-width", "WIDTH_AND_HEIGHT"], ["grow-turned", "HEIGHT", 30],
+  ["grow-mirror", "HEIGHT"], ["wide-mirror", "WIDTH_AND_HEIGHT"],
 ]) {
   const graph = new SceneGraph();
   graph.createNode("TEXT", graph.getPages()[0].id, { name: "Grow", text: "One",
     fontFamily: "Inter", fontSize: 24, lineHeight: { value: 32, unit: "PIXELS" },
-    x: rotation ? 180 : 0, y: rotation ? 130 : 0, rotation,
+    x: rotation ? 180 : 0, y: rotation ? 130 : 0, rotation, flipX: suffix.endsWith("-mirror"),
     width: 160, height: 32, textAutoResize, fills: [ink(0, 0, 0)] });
   await Bun.write(path + "-" + suffix + ".fig", (await figFormat.writeDocument(graph)).data);
 }

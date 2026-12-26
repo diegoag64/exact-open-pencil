@@ -240,12 +240,12 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   });
   preserveLinkRemovals(graph);
   // Like Core's resize tool, retire the original FIG box when its
-  // center changes. All writers must compute the new rotation pivot,
+  // center changes. All writers must compute the new transform pivot,
   // including whole records for pages loaded after the first edit.
   graph.emitter.on("node:updated", (id, changes) => {
     if (!("width" in changes || "height" in changes)) return;
     const node = graph.getNode(id);
-    if (node?.type === "TEXT" && node.rotation && !node.textPathData &&
+    if (node?.type === "TEXT" && (node.rotation || node.flipX || node.flipY) && !node.textPathData &&
         graph.getNode(node.parentId)?.type === "CANVAS") {
       node.source.fig.rawSize = null;
       node.source.fig.rawTransform = null;

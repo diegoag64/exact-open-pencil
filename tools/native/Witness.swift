@@ -2514,8 +2514,10 @@ extension Board {
           try await settle()
           guard markedPreview?.size.height == 96, state?.revision == 0 else { throw Failure("Grow preview") }
           let local = CGPoint(x: 10, y: 80)
-          let world = row.axes == nil ? CGPoint(x: row.x + 10, y: row.y + 80)
-            : CGPoint(x: row.x + 80 - 70 * cos(CGFloat.pi / 6) - 16, y: row.y + 48 - 35 + 32 * cos(CGFloat.pi / 6))
+          let world: CGPoint
+          if row.axes?.first == -1 { world = CGPoint(x: row.x + 150, y: row.y + 80) }
+          else if row.axes == nil { world = CGPoint(x: row.x + 10, y: row.y + 80) }
+          else { world = CGPoint(x: row.x + 80 - 70 * cos(CGFloat.pi / 6) - 16, y: row.y + 48 - 35 + 32 * cos(CGFloat.pi / 6)) }
           guard let axes = markedPreview?.selection.axes,
                 abs(local.applying(row.transform(at: row.box.origin, using: axes)).x - world.x) < 0.01
             else { throw Failure("Grow axes") }
@@ -2552,7 +2554,8 @@ extension Board {
             try await Task.sleep(for: .milliseconds(10))
           }
           guard let box = previewBox(row.id), box.height == 144, state?.selected?.height == 96,
-                state?.revision == 4, row.axes == nil || (box.axes != state?.selected?.axes && box.sizeAnchor != nil)
+                state?.revision == 4, row.axes == nil || (box.axes != nil && box.sizeAnchor != nil &&
+                  (row.axes?.first == -1 ? box.axes?[4] == box.width : box.axes != state?.selected?.axes))
             else { throw Failure("Height preview") }
           editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
           guard previewBox(row.id) == nil, state?.revision == 4 else { throw Failure("Cancel height") }
