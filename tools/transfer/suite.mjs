@@ -646,6 +646,31 @@ test("workspace paste in place preserves page coordinates of a detached nested s
   controller.dispose();
 });
 
+test("regular same-page paste offsets a detached child from its original page coordinates", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "page-1";
+  const doc = workspaceDocument("source", [
+    node(pageId, 100, 200),
+    node("frame", 40, 60, { parentId: pageId }),
+    node("nested-frame", 10, -6, { parentId: "frame" }),
+    node("original", 3, 5, { parentId: "nested-frame" }),
+    node("cycle", 0, 0, { parentId: "cycle" }),
+  ], controller);
+  await controller.copy({ doc, pageId, selectionIds: ["original"] });
+  const { inserted: [pasted] } = await controller.paste({ doc, pageId, clipboardData: clipboard });
+  assert.deepEqual([pasted.parentId, pasted.x, pasted.y], [pageId, 69, 75]);
+  doc.undo();
+  [doc.nodes[1].x, doc.nodes[2].x, doc.nodes[3].x] = [0.1, 0.2, 0.3];
+  await controller.copy({ doc, pageId, selectionIds: ["original"] });
+  const fractional = await controller.paste({ doc, pageId, clipboardData: clipboard });
+  assert.deepEqual([fractional.inserted[0].x, fractional.inserted[0].y], [16.6, 75]);
+  controller.dispose();
+});
+
 test("workspace paste distinguishes two documents with the same page ID", async () => {
   let clipboard;
   class Clipboard extends BrowserTransferProvider {

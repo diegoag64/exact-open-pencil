@@ -95,6 +95,25 @@ function checkNode(node) {
   }
 }
 
+function occupiedPagePositions(nodes, pageId) {
+  const byId = new Map(nodes.filter(node => node.id !== pageId && (node.pageId == null || node.pageId === pageId))
+    .map(node => [node.id, node]));
+  const occupied = new Set();
+  for (const node of byId.values()) {
+    let { x, y } = node;
+    const seen = new Set([node.id]);
+    let parent = byId.get(node.parentId);
+    while (parent && !seen.has(parent.id)) {
+      seen.add(parent.id);
+      x += parent.x;
+      y += parent.y;
+      parent = byId.get(parent.parentId);
+    }
+    if (!parent && Number.isFinite(x) && Number.isFinite(y)) occupied.add(JSON.stringify([x, y]));
+  }
+  return occupied;
+}
+
 export function planPastePlacement({
   nodes, sourcePageId, targetPageId, sourceDocId, targetDocId, existingNodes = [], pasteInPlace = false,
   offset = { x: 16, y: 16 }, nextId,
@@ -102,8 +121,7 @@ export function planPastePlacement({
   if (!Array.isArray(nodes)) throw malformed();
   const samePage = sourcePageId === targetPageId &&
     (sourceDocId == null || targetDocId == null || sourceDocId === targetDocId);
-  const occupied = new Set(existingNodes.filter(node => node.pageId == null || node.pageId === targetPageId)
-    .map(({ x, y }) => JSON.stringify([x, y])));
+  const occupied = !pasteInPlace && samePage ? occupiedPagePositions(existingNodes, targetPageId) : new Set();
   const ids = new Map();
   const reserved = new Set(existingNodes.map(node => node.id));
   for (const node of nodes) {
@@ -114,7 +132,7 @@ export function planPastePlacement({
     ids.set(node.id, id);
     reserved.add(id);
   }
-  const move = !pasteInPlace && samePage && nodes.some(node =>
+  const move = nodes.some(node =>
     !ids.has(node.parentId) && occupied.has(JSON.stringify([node.x, node.y])));
   const remap = id => ids.get(id) ?? id;
   return nodes.map(node => {
