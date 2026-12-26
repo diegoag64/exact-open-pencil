@@ -145,7 +145,7 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if trial == "small-caps-save" {
+    if trial == "small-caps-save" || trial == "small-caps-edit" {
       completion(folder.appendingPathComponent("saved.fig"))
       return
     }
@@ -199,7 +199,7 @@ extension Board {
     }
     let name = trial.hasPrefix("rtl-close-") ? "Design-تصميم-42.fig" :
       (["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig")
-    let source = trial == "small-caps-reopen"
+    let source = ["small-caps-reopen", "small-caps-edit-reopen"].contains(trial)
       ? folder.deletingLastPathComponent().appendingPathComponent("saved.fig") : folder.appendingPathComponent(name)
     open(source)
     if trial == "close-real-panel" { return }
@@ -3434,35 +3434,14 @@ extension Board {
           print("checklist clicks passed")
           return
         }
+        if trial == "small-caps-edit" || trial == "small-caps-edit-reopen" {
+          try await testSmallCapsEdit(reopen: trial == "small-caps-edit-reopen")
+          return
+        }
         if ["paint-roots", "paint-modes", "small-caps-save", "small-caps-reopen"].contains(trial)
             || trial.hasPrefix("online-fonts") {
           let modes = trial != "paint-roots"
-          let patch = project(CGRect(x: 0, y: 0, width: modes ? 850 : 150, height: modes ? 340 : 100))
-          guard scale == 1, bounds.contains(patch), let rep = bitmapImageRepForCachingDisplay(in: bounds)
-            else { throw Failure("Blend capture") }
-          cacheDisplay(in: bounds, to: rep)
-          let ratio = CGFloat(rep.pixelsWide) / bounds.width
-          let crop = patch.applying(CGAffineTransform(scaleX: ratio, y: ratio))
-          guard let pixels = rep.cgImage?.cropping(to: crop),
-                let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:])
-            else { throw Failure("Blend pixels") }
-          try png.write(to: folder.appendingPathComponent("roots.png"))
-          // Also exercise a y-up device context, as in layer-backed drawing.
-          guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                let dest = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh,
-                                     bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { throw Failure("Blend context") }
-          dest.translateBy(x: 0, y: CGFloat(rep.pixelsHigh))
-          dest.scaleBy(x: ratio, y: -ratio)
-          NSGraphicsContext.saveGraphicsState()
-          NSGraphicsContext.current = NSGraphicsContext(cgContext: dest, flipped: true)
-          draw(bounds)
-          NSGraphicsContext.restoreGraphicsState()
-          guard let direct = dest.makeImage()?.cropping(to: crop),
-                let data = NSBitmapImageRep(cgImage: direct).representation(using: .png, properties: [:])
-            else { throw Failure("Direct blend pixels") }
-          try data.write(to: folder.appendingPathComponent("direct.png"))
+          try capturePaint(width: modes ? 850 : 150, height: modes ? 340 : 100, in: folder)
           print("paint roots passed")
           if trial == "small-caps-save" {
             apply(["kind": "create", "name": "Small caps save check", "x": 20, "y": 400, "width": 80, "height": 60])
@@ -6823,6 +6802,89 @@ extension Board {
     print("font notice passed")
   }
 
+  private func capturePaint(width: CGFloat = 850, height: CGFloat = 340, in target: URL) throws {
+    let patch = project(CGRect(x: 0, y: 0, width: width, height: height))
+    guard scale == 1, bounds.contains(patch), let rep = bitmapImageRepForCachingDisplay(in: bounds)
+      else { throw Failure("Blend capture") }
+    cacheDisplay(in: bounds, to: rep)
+    let ratio = CGFloat(rep.pixelsWide) / bounds.width
+    let crop = patch.applying(CGAffineTransform(scaleX: ratio, y: ratio))
+    guard let pixels = rep.cgImage?.cropping(to: crop),
+          let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:])
+      else { throw Failure("Blend pixels") }
+    try png.write(to: target.appendingPathComponent("roots.png"))
+    // Also exercise a y-up device context, as in layer-backed drawing.
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let dest = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh,
+                               bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { throw Failure("Blend context") }
+    dest.translateBy(x: 0, y: CGFloat(rep.pixelsHigh))
+    dest.scaleBy(x: ratio, y: -ratio)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: dest, flipped: true)
+    draw(bounds)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let direct = dest.makeImage()?.cropping(to: crop),
+          let data = NSBitmapImageRep(cgImage: direct).representation(using: .png, properties: [:])
+      else { throw Failure("Direct blend pixels") }
+    try data.write(to: target.appendingPathComponent("direct.png"))
+  }
+
+  private func testSmallCapsEdit(reopen: Bool) async throws {
+    guard let window, let engine, let rows = state?.rows, rows.count == 5
+      else { throw Failure("Small caps edit fixture") }
+    let id = rows[1].id
+    @MainActor func check(_ stage: String, revision: Int, dirty: Bool, text: String) async throws {
+      let label: [String] = try await engine.request(["op": "testLabelCase", "id": id])
+      guard state?.revision == revision, state?.dirty == dirty, label == [text, "SMALL_CAPS"]
+        else { throw Failure("Small caps \(stage): revision \(state?.revision ?? -1), dirty \(state?.dirty == true), label \(label)") }
+      let target = reopen ? folder : folder.appendingPathComponent(stage)
+      if !reopen { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false) }
+      try capturePaint(in: target)
+      print("small caps", stage, revision, dirty, label)
+    }
+    if reopen {
+      try await check("reopen", revision: 0, dirty: false, text: "abcabc")
+      print("small caps copy reopened")
+      return
+    }
+
+    try await check("open", revision: 0, dirty: false, text: "abc")
+    let point = project(CGRect(x: rows[1].x + 20, y: rows[1].y + 50, width: 0, height: 0)).origin
+    for count in 1...2 {
+      let press = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+      mouseDown(with: press)
+      release(press)
+    }
+    try await settle()
+    guard state?.labelTarget == id, selectedText?.selectedString == "abc" else { throw Failure("Small caps double click") }
+    let replacement = "abcabc"
+    setMarkedText(replacement, selectedRange: NSRange(location: replacement.utf16.count, length: 0),
+                  replacementRange: NSRange(location: NSNotFound, length: 0))
+    try await settle()
+    guard markedPreview?.selection.text == replacement else { throw Failure("Small caps marked draft") }
+    try await check("draft", revision: 0, dirty: false, text: "abc")
+
+    unmarkText()
+    try await settle()
+    try await check("commit", revision: 1, dirty: true, text: replacement)
+    keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!)
+    guard selectedText == nil, !hasMarkedText() else { throw Failure("Small caps edit did not close") }
+    guard state?.revision == 1 else { throw Failure("Escape changed the small caps edit") }
+    history("undo")
+    try await settle()
+    try await check("undo", revision: 2, dirty: false, text: "abc")
+    history("redo")
+    try await settle()
+    try await check("redo", revision: 3, dirty: true, text: replacement)
+    print("small caps draft, commit, undo and redo captured")
+  }
+
   private func testPaintCycles() async throws {
     let images = NSHashTable<NSImage>.weakObjects()
     let engines = NSHashTable<Engine>.weakObjects()
@@ -8249,11 +8311,12 @@ extension Board {
     }
     Task { @MainActor in
       do {
-        if trial == "small-caps-save" {
-          guard state?.revision == 1, state?.dirty == true else { throw Failure("Small caps edit before Save Copy") }
+        if trial == "small-caps-save" || trial == "small-caps-edit" {
+          let revision = trial == "small-caps-edit" ? 3 : 1
+          guard state?.revision == revision, state?.dirty == true else { throw Failure("Small caps edit before Save Copy") }
           saveCopy()
           try await settle()
-          guard state?.revision == 1, state?.dirty == false else { throw Failure("Small caps Save Copy") }
+          guard state?.revision == revision, state?.dirty == false else { throw Failure("Small caps Save Copy") }
           print("small caps copy saved")
           return
         }
