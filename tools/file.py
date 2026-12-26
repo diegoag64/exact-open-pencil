@@ -337,6 +337,9 @@ def verify_photo_archive(capture):
         with zipfile.ZipFile(capture / f"overlap-{name}.fig") as archive:
             images = [item.filename for item in archive.infolist()
                       if item.filename.startswith("images/") and not item.is_dir()]
+            if name == "photos":
+                assert not images, images
+                continue
             assert images == [key], (name, images)
             assert archive.read(key) == png, name
 

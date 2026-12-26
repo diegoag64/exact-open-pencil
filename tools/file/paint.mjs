@@ -583,14 +583,12 @@ const posterBytes = encodeImage(ck, { width: 40, height: 20, pixels: posterPixel
 const posterHash = new Bun.CryptoHasher("sha1").update(posterBytes).digest("hex");
 posters.images.set(posterHash, posterBytes);
 
-// Core's writer normalizes legacy image names before the browser sees
-// the file. The web probe restores them in memory before the first save.
+// Keep the PNG out of the input ZIP. Otherwise a patched save can
+// reuse its existing member without writing either in-memory copy.
 const legacyPhotos = new SceneGraph();
-for (const [index, key] of ["0123456789abcdef0123456789abcdef01234567",
-  "fedcba9876543210fedcba9876543210fedcba98"].entries()) {
-  legacyPhotos.images.set(key, posterBytes.slice());
+for (const index of [0, 1]) {
   legacyPhotos.createNode("RECTANGLE", legacyPhotos.getPages()[0].id, {
-    name: "Photo " + index, x: index * 40, width: 40, height: 40, fills: [imageFill(key)],
+    name: "Photo " + index, x: index * 40, width: 40, height: 40, fills: [ink(0, 0, 0)],
   });
 }
 await Bun.write(path + "-photos.png", posterBytes);

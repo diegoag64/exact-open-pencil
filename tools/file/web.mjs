@@ -18730,17 +18730,18 @@ async function paintLegacyImages(browser, engine) {
   for (const pass of [1, 2]) {
     await withPaintFixture(browser, engine, name, async (_, tab) => {
       if (pass === 1) {
-        const state = await tab.workers()[0].evaluate(keys => {
+        const png = await readFile(capture + "/overlap-photos.png");
+        const state = await tab.workers()[0].evaluate(({ keys, png }) => {
           const graph = self.viewportTestGraph();
-          const [[hash, bytes]] = graph.images;
-          graph.images.delete(hash);
+          if (graph.images.size) throw Error("Expected an image-free input");
           for (const [index, key] of keys.entries()) {
             const photo = graph.getChildren(graph.getPages()[0].id).find(n => n.name === "Photo " + index);
-            graph.images.set(key, bytes.slice());
-            graph.updateNode(photo.id, { fills: [{ ...photo.fills[0], imageHash: key }] });
+            graph.images.set(key, new Uint8Array(png));
+            const fill = { ...photo.fills[0], type: "IMAGE", imageHash: key, imageScaleMode: "FILL" };
+            graph.updateNode(photo.id, { fills: [fill] });
           }
           return [[...graph.images.keys()], graph.getChildren(graph.getPages()[0].id).map(n => n.fills[0].imageHash)];
-        }, legacy);
+        }, { keys: legacy, png: [...png] });
         assert.deepEqual(state, [legacy, legacy]);
       }
       name = engine + "-photos-" + pass;
