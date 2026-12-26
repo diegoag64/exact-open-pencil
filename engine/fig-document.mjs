@@ -1333,13 +1333,34 @@ function placeTextCursor(editor, label, local, word = false) {
   // an interior box coordinate.
   if (word) return editor.selectWord(Math.floor(editor.caretIndex));
   if (!label.textPathData || editor.caretIndex === label.text.length) return;
-  const part = pathGraphemes.segment(label.text).containing(editor.caretIndex);
-  if (!part || part.index === editor.caretIndex) return;
+  const offset = editor.caretIndex;
+  const parts = pathGraphemes.segment(label.text);
+  const part = parts.containing(offset);
+  if (!part) return;
+  if (part.index !== offset) {
+    editor.state.cursor = pathClusterHit(editor, part, local).offset;
+    return;
+  }
+
+  // With less than one unit per box, Core can round a click past
+  // the midpoint back to the start of a wide first glyph.
+  const glyphs = label.derivedTextGlyphs;
+  if (!glyphs?.some((g, i) => i && g.firstCharacter === offset && glyphs[i - 1].firstCharacter === offset)) return;
+  const hit = pathClusterHit(editor, part, local);
+  if (hit.count < 2 || hit.offset === offset) return;
+  // At a shared edge Core may have hit the preceding letter instead.
+  if (offset && pathClusterHit(editor, parts.containing(offset - 1), local).gap <= hit.gap) return;
+  editor.state.cursor = hit.offset;
+}
+
+function pathClusterHit(editor, part, local) {
   const start = part.index, end = start + part.segment.length;
+  const cursor = editor.state.cursor;
   editor.state.selectionAnchor = start;
   editor.state.cursor = end;
   const quads = editor.getPathSelectionQuads();
   editor.state.selectionAnchor = null;
+  editor.state.cursor = cursor;
   // Measure along the path, not across the chord joining its ends.
   let length = 0, hit = 0, nearest = Infinity;
   for (const [a, b, , d] of quads) {
@@ -1356,7 +1377,7 @@ function placeTextCursor(editor, label, local, word = false) {
     }
     length += width;
   }
-  if (hit < length / 2) editor.state.cursor = start;
+  return { offset: hit < length / 2 ? start : end, count: quads.length, gap: nearest };
 }
 
 // Measure against the live paragraph used during editing. Saved glyphs can

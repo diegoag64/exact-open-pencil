@@ -14776,6 +14776,19 @@ async function pathLabel(browser, engine) {
     await tab.exposeFunction("sharedPath", (id, mode) => tab.workers().at(-1).evaluate(({ id, mode }) => {
       const graph = self.viewportTestGraph();
       const current = graph.getNode(id).derivedTextGlyphs;
+      if (mode === "wide-first" || mode === "wide-last" || mode === "prefixed") {
+        const advances = mode === "wide-last" ? [2, 2, 20, 10] : [20, 2, 2, 10];
+        const glyphs = advances.map((advance, i) => ({
+          ...current[0], advance, firstCharacter: i === 3 ? 2 : 0,
+          x: advances.slice(0, i).reduce((a, b) => a + b, 0), y: 20,
+        }));
+        if (mode === "prefixed") {
+          for (const g of glyphs) g.firstCharacter++;
+          glyphs.unshift({ ...glyphs[0], x: -10, advance: 10, firstCharacter: 0 });
+        }
+        graph.updateNode(id, { text: mode === "prefixed" ? "AகொB" : "கொB", derivedTextGlyphs: glyphs });
+        return;
+      }
       if (mode === "bidi") {
         const offsets = [0, 0, 4, 6, 5];
         graph.updateNode(id, { text: "👍🏽 אב", derivedTextGlyphs: current.slice(0, 5).map((g, i) =>
@@ -14979,6 +14992,21 @@ async function pathLabel(browser, engine) {
         const trailing = await ask({ op: "textPoint", id: mixed, x: 31, y: 19 });
         if (emoji.pathQuads?.length !== 2 || trailing.offset !== 4 ||
             String(await window.savedPathOffsets(mixed)) !== "0,0,4,6,5") throw Error("Mixed direction path cluster");
+        for (const mode of ["wide-first", "wide-last"]) {
+          await window.sharedPath(mixed, mode);
+          for (const [x, expected] of [[10.5, 0], [13.5, 2], [25, 2], [31, 3]]) {
+            const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
+            const range = await ask({ op: "selectText", id: mixed, point: { x, y: 19, word: false } });
+            if (hit.offset !== expected || range.offset !== expected || range.anchor !== expected)
+              throw Error("Uneven path click " + JSON.stringify([mode, x, hit, range.offset]));
+          }
+          if (String(await window.savedPathOffsets(mixed)) !== "0,0,0,2") throw Error("Changed uneven offsets");
+        }
+        await window.sharedPath(mixed, "prefixed");
+        for (const [x, expected] of [[-2, 1], [10.5, 1], [13.5, 3]]) {
+          const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
+          if (hit.offset !== expected) throw Error("Prefixed path hit " + JSON.stringify([x, hit]));
+        }
         const missing = await open(new Uint8Array(absent).buffer);
         if (!missing.images?.length || await ask({ op: "textPoint", id: missing.rows[0].id, x: 90, y: 10 }) !== "Invalid text point")
           throw Error("Missing path metrics");
