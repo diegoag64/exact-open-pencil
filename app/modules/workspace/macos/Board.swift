@@ -398,6 +398,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var selectedText: LabelSelection? {
     didSet {
       if (oldValue == nil) != (selectedText == nil) { needsLayout = true }
+      inspectCase()
       resetCaretBlink()
     }
   }
@@ -557,7 +558,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let xField = NSTextField()
   private let yField = NSTextField()
   private let caseLabel = NSTextField(labelWithString: "Text case")
-  private let caseMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+  // A popup click must not resign the board and discard the range
+  // before AppKit sends the action.
+  private final class CaseMenu: NSPopUpButton {
+    var keepsSelection = false
+    override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
+  }
+  private let caseMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let cases = ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
   func configureCases(_ labels: [String]) {
     guard labels.count == cases.count + 1 else { return }
@@ -570,23 +577,31 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func inspectCase() {
-    caseMenu.isEnabled = (!busy || editingInspector) && state?.textTarget != nil
-    guard let value = state?.textCase, let index = cases.firstIndex(of: value),
+    let style = selectedText?.caseStyle
+    caseMenu.keepsSelection = selectedText != nil || measuringLabel
+    caseMenu.isEnabled = (!busy || editingInspector) && state?.textTarget != nil && markedInput == nil
+    guard let value = style?.textCase ?? state?.textCase, let index = cases.firstIndex(of: value),
           caseMenu.numberOfItems == cases.count else { return }
-    caseMenu.item(at: 4)?.isEnabled = state?.smallCaps == true
-    caseMenu.item(at: 5)?.isEnabled = state?.forcedSmallCaps == true
+    caseMenu.item(at: 4)?.isEnabled = style?.smallCaps ?? (state?.smallCaps == true)
+    caseMenu.item(at: 5)?.isEnabled = style?.forcedSmallCaps ?? (state?.forcedSmallCaps == true)
     caseMenu.selectItem(at: index)
+    caseMenu.toolTip = caseMenu.titleOfSelectedItem
   }
 
   @objc private func changeCase(_ sender: NSPopUpButton) {
     let index = sender.indexOfSelectedItem
     guard !closed, !busy || editingInspector, start == nil, !sender.isHidden,
-          selectedText == nil, !measuringLabel, let id = state?.textTarget,
+          !measuringLabel, markedInput == nil, let id = state?.textTarget,
           cases.indices.contains(index), sender.selectedItem?.isEnabled == true else {
       inspectCase()
       return
     }
-    queueInspector(.textCase(cases[index]), id: id)
+    if selectedText != nil {
+      guard window?.firstResponder === self, let engine else { inspectCase(); return }
+      requestLabelSelection(id, engine: engine, edit: .format("case", nil, textCase: cases[index]))
+    } else {
+      queueInspector(.textCase(cases[index]), id: id)
+    }
   }
 
   private let linkLabel = NSTextField(labelWithString: "Link")
@@ -1330,7 +1345,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // during a text selection. Mod+K opens it for the measured range.
     let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false &&
       (rangeLink != nil || (selectedText == nil && !measuringLabel))
-    let showCase = showLink && rangeLink == nil && state?.textCase != nil
+    let showCase = !panelsHidden && state?.tour == false && rangeLink == nil && state?.textCase != nil
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
     linkLabel.isHidden = !showLink
@@ -2763,7 +2778,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let selected: NSRange
     var base: LabelSelection?
   }
-  private var markedInput: MarkedInput?
+  private var markedInput: MarkedInput? { didSet { inspectCase() } }
   private var markedPreview: LabelPreview?
   private var markedPicture: (NSImage, CGPoint)?
   private func picture(_ id: String) -> (NSImage, CGPoint)? {
@@ -3007,7 +3022,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case switchTo(String, CGPoint)
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
-    case format(String, NSEvent?, LinkEdit? = nil)
+    case format(String, NSEvent?, LinkEdit? = nil, textCase: String? = nil)
     case history(String)
 
     var isPreview: Bool {
@@ -3210,7 +3225,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           finishLabelMeasurement(result, updated)
           return
         }
-        if let current, case .format(let toggle, let tab, let link) = labelEdits.first {
+        if let current, case .format(let toggle, let tab, let link, let textCase) = labelEdits.first {
           labelEdits.removeFirst()
           if let tab {
             // A pending list toggle can turn every line plain. Decide
@@ -3229,6 +3244,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
           var intent: [String: Any] = ["kind": "formatText", "id": id, "toggle": toggle,
                                        "start": current.start, "end": current.end]
+          if let textCase { intent["input"] = textCase }
           // Only Remove can clear a layer destination. An early field
           // submission may arrive before its destination is known.
           if let link {

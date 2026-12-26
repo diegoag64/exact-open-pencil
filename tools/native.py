@@ -980,6 +980,12 @@ def verify_small_caps(product, work):
         subprocess.run(["codesign", "--verify", "--deep", "--strict", clone], check=True)
         result = launch(clone, target, "paint-modes", "wait:6000", "light")
         assert "paint roots passed" in result, result
+        menu = work / "small-caps-menu"
+        menu.mkdir()
+        (menu / "welcome.done").touch()
+        shutil.copy(work / "overlap-mac-small-caps.fig", menu / "gold-preview.fig")
+        result = launch(clone, menu, "small-caps-menu", "wait:4000", "light")
+        assert "small caps menu passed" in result, result
     for picture in ("direct", "roots"):
         shown = page_reader(target, picture)
         # Through the interior of the first glyph in each label, then
@@ -1375,7 +1381,7 @@ def verify_case_inspector(product, work):
     (target / "welcome.done").touch()
     shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
     result = launch(product, target, "case-inspector", "wait:5500", "light")
-    assert "case inspector passed" in result, result
+    assert "case inspector passed" in result and "range case passed" in result, result
 
 
 def verify_link_inspector(product, work):

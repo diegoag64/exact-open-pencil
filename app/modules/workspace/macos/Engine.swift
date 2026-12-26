@@ -428,6 +428,11 @@ struct Layer: Decodable {
 }
 
 struct LabelSelection: Decodable {
+  struct CaseStyle: Decodable {
+    let textCase: String
+    let smallCaps, forcedSmallCaps: Bool
+  }
+  let caseStyle: CaseStyle?
   let textLink: Snapshot.TextLink?
   struct Caret: Decodable { let x, y0, y1: CGFloat }
   let caret: Caret?
@@ -876,7 +881,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     let start = base.start + selected.location, end = start + selected.length
     let draft: Draft = try await request(["op": "draftText", "id": id, "revision": state.revision,
       "visit": state.visit, "textSession": textSession, "text": text, "changes": [change], "start": start, "end": end])
-    let selection = LabelSelection(textLink: nil, caret: draft.caret, offset: end, anchor: start,
+    let selection = LabelSelection(caseStyle: nil, textLink: nil, caret: draft.caret, offset: end, anchor: start,
       text: text, axes: base.axes, rects: draft.rects)
     return LabelPreview(id: id, selection: selection, image: draft.images.first)
   }

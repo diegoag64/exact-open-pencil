@@ -1413,6 +1413,53 @@ extension Board {
           layoutSubtreeIfNeeded()
           guard caseMenu.isHidden else { throw Failure("Case without a label") }
           print("case inspector passed")
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard let window, window.makeFirstResponder(self), let engine else { throw Failure("Case focus") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          @MainActor func checkRange(_ revision: Int, _ index: Int, _ layer: String) async throws {
+            try await settle()
+            layoutSubtreeIfNeeded()
+            guard state?.revision == revision, state?.textCase == layer, !caseMenu.isHidden,
+                  linkField.isHidden, caseMenu.isEnabled, !caseMenu.acceptsFirstResponder,
+                  window.firstResponder === self, caseMenu.indexOfSelectedItem == index,
+                  selectedText?.selectedString == "test", selectedText?.offset == 3,
+                  selectedText?.caseStyle?.textCase == cases[index]
+              else { throw Failure("Range case at revision \(revision)") }
+          }
+          try await checkRange(3, 1, "UPPER")
+          caseMenu.selectItem(at: 2)
+          _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
+          try await checkRange(4, 2, "UPPER")
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          try await settle()
+          guard selectedText?.caret != nil, caseMenu.indexOfSelectedItem == 1 else { throw Failure("Caret case") }
+          caseMenu.selectItem(at: 3)
+          _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
+          try await settle()
+          guard state?.revision == 5, state?.textCase == "TITLE", selectedText?.caret != nil,
+                caseMenu.indexOfSelectedItem == 3 else { throw Failure("Caret case change") }
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(5, 2, "TITLE")
+          print("range case passed")
+          return
+        }
+        if trial == "small-caps-menu" {
+          guard let rows = state?.rows, rows.count == 5 else { throw Failure("Small caps layers") }
+          apply(["kind": "select", "ids": [rows[4].id]])
+          try await settle()
+          guard !caseMenu.isHidden, caseMenu.isEnabled, caseMenu.indexOfSelectedItem == 4,
+                caseMenu.item(at: 4)?.isEnabled == true, caseMenu.item(at: 5)?.isEnabled == true
+            else { throw Failure("Supported small caps") }
+          caseMenu.selectItem(at: 5)
+          _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
+          try await settle()
+          guard state?.revision == 1, state?.textCase == "SMALL_CAPS_FORCED",
+                caseMenu.indexOfSelectedItem == 5, caseMenu.toolTip == "Forced small caps"
+            else { throw Failure("Forced small caps action") }
+          print("small caps menu passed")
           return
         }
         if trial == "link-inspector" {
