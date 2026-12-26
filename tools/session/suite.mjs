@@ -386,6 +386,49 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("change displayed case on a range, at a caret and on the whole layer", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "Hello world😀", textAutoResize: "NONE",
+    styleRuns: [{ start: 0, length: 5, style: { italic: true } }],
+  });
+  const doc = bindDocument("case", graph), writer = doc.attach("writer");
+  const change = (start, end, input, layer) => ({ kind: "formatText", id: node.id, toggle: "case", start, end, input, layer });
+  send(writer, select(node.id));
+  for (const bad of [change(0, 0, "uppercase"), change(6, 12, "UPPER"), change(6, 11, "LOWER", true),
+    change(0, 0, "TITLE", "yes")]) reject(writer, bad, "invalid");
+  const original = structuredClone(node.styleRuns);
+  equal(send(writer, change(6, 11, "UPPER")).revision, 1);
+  const selected = [...original, { start: 6, length: 5, style: { textCase: "UPPER" } }];
+  equal(node.styleRuns, selected);
+  equal(node.textCase, "ORIGINAL");
+  equal(send(writer, change(6, 11, "UPPER")).revision, 1);
+  equal(send(writer, change(3, 3, "TITLE")).revision, 2);
+  equal(node.textCase, "TITLE");
+  equal(node.styleRuns, selected);
+  equal(send(writer, change(0, 0, "TITLE", true)).revision, 3);
+  equal(node.styleRuns, original);
+  equal(send(writer, change(0, 0, "TITLE", true)).revision, 3);
+  send(writer, undo);
+  equal(node.styleRuns, selected);
+  send(writer, undo);
+  equal(node.textCase, "ORIGINAL");
+  equal(send(writer, undo).dirty, false);
+  equal(node.styleRuns, original);
+  send(writer, redo);
+  equal(node.styleRuns, selected);
+  for (const value of ["LOWER", "SMALL_CAPS", "SMALL_CAPS_FORCED", "ORIGINAL"]) {
+    send(writer, change(0, 0, value, true));
+    equal(node.textCase, value);
+    equal(node.styleRuns, original);
+  }
+  send(writer, change(0, 5, "SMALL_CAPS"));
+  equal(getStyleAt(node.styleRuns, 0).italic, true);
+  equal(getStyleAt(node.styleRuns, 0).textCase, "SMALL_CAPS");
+  equal(node.text, "Hello world😀");
+  doc.close();
+});
+
 test("add and remove a text link on whole graphemes with independent history", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, {
@@ -1260,6 +1303,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 36) throw Error("incomplete session suite");
+if (passed.length !== 37) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

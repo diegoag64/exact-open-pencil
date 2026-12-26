@@ -2,7 +2,7 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
-import { fontManager, getStyleAt, insertRunsWithStyle, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
+import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
@@ -31,7 +31,16 @@ function textRange(value, start, end) {
 
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
-export function formattedContent(node, { start, end, toggle, input }) {
+export function formattedContent(node, { start, end, toggle, input, layer }) {
+  if (toggle === "case") {
+    const patch = { textCase: input };
+    // An inspector change on a closed layer clears its case overrides.
+    // During editing a caret changes the base, leaving ranges intact.
+    const changes = start === end
+      ? (layer ? layerTextStyleChanges(node, patch) : patch)
+      : { styleRuns: styleRunsWithPatch(node, start, end, patch) };
+    return Object.keys(changes).some(key => !isEqual(node[key], changes[key])) ? changes : null;
+  }
   if (toggle === "link") {
     // Core selection-style.ts links the whole text for a collapsed range.
     const hyperlink = linkFromInput(input);
@@ -287,6 +296,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
+          if (toggle === "case")
+            return ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"].includes(intent.input) &&
+              (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
+              textRange(node.text, start, end) ? null : "invalid";
           if (toggle === "link")
             // The FIG writer cannot encode embedded NULs. Check that the
             // target survives UTF-8 encoding before adding it to history.
@@ -461,7 +474,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.deleteSelected();
         break;
       case "formatText":
-        editor.updateNodeWithUndo(id, content, intent.toggle === "link"
+        editor.updateNodeWithUndo(id, content, intent.toggle === "case" ? "Change text case" : intent.toggle === "link"
           ? (intent.input.trim() ? "Add link" : "Remove link") : "Toggle " + intent.toggle);
         break;
       case "editText":
