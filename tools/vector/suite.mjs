@@ -453,7 +453,7 @@ await runCase("holes_and_region_fills", async () => {
   assert.equal(editor.graph.getNode(rotated.id).vectorNetwork.vertices[1].cornerRadius, undefined);
   vec.exitNodeEdit(false);
 
-  // Regression: endpoint cap edit during node-edit mode survives exitNodeEdit(true).
+  // Regression: endpoint cap edit during node-edit preserves pending handle edits and clears stale selection when pruning.
   const openCapCurve = editor.graph.createNode("VECTOR", pageId, {
     name: "CapDuringNodeEdit",
     x: 20,
@@ -462,20 +462,35 @@ await runCase("holes_and_region_fills", async () => {
     height: 40,
     strokes: [solidStroke(0.1, 0.1, 0.1, 4)],
     vectorNetwork: {
-      vertices: [{ x: 0, y: 20 }, { x: 100, y: 20 }],
-      segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }],
+      vertices: [{ x: 0, y: 20 }, { x: 0, y: 20 }, { x: 100, y: 20 }],
+      segments: [
+        { start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+        { start: 1, end: 2, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+      ],
       regions: [],
     },
   });
   vec.enterNodeEdit(openCapCurve.id);
-  assert.equal(vec.setStrokeEndpoint([openCapCurve.id], "end", "ARROW_EQUILATERAL"), true);
+  vec.setHandle(1, "tangentStart", { x: 24, y: -16 });
+  vec.selectVertex(2, false);
+  assert.equal(vec.setStrokeEndpoint([openCapCurve.id], "start", "ARROW_EQUILATERAL"), true);
+  assert.equal(
+    vec.nodeEditState().selectedVertexIndices.size,
+    0,
+    "pruning duplicate start anchor must clear stale vertex selection",
+  );
   vec.exitNodeEdit(true);
   assert.deepEqual(vec.inspectStrokeEndpoints([openCapCurve.id]), {
     kind: "pair",
-    start: "NONE",
-    end: "ARROW_EQUILATERAL",
+    start: "ARROW_EQUILATERAL",
+    end: "NONE",
     canSwap: true,
   });
+  const capCurveSeg = editor.graph.getNode(openCapCurve.id).vectorNetwork.segments[0];
+  assert(
+    Math.hypot(capCurveSeg.tangentStart.x, capCurveSeg.tangentStart.y) > 10,
+    "pending handle edit must survive endpoint cap edit + exitNodeEdit",
+  );
 });
 
 // 6. Editable line/path end caps, swapping, reverse open path, line->vector promotion, line-end drag.

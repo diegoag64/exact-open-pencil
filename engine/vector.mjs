@@ -248,9 +248,13 @@ export function createVectorController(editor) {
     return true;
   }
 
-  function syncNodeEditFromGraph(es) {
+  function syncNodeEditFromGraph(es, { clearSelection = false } = {}) {
     const updated = editor.graph.getNode(es.nodeId);
     if (!updated || updated.type !== "VECTOR" || !updated.vectorNetwork) return;
+    const topologyChanged =
+      es.vertices.length !== updated.vectorNetwork.vertices.length ||
+      es.segments.length !== updated.vectorNetwork.segments.length ||
+      es.regions.length !== updated.vectorNetwork.regions.length;
     const abs = transformVectorNetwork(
       getWorldMatrix(updated, editor.graph),
       updated.vectorNetwork,
@@ -276,6 +280,13 @@ export function createVectorController(editor) {
     };
     es.origAbsNetwork = liveBaseline;
     editor.setNodeEditNetwork(es, liveBaseline);
+    if (clearSelection || topologyChanged) {
+      es.selectedVertexIndices = new Set();
+      es.selectedSegmentIndices = new Set();
+      es.selectedRegions = new Set();
+      es.selectedHandles = new Set();
+      es.hoveredHandleInfo = null;
+    }
   }
 
   function commitNodeEditPreservingPaints(es) {
@@ -315,6 +326,10 @@ export function createVectorController(editor) {
   }
 
   function editEndpoints(nodeIds, action) {
+    const es = editor.getNodeEditState();
+    if (es && Array.isArray(nodeIds) && nodeIds.includes(es.nodeId)) {
+      commitNodeEditPreservingPaints(es);
+    }
     const nodes = resolveNodes(editor.graph, nodeIds);
     if (nodes.length === 0) return false;
     const paths = nodes.map((node) => pathEnds(editor.graph, node));
@@ -324,8 +339,8 @@ export function createVectorController(editor) {
       for (const path of paths) {
         if (action(path)) {
           changed = true;
-          const es = editor.getNodeEditState();
-          if (es && es.nodeId === path.node.id) syncNodeEditFromGraph(es);
+          const active = editor.getNodeEditState();
+          if (active && active.nodeId === path.node.id) syncNodeEditFromGraph(active);
         }
       }
     };
@@ -355,6 +370,10 @@ export function createVectorController(editor) {
 
   function setAllStrokeEndpoints(nodeIds, cap) {
     assertValidCap(cap);
+    const es = editor.getNodeEditState();
+    if (es && Array.isArray(nodeIds) && nodeIds.includes(es.nodeId)) {
+      commitNodeEditPreservingPaints(es);
+    }
     const state = inspectStrokeEndpoints(nodeIds);
     if (!state || state.kind !== "all") return false;
     const nodes = resolveNodes(editor.graph, nodeIds);
@@ -368,6 +387,8 @@ export function createVectorController(editor) {
         }
         if (node.strokeGeometry.length) changes.strokeGeometry = [];
         editor.updateNodeWithUndo(node.id, changes, CHANGE_ENDPOINTS);
+        const active = editor.getNodeEditState();
+        if (active && active.nodeId === node.id) syncNodeEditFromGraph(active);
       }
     };
     if (nodes.length > 1) editor.undo.runBatch(CHANGE_ENDPOINTS, run);
@@ -453,6 +474,8 @@ export function createVectorController(editor) {
   }
 
   function reverseOpenPath(nodeId) {
+    const es = editor.getNodeEditState();
+    if (es && es.nodeId === nodeId) commitNodeEditPreservingPaints(es);
     const node = editor.graph.getNode(nodeId);
     if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
     if (node.vectorNetwork.regions.length > 0) return false;
@@ -492,6 +515,7 @@ export function createVectorController(editor) {
     const changes = { vectorNetwork: network };
     if (node.strokeGeometry.length) changes.strokeGeometry = [];
     editor.updateNodeWithUndo(node.id, changes, "Reverse path");
+    if (es && es.nodeId === nodeId) syncNodeEditFromGraph(es, { clearSelection: true });
     return true;
   }
 
