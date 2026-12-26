@@ -422,11 +422,16 @@ export function formattedContent(node, { start, end, toggle, input, layer }, gra
 
 // Each range addresses the result of all preceding changes. Check the
 // entire sequence before applying any part of it to the document.
+// Kiwi strings terminate at NUL. Reject unsaveable input before preview or history.
+export function validTextInput(text) {
+  return typeof text === "string" && text.isWellFormed() && !text.includes("\0");
+}
+
 export function changedText(value, changes) {
   if (!Array.isArray(changes) || !changes.length) return null;
   for (const change of changes) {
     const { start, end, text } = change ?? {};
-    if (typeof text !== "string" || !text.isWellFormed() || !textRange(value, start, end)) return null;
+    if (!validTextInput(text) || !textRange(value, start, end)) return null;
     value = value.slice(0, start) + text + value.slice(end);
   }
   return value;

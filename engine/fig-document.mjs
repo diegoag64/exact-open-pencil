@@ -32,7 +32,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -1077,7 +1077,7 @@ function selectionInk(editor, label) {
 // saved glyph cache or page bitmap. The host discards it on cancellation.
 async function draftLabel(node, request) {
   const { text, start = text?.length, end = start } = request;
-  if (typeof text !== "string" || !text.isWellFormed() || !Number.isInteger(start) || !Number.isInteger(end) ||
+  if (!validTextInput(text) || !Number.isInteger(start) || !Number.isInteger(end) ||
       start < 0 || end < start || end > text.length) throw Error("Invalid text draft");
   return withHeadlessExport(async (renderer, kit) => {
     const id = node.id;
@@ -1283,7 +1283,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   return withHeadlessExport(async (renderer, kit) => {
     let label = node, source = graph;
     if (op === "draftPoint") {
-      if (typeof text !== "string" || !text.isWellFormed()) throw Error("Invalid text draft");
+      if (!validTextInput(text)) throw Error("Invalid text draft");
       const prepared = await prepareDraft(renderer, node, { text, changes });
       if (!prepared) throw Error("text-too-large");
       label = prepared.label;

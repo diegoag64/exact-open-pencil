@@ -253,7 +253,7 @@ test("one text replacement preserves style, list state and history across panes"
   const replace = { kind: "replaceText", id: label.id, start: 6, end: 11, text: "bye" };
   for (const view of [reader, mover]) reject(view, replace, "forbidden");
   for (const bad of [{ start: 1 }, { end: 4, start: 3 }, { start: 12 }, { start: -1 }, { end: 99 },
-                     { start: 6.5 }, { text: 1 }, { text: "\ud800" }])
+                     { start: 6.5 }, { text: 1 }, { text: "\ud800" }, { text: "A\0B" }])
     reject(writer, { ...replace, ...bad }, "invalid");
   for (const id of [other.id, graph.createNode("TEXT", frame.id, {}).id,
     ...[{ locked: true }, { visible: false }, { internalOnly: true }, { isMask: true }, { textAutoResize: "HEIGHT", skew: 90 }]

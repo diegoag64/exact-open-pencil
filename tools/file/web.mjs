@@ -14815,6 +14815,9 @@ async function pathLabel(browser, engine) {
         if (editableText || selected.textTarget ||
             await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text: "" } }) !== "invalid" ||
             revision !== 0) throw Error("Path label editable");
+        if (await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text: "A\0B" } }) !== "invalid" ||
+            await ask({ op: "draftText", id, text: "A\0B" }) !== "Invalid text draft" ||
+            revision !== 0) throw Error("Unsaveable path text");
         const range = await ask({ op: "selectText", id });
         if (range.text !== "II" || range.pathQuads?.length !== 2 || range.rects.length || range.caret ||
             range.pathQuads.some(q => q.length !== 4)) throw Error("Bent range " + JSON.stringify(range));
