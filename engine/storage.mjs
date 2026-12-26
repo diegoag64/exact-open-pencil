@@ -82,7 +82,7 @@ export function localStorage(provider, { validate } = {}) {
         return { docId, handleId };
       });
       if (update) {
-        recent = [update, ...recent.filter(row => row.handleId !== update.handleId)];
+        recent = [update, ...recent.filter(row => row.handleId !== update.handleId && row.docId !== update.docId)];
       }
       if (legacy || update) await provider.put(metadataKey, encode({ version: 2, recent }));
       return recent;

@@ -146,6 +146,25 @@ sessionTest("Save As binds the destination; Save Copy neither rebinds nor cleans
   assert.equal((await storageFor(provider).open("workspace", "original")).draft, null);
 });
 
+sessionTest("Save As replaces that workspace's recent handle without dropping other entries", async open => {
+  const provider = memoryStorage(), storage = storageFor(provider);
+  await seed(provider);
+  await seed(provider, "unrelated");
+  await storage.open("other", "unrelated");
+  const doc = await storage.open("workspace", "original");
+  const { session, capture } = editedSession(open);
+  await doc.saveAs(session, "copy", capture);
+  assert.deepEqual(await storage.recent(), [
+    { docId: "workspace", handleId: "copy" },
+    { docId: "other", handleId: "unrelated" },
+  ]);
+  await storage.open("reopened", "copy");
+  assert.deepEqual(await storage.recent(), [
+    { docId: "reopened", handleId: "copy" },
+    { docId: "other", handleId: "unrelated" },
+  ]);
+});
+
 for (const code of ["failed-write", "ENOSPC", "revoked-scope"]) {
   sessionTest(code + " keeps the durable file and a recoverable draft", async open => {
     const backing = memoryStorage();
