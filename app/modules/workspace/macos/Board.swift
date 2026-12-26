@@ -453,6 +453,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case color(DecorationColor)
     case fixed(Double)
     case length(Double, String)
+    case axis(String, Double)
+    case optical(Bool)
     case automatic
     var input: Any {
       switch self {
@@ -460,6 +462,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       case .flag(let value): return value
       case .color(let c): return ["r": c.r, "g": c.g, "b": c.b, "a": c.a]
       case .fixed(let value): return value
+      case .axis(let tag, let value): return ["tag": tag, "value": value] as [String: Any]
+      case .optical(let auto): return ["tag": "opsz", "value": auto ? "AUTO" : "FIXED"]
       case .length(let value, let unit): return ["value": value, "unit": unit] as [String: Any]
       case .automatic: return NSNull()
       }
@@ -1096,6 +1100,68 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     lengthFields[sizeField].setAccessibilityLabel(label)
     lengthFields[sizeField].toolTip = label
   }
+  // Keep the native row bounded even for families with many custom axes.
+  private let axisField = 9
+  private let axisMenu = CaseMenu(frame: .zero, pullsDown: false)
+  private let opticalToggle = DecorationButton()
+  var axisLabels = [String: String]()
+  private var selectedAxisTag = "wght"
+  private var shownAxes: [PanelFontAxis] {
+    (styleRange ?? selectedText)?.caseStyle?.fontAxes ?? state?.fontAxes ?? []
+  }
+  private var currentAxis: PanelFontAxis? {
+    let axes = shownAxes
+    return axes.first { $0.tag == selectedAxisTag } ?? axes.first
+  }
+  private var followsSize: Bool {
+    (styleRange ?? selectedText)?.caseStyle?.opticalSizeAuto ?? state?.opticalSizeAuto ?? false
+  }
+  private func inspectAxes() {
+    let field = lengthFields[axisField]
+    axisMenu.keepsSelection = caseMenu.keepsSelection
+    opticalToggle.keepsSelection = caseMenu.keepsSelection
+    axisMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
+    opticalToggle.isEnabled = axisMenu.isEnabled
+    field.keepsSelection = selectedText != nil
+    field.isEnabled = !measuringLabel && (caseMenu.isEnabled || rangeField == axisField)
+    guard let axis = currentAxis else { return }
+    let titles = shownAxes.map { item in
+      item.tag != "mode" ? (axisLabels[item.tag] ?? item.name) : item.name
+    }
+    if axisMenu.itemTitles != titles {
+      axisMenu.removeAllItems()
+      for title in titles { axisMenu.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+    }
+    if let i = shownAxes.firstIndex(where: { $0.tag == axis.tag }) {
+      axisMenu.selectItem(at: i)
+      field.setAccessibilityLabel(titles[i])
+      field.toolTip = titles[i]
+      axisMenu.toolTip = titles[i]
+      axisMenu.setAccessibilityLabel(titles[i])
+    }
+    opticalToggle.state = followsSize ? .on : .off
+    opticalToggle.toolTip = axisLabels["mode"]
+    opticalToggle.setAccessibilityLabel(axisLabels["mode"])
+    if field.currentEditor() == nil {
+      field.stringValue = axis.tag == "opsz" && followsSize ? automaticHeight :
+        NSNumber(value: inspectedLength(axisField) ?? axis.value).stringValue
+    }
+  }
+  @objc private func changeAxis(_ sender: NSPopUpButton) {
+    let index = sender.indexOfSelectedItem
+    guard !sender.isHidden, sender.isEnabled, shownAxes.indices.contains(index) else { return }
+    discardLengthDraft(axisField)
+    selectedAxisTag = shownAxes[index].tag
+    inspectAxes()
+    needsLayout = true
+  }
+  @objc private func changeOpticalSize(_ sender: NSButton) {
+    guard !sender.isHidden, sender.isEnabled, currentAxis?.tag == "opsz",
+          !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
+          let id = state?.textTarget else { inspectTypography(); return }
+    discardLengthDraft(axisField)
+    applyTypography("fontAxis", .optical(!followsSize), id: id)
+  }
   private let heightField = 7
   private let textLengths = 7...8
   private var automaticHeight = "Auto"
@@ -1128,7 +1194,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].setAccessibilityLabel(labels[n])
     }
   }
-  private let lengthFields = (0..<9).map { _ in StyleField() }
+  private let lengthFields = (0..<10).map { _ in StyleField() }
   private let spacingFields = 3...5
   private let spacingIcons = (0..<3).map { _ in NSImageView() }
   func configureSpacing(_ labels: [String]) {
@@ -1179,7 +1245,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if decorationPicture != nil { decorationPicture = nil; needsDisplay = true }
   }
   private func previewLength(_ index: Int, _ number: Double) {
-    if index == sizeField || textLengths.contains(index) { workingSize = number }
+    if index == sizeField || index == axisField || textLengths.contains(index) { workingSize = number }
     nextDecorationPreview = (lengthKeys[index], lengthValue(index, number, ""))
     drawDecorationPreview()
   }
@@ -1226,7 +1292,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private let lengthKeys = ["textDecorationThickness", "textUnderlineOffset", "maxLines",
-                            "listSpacing", "paragraphSpacing", "paragraphIndent", "fontSize", "lineHeight", "letterSpacing"]
+                            "listSpacing", "paragraphSpacing", "paragraphIndent", "fontSize", "lineHeight", "letterSpacing", "fontAxis"]
   // A second expression can start before the first worker reply.
   private var pendingLengths = [String: TypographyValue]()
   private func textLength(_ i: Int) -> (length: PanelTextLength?, binding: String?, base: Double) {
@@ -1252,10 +1318,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return source.hasSuffix("px") ? "PIXELS" : nil
   }
   private func lengthValue(_ i: Int, _ value: Double, _ text: String) -> TypographyValue {
+    if i == axisField, let axis = currentAxis { return .axis(axis.tag, value) }
     guard textLengths.contains(i) else { return .fixed(value) }
     return .length(value, lengthUnit(text) ?? workingUnit ?? textLength(i).length?.unit ?? "PIXELS")
   }
   private func layerLength(_ i: Int) -> Double? {
+    if i == axisField {
+      guard let axis = currentAxis else { return nil }
+      if case .axis(let tag, let value) = pendingLengths["fontAxis"], tag == axis.tag { return value }
+      return axis.value
+    }
     if textLengths.contains(i) { return textLength(i).base }
     switch pendingLengths[lengthKeys[i]] {
     case .fixed(let value): return value
@@ -1288,6 +1360,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private func lengthNumber(_ i: Int, _ text: String, direction: Int = 0, modifiers: NSEvent.ModifierFlags = []) -> Double? {
+    if i == axisField {
+      guard let axis = currentAxis else { return nil }
+      let initial = inspectedLength(i)
+      if direction != 0, let base = workingSize,
+         evaluateNumber?(text, initial, axis.min, axis.max, 1, 0, []) == nil {
+        return evaluateNumber?(String(base), initial, axis.min, axis.max, 1, direction, modifiers)
+      }
+      return evaluateNumber?(text, initial, axis.min, axis.max, 1, direction, modifiers)
+    }
     if textLengths.contains(i) {
       let unit = lengthUnit(text)
       let count = unit == "PERCENT" ? 1 : unit == "PIXELS" ? 2 : 0
@@ -1333,6 +1414,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return lengthNumber(i, "*1")
   }
   private func inspectedLength(_ i: Int) -> Double? {
+    if i == axisField { return layerLength(i) }
     if textLengths.contains(i) {
       let shown = textLength(i)
       return shown.binding == "mixed" ? nil : shown.base
@@ -1373,7 +1455,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       window?.makeFirstResponder(self)
     }
     selectedText = range
-    if let input, textLengths.contains(i) || value != previous || (i == sizeField && range.caseStyle?.sizeBinding == "bound"), let id = state?.textTarget, let engine {
+    if let input, i == axisField || textLengths.contains(i) || value != previous || (i == sizeField && range.caseStyle?.sizeBinding == "bound"), let id = state?.textTarget, let engine {
       requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: input))
     }
     if !resume { clearSelectedText() }
@@ -1389,7 +1471,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     defer { changedLength = nil; inspectTypography() }
     guard changedLength === field, !closed, !busy || editingInspector, start == nil,
           selectedText == nil, let id = state?.textTarget, let value = lengthNumber(i, field.stringValue),
-          textLengths.contains(i) || value != layerLength(i) || (i == sizeField && state?.sizeBinding == "bound") else { return }
+          i == axisField || textLengths.contains(i) || value != layerLength(i) || (i == sizeField && state?.sizeBinding == "bound") else { return }
     applyTypography(lengthKeys[i], lengthValue(i, value, field.stringValue), id: id)
   }
   private let lengthLabels = [NSTextField(labelWithString: "Thickness"), NSTextField(labelWithString: "Offset")]
@@ -1509,6 +1591,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         button.state = (style?.textDecoration ?? state?.textDecoration) == decorations[i] ? .on : .off
       }
     }
+    inspectAxes()
     heightMenu.keepsSelection = caseMenu.keepsSelection
     heightMenu.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == heightField)
     if let mode = style?.lineHeightMode ?? state?.lineHeightMode,
@@ -2094,6 +2177,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       addSubview(menu)
       addSubview(lengthLabels[i])
     }
+    axisMenu.target = self
+    axisMenu.action = #selector(changeAxis(_:))
+    addSubview(axisMenu)
+    opticalToggle.setButtonType(.toggle)
+    opticalToggle.bezelStyle = .rounded
+    opticalToggle.title = "A"
+    opticalToggle.target = self
+    opticalToggle.action = #selector(changeOpticalSize(_:))
+    addSubview(opticalToggle)
     heightMenu.target = self
     heightMenu.action = #selector(changeHeightMode(_:))
     addSubview(heightLabel)
@@ -2108,7 +2200,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       addSubview(spacingIcons[i])
     }
     for i in lengthFields.indices {
-      if textLengths.contains(i) {
+      if i == axisField || textLengths.contains(i) {
         lengthFields[i].restoreDisplay = { [weak self] in self?.inspectTypography() }
         lengthFields[i].editingValue = { [weak self] in
           self?.inspectedLength(i).map { NSNumber(value: $0).stringValue } ?? ""
@@ -2292,7 +2384,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     heightMenu.nextKeyView = lengthFields[heightField]
     lengthFields[heightField].nextKeyView = lengthFields[textLengths.upperBound]
-    lengthFields[textLengths.upperBound].nextKeyView = underlineMenu
+    lengthFields[textLengths.upperBound].nextKeyView = axisMenu
+    axisMenu.nextKeyView = lengthFields[axisField]
+    lengthFields[axisField].nextKeyView = opticalToggle
+    opticalToggle.nextKeyView = underlineMenu
     underlineMenu.nextKeyView = lengthFields[0]
     lengthFields[0].nextKeyView = lengthModes[0]
     lengthModes[0].nextKeyView = lengthFields[1]
@@ -2635,6 +2730,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
     for label in lengthLabels { label.isHidden = !showUnderline }
     for i in lengthModes.indices { lengthFields[i].isHidden = !showUnderline }
+    axisMenu.isHidden = !showCase || shownAxes.isEmpty
+    lengthFields[axisField].isHidden = axisMenu.isHidden
+    opticalToggle.isHidden = axisMenu.isHidden || currentAxis?.tag != "opsz"
     heightMenu.isHidden = !showCase
     heightLabel.isHidden = !showCase
     truncationMenu.isHidden = !showCase
@@ -2723,6 +2821,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         lengthFields[i].frame = CGRect(x: x + (mirrored ? 0 : 18), y: 292 + shift, width: 66, height: 22)
       }
       if showCase { shift += 52 }
+      if !axisMenu.isHidden {
+        let optical = !opticalToggle.isHidden
+        let width: CGFloat = optical ? 86 : 112
+        axisMenu.frame = CGRect(x: left + (mirrored ? 175 - width : -3), y: 265 + shift, width: width, height: 26)
+        lengthFields[axisField].frame = CGRect(x: left + (mirrored ? (optical ? 30 : 4) : width), y: 266 + shift, width: 56, height: 22)
+        opticalToggle.frame = CGRect(x: left + (mirrored ? 0 : 144), y: 264 + shift, width: 28, height: 26)
+        shift += 28
+      }
       underlineLabel.frame = CGRect(x: left + (mirrored ? 98 : 0), y: 268 + shift, width: 74, height: 18)
       underlineLabel.lineBreakMode = .byTruncatingTail
       underlineLabel.toolTip = underlineLabel.stringValue

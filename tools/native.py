@@ -1413,6 +1413,7 @@ def verify_case_inspector(product, work):
     assert "native size bounds passed" in result, result
     assert "native text lengths passed" in result, result
     assert "native height mode passed" in result, result
+    assert "native font axes passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "bound-size"

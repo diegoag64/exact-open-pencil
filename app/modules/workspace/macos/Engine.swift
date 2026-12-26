@@ -444,6 +444,8 @@ struct LabelSelection: Decodable {
     let lineHeight: PanelTextLength?
     let lineHeightBinding: String
     let lineHeightMode: String
+    let fontAxes: [PanelFontAxis]
+    let opticalSizeAuto: Bool
     let letterSpacing: PanelTextLength?
     let letterSpacingBinding: String
     let listSpacing, paragraphSpacing, paragraphIndent: Double?
@@ -578,6 +580,8 @@ struct Snapshot: Decodable {
   let lineHeight: PanelTextLength?
   let lineHeightBinding: String?
   let lineHeightMode: String?
+  let fontAxes: [PanelFontAxis]?
+  let opticalSizeAuto: Bool?
   let letterSpacing: PanelTextLength?
   let letterSpacingBinding: String?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
@@ -957,4 +961,9 @@ private final class Assets: NSObject, WKURLSchemeHandler {
 struct PanelTextLength: Decodable {
   let value: Double
   let unit: String
+}
+
+struct PanelFontAxis: Decodable {
+  let tag, name: String
+  let min, max, value: Double
 }

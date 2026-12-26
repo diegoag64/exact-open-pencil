@@ -2356,6 +2356,42 @@ extension Board {
           try await check(108, "TITLE", 3)
           guard state?.lineHeight?.value == 143 else { throw Failure("Layer Auto Undo") }
           print("native height mode passed")
+          guard let weightIndex = shownAxes.firstIndex(where: { $0.tag == "wght" }),
+                let opticalIndex = shownAxes.firstIndex(where: { $0.tag == "opsz" }),
+                !axisMenu.isHidden, axisMenu.itemTitle(at: weightIndex) == "Weight"
+            else { throw Failure("Variable axes") }
+          axisMenu.selectItem(at: weightIndex)
+          _ = axisMenu.sendAction(axisMenu.action, to: axisMenu.target)
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(108, 2, "TITLE")
+          try typeSpacing(axisField, "849", step: true)
+          try await checkRange(109, 2, "TITLE")
+          guard currentAxis?.value == 850 else { throw Failure("Range axis weight") }
+          clearSelectedText()
+          try await check(109, "TITLE", 3)
+          guard currentAxis?.value != 850 else { throw Failure("Layer weight") }
+          let axisControl = lengthFields[axisField]
+          axisControl.selectText(nil)
+          guard let axisEditor = axisControl.currentEditor() as? NSTextView else { throw Failure("Weight draft") }
+          axisEditor.insertText("800", replacementRange: axisEditor.selectedRange())
+          axisMenu.selectItem(at: opticalIndex)
+          _ = axisMenu.sendAction(axisMenu.action, to: axisMenu.target)
+          layoutSubtreeIfNeeded()
+          guard axisControl.currentEditor() == nil, !opticalToggle.isHidden, lengthFields[axisField].stringValue == "Auto",
+                !lengthFields[axisField].frame.intersects(opticalToggle.frame)
+            else { throw Failure("Auto optical size") }
+          try typeSpacing(axisField, "10")
+          try await check(110, "TITLE", 3)
+          guard currentAxis?.value == 14, !followsSize else { throw Failure("Clamp optical size") }
+          opticalToggle.performClick(nil)
+          try await check(111, "TITLE", 3)
+          guard currentAxis?.value == 25, followsSize else { throw Failure("Follow size") }
+          history("undo")
+          try await check(112, "TITLE", 3)
+          guard currentAxis?.value == 14, !followsSize else { throw Failure("Undo optical size") }
+          print("native font axes passed")
           return
         }
         if trial == "bound-size" {

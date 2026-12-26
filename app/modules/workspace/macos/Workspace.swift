@@ -211,6 +211,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let label = module.forProperty("sizeLabels")?.forProperty(code)?.toString() {
       board.configureFontSize(label)
     }
+    if let labels = module.forProperty("axisLabels")?.forProperty(code)?.toDictionary() as? [String: String] {
+      board.axisLabels = labels
+    }
     if let labels = module.forProperty("textLengthLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureTextLengths(labels)
     }
