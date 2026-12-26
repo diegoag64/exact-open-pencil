@@ -201,6 +201,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("decorationLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorations(labels)
     }
+    if let labels = module.forProperty("truncationLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureTruncation(labels)
+    }
     if let labels = module.forProperty("textBoxLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureTextBox(labels)
     }

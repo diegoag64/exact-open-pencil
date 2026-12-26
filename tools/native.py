@@ -1402,6 +1402,7 @@ def verify_case_inspector(product, work):
     assert "native box alignment passed" in result, result
     assert "native box options passed" in result, result
     assert "native face buttons passed" in result, result
+    assert "native line limit passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "p3-swatch"

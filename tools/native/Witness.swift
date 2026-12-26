@@ -2078,6 +2078,37 @@ extension Board {
           try await check(74, "TITLE", 3)
           guard faceButtons[1].state == wasItalic else { throw Failure("Undo slant") }
           print("native face buttons passed")
+          let limit = lengthFields[lineLimit]
+          guard !truncationMenu.isHidden, limit.isHidden, truncationMenu.titleOfSelectedItem == "Disabled"
+            else { throw Failure("Truncation controls") }
+          truncationMenu.selectItem(at: 1)
+          _ = truncationMenu.sendAction(truncationMenu.action, to: truncationMenu.target)
+          try await check(75, "TITLE", 3)
+          guard !limit.isHidden, limit.stringValue == "1", !limit.frame.intersects(truncationMenu.frame),
+                !truncationMenu.frame.intersects(caseMenu.frame), !limit.frame.intersects(strike.frame)
+            else { throw Failure("Limit layout") }
+          @MainActor func typeLimit(_ text: String, cancel: Bool) throws {
+            limit.selectText(nil)
+            guard let editor = limit.currentEditor() as? NSTextView else { throw Failure("Limit focus") }
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            editor.doCommand(by: cancel ? #selector(NSResponder.cancelOperation(_:)) : #selector(NSResponder.insertNewline(_:)))
+          }
+          try typeLimit("50%", cancel: false)
+          try await check(75, "TITLE", 3)
+          try typeLimit("3", cancel: true)
+          try await check(75, "TITLE", 3)
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(75, 2, "TITLE")
+          try typeLimit("1.6", cancel: false)
+          try await checkRange(76, 2, "TITLE")
+          guard state?.maxLines == 2, limit.stringValue == "2" else { throw Failure("Maximum lines") }
+          clearSelectedText()
+          history("undo")
+          try await check(77, "TITLE", 3)
+          guard state?.maxLines == nil, limit.stringValue == "1" else { throw Failure("Undo limit") }
+          print("native line limit passed")
           return
         }
         if trial == "small-caps-menu" {
