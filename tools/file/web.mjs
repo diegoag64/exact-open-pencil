@@ -14765,6 +14765,68 @@ async function snappedText(browser, engine) {
   });
 }
 
+async function pathLabel(browser, engine) {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.goto(origin);
+    const bytes = await readFile(capture + "/overlap-path-label.fig");
+    const result = await tab.evaluate(async data => {
+      let worker, revision;
+      const ask = args => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("Path label timeout")), 15000);
+        worker.onerror = event => reject(Error(event.message));
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (data.error) return resolve(data.error);
+          revision = data.result.revision ?? revision;
+          resolve(data.result);
+        };
+        worker.postMessage({ op: "apply", requestId: crypto.randomUUID(), revision, ...args });
+      });
+      const open = data => {
+        worker?.terminate();
+        worker = new Worker("/engine/worker.js", { type: "module" });
+        revision = 0;
+        return ask({ op: "open", name: "Path.fig", data });
+      };
+      try {
+        const before = await open(new Uint8Array(data).buffer);
+        if (!before.images?.length) throw Error("Missing path ink " + JSON.stringify(before).slice(0, 200));
+        const { id, x, y, editableText } = before.rows[0];
+        const first = before.images[0];
+        const bitmap = await createImageBitmap(new Blob([first.data], { type: "image/png" }));
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.canvas.width = bitmap.width;
+        ctx.canvas.height = bitmap.height;
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const alpha = (u, v) => ctx.getImageData(u - x - first.dx, v - y - first.dy, 1, 1).data[3];
+        const samples = [alpha(12, 10), alpha(70, 52), alpha(35, 30)];
+        const selected = await ask({ intent: { kind: "select", ids: [id] } });
+        if (editableText || selected.textTarget ||
+            await ask({ op: "textPoint", id, x: 12, y: 10 }) !== "Invalid text point" ||
+            await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text: "A" } }) !== "unknown-layer" ||
+            revision !== 0) throw Error("Path label editable");
+        const move = { kind: "move", id, x: x + 20, y: y + 10 };
+        await ask({ intent: move });
+        const back = await ask({ intent: { kind: "undo" } });
+        if (back.rows[0].x !== x || back.rows[0].y !== y) throw Error("Path move Undo");
+        await ask({ intent: { kind: "redo" } });
+        const saved = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        const copy = await open(saved.data);
+        const last = copy.images[0];
+        return { samples, moved: !copy.rows[0].editableText && copy.rows[0].x === move.x && copy.rows[0].y === move.y,
+          same: first.dx === last.dx && first.dy === last.dy && first.data.length === last.data.length &&
+            first.data.every((v, i) => v === last.data[i]) };
+      } finally { worker?.terminate(); }
+    }, [...bytes]);
+    console.log(engine, "path label", result);
+    assert.deepEqual(result, { samples: [255, 255, 0], moved: true, same: true });
+  } finally { await tab.close(); }
+}
+
 // Compare the committed image with a fresh render at the same position.
 // The host requests a replacement by reporting a missing bitmap.
 async function textRasterMoves(browser, engine) {
@@ -22890,6 +22952,7 @@ async function paintOverlap(browser, engine) {
   await paintFaces(browser, engine, "loose");
   await paintTurnedText(browser, engine);
   await zoomedLabelCaret(browser, engine);
+  await pathLabel(browser, engine);
   await textRasterMoves(browser, engine);
   await snappedText(browser, engine);
   await labelGrowth(browser, engine);

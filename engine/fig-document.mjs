@@ -239,11 +239,13 @@ function transformedSection(n) {
 
 // Page leaves move by their saved origin. A sticky owns its generated
 // text and author as part of one raster, with no child editing.
-// A mask needs its siblings and a path can have a separate layout box.
+// Path lettering needs the saved glyphs. Core places them relative to
+// the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
   return node?.type === "RECTANGLE" ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
-    (node?.type === "TEXT" && !node.isMask && !node.internalOnly && !node.textPathData);
+    (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
+      (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
 
 function supportedBox(n) {
@@ -1238,7 +1240,7 @@ function selectAdjacentFrame(page, selection, step) {
 // have different metrics when their original font is unavailable.
 async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   const node = graph.getNode(id);
-  if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
+  if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || node.textPathData || !node.visible || node.locked ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
   const geometry = createSceneGeometry(graph);
   const local = geometry.toLocal(node, { x, y });

@@ -8,6 +8,7 @@ import { DEFAULT_ACCENT, accentBaseColor, deriveAccentPalette } from "./src/app/
 import { SkiaRenderer } from "@open-pencil/core/canvas";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { loadShaderCatalog } from "@open-pencil/core/shaders";
+import { encodeVectorNetworkBlob } from "@open-pencil/fig/node-change";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createSticky } from "@open-pencil/scene-graph/generated";
@@ -1421,6 +1422,39 @@ async function caretPoints(graph, page, labels, name, positions) {
     if (label.text !== samples[i] || JSON.stringify(stops) !== JSON.stringify(expected[i]))
       throw Error("Unexpected Core caret stops for " + label.name + ": " + stops);
   }
+}
+
+// Two saved I outlines follow a right-angle path. The second is rotated.
+{
+  const graph = new SceneGraph();
+  const commandsBlob = new Uint8Array(37);
+  const bytes = new DataView(commandsBlob.buffer);
+  for (const [i, [x, y]] of [[0, 0], [0.25, 0], [0.25, 1], [0, 1]].entries()) {
+    bytes.setUint8(i * 9, i ? 2 : 1);
+    bytes.setFloat32(i * 9 + 1, x, true);
+    bytes.setFloat32(i * 9 + 5, y, true);
+  }
+  const zero = { x: 0, y: 0 };
+  const network = {
+    vertices: [{ x: 0, y: 20 }, { x: 60, y: 20 }, { x: 60, y: 80 }],
+    segments: [0, 1].map(start => ({ start, end: start + 1, tangentStart: zero, tangentEnd: zero })),
+    regions: [],
+  };
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, { name: "Along path", text: "II",
+    fontFamily: "Inter", fontSize: 20, textAutoResize: "NONE", width: 100, height: 80,
+    textPathData: { network, normalizedSize: { x: 100, y: 80 }, tValue: 0, forward: true },
+    derivedTextGlyphs: [
+      { commandsBlob, x: 10, y: 20, fontSize: 20, firstCharacter: 0, advance: 0.5, rotation: 0 },
+      { commandsBlob, x: 60, y: 50, fontSize: 20, firstCharacter: 1, advance: 0.5, rotation: -Math.PI / 2 },
+    ], fills: [ink(0, 0, 0)] });
+  // The FIG writer preserves the original path payload independently
+  // of the measured glyph positions.
+  label.source.fig.rawNodeFields = {
+    vectorData: { vectorNetworkBlob: { __openPencilFigmaBlob: encodeVectorNetworkBlob(network) },
+      normalizedSize: { x: 100, y: 80 } },
+    textPathStart: { tValue: 0, forward: true },
+  };
+  await Bun.write(path + "-path-label.fig", (await figFormat.writeDocument(graph)).data);
 }
 
 // A page label that grows vertically or in both directions.
