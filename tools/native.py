@@ -1407,6 +1407,7 @@ def verify_case_inspector(product, work):
     assert "native paragraph spacing passed" in result, result
     assert "native common features passed" in result, result
     assert "native number styles passed" in result, result
+    assert "native named features passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "p3-swatch"

@@ -431,6 +431,11 @@ struct UnderlineMetrics: Decodable {
   let thickness, offset: Double
 }
 
+struct NamedFeature: Decodable {
+  let tag: String
+  let name: String?
+  let enabled: Bool
+}
 struct LabelSelection: Decodable {
   struct CaseStyle: Decodable {
     let listType: String?
@@ -439,6 +444,7 @@ struct LabelSelection: Decodable {
     let commonFeatures: [String: Bool]
     let numberStyle, numberPosition: String?
     let numberStyles, numberPositions: [String]
+    let stylisticSets, characterVariants: [NamedFeature]
     let textCase, textDecoration, textDecorationStyle: String
     let textDecorationSkipInk: Bool
     let textDecorationThickness, textUnderlineOffset: Double?
@@ -559,6 +565,7 @@ struct Snapshot: Decodable {
   let commonFeatures: [String: Bool]?
   let numberStyle, numberPosition: String?
   let numberStyles, numberPositions: [String]?
+  let stylisticSets, characterVariants: [NamedFeature]?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
   let textTarget: String?
   let bold, italic: Bool?

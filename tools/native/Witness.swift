@@ -2168,7 +2168,7 @@ extension Board {
           try await check(85, "TITLE", 3)
           guard state?.paragraphIndent == 0 else { throw Failure("Undo indent") }
           print("native paragraph spacing passed")
-          guard !featureMenu.isHidden, featureMenu.isEnabled, featureMenu.numberOfItems == 6,
+          guard !featureMenu.isHidden, featureMenu.isEnabled, featureMenu.numberOfItems == 8,
                 featureMenu.item(at: 0)?.image != nil, !featureMenu.frame.intersects(strike.frame),
                 !featureMenu.frame.intersects(listButtons[4].frame),
                 let kern = featureMenu.item(at: 3), kern.state == .on,
@@ -2211,6 +2211,26 @@ extension Board {
           guard positions.item(at: raised)?.state == .off, styles.item(at: tabular)?.state == .on
             else { throw Failure("Undo superscript") }
           print("native number styles passed")
+          guard let sets = featureMenu.item(at: 6)?.submenu, let variants = featureMenu.item(at: 7)?.submenu,
+                let digits = sets.items.firstIndex(where: { $0.title == "Open digits" }),
+                variants.numberOfItems > 0 else { throw Failure("Named choices") }
+          variants.performActionForItem(at: 0)
+          try await check(92, "TITLE", 3)
+          guard state?.characterVariants?.first?.enabled == true else { throw Failure("Variant") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(92, 2, "TITLE")
+          sets.performActionForItem(at: digits)
+          try await checkRange(93, 2, "TITLE")
+          guard selectedText?.caseStyle?.stylisticSets.first?.enabled == true,
+                state?.stylisticSets?.first?.enabled == false else { throw Failure("Range set") }
+          clearSelectedText()
+          history("undo")
+          try await check(94, "TITLE", 3)
+          guard variants.item(at: 0)?.state == .on, sets.item(at: digits)?.state == .off
+            else { throw Failure("Undo set") }
+          print("native named features passed")
           return
         }
         if trial == "small-caps-menu" {

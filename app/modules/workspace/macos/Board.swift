@@ -611,11 +611,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let alignValues = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED", "TOP", "CENTER", "BOTTOM"]
   private let featureMenu = CaseMenu(frame: .zero, pullsDown: true)
+  var setLabels = [String]()
   var figureLabels = [String: String]()
   private let figureKeys = ["numberStyle", "numberPosition"]
   private let featureTags = ["LIGA", "CALT", "KERN"]
   func configureFeatures(_ title: String, _ labels: [String]) {
-    guard labels.count == featureTags.count else { return }
+    guard labels.count == featureTags.count, setLabels.count == 5 else { return }
     featureMenu.setAccessibilityLabel(title)
     featureMenu.toolTip = title
     featureMenu.removeAllItems()
@@ -627,12 +628,39 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       item.tag = i
       featureMenu.menu?.addItem(item)
     }
-    for key in figureKeys {
-      let item = NSMenuItem(title: figureLabels[key] ?? key, action: nil, keyEquivalent: "")
+    for label in figureKeys.map({ figureLabels[$0] ?? $0 }) + [setLabels[1], setLabels[3]] {
+      let item = NSMenuItem(title: label, action: nil, keyEquivalent: "")
       item.submenu = NSMenu(title: item.title)
       featureMenu.menu?.addItem(item)
     }
     inspectTypography()
+  }
+  private func inspectNamed(_ index: Int, _ features: [NamedFeature]) {
+    let offset = 1 + featureTags.count + figureKeys.count + index
+    guard let item = featureMenu.item(at: offset), let menu = item.submenu else { return }
+    item.isHidden = features.isEmpty
+    if menu.items.compactMap({ $0.representedObject as? String }) != features.map({ $0.tag }) {
+      menu.removeAllItems()
+      for feature in features {
+        let choice = NSMenuItem(title: "", action: #selector(changeNamed(_:)), keyEquivalent: "")
+        choice.target = self
+        choice.representedObject = feature.tag
+        menu.addItem(choice)
+      }
+    }
+    for (choice, feature) in zip(menu.items, features) {
+      let number = String(Int(feature.tag.dropFirst(2)) ?? 0)
+      let fallback = setLabels[2 + 2 * index].replacingOccurrences(of: "{number}", with: number)
+      choice.title = feature.name.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+      choice.state = feature.enabled ? .on : .off
+    }
+  }
+  @objc private func changeNamed(_ item: NSMenuItem) {
+    guard let tag = item.representedObject as? String, !featureMenu.isHidden, featureMenu.isEnabled,
+          !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
+          let id = state?.textTarget else { inspectTypography(); return }
+    item.state = item.state == .on ? .off : .on
+    applyTypography(tag, .flag(item.state == .on), id: id)
   }
   private func inspectFigures(_ index: Int, _ choices: [String], _ selected: String?) {
     guard let item = featureMenu.item(at: featureTags.count + 1 + index), let menu = item.submenu else { return }
@@ -1303,7 +1331,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     featureMenu.keepsSelection = caseMenu.keepsSelection
     featureMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
-    if let features = style?.commonFeatures ?? state?.commonFeatures, featureMenu.numberOfItems == featureTags.count + 1 + figureKeys.count {
+    if let features = style?.commonFeatures ?? state?.commonFeatures, featureMenu.numberOfItems == featureTags.count + 3 + figureKeys.count {
+      inspectNamed(0, style?.stylisticSets ?? state?.stylisticSets ?? [])
+      inspectNamed(1, style?.characterVariants ?? state?.characterVariants ?? [])
       inspectFigures(0, style?.numberStyles ?? state?.numberStyles ?? [], style?.numberStyle ?? state?.numberStyle)
       inspectFigures(1, style?.numberPositions ?? state?.numberPositions ?? [], style?.numberPosition ?? state?.numberPosition)
       for (i, tag) in featureTags.enumerated() {
