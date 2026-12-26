@@ -2476,7 +2476,7 @@ class Workspace {
         e.preventDefault();
         e.stopPropagation();
         if (input.hasAttribute("aria-invalid")) this.clearTextSelection();
-        else this.finishLabelInput();
+        else this.finishLabelInput(true);
         // A missed box needs the textarea's native history. Let dismissal
         // move focus to the canvas after replaying the requested Undo.
         if (!selection.point?.edits.some(edit => edit.undoPress)) canvas.focus({ preventScroll: true });
@@ -2940,8 +2940,9 @@ class Workspace {
       delete label.formats;
     }
   }
-  finishLabelInput() {
+  finishLabelInput(recoverImages = false) {
     const selection = this.textSelection;
+    if (selection && recoverImages) selection.recoverImages = true;
     // Canvas pointerdown can end editing before the field blurs. Submit
     // against the outgoing range and let a destination wait for its reply.
     const draft = this.styleDraft;
@@ -2963,6 +2964,8 @@ class Workspace {
       return this.apply(first, null, null, intent ? selection : null);
     }
     if (intent) return this.apply(intent, null, null, selection);
+    if (selection?.recoverImages && this.tabs.get(this.active)?.missingImages?.includes(selection.id))
+      return this.run(() => this.applyOnce(null, { op: "refreshImages", revision: this.state.revision }, { keepGuide: true }));
   }
   clearTextSelection(repaint = true, keepDestination = false) {
     if (!keepDestination) this.selectingText = null;
@@ -6432,7 +6435,7 @@ class Workspace {
           e.preventDefault();
           // The field can already have handed focus back while a click
           // and its typing are pending. Repeat the finish, never discard it.
-          if (this.textSelection) return this.finishLabelInput();
+          if (this.textSelection) return this.finishLabelInput(true);
           return this.apply({ kind: "select", ids: [] });
         }
         const rows = this.state.rows;

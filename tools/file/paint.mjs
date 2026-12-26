@@ -343,6 +343,7 @@ await Bun.write(path + "-mask.json", JSON.stringify(stages));
 // The child extends beyond both sides of its frame. Check the same
 // transformed gradient before and after switching clipping off and on.
 import { renderNodesToPixels, exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
+import { renderToBytes } from "./packages/core/dist/io/formats/raster/surface.js";
 import { createSceneGeometry } from "@open-pencil/core/geometry";
 import { TextEditor, documentFontStatus, fontManager, prepareGraphFonts } from "@open-pencil/core/text";
 const gradients = new SceneGraph();
@@ -637,6 +638,43 @@ const glowEffect = (radius, a) => ({
   type: "DROP_SHADOW", radius, spread: 0, offset: { x: 0, y: 0 },
   color: { r: 1, g: 0.75, b: 0.56, a }, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
 });
+async function writeTextShadows() {
+  const sentence = "A longer sentence that wraps many times in a narrow box";
+  const cases = [
+    ["drop-wrap", "DROP_SHADOW", sentence],
+    ["inner-wrap", "INNER_SHADOW", sentence],
+    ["large-lines", "DROP_SHADOW", "Hi\nTwo\nThree\nFour", 36],
+    ["short-lines", "DROP_SHADOW", "One\nTwo\nThree\nFour"],
+  ];
+  const width = 104, height = 400;
+  const specs = [];
+  for (const [name, type, text, firstSize] of cases) {
+    const graph = new SceneGraph();
+    const page = graph.getPages()[0].id;
+    const styleRuns = firstSize ? [{ start: 0, length: 1, style: { fontSize: firstSize } }] : [];
+    const label = graph.createNode("TEXT", page, { name, text: "Hi", x: 20, y: 20, width: 60, height: 24,
+      textAutoResize: "NONE", fontFamily: "Inter", fontSize: 16, styleRuns, fills: [ink(0, 0, 0)],
+      effects: [{ ...glowEffect(4, 1), type, offset: { x: 1, y: 3 } }] });
+    const file = (await figFormat.writeDocument(graph)).data;
+    await Bun.write(path + "-" + name + ".fig", file);
+    const { graph: saved } = await figFormat.readDocument({ name: name + ".fig", data: file });
+    const pageId = saved.getPages()[0].id, node = saved.getChildren(pageId)[0];
+    const render = () => withHeadlessExport(async (renderer, ck) => {
+      await renderer.prepareForExport(saved, pageId, [node.id]);
+      const size = renderer.measureTextNode(node, node.width);
+      if (!size || size.height + node.y + 20 >= height) throw Error("Shadow reference measurement: " + name);
+      saved.updateNode(node.id, { derivedTextHeight: size.height });
+      return renderToBytes(ck, renderer, { graph: saved, pageId, width, height,
+        setup: canvas => canvas.clear(ck.TRANSPARENT) }, { format: "PNG", quality: 100, trimTransparent: false });
+    });
+    await Bun.write(path + "-" + name + "-original.png", await render());
+    saved.updateNode(node.id, { text, styleRuns, derivedTextGlyphs: null });
+    await Bun.write(path + "-" + name + "-edited.png", await render());
+    specs.push({ name, text, change: { start: firstSize ? 2 : 0, end: label.text.length, text: firstSize ? text.slice(2) : text },
+      width, height, x: label.x, y: label.y });
+  }
+  await Bun.write(path + "-text-shadows.json", JSON.stringify(specs));
+}
 glowGraph.createNode("RECTANGLE", glowFrame.id, {
   x: 100, y: 30, width: 200, height: 20, fills: [ink(1, 1, 1)],
   effects: [glowEffect(16, 0.16), glowEffect(8, 0.1), glowEffect(4, 0.08)],
@@ -1954,3 +1992,4 @@ for (const [i, type] of [
   atlas.updateNode(card.id, { pluginData: withShaderPaints(card, [paint], [shader]) });
 }
 await Bun.write(path + "-procedural.fig", (await figFormat.writeDocument(atlas)).data);
+await writeTextShadows();

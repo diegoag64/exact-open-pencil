@@ -14772,10 +14772,10 @@ async function pathLabel(browser, engine) {
     await tab.goto(origin);
     await tab.exposeFunction("savedPathOffsets", id => tab.workers().at(-1).evaluate(id =>
       self.viewportTestGraph().getNode(id).derivedTextGlyphs.map(g => g.firstCharacter), id));
-    const arabic = "/System/Library/Fonts/SFArabic.ttf";
-    if (!existsSync(arabic)) console.log(engine, "skip SF Arabic path ligature (font unavailable)");
+    const arabic = ["/System/Library/Fonts/SFArabic.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].find(existsSync);
+    if (!arabic) console.log(engine, "skip joined Arabic path ligature (font unavailable)");
     await tab.exposeFunction("loadPathArabic", async () => {
-      if (!existsSync(arabic)) return false;
+      if (!arabic) return false;
       await tab.workers().at(-1).evaluate(encoded =>
         self.testPathFont(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer),
         (await readFile(arabic)).toString("base64"));
@@ -15237,7 +15237,7 @@ async function pathLabel(browser, engine) {
           if (String(await window.savedPathOffsets(mixed)) !== offsets) throw Error("Changed descending offsets");
         }
         // The same stored mark and base can end before a clipped letter.
-        const sfArabic = await window.loadPathArabic();
+        const joinedArabic = await window.loadPathArabic();
         for (const [family, text, rtlOffsets, start, end] of [
           ["Inter", "שׁA", [0, 0], 0, 2],
           ["Noto Naskh Arabic", "لَا", [0, 0], 0, 2],
@@ -15251,6 +15251,8 @@ async function pathLabel(browser, engine) {
           ["Path Arabic", "لَا", [2, 0, 0], 0, 2], // imported alef has its own box
           // Another script first must not decide how the Arabic is shaped.
           ["Path Arabic", "AB لَا", [0, 1, 2, 3, 3], 3, 6],
+          ["Path Arabic", "AB لَا CD", [0, 1, 2, 3, 3, 6, 7, 8], 3, 6],
+          ["Path Arabic", "لَا CD", [0, 0, 3, 4, 5], 0, 3],
           ["Path Arabic", "AB سلَا", [0, 1, 2, 4, 4, 3], 4, 7],
           ["Path Arabic", "AB سلَاب", [0, 1, 2, 7, 4, 4, 3], 4, 7],
           ["Path Arabic", "AB سلَاب", [0, 1, 2, 4, 4, 3], 4, 7], // clipped beh
@@ -15259,7 +15261,7 @@ async function pathLabel(browser, engine) {
           ["Path Arabic", "AB سلَا", [0, 1, 2, 6, 4, 4, 3], 4, 6], // imported alef has its own box
           ["Noto Naskh Arabic", "AB سلَا", [0, 1, 2, 4, 4, 3], 4, 6], // clipped alef
         ]) {
-          if (family === "Path Arabic" && !sfArabic) continue;
+          if (family === "Path Arabic" && !joinedArabic) continue;
           const mode = { family, text, rtlOffsets, start };
           await window.sharedPath(mixed, mode);
           for (const [x, expected, edge] of [[32, start, 34], [12, end, 10]]) {
@@ -17462,6 +17464,14 @@ async function labelInputKeys(browser, engine) {
       const g = self.viewportTestGraph();
       return g.getChildren(g.getPages()[0].id)[1].text;
     });
+    const ink = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const { data } = ctx.getImageData(e + 30, f + 94, 28, 140);
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i + 3] && data[i] < 80) dark++;
+      return dark;
+    });
+    const decodeError = tab.locator("output.error").filter({ hasText: "Decode unavailable" });
     await canvas.dblclick({ position });
     await input.waitFor();
     await tab.keyboard.press("Tab");
@@ -17494,28 +17504,63 @@ async function labelInputKeys(browser, engine) {
     await tab.keyboard.press("Escape");
     await wait(2);
     assert.equal(await text(), "Hello there");
+    const painted = await ink();
     await canvas.press("Enter");
     await input.waitFor();
     await tab.keyboard.press("Backspace");
     await tab.keyboard.press("Escape");
     await wait(3);
     assert.equal(await text(), "");
-    await canvas.press("Enter");
-    await input.waitFor();
-    await tab.keyboard.type("Hello there");
-    await tab.evaluate(() => {
-      const create = window.createImageBitmap;
-      window.restoreDecoder = () => { window.createImageBitmap = create; };
-      window.createImageBitmap = async () => { throw new DOMException("Decode unavailable", "InvalidStateError"); };
-    });
-    await tab.keyboard.press("ControlOrMeta+s");
-    await wait(4);
-    await tab.evaluate(() => window.restoreDecoder());
-    await input.waitFor();
-    await tab.keyboard.press("Escape");
-    await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+    const blank = await ink();
+    assert(painted > blank, engine + " reference label has ink");
+    for (const [rev, value, recover] of [[4, "Hello there", true], [5, "Still broken", false]]) {
+      await canvas.press("Enter");
+      await input.waitFor();
+      await tab.keyboard.type(value);
+      await tab.evaluate(() => {
+        const create = window.createImageBitmap;
+        window.decodeAttempts = [];
+        window.restoreDecoder = () => { window.createImageBitmap = create; };
+        window.createImageBitmap = async png => {
+          window.decodeAttempts.push(png);
+          throw new DOMException("Decode unavailable", "InvalidStateError");
+        };
+      });
+      await tab.keyboard.press("ControlOrMeta+s");
+      await wait(rev);
+      await decodeError.waitFor();
+      assert(await tab.evaluate(() => {
+        const last = window.decodeAttempts.slice(-2);
+        return last.length === 2 && last[0] === last[1];
+      }), engine + " Save failed through retry");
+      assert.equal(await text(), value);
+      if (recover) {
+        await tab.evaluate(() => window.restoreDecoder());
+      } else await tab.evaluate(() => { window.decodeAttempts.length = 0; });
+      await input.waitFor();
+      await tab.keyboard.press("Escape");
+      await tab.locator('[aria-busy="false"] canvas:focus').waitFor();
+      await wait(rev);
+      assert.equal(await text(), value);
+      const pixels = await ink();
+      const error = await decodeError.isVisible();
+      console.log(engine, "Save decode exit", { rev, pixels, blank, painted, error });
+      assert.equal(pixels, recover ? painted : blank, engine + " committed label ink after Escape");
+      assert.equal(error, !recover);
+      if (recover) await canvas.screenshot({ path: capture + "/" + engine + "-decode-recovered.png" });
+      else {
+        const attempts = await tab.evaluate(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const attempts = window.decodeAttempts.length;
+          window.restoreDecoder();
+          return attempts;
+        });
+        assert.equal(attempts, 2, engine + " one failed projection and its retry on exit");
+      }
+    }
+    await tab.getByTestId("undo").click();
+    await wait(6);
     assert.equal(await text(), "Hello there");
-    await wait(4);
     console.log(engine, "typing across undo, wheel and save, deliberate clear, failed decode");
   });
 }
@@ -17786,6 +17831,124 @@ async function labelClipboard(browser, engine) {
     }
     console.log(engine, "plain text paste, cut and history");
   });
+}
+
+async function textShadows(browser, engine) {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", localOnly);
+    await tab.goto(origin);
+    const specs = JSON.parse(await readFile(capture + "/overlap-text-shadows.json", "utf8"));
+    const fixtures = await Promise.all(specs.map(async spec => ({
+      ...spec, fig: [...await readFile(capture + "/overlap-" + spec.name + ".fig")],
+      original: [...await readFile(capture + "/overlap-" + spec.name + "-original.png")],
+      edited: [...await readFile(capture + "/overlap-" + spec.name + "-edited.png")],
+    })));
+    const result = await tab.evaluate(async fixtures => {
+      let worker, revision;
+      function start() {
+        worker?.terminate();
+        worker = new Worker("/engine/worker.js", { type: "module" });
+        revision = 0;
+      }
+      const ask = args => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("Text shadow timeout")), 15000);
+        worker.onerror = event => reject(Error(event.message));
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (data.error) return reject(Error(data.error));
+          revision = data.result.revision ?? revision;
+          resolve(data.result);
+        };
+        worker.postMessage({ op: "apply", requestId: crypto.randomUUID(), revision, ...args });
+      });
+      const card = async (width, height, source, x = 0, y = 0) => {
+        const c = document.createElement("canvas");
+        c.width = width;
+        c.height = height;
+        const bitmap = await createImageBitmap(new Blob([new Uint8Array(source)], { type: "image/png" }));
+        const ctx = c.getContext("2d", { willReadFrequently: true });
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(bitmap, x, y);
+        bitmap.close();
+        return c;
+      };
+      const gallery = document.createElement("main");
+      gallery.style.cssText = "display: flex; gap: 20px; background: white; color: black; padding: 12px";
+      document.body.replaceChildren(gallery);
+      const results = [];
+      try {
+        for (const { name, text, change, width, height, x, y, fig, original, edited } of fixtures) {
+          start();
+          const open = data => ask({ op: "open", name: name + ".fig", data });
+          const apply = intent => ask({ intent });
+          const opened = await open(new Uint8Array(fig).buffer);
+          const id = opened.rows.find(row => row.name === name).id;
+          const select = () => apply({ kind: "select", ids: [id] });
+          await select();
+          const partial = change.start !== 0;
+          const draft = await ask({ op: "draftText", id, text, ...(partial && { changes: [change] }) });
+          const commit = await apply(partial
+            ? { kind: "editText", id, text, changes: [change] }
+            : { kind: "replaceText", id, ...change });
+          const undo = await apply({ kind: "undo" });
+          const redo = await apply({ kind: "redo" });
+          const saved = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          start();
+          const reopened = await open(saved.data);
+          const expected = await card(width, height, edited);
+          const before = await card(width, height, original);
+          const pixels = c => c.getContext("2d").getImageData(0, 0, width, height).data;
+          const initial = opened.images.find(image => image.id === id);
+          const initialPixels = pixels(await card(width, height, initial.data, x + initial.dx, y + initial.dy));
+          const column = document.createElement("section"), heading = document.createElement("h2");
+          heading.textContent = name;
+          column.append(heading);
+          gallery.append(column);
+          const result = { name };
+          for (const [stage, reply] of Object.entries({ draft, commit, undo, redo, reopened })) {
+            const image = reply.images.find(image => image.id === id);
+            if (!image) throw Error("Missing " + stage + " raster for " + name);
+            const actual = await card(width, height, image.data, x + image.dx, y + image.dy);
+            const ref = pixels(stage === "undo" ? before : expected), data = pixels(actual);
+            if (stage === "undo" && data.some((value, i) => value !== initialPixels[i]))
+              throw Error("Undo did not restore original pixels for " + name);
+            let shadow = 0, lost = 0, diff = 0;
+            for (let i = 0; i < ref.length; i += 4) {
+              // Text is black and the shadow is warm. Count its lower pixels
+              // separately from differences in the glyphs' black ink.
+              if (i >= width * (y + 24) * 4 && ref[i] - ref[i + 2] > 12) {
+                shadow++;
+                if (data[i] - data[i + 2] <= 12) lost++;
+              }
+              if ([0, 1, 2].some(offset => Math.abs(ref[i + offset] - data[i + offset]) > 12)) diff++;
+            }
+            result[stage] = { shadow, lost, diff };
+            if (stage === "commit") column.append(actual);
+          }
+          results.push(result);
+        }
+        return results;
+      } finally {
+        worker?.terminate();
+      }
+    }, fixtures);
+    for (const row of result) console.log(engine, "text shadows", JSON.stringify(row));
+    for (const { name, ...stages } of result) {
+      assert(stages.draft.shadow > 0, engine + " pinned Core lower shadow " + name);
+      for (const [stage, pixels] of Object.entries(stages)) {
+        assert.equal(pixels.lost, 0, engine + " missing lower shadow pixels: " + name + " " + stage);
+        // The full Core canvas and the tightly cropped raster can differ by
+        // a few resampled edge pixels when comparing the shorter original.
+        assert(pixels.diff <= (stage === "undo" ? 2 : 0), engine + " differs from Core: " + name + " " + stage);
+      }
+    }
+    await tab.locator("main").screenshot({ path: capture + "/" + engine + "-text-shadows.png" });
+  } finally {
+    await tab.close();
+  }
 }
 
 async function replaceLabel(browser, engine, preview = false) {
@@ -23609,6 +23772,7 @@ async function paintOverlap(browser, engine) {
   await snappedText(browser, engine);
   await labelGrowth(browser, engine);
   await labelCarets(browser, engine);
+  await textShadows(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);
   await labelDrag(browser, engine);

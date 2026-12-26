@@ -1477,15 +1477,10 @@ function sharedPathHit(label, local) {
   const rtl = detectTextDirection(part.segment) === "RTL";
   const descending = moving[i - 1]?.firstCharacter > start || moving[j]?.firstCharacter < start;
   if (!rtl && (!descending || sharedMark)) return;
-  // Do not turn a shared ligature spanning several graphemes into
-  // the first grapheme alone.
-  if (!descending && moving[j] && moving[j].firstCharacter !== end) return;
-  const { trailing } = measurePathHit(quads.slice(i, j), local);
-  const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
-  if (trailing === rtl) return { offset: start, caret: { from, to } };
   // Visual neighbours can precede the ligature in logical order.
   // A saved start inside the shaped cluster takes priority over the
   // local font. A clipped letter can still have its own shaped start.
+  let clusterEnd = end;
   if (rtl && sharedMark && end < label.text.length) {
     const savedEnd = glyphs.reduce((min, g) =>
       g.firstCharacter > start ? Math.min(min, g.firstCharacter) : min, label.text.length);
@@ -1497,11 +1492,15 @@ function sharedPathHit(label, local) {
       if (group?.length === glyphs.filter(g => g.firstCharacter === start).length &&
           group.filter(g => g.advance > 0).length === 1) {
         const limit = run.reduce((min, g) => g.cluster > start ? Math.min(min, g.cluster) : min, base + text.length);
-        if (limit > end && limit <= savedEnd) return { offset: limit, caret: { from, to } };
+        if (limit > end && limit <= savedEnd) clusterEnd = limit;
       }
     }
   }
-  return { offset: end, caret: { from, to } };
+  // A skipped index alone cannot distinguish a ligature from a clipped letter.
+  if (!descending && moving[j] && moving[j].firstCharacter !== end && clusterEnd === end) return;
+  const { trailing } = measurePathHit(quads.slice(i, j), local);
+  const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
+  return { offset: trailing === rtl ? start : clusterEnd, caret: { from, to } };
 }
 
 function measurePathHit(quads, local) {
@@ -1680,6 +1679,7 @@ export async function dispatch(message, rasterizer) {
     });
   }
   if (message.op === "textPoint") return textPoint(message, current.page);
+  if (message.op === "refreshImages") return projection();
   if (message.op === "fonts") {
     if (message.retry) forgetMissingFonts();
     return projection();
