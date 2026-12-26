@@ -19281,7 +19281,17 @@ async function labelSpacing(browser, engine) {
       await ready(revision);
     }
     assert.equal(await indent.inputValue(), "");
-    console.log(engine, "caret indent, plain list guard, mixed expression, spacing, Escape and Undo");
+    const box = await indent.boundingBox();
+    await tab.mouse.move(box.x + 30, box.y + 12);
+    await tab.mouse.down();
+    await tab.mouse.move(box.x + 20, box.y + 12);
+    await tab.mouse.up();
+    await tab.locator('[data-revision="8"][aria-busy="false"]').waitFor({ timeout: 5000 });
+    assert.equal(await indent.inputValue(), "0");
+    await tab.getByTestId("undo").click();
+    await ready(9);
+    assert.equal(await indent.inputValue(), "");
+    console.log(engine, "caret indent, plain list guard, mixed expression, spacing, Escape, mixed drag to zero and Undo");
   });
 }
 

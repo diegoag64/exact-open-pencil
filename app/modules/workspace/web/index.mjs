@@ -1517,7 +1517,7 @@ class Workspace {
         drag.distance += dx;
         const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + Math.round(drag.distance) * step)));
         field.value = String(value);
-        draft.changed = value !== draft.current;
+        draft.changed = draft.mixed || value !== draft.current;
         this.previewStyle(draft, draft.color ? channelPaint(draft, value) : value);
       };
       field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
