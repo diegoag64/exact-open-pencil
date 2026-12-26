@@ -611,6 +611,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let alignValues = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED", "TOP", "CENTER", "BOTTOM"]
   private let featureMenu = CaseMenu(frame: .zero, pullsDown: true)
+  var figureLabels = [String: String]()
+  private let figureKeys = ["numberStyle", "numberPosition"]
   private let featureTags = ["LIGA", "CALT", "KERN"]
   func configureFeatures(_ title: String, _ labels: [String]) {
     guard labels.count == featureTags.count else { return }
@@ -625,7 +627,35 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       item.tag = i
       featureMenu.menu?.addItem(item)
     }
+    for key in figureKeys {
+      let item = NSMenuItem(title: figureLabels[key] ?? key, action: nil, keyEquivalent: "")
+      item.submenu = NSMenu(title: item.title)
+      featureMenu.menu?.addItem(item)
+    }
     inspectTypography()
+  }
+  private func inspectFigures(_ index: Int, _ choices: [String], _ selected: String?) {
+    guard let item = featureMenu.item(at: featureTags.count + 1 + index), let menu = item.submenu else { return }
+    item.isHidden = choices.isEmpty
+    if menu.items.compactMap({ $0.representedObject as? String }) != choices {
+      menu.removeAllItems()
+      for value in choices {
+        let choice = NSMenuItem(title: figureLabels[value] ?? value, action: #selector(changeFigure(_:)), keyEquivalent: "")
+        choice.target = self
+        choice.tag = index
+        choice.representedObject = value
+        menu.addItem(choice)
+      }
+    }
+    for choice in menu.items {
+      choice.state = (choice.representedObject as? String) == selected ? .on : .off
+    }
+  }
+  @objc private func changeFigure(_ choice: NSMenuItem) {
+    guard figureKeys.indices.contains(choice.tag), let value = choice.representedObject as? String,
+          !featureMenu.isHidden, featureMenu.isEnabled, !closed, !busy || editingInspector, start == nil,
+          !measuringLabel, markedInput == nil, let id = state?.textTarget else { inspectTypography(); return }
+    applyTypography(figureKeys[choice.tag], .choice(value), id: id)
   }
   @objc private func changeFeature(_ item: NSMenuItem) {
     guard featureTags.indices.contains(item.tag), !featureMenu.isHidden, featureMenu.isEnabled,
@@ -1273,7 +1303,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     featureMenu.keepsSelection = caseMenu.keepsSelection
     featureMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
-    if let features = style?.commonFeatures ?? state?.commonFeatures, featureMenu.numberOfItems == featureTags.count + 1 {
+    if let features = style?.commonFeatures ?? state?.commonFeatures, featureMenu.numberOfItems == featureTags.count + 1 + figureKeys.count {
+      inspectFigures(0, style?.numberStyles ?? state?.numberStyles ?? [], style?.numberStyle ?? state?.numberStyle)
+      inspectFigures(1, style?.numberPositions ?? state?.numberPositions ?? [], style?.numberPosition ?? state?.numberPosition)
       for (i, tag) in featureTags.enumerated() {
         featureMenu.item(at: i + 1)?.state = features[tag] == true ? .on : .off
       }

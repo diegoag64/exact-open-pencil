@@ -2168,7 +2168,7 @@ extension Board {
           try await check(85, "TITLE", 3)
           guard state?.paragraphIndent == 0 else { throw Failure("Undo indent") }
           print("native paragraph spacing passed")
-          guard !featureMenu.isHidden, featureMenu.isEnabled, featureMenu.numberOfItems == 4,
+          guard !featureMenu.isHidden, featureMenu.isEnabled, featureMenu.numberOfItems == 6,
                 featureMenu.item(at: 0)?.image != nil, !featureMenu.frame.intersects(strike.frame),
                 !featureMenu.frame.intersects(listButtons[4].frame),
                 let kern = featureMenu.item(at: 3), kern.state == .on,
@@ -2189,6 +2189,28 @@ extension Board {
           try await check(88, "TITLE", 3)
           guard liga.state == .on, kern.state == .off else { throw Failure("Undo ligatures") }
           print("native common features passed")
+          guard let styles = featureMenu.item(at: 4)?.submenu, let positions = featureMenu.item(at: 5)?.submenu,
+                let tabular = styles.items.firstIndex(where: { $0.title == "Tabular lining" }),
+                let raised = positions.items.firstIndex(where: { $0.title == "Superscript" })
+            else { throw Failure("Figure choices") }
+          styles.performActionForItem(at: tabular)
+          try await check(89, "TITLE", 3)
+          guard state?.numberStyle == "TNUM_LNUM", styles.item(at: tabular)?.state == .on
+            else { throw Failure("Tabular lining") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(89, 2, "TITLE")
+          positions.performActionForItem(at: raised)
+          try await checkRange(90, 2, "TITLE")
+          guard selectedText?.caseStyle?.numberPosition == "SUPS", positions.item(at: raised)?.state == .on,
+                state?.numberPosition == "NORMAL" else { throw Failure("Superscript range") }
+          clearSelectedText()
+          history("undo")
+          try await check(91, "TITLE", 3)
+          guard positions.item(at: raised)?.state == .off, styles.item(at: tabular)?.state == .on
+            else { throw Failure("Undo superscript") }
+          print("native number styles passed")
           return
         }
         if trial == "small-caps-menu" {
