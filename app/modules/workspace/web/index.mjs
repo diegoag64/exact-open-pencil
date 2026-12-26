@@ -12,7 +12,7 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { parseColor, colorToHexRaw, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
@@ -868,7 +868,7 @@ class Workspace {
             <button type="button" role="switch" aria-checked="false" data-property="decoration-skip-ink"></button>
           </div>
           <div class="decoration-color" hidden>
-            <span></span><div><i aria-hidden="true"></i><span></span><button type="button"></button></div>
+            <span></span><div><i aria-hidden="true"></i><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
           </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -1036,13 +1036,14 @@ class Workspace {
     this.decorations = this.find(".decorations");
     this.decorationButtons = [...this.decorations.querySelectorAll("button")];
     this.colorGroup = this.find(".decoration-color");
+    this.colorHex = this.colorGroup.querySelector("input");
     this.colorToggle = this.colorGroup.querySelector("button");
     this.underlineOptions = this.find(".underline-options");
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.colorToggle];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.colorHex, this.colorToggle];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1098,6 +1099,43 @@ class Workspace {
       const fixed = Math.round(style.automaticUnderline[metric] * 100) / 100;
       applyStyle(mode.dataset.property, mode.value === "AUTO" ? null : fixed);
     };
+    const hexField = this.colorHex;
+    hexField.onpointerdown = event => {
+      if (!event.button && root.activeElement !== hexField) {
+        event.preventDefault();
+        hexField.focus({ preventScroll: true });
+      }
+    };
+    hexField.onfocus = () => {
+      const current = (this.textSelection?.caseStyle ?? this.state).decorationColor;
+      this.styleDraft = { field: hexField, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+      hexField.select();
+    };
+    const leaveColor = hexField.onblur;
+    hexField.onblur = event => {
+      const draft = this.styleDraft;
+      if (draft?.field === hexField) {
+        this.styleDraft = null;
+        const { current } = draft;
+        if (current && !draft.cancel && draft.tab === this.active && draft.id === this.state?.textTarget &&
+            draft.label === this.textSelection && hexField.value !== colorToHexRaw(current)) {
+          const value = parseColor(hexField.value.startsWith("#") ? hexField.value : "#" + hexField.value);
+          if (["r", "g", "b"].some(key => value[key] !== current[key]))
+            draft.commit = applyStyle("decorationColor", { ...value, a: current.a }, event.relatedTarget);
+        }
+        this.inspectTypography();
+      }
+      leaveColor(event);
+    };
+    hexField.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key) || this.styleDraft?.field !== hexField) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.styleDraft.cancel = true;
+      else if (this.textSelection) this.textSelection.decorationEnter = true;
+      if (this.textSelection) this.textSelection.input.focus({ preventScroll: true });
+      else hexField.blur();
+    };
     this.lengthInputs.forEach((field, i) => {
       const key = this.lengthModes[i].dataset.property;
       const min = i ? -1000 : 0;
@@ -1105,17 +1143,17 @@ class Workspace {
       // placement and selection until focus leaves the number.
       field.onpointerdown = event => {
         if (event.button) return;
-        if (this.lengthDraft?.drag || event.isPrimary === false) return event.preventDefault();
+        if (this.styleDraft?.drag || event.isPrimary === false) return event.preventDefault();
         if (root.activeElement === field) return;
         event.preventDefault();
         field.focus({ preventScroll: true });
-        const draft = this.lengthDraft;
+        const draft = this.styleDraft;
         if (draft?.field !== field) return;
         field.setPointerCapture(event.pointerId);
         draft.drag = { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
       };
       field.onpointermove = event => {
-        const draft = this.lengthDraft, drag = draft?.drag;
+        const draft = this.styleDraft, drag = draft?.drag;
         if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
         const dx = event.clientX - drag.last;
         drag.last = event.clientX;
@@ -1129,7 +1167,7 @@ class Workspace {
         this.previewLength(draft, value);
       };
       field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
-        const draft = this.lengthDraft, drag = draft?.drag;
+        const draft = this.styleDraft, drag = draft?.drag;
         if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
         delete draft.drag;
         if (event.type !== "pointerup") draft.changed = false;
@@ -1140,19 +1178,19 @@ class Workspace {
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
         const current = field.lengthValue ?? Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100;
-        this.lengthDraft = { field, key, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        this.styleDraft = { field, key, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.value = String(current);
         field.select();
       };
       field.oninput = () => {
-        const draft = this.lengthDraft;
+        const draft = this.styleDraft;
         if (draft?.field !== field) return;
         draft.changed = true;
         if (/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i.test(field.value))
           this.previewLength(draft, normalizeNumberValue(Math.max(min, Number(field.value))));
       };
       field.onkeydown = event => {
-        const draft = this.lengthDraft;
+        const draft = this.styleDraft;
         if (draft?.field !== field || event.isComposing) return;
         if (["ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault();
@@ -1173,9 +1211,9 @@ class Workspace {
       };
       const leave = field.onblur;
       field.onblur = event => {
-        const draft = this.lengthDraft;
+        const draft = this.styleDraft;
         if (draft?.field === field) {
-          this.lengthDraft = null;
+          this.styleDraft = null;
           field.style.cursor = "";
           if (draft.drag) {
             draft.changed = false;
@@ -2015,7 +2053,7 @@ class Workspace {
     if (draft.drawing || this.busy) return;
     const { label, id, tab, key } = draft;
     const worker = this.worker;
-    const current = () => !this.closed && this.lengthDraft === draft && this.active === tab &&
+    const current = () => !this.closed && this.styleDraft === draft && this.active === tab &&
       this.state?.textTarget === id && this.textSelection === label && !this.busy;
     draft.drawing = true;
     try {
@@ -2276,7 +2314,7 @@ class Workspace {
     const selection = this.textSelection;
     // Canvas pointerdown can end editing before the field blurs. Submit
     // against the outgoing range and let a destination wait for its reply.
-    const draft = this.lengthDraft;
+    const draft = this.styleDraft;
     if (selection && draft?.label === selection) selection.input.focus({ preventScroll: true });
     if (selection?.point && selection.preedit) selection.endComposition();
     if (selection && (this.retainingLabel || selection.point?.check || selection.point?.edits.length)) {
@@ -2357,7 +2395,7 @@ class Workspace {
       this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
-      if (this.lengthDraft?.next !== undefined) this.previewLength(this.lengthDraft, this.lengthDraft.next);
+      if (this.styleDraft?.next !== undefined) this.previewLength(this.styleDraft, this.styleDraft.next);
     }
     if (retained && this.textSelection === retained && !this.closed) {
       // Even a failed file write can follow a committed document edit.
@@ -2721,7 +2759,7 @@ class Workspace {
     }
     const endsText = ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
       "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name);
-    if ((name === "saveCopy" || endsText) && this.lengthDraft) this.lengthDraft.field.blur();
+    if ((name === "saveCopy" || endsText) && this.styleDraft) this.styleDraft.field.blur();
     if ((name === "saveCopy" || endsText) && this.textSelection?.linking) {
       this.endRangeLink();
       if (this.textSelection?.linking) return;
@@ -3605,13 +3643,16 @@ class Workspace {
     const [colorLabel, inherited, add, remove] = decorationColorLabels[this.language];
     const color = style.decorationColor;
     this.colorGroup.firstElementChild.textContent = colorLabel;
-    const hex = color && [color.r, color.g, color.b].map(channel =>
-      Math.round(channel * 255).toString(16).padStart(2, "0")).join("").toUpperCase();
+    const hex = color && colorToHexRaw(color);
     const swatch = this.colorGroup.querySelector("i");
     swatch.hidden = !color;
     swatch.style.backgroundColor = color ? "#" + hex : "";
     swatch.style.opacity = color?.a ?? 1;
-    swatch.nextElementSibling.textContent = hex || inherited;
+    swatch.nextElementSibling.textContent = inherited;
+    swatch.nextElementSibling.hidden = !!color;
+    this.colorHex.hidden = !color;
+    this.colorHex.setAttribute("aria-label", colorLabel);
+    if (this.styleDraft?.field !== this.colorHex) this.colorHex.value = hex || "";
     this.colorToggle.textContent = color ? "−" : "+";
     this.colorToggle.title = color ? remove : add;
     this.colorToggle.setAttribute("aria-label", this.colorToggle.title);
@@ -3631,7 +3672,7 @@ class Workspace {
       mode.value = value == null ? "AUTO" : "FIXED";
       const field = mode.previousElementSibling.querySelector("input");
       field.lengthValue = value;
-      if (this.lengthDraft?.field !== field)
+      if (this.styleDraft?.field !== field)
         field.value = value == null ? mode.options[0].text : normalizeNumberValue(value) + " px";
     }
     this.skipInk.setAttribute("aria-checked", String(pending("decorationSkipInk") ?? style.textDecorationSkipInk));
@@ -3981,8 +4022,8 @@ class Workspace {
     if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
       outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide,
-        this.lengthDraft?.ready && this.lengthDraft.tab === this.active && this.lengthDraft.id === this.state.textTarget &&
-          canvas === this.activeCanvas() ? this.lengthDraft : this.textSelection?.canvas === canvas ? this.textSelection : null);
+        this.styleDraft?.ready && this.styleDraft.tab === this.active && this.styleDraft.id === this.state.textTarget &&
+          canvas === this.activeCanvas() ? this.styleDraft : this.textSelection?.canvas === canvas ? this.textSelection : null);
     }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
@@ -4339,7 +4380,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;
@@ -5564,8 +5605,8 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
-    this.lengthDraft?.raster?.bitmap.close();
-    this.lengthDraft = null;
+    this.styleDraft?.raster?.bitmap.close();
+    this.styleDraft = null;
     this.clearTextSelection(false);
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);

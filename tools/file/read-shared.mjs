@@ -386,3 +386,19 @@ for (const engine of ["chromium", "webkit"]) {
   ]);
   console.log(engine, "saved decoration color, pinned FIG dropped empty override (#74)");
 }
+
+// The saved hex edit must preserve both the base paint and the range override.
+for (const engine of ["chromium", "webkit"]) {
+  const file = Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-decoration-hex.fig");
+  const graph = await parseFigFile(await file.arrayBuffer());
+  const label = graph.getChildren(graph.getPages()[0].id)[1];
+  const paint = label.textDecorationFills[0];
+  assert.deepEqual([label.textDecoration, paint.type, paint.visible, paint.opacity, paint.color],
+    ["UNDERLINE", "SOLID", true, 1, { r: 1, g: 0, b: 0, a: 1 }]);
+  assert.deepEqual(label.styleRuns.map(({ start, length, style }) =>
+    [start, length, style.fontStyle, style.textDecorationFills?.map(p => [p.type, p.opacity, p.color])]), [
+    [0, 1, "Bold", undefined], [1, 1, "Regular", [["SOLID", 1, { r: 0, g: 0, b: 1, a: 1 }]]],
+    [3, 4, "Italic", undefined],
+  ]);
+  console.log(engine, "saved red underline and blue B");
+}

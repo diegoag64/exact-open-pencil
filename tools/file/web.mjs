@@ -18168,6 +18168,64 @@ async function labelUnderlineNumbers(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelDecorationHex(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await hex.click();
+    await tab.keyboard.type("ff0000");
+    await tab.keyboard.press("Enter");
+    await ready(3);
+    assert.equal(await hex.inputValue(), "FF0000");
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const data = ctx.getImageData(e + 14, f + 45, 95, 12).data;
+      let red = 0, blue = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] - data[i + 2] > 90) red++;
+        if (data[i + 2] - data[i] > 90) blue++;
+      }
+      return [red, blue];
+    });
+    const first = await pixels();
+    assert(first[0] > 80 && !first[1], JSON.stringify(first));
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await hex.click();
+    await hex.fill("0f0");
+    await tab.keyboard.press("Escape");
+    await input.waitFor();
+    await ready(3);
+    assert.equal(await hex.inputValue(), "FF0000");
+    await hex.click();
+    await tab.keyboard.type("00f");
+    await tab.keyboard.press("Enter");
+    await ready(4);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    assert.equal(await hex.inputValue(), "0000FF");
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    const second = await pixels();
+    assert(second[0] > 50 && second[0] < first[0] && second[1] > 10, JSON.stringify(second));
+    await saveDecoration(tab, engine, 4, "decoration-hex");
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    assert.deepEqual(await pixels(), first);
+    console.log(engine, "decoration hex, range Escape, blue B and Undo", first, second);
+  }, { persistent: true });
+}
+
 async function labelDecorationColor(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -18189,7 +18247,7 @@ async function labelDecorationColor(browser, engine) {
     await add.click();
     await ready(2);
     await remove.waitFor();
-    assert.equal(await tab.locator(".decoration-color i + span").textContent(), "000000");
+    assert.equal(await tab.getByRole("textbox", { name: "Decoration color" }).inputValue(), "000000");
     assert.deepEqual(await values(), [1, undefined]);
     await canvas.dblclick({ position });
     const input = tab.locator("textarea.label-input:focus");
@@ -20842,6 +20900,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelDecorationHex(browser, engine);
   await labelDecorationColor(browser, engine);
   await labelUnderlineLengths(browser, engine);
   await labelUnderlineNumbers(browser, engine);
