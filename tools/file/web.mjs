@@ -13613,7 +13613,7 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200, install } = {}) {
+async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200, install, installArg } = {}) {
   const options = { locale: "en", colorScheme: "light",
     viewport: { width: 2000, height }, deviceScaleFactor };
   const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
@@ -13638,7 +13638,7 @@ async function withPaintFixture(browser, engine, fixture, check, { disableGPU = 
         }
       };
     });
-    if (install) await tab.addInitScript(install);
+    if (install) await tab.addInitScript(install, installArg);
     if (disableGPU) await tab.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
     await tab.goto(origin);
     await tab.getByTestId("welcome-skip").click();
@@ -17843,6 +17843,45 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+async function paintSmallCaps(browser, engine) {
+  const font = await readFile(source + "/tests/fixtures/fonts/SmallCapsTest.ttf");
+  const install = encoded => {
+    const status = new EventTarget(), query = navigator.permissions.query.bind(navigator.permissions);
+    status.state = "granted";
+    navigator.permissions.query = request => request.name === "local-fonts" ? Promise.resolve(status) : query(request);
+    window.capReads = 0;
+    window.queryLocalFonts = async () => [{
+      family: "Small Caps Test", fullName: "Small Caps Test", postscriptName: "SmallCapsTest", style: "Regular",
+      async blob() {
+        window.capReads++;
+        return new Blob([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))]);
+      },
+    }];
+  };
+  for (const name of ["small-caps", engine + "-small-caps"]) {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      await tab.waitForFunction(() => window.capReads > 0);
+      const heights = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        if (a !== 1) throw Error("Expected unit scale");
+        return [0, 120, 240, 360, 480, 480].map((top, i) => {
+          const rgba = ctx.getImageData(Math.round(e) + 160, Math.round(f) + top, 480, 120).data;
+          let rows = 0;
+          for (let y = 0; y < 120; y++) {
+            for (let x = i === 5 ? 60 : 0; x < (i === 4 ? 40 : 480); x++) {
+              if (rgba[(y * 480 + x) * 4 + 3] > 127) { rows++; break; }
+            }
+          }
+          return rows;
+        });
+      });
+      console.log(engine, name, "small caps ink", heights);
+      assert.deepEqual(heights, [50, 60, 70, 60, 60, 50]);
+      if (name === "small-caps") await savePaintCopy(tab, engine + "-small-caps");
+    }, { persistent: true, install, installArg: font.toString("base64") });
+  }
+}
+
 // Installed fonts need the browser's permission, then draw like Core with the
 // same files. A stand-in answers for the browser and lists two of the fixtures.
 async function paintSystemFonts(browser, engine) {
@@ -19980,6 +20019,7 @@ async function paintOverlap(browser, engine) {
   await labelClipboard(browser, engine);
   await mirroredLabel(browser, engine);
   await paintEmoji(browser, engine);
+  await paintSmallCaps(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
   await paintOnline(browser, engine);

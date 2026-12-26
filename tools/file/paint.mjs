@@ -1295,6 +1295,24 @@ await Bun.write(path + "-retry.fig", (await figFormat.writeDocument(retry)).data
 // Text in the other bundled faces: Inter's italics, also in place of a missing
 // font, and the stand-in for Figma Hand. Core's own render is the reference.
 fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: false, fontshare: false });
+// The pinned small-caps font substitutes boxes of three known heights.
+{
+  const doc = new SceneGraph();
+  for (const [i, [text, textCase]] of [
+    ["abc", "ORIGINAL"], ["abc", "SMALL_CAPS"], ["ABC", "SMALL_CAPS"], ["ABC", "SMALL_CAPS_FORCED"],
+  ].entries()) {
+    doc.createNode("TEXT", doc.getPages()[0].id, {
+      text, textCase, fontFamily: "Small Caps Test", fontSize: 100, x: 160, y: i * 120,
+      width: 480, height: 120, fills: [ink(0, 0, 0)],
+    });
+  }
+  doc.createNode("TEXT", doc.getPages()[0].id, {
+    text: "abc", textCase: "ORIGINAL", fontFamily: "Small Caps Test", fontSize: 100, x: 160, y: 480,
+    width: 480, height: 120, fills: [ink(0, 0, 0)],
+    styleRuns: [{ start: 0, length: 1, style: { textCase: "SMALL_CAPS" } }],
+  });
+  await Bun.write(path + "-small-caps.fig", (await figFormat.writeDocument(doc)).data);
+}
 async function facesPage(upright) {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;
   const board = graph.createNode("FRAME", page, { name: "Faces", width: 850, height: 340, fills: [ink(1, 1, 1)] });

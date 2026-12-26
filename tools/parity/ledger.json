@@ -794,6 +794,18 @@
       "expected": "Small caps use the font's substituted glyphs",
       "target": null,
       "result": "unmeasured"
+    },
+    {
+      "id": "text.small-caps.web",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/canvas/text/small-caps.test.ts::draw lower case in the font's small capitals",
+      "owner": "0206",
+      "fixture": "tests/fixtures/fonts/SmallCapsTest.ttf",
+      "expected": "Small caps use the font's substituted glyphs",
+      "evidence": "evidence/0206.md",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     }
   ],
   "sha256": {

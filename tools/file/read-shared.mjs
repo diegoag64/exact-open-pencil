@@ -291,3 +291,18 @@ for (const name of ["opacity-scale", "chromium-opacity-scale-1", "chromium-opaci
   }
   console.log(name, "five opacity expressions");
 }
+
+// The extra shaping features belong only to the ink measurement.
+for (const name of ["small-caps", "chromium-small-caps", "webkit-small-caps"]) {
+  const graph = await parseFigFile(await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer());
+  const labels = graph.getChildren(graph.getPages()[0].id).filter(n => n.type === "TEXT");
+  assert.deepEqual(labels.map(n => [n.text, n.textCase]), [
+    ["abc", "ORIGINAL"], ["abc", "SMALL_CAPS"], ["ABC", "SMALL_CAPS"], ["ABC", "SMALL_CAPS_FORCED"], ["abc", "ORIGINAL"],
+  ]);
+  assert.deepEqual(labels.flatMap(n => n.styleRuns.map(r => [n.y, r.start, r.length, r.style.textCase])), [[480, 0, 1, "SMALL_CAPS"]]);
+  for (const label of labels) {
+    const features = [...label.fontFeatures, ...label.styleRuns.flatMap(r => r.style.fontFeatures ?? [])];
+    assert(!features.some(f => /^(smcp|c2sc)$/i.test(f.tag)));
+  }
+  console.log(name, "small caps styles preserved");
+}

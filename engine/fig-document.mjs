@@ -874,6 +874,27 @@ async function drawPageFrames(page, rasterizer) {
   }
 }
 
+// Core's paragraph enables small caps implicitly, but its glyph bounds use
+// only explicit features. Mirror the paragraph on a measurement-only copy.
+function measureInk(renderer, node) {
+  const small = value => value === "SMALL_CAPS" || value === "SMALL_CAPS_FORCED";
+  if (!small(node.textCase) && !node.styleRuns.some(run => small(run.style.textCase)))
+    return renderer.measureTextInk(node);
+  function features(style) {
+    const value = style.textCase ?? node.textCase;
+    const own = style.fontFeatures ?? node.fontFeatures;
+    if (!small(value)) return own;
+    const tags = value === "SMALL_CAPS" ? ["SMCP"] : ["SMCP", "C2SC"];
+    return [...own.filter(f => !tags.includes(f.tag.toUpperCase())), ...tags.map(tag => ({ tag, enabled: true }))];
+  }
+  return renderer.measureTextInk({
+    ...node, fontFeatures: features(node),
+    styleRuns: node.styleRuns.map(run => ({
+      ...run, style: { ...run.style, fontFeatures: features(run.style) },
+    })),
+  });
+}
+
 function alignedInk(ink) {
   return ink && { minX: Math.floor(ink.minX), minY: Math.floor(ink.minY),
     maxX: Math.ceil(ink.maxX), maxY: Math.ceil(ink.maxY) };
@@ -895,14 +916,14 @@ async function prepareReplacement(renderer, intent, insertionStyle) {
   await renderer.prepareForExport(preview, label.parentId, [id]);
   // The first measurement can demand a fallback. A missing measurement
   // would make exportBounds silently use the fixed box instead of the ink.
-  if (renderer.measureTextInk(label) === undefined) {
+  if (measureInk(renderer, label) === undefined) {
     await renderer.prepareForExport(preview, label.parentId, [id]);
-    if (renderer.measureTextInk(label) === undefined) throw Error("Text ink unavailable");
+    if (measureInk(renderer, label) === undefined) throw Error("Text ink unavailable");
   }
   // The editor measures overflowing lines even on fixed boxes. Core uses
   // this height for the offscreen surfaces that draw shadows.
   if (changed) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
-  const bounds = withTextInkMeasurer(node => renderer.measureTextInk(node), () => alignedInk(exportBounds(preview, [id])));
+  const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => alignedInk(exportBounds(preview, [id])));
   if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) return null;
   return { preview, bounds, label };
 }
@@ -985,7 +1006,7 @@ async function draftLabel(node, request) {
       const rects = editor.getSelectionRects();
       const textLink = textLinkAt(label, start === end ? 0 : start);
       if (!bounds) return { caret, rects, textLink, images: [] };
-      const data = withTextInkMeasurer(text => renderer.measureTextInk(text),
+      const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
       return { caret, rects, textLink, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
@@ -1056,7 +1077,7 @@ async function render(rows) {
         await prepareGraphFonts(graph, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
       }
       await renderer.prepareForExport(graph, node.parentId, ids);
-      withTextInkMeasurer(text => renderer.measureTextInk(text), () => {
+      withTextInkMeasurer(text => measureInk(renderer, text), () => {
         const ink = exportBounds(graph, ids);
         const bounds = node.type === "TEXT" ? alignedInk(ink) : ink;
         // Keep unpainted layers selectable without an empty PNG.

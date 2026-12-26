@@ -355,6 +355,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False):
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
     if not viewport:
+        caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
+        check_asset(SOURCE / caps, LEDGER["sha256"][caps])
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
