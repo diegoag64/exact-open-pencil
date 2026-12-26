@@ -202,6 +202,12 @@ export class BrowserTransferProvider extends HostTransferProvider {
       kind === "write" && Boolean(this.clipboard?.write);
   }
 
+  withClipboardData(clipboardData) {
+    return new BrowserTransferProvider({
+      clipboardData, clipboard: this.clipboard, maxBytes: this.maxBytes, decodeFigma: this.decodeForeignFigma,
+    });
+  }
+
   async readFlavors({ signal } = {}) {
     ensureActive(signal);
     if (this.eventEntries) return makeOffers(this.eventEntries, this.maxBytes, signal);

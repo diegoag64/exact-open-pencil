@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   DEFAULT_MAX_PAYLOAD_BYTES, TransferError, checkSize, decodeFigmaHtmlPayload, isObject,
   malformed, negotiateClipboardFlavor, validateSafeSvg,
@@ -32,11 +31,13 @@ export class BinaryHandleStore {
 
   get disposed() { return this.#disposed; }
 
-  acquire(bytes, { mimeType = "application/octet-stream", name = "" } = {}) {
+  async acquire(bytes, { mimeType = "application/octet-stream", name = "" } = {}) {
     if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
     checkBytes(bytes, this.#maxBytes);
     const snapshot = Uint8Array.from(bytes);
-    const digest = createHash("sha256").update(snapshot).digest("hex");
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", snapshot));
+    const digest = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+    if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
     let handleId = this.#byDigest.get(digest);
     const deduplicated = handleId !== undefined;
     if (deduplicated) {
@@ -144,10 +145,10 @@ export class TransferSession {
     if (this.handleStore.disposed) throw new TransferError("HANDLE_RELEASED");
   }
 
-  #asset(file, owned) {
+  async #asset(file, owned) {
     if (!isObject(file)) throw malformed();
     checkBytes(file.bytes, this.maxBytes);
-    const asset = this.handleStore.acquire(file.bytes, file);
+    const asset = await this.handleStore.acquire(file.bytes, file);
     owned.push(asset.handleId);
     return asset;
   }
@@ -213,7 +214,7 @@ export class TransferSession {
     }
     ensureActive();
     if (flavor === "files") {
-      return { bypassed: false, flavor, ...this.dropFiles({ targetDoc, targetPageId, files: payload }) };
+      return { bypassed: false, flavor, ...await this.dropFiles({ targetDoc, targetPageId, files: payload, signal }) };
     }
     if (!isObject(payload) || !Array.isArray(payload.nodes)) throw malformed();
     const owned = [], nodes = [], ids = new Set();
@@ -228,13 +229,18 @@ export class TransferSession {
           nodes.push(fields);
         } else {
           if (!Array.isArray(assets)) throw malformed();
-          const handles = assets.map(file => this.#asset(file, owned));
+          const handles = [];
+          for (const file of assets) {
+            handles.push(await this.#asset(file, owned));
+            ensureActive();
+          }
           deduplicatedAssets += handles.filter(asset => asset.deduplicated).length;
           nodes.push({ ...fields, assets: handles });
         }
       }
     } catch (error) {
       this.#release(owned);
+      ensureActive();
       if (this.allowPartialOnError && nodes.length) {
         const partial = nodes.map(({ assets, ...node }) => node);
         targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, payload.sourcePageId, partial, pasteInPlace));
@@ -251,14 +257,23 @@ export class TransferSession {
     }
   }
 
-  dropFiles({ targetDoc, targetPageId, files }) {
-    this.#ensureLive();
+  async dropFiles({ targetDoc, targetPageId, files, signal }) {
+    const ensureActive = () => {
+      if (signal?.aborted) throw new TransferError("CANCELLED");
+      this.#ensureLive();
+    };
+    ensureActive();
     if (!Array.isArray(files)) throw malformed();
     const owned = [], nodes = [], seen = new Set();
     let deduplicatedAssets = 0;
     try {
       for (const file of files) {
-        const asset = this.#asset(file, owned);
+        if (file?.mimeType === "image/svg+xml" || /\.svgz?$/i.test(file?.name)) {
+          checkBytes(file.bytes, this.maxBytes);
+          validateSafeSvg(new TextDecoder().decode(file.bytes), this);
+        }
+        const asset = await this.#asset(file, owned);
+        ensureActive();
         if (seen.has(asset.digest)) {
           this.handleStore.release(owned.pop());
           deduplicatedAssets++;
@@ -275,6 +290,7 @@ export class TransferSession {
       return { inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {
       this.#release(owned);
+      ensureActive();
       throw error;
     }
   }
