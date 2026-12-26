@@ -623,12 +623,40 @@ extension Board {
           guard selectedText?.text == "글A하\n한" else { throw Failure("Forwarded Return") }
           mark("나")
           try await settle()
+          beginPan(click, middle: true)
+          guard panDrag != nil else { throw Failure("No pan during composition") }
           guard window.makeFirstResponder(xField) else { throw Failure("Focus transfer") }
           try await settle()
           guard window.makeFirstResponder(self) else { throw Failure("Focus return") }
           key(36)
           try await settle()
           guard selectedText?.text == "글A하\n나한", !hasMarkedText() else { throw Failure("Blur lost mark") }
+          mark("다")
+          try await settle()
+          let gap = project(CGRect(x: 240, y: 95, width: 0, height: 0)).origin
+          let outside = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(gap, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          mouseDown(with: outside)
+          release(outside)
+          try await settle()
+          guard let rectangle = state?.rows.first, state?.selection == [rectangle.id], start == nil else { throw Failure("Lost outside press") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36)
+          try await settle()
+          guard selectedText?.text == "다" else { throw Failure("Outside press lost mark") }
+          mark("라")
+          try await settle()
+          let oldX = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard abs(origin.x - oldX - 16) < 0.01, !sendingWheel, wheelSteps.isEmpty else {
+            throw Failure("Lost wheel after commit")
+          }
+          key(36)
+          try await settle()
+          guard selectedText?.text == "라" else { throw Failure("Wheel lost mark") }
           print("native label composition passed")
           return
         }

@@ -1963,6 +1963,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         failure = error.localizedDescription
         if !closed { showNotice(failure!) }
       }
+      if failure != nil {
+        wheelSteps.removeAll()
+        pendingPan = nil
+      }
       busy = false
       steppingSibling = false
       activatingMap = nil
@@ -2695,6 +2699,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func finishMarkedInput(notify: Bool = true) {
     guard let mark = markedInput, let id = state?.textTarget, let engine else { return }
+    // A middle-button pan can keep the composition active until blur.
+    if panDrag != nil { cancelOperation(nil) }
     discardPreview()
     requestLabelSelection(id, engine: engine, edit: .replace(mark.text, typed: true, expected: mark.expected))
     if notify { inputContext?.discardMarkedText() }
@@ -3316,6 +3322,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func flushWheel() {
     guard !busy, start == nil, !wheelSteps.isEmpty, let engine, let state, !closed else { return }
+    // Commit before capturing the revision used by zoomPane. A pan
+    // keeps its screen offset visible until the camera reply arrives.
+    if hasMarkedText() {
+      afterInspector { [weak self] in self?.flushWheel() }
+      return
+    }
     layoutSubtreeIfNeeded()
     let step = wheelSteps.removeFirst()
     let index = step.index
@@ -3550,7 +3562,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let state, !state.tour else { return }
     let doubleClick = !secondary && event.clickCount == 2 && start == nil && !hand && zoomKey == nil &&
       event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
-    if busy && !editingInspector && !sendingWheel && ticks == nil {
+    if busy && !editingInspector && !measuringLabel && !sendingWheel && ticks == nil {
       if let press = labelPress, afterEdit == nil, doubleClick ||
           (continuing != nil && !secondary && start == nil && !hand && zoomKey == nil &&
             event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])) {
@@ -3608,7 +3620,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     layoutSubtreeIfNeeded()
     let p = convert(event.locationInWindow, from: nil)
     if let divider = dividers.first(where: { $0.bar.contains(p) }) {
-      guard !secondary, !sendingWheel else { return }
+      guard !secondary, !sendingWheel, !measuringLabel else { return }
       resizing = divider
       window?.makeFirstResponder(self)
       return
@@ -3694,7 +3706,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if ticks != nil { return }
-    let finishingEdit = editingInspector
+    let finishingEdit = editingInspector || measuringLabel
     if secondary || sendingWheel || finishingEdit {
       // Select what was visible at press time, without starting a drag
       // after the button may already have been released.
