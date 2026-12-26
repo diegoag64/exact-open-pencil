@@ -6445,7 +6445,8 @@ class Workspace {
         const { left, top, scale } = pane;
         const { page, visit, revision } = this.state;
         c.setPointerCapture(e.pointerId);
-        this.drag = { canvas: c, pointer: e.pointerId, pressView: { left, top, scale },
+        this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
+          pressView: { left, top, scale },
           rectangle: { tab: this.active, worker: this.worker, page, visit, revision,
             x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
         return;

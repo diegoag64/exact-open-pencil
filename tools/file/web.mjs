@@ -25951,6 +25951,28 @@ async function drawRectangle(browser, engine) {
       assert.deepEqual(await snapshot(11), settled);
     }
     await tab.screenshot({ path: capture + "/" + engine + "-authoring-rectangle.png" });
+    if (engine === "chromium") {
+      const session = await tab.context().newCDPSession(tab);
+      try {
+        await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+        const point = (x, y, id) => ({ x: canvasBox.x + x, y: canvasBox.y + y, id });
+        const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+        const node = await canvas.elementHandle();
+        const initial = await canvas.evaluate(c => c.toDataURL());
+        await canvas.press("r");
+        await touch("touchStart", [point(200, 240, 1)]);
+        await touch("touchMove", [point(240, 270, 1)]);
+        await tab.waitForFunction(([c, image]) => c.toDataURL() !== image, [node, initial]);
+        await touch("touchStart", [point(240, 270, 1), point(340, 270, 2)]);
+        await touch("touchMove", [point(240, 270, 1), point(440, 270, 2)]);
+        await tab.waitForFunction(c => c.getContext("2d").getTransform().a === 2, node, { timeout: 5000 });
+        await touch("touchCancel", []);
+        assert.deepEqual(await snapshot(11), settled);
+        console.log("Rectangle touch draft yields to pinch without a graph edit");
+      } finally {
+        await session.detach();
+      }
+    }
     console.log("Passed rectangle authoring", engine, browser.version());
   } finally {
     await tab.close();
