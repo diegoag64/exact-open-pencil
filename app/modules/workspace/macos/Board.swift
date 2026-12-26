@@ -130,6 +130,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     title.alignment = alignment
     linkLabel.alignment = alignment
     caseLabel.alignment = alignment
+    underlineLabel.alignment = alignment
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
     needsLayout = true
@@ -441,10 +442,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var pictures = [String: (NSImage, CGPoint)]()
   private var editingInspector = false
   private var applyingHistory = false
+  private enum TypographyValue {
+    case choice(String)
+    case flag(Bool)
+    var input: Any {
+      switch self {
+      case .choice(let value): return value
+      case .flag(let value): return value
+      }
+    }
+  }
   private enum InspectorEdit {
     case position(CGPoint)
     case link(String)
-    case typography(String, String)
+    case typography(String, TypographyValue)
   }
   private var inspectorEdits = [InspectorEdit]()
   private var pendingPosition: CGPoint?
@@ -581,7 +592,30 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let index = decorationButtons.firstIndex(where: { $0 === sender }), !sender.isHidden, sender.isEnabled,
           !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
           let id = state?.textTarget else { inspectTypography(); return }
-    applyTypography("decoration", decorations[index], id: id)
+    applyTypography("decoration", .choice(decorations[index]), id: id)
+  }
+  private let underlineLabel = NSTextField(labelWithString: "Underline style")
+  private let underlineMenu = CaseMenu(frame: .zero, pullsDown: false)
+  private let underlineStyles = ["SOLID", "DOTTED", "WAVY"]
+  private let skipInk = DecorationButton()
+  func configureUnderline(_ labels: [String]) {
+    guard labels.count == underlineStyles.count + 2 else { return }
+    underlineLabel.stringValue = labels[0]
+    underlineMenu.setAccessibilityLabel(labels[0])
+    underlineMenu.removeAllItems()
+    underlineMenu.addItems(withTitles: Array(labels.dropFirst().dropLast()))
+    skipInk.title = labels[labels.count - 1]
+    skipInk.toolTip = skipInk.title
+    inspectTypography()
+  }
+  @objc private func changeUnderline(_ sender: NSControl) {
+    guard !closed, !busy || editingInspector, start == nil, !sender.isHidden, sender.isEnabled,
+          !measuringLabel, markedInput == nil, let id = state?.textTarget else { inspectTypography(); return }
+    if sender === skipInk {
+      applyTypography("decorationSkipInk", .flag(skipInk.state == .on), id: id)
+    } else if underlineStyles.indices.contains(underlineMenu.indexOfSelectedItem) {
+      applyTypography("decorationStyle", .choice(underlineStyles[underlineMenu.indexOfSelectedItem]), id: id)
+    }
   }
   private let caseMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let cases = ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
@@ -606,6 +640,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         button.state = (style?.textDecoration ?? state?.textDecoration) == decorations[i] ? .on : .off
       }
     }
+    skipInk.keepsSelection = caseMenu.keepsSelection
+    underlineMenu.keepsSelection = caseMenu.keepsSelection
+    skipInk.isEnabled = caseMenu.isEnabled
+    underlineMenu.isEnabled = caseMenu.isEnabled
+    if !measuringLabel {
+      let show = decorationButtons[0].state == .on
+      if show == underlineMenu.isHidden { needsLayout = true }
+      if let name = style?.textDecorationStyle ?? state?.textDecorationStyle,
+         let index = underlineStyles.firstIndex(of: name), index < underlineMenu.numberOfItems {
+        underlineMenu.selectItem(at: index)
+      }
+      if !editingInspector {
+        skipInk.state = (style?.textDecorationSkipInk ?? state?.textDecorationSkipInk) == true ? .on : .off
+      }
+    }
     guard !measuringLabel, let value = style?.textCase ?? state?.textCase, let index = cases.firstIndex(of: value),
           caseMenu.numberOfItems == cases.count else { return }
     caseMenu.item(at: 4)?.isEnabled = style?.smallCaps ?? (state?.smallCaps == true)
@@ -622,10 +671,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspectTypography()
       return
     }
-    applyTypography("case", cases[index], id: id)
+    applyTypography("case", .choice(cases[index]), id: id)
   }
 
-  private func applyTypography(_ toggle: String, _ input: String, id: String) {
+  private func applyTypography(_ toggle: String, _ input: TypographyValue, id: String) {
     if selectedText != nil {
       guard window?.firstResponder === self, let engine else { inspectTypography(); return }
       requestLabelSelection(id, engine: engine, edit: .format(toggle, nil, value: input))
@@ -1040,6 +1089,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.action = #selector(changeDecoration(_:))
       addSubview(button)
     }
+    skipInk.setButtonType(.switch)
+    for control in [skipInk, underlineMenu] as [NSControl] {
+      control.target = self
+      control.action = #selector(changeUnderline(_:))
+      addSubview(control)
+    }
+    addSubview(underlineLabel)
     caseMenu.target = self
     caseMenu.action = #selector(changeCase(_:))
     for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { addSubview(view) }
@@ -1091,6 +1147,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     linkField.nextKeyView = caseMenu
     caseMenu.nextKeyView = decorationButtons[0]
     decorationButtons[0].nextKeyView = decorationButtons[1]
+    decorationButtons[1].nextKeyView = underlineMenu
+    underlineMenu.nextKeyView = skipInk
     setAccessibilityLabel("Drawing")
   }
   required init?(coder: NSCoder) { nil }
@@ -1390,6 +1448,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
     for button in decorationButtons { button.isHidden = !showCase }
+    let showUnderline = showCase && decorationButtons[0].state == .on
+    for control in [underlineLabel, underlineMenu, skipInk] as [NSView] { control.isHidden = !showUnderline }
     linkLabel.isHidden = !showLink
     linkField.isHidden = !showLink
     unlink.isHidden = !showLink || inspectedLink == nil
@@ -1438,7 +1498,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         let x = title.alignment == .right ? left + 140 - CGFloat(i) * 36 : left + CGFloat(i) * 36
         button.frame = CGRect(x: x, y: 208 + shift, width: 32, height: 28)
       }
-      let noticeTop: CGFloat = showCase ? 244 : (showLink ? 156 : 98)
+      underlineLabel.frame = CGRect(x: left, y: 244 + shift, width: 172, height: 18)
+      underlineMenu.frame = CGRect(x: left - 3, y: 265 + shift, width: 176, height: 26)
+      skipInk.frame = CGRect(x: left, y: 294 + shift, width: 172, height: 22)
+      let noticeTop: CGFloat = showUnderline ? 324 : (showCase ? 244 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {
@@ -2605,7 +2668,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
         case .typography(let toggle, let value):
           try await submit(["kind": "formatText", "id": id, "toggle": toggle, "layer": true,
-                            "start": 0, "end": 0, "input": value])
+                            "start": 0, "end": 0, "input": value.input])
         case .link(let input):
           try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
           // Return can leave the shared field editor active. Normalize
@@ -3068,7 +3131,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case switchTo(String, CGPoint)
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
-    case format(String, NSEvent?, LinkEdit? = nil, value: String? = nil)
+    case format(String, NSEvent?, LinkEdit? = nil, value: TypographyValue? = nil)
     case history(String)
 
     var isPreview: Bool {
@@ -3290,7 +3353,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
           var intent: [String: Any] = ["kind": "formatText", "id": id, "toggle": toggle,
                                        "start": current.start, "end": current.end]
-          if let value { intent["input"] = value }
+          if let value { intent["input"] = value.input }
           // Only Remove can clear a layer destination. An early field
           // submission may arrive before its destination is known.
           if let link {

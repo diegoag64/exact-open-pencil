@@ -429,7 +429,8 @@ struct Layer: Decodable {
 
 struct LabelSelection: Decodable {
   struct CaseStyle: Decodable {
-    let textCase, textDecoration: String
+    let textCase, textDecoration, textDecorationStyle: String
+    let textDecorationSkipInk: Bool
     let smallCaps, forcedSmallCaps: Bool
   }
   let caseStyle: CaseStyle?
@@ -539,7 +540,8 @@ struct Snapshot: Decodable {
   struct Paragraph: Decodable { let listType: String }
   let listParagraphs: [Paragraph]?
   let textTarget: String?
-  let textCase, textDecoration: String?
+  let textCase, textDecoration, textDecorationStyle: String?
+  let textDecorationSkipInk: Bool?
   let smallCaps, forcedSmallCaps: Bool?
   let textLink: TextLink?
   let fontIssues: [FontIssue]

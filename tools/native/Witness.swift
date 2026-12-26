@@ -1445,7 +1445,7 @@ extension Board {
           try await checkRange(5, 2, "TITLE")
           print("range case passed")
           let line = decorationButtons[0], strike = decorationButtons[1]
-          guard line.toolTip == "Underline", strike.toolTip == "Strikethrough",
+          guard underlineMenu.isHidden, skipInk.isHidden, line.toolTip == "Underline", strike.toolTip == "Strikethrough",
                 !line.isHidden, !strike.isHidden, line.image != nil, strike.image != nil,
                 !line.acceptsFirstResponder, !strike.frame.intersects(notice.frame)
             else { throw Failure("Decoration controls") }
@@ -1465,18 +1465,45 @@ extension Board {
           line.performClick(nil)
           try await checkRange(7, 2, "TITLE")
           guard try appearanceOfButton(line) != plainLine, line.state == .on, strike.state == .off else { throw Failure("Range underline") }
+          guard !underlineMenu.isHidden, !skipInk.isHidden, !skipInk.acceptsFirstResponder,
+                !underlineMenu.acceptsFirstResponder, !skipInk.frame.intersects(notice.frame),
+                underlineMenu.itemTitles == ["Solid", "Dotted", "Wavy"], skipInk.title == "Skip ink",
+                underlineMenu.indexOfSelectedItem == 0, skipInk.state == .on else { throw Failure("Underline options") }
+          underlineMenu.selectItem(at: 2)
+          _ = underlineMenu.sendAction(underlineMenu.action, to: underlineMenu.target)
+          try await checkRange(8, 2, "TITLE")
+          skipInk.performClick(nil)
+          try await checkRange(9, 2, "TITLE")
+          guard selectedText?.caseStyle?.textDecorationStyle == "WAVY", underlineMenu.indexOfSelectedItem == 2,
+                selectedText?.caseStyle?.textDecorationSkipInk == false, skipInk.state == .off,
+                state?.textDecorationStyle == "SOLID", state?.textDecorationSkipInk == true
+            else { throw Failure("Range underline settings") }
           clearSelectedText()
           layoutSubtreeIfNeeded()
-          guard line.state == .off else { throw Failure("Layer decoration") }
+          guard line.state == .off, skipInk.isHidden, underlineMenu.isHidden else { throw Failure("Layer decoration") }
           strike.performClick(nil)
           try await settle()
-          guard state?.revision == 8, state?.textDecoration == "STRIKETHROUGH", strike.state == .on
+          guard state?.revision == 10, state?.textDecoration == "STRIKETHROUGH", strike.state == .on
             else { throw Failure("Layer strike") }
           history("undo")
           try await settle()
-          guard state?.revision == 9, state?.textDecoration == "NONE", strike.state == .off
+          guard state?.revision == 11, state?.textDecoration == "NONE", strike.state == .off
             else { throw Failure("Undo layer decoration") }
           print("native decorations passed")
+          line.performClick(nil)
+          try await check(12, "TITLE", 3)
+          guard !underlineMenu.isHidden, !skipInk.isHidden, skipInk.state == .on else { throw Failure("Layer settings") }
+          underlineMenu.selectItem(at: 1)
+          _ = underlineMenu.sendAction(underlineMenu.action, to: underlineMenu.target)
+          skipInk.performClick(nil)
+          try await check(14, "TITLE", 3)
+          guard state?.textDecorationStyle == "DOTTED", state?.textDecorationSkipInk == false,
+                underlineMenu.indexOfSelectedItem == 1, skipInk.state == .off else { throw Failure("Layer dotted") }
+          history("undo")
+          try await check(15, "TITLE", 3)
+          guard state?.textDecorationStyle == "DOTTED", state?.textDecorationSkipInk == true,
+                skipInk.state == .on else { throw Failure("Undo skip ink") }
+          print("native underline options passed")
           return
         }
         if trial == "small-caps-menu" {
