@@ -16512,8 +16512,8 @@ async function labelEscapeFormatUndo(browser, engine, noChange = false) {
     await input.waitFor();
     const content = () => tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
-      const { x, fontWeight, styleRuns } = graph.getChildren(graph.getPages()[0].id)[1];
-      return { x, fontWeight, styleRuns };
+      const { x, text, fontWeight, styleRuns } = graph.getChildren(graph.getPages()[0].id)[1];
+      return { x, text, fontWeight, styleRuns };
     });
     const original = await content();
     await tab.evaluate(noChange => {
@@ -16534,16 +16534,27 @@ async function labelEscapeFormatUndo(browser, engine, noChange = false) {
     }, noChange);
     await tab.keyboard.press("ControlOrMeta+b");
     await tab.waitForFunction(() => !!window.releaseFormat);
+    const formatted = typing ? await content() : original;
+    if (typing) {
+      assert.notDeepEqual(formatted, original);
+      await tab.keyboard.type("Z");
+    }
     await tab.keyboard.press("Escape");
     assert(await canvas.evaluate(el => el === el.getRootNode().activeElement));
     await tab.keyboard.press("ControlOrMeta+z");
     await tab.evaluate(() => window.releaseFormat());
     await revision().waitFor();
-    assert.deepEqual(await content(), original);
-    assert.equal(await revision().getAttribute("data-revision"), noChange ? "1" : "3");
+    assert.deepEqual(await content(), formatted);
+    assert.equal(await revision().getAttribute("data-revision"), noChange ? "1" : typing ? "4" : "3");
     await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    if (typing) {
+      await tab.getByTestId("redo").click();
+      await tab.locator('[data-revision="5"][aria-busy="false"]').waitFor();
+      assert.equal((await content()).text, "Z");
+    }
     if (!noChange) await tab.screenshot({ path: capture + "/" + engine + "-escape-format-undo.png" });
-    console.log(engine, noChange ? "Undo after Escape preserves an unrelated move on a no-op" : "Undo after Escape removes pending Bold");
+    console.log(engine, typing ? "Undo after Escape reverses typing before pending Bold" :
+      noChange ? "Undo after Escape preserves an unrelated move on a no-op" : "Undo after Escape removes pending Bold");
   });
 }
 
@@ -23865,6 +23876,7 @@ async function paintOverlap(browser, engine) {
   await labelQueuedTypingUndo(browser, engine);
   await labelEscapeFormatUndo(browser, engine);
   await labelEscapeFormatUndo(browser, engine, true);
+  await labelEscapeFormatUndo(browser, engine, false, true);
   await labelListKeys(browser, engine);
   await labelIndentKeys(browser, engine);
   await labelCheckBoxes(browser, engine);

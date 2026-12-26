@@ -2895,23 +2895,28 @@ class Workspace {
     try {
       while (label.formats.length && !this.closed) {
         const { toggle, start, end, value, steps, history, input } = label.formats.shift();
+        // Commit the typing captured by this shortcut or dismissal Undo.
+        const pending = new Set(label.rich.steps);
+        const changes = steps?.filter(step => pending.has(step)).map(step => step.change);
+        const before = label.text;
+        let committed = false;
+        if (changes?.length) {
+          const revision = this.state.revision;
+          await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
+          committed = this.state.revision !== revision;
+          if (!history) available = Number(committed);
+        }
         if (history) {
           // Never undo a different document action for a no-op toggle.
-          if (!available) continue;
+          if (!committed && !available) continue;
           await this.applyOnce({ kind: history });
-          available--;
+          if (committed) {
+            label.text = label.rich.value = before;
+            label.input.value = before;
+          } else available--;
           this.previewLabel(label);
           if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
           continue;
-        }
-        // Commit only the input that preceded this shortcut. The user
-        // can keep typing or send another shortcut during measurement.
-        const pending = new Set(label.rich.steps);
-        const changes = steps.filter(step => pending.has(step)).map(step => step.change);
-        if (changes.length) {
-          const revision = this.state.revision;
-          await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
-          available = Number(this.state.revision !== revision);
         }
         if (this.closed || value !== label.text) break;
         // Check the committed range after preceding typing, even if the
@@ -3493,7 +3498,12 @@ class Workspace {
     }
     // Escape can return focus to the canvas before formatting settles.
     if (name === "undo" && this.textSelection?.finish && this.textSelection.formats) {
-      this.textSelection.formats.push({ history: name });
+      const label = this.textSelection;
+      const steps = label.rich.steps;
+      if (steps.length && steps.at(-1) !== label.formatTail) {
+        label.formatTail = steps.at(-1);
+        label.formats.push({ history: name, value: label.input.value, steps: steps.slice() });
+      } else label.formats.push({ history: name });
       return;
     }
     if (this.textSelection && endsText) this.finishLabelInput();
