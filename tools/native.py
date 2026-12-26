@@ -1385,6 +1385,7 @@ def verify_case_inspector(product, work):
     assert "native decorations passed" in result and "native underline options passed" in result, result
     assert "native underline lengths passed" in result, result
     assert "native typed lengths passed" in result, result
+    assert "native typed range lengths passed" in result, result
 
 
 def verify_link_inspector(product, work):

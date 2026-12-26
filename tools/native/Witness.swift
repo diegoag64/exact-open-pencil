@@ -1599,6 +1599,38 @@ extension Board {
           try await check(29, "TITLE", 3)
           guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo explicit Auto") }
           print("native typed lengths passed")
+          guard window.makeFirstResponder(self) else { throw Failure("Range length focus") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(29, 2, "TITLE")
+          try typeLength(0, "9", cancel: true)
+          try await checkRange(29, 2, "TITLE")
+          try typeLength(0, "*2")
+          try await checkRange(30, 2, "TITLE")
+          guard selectedText?.caseStyle?.textDecorationThickness == 20.9, state?.textDecorationThickness == 10.45
+            else { throw Failure("Range thickness") }
+          try typeLength(1, "-2")
+          try await checkRange(31, 2, "TITLE")
+          guard selectedText?.caseStyle?.textUnderlineOffset == -2, state?.textUnderlineOffset == 6.53
+            else { throw Failure("Range offset") }
+          clearSelectedText()
+          history("undo")
+          try await check(32, "TITLE", 3)
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(32, 2, "TITLE")
+          guard selectedText?.caseStyle?.textUnderlineOffset == 6.53,
+                selectedText?.caseStyle?.textDecorationThickness == 20.9 else { throw Failure("Range Undo") }
+          lengthFields[0].selectText(nil)
+          guard let draft = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range draft") }
+          draft.insertText("8", replacementRange: draft.selectedRange())
+          chooseLength(0, 0)
+          try await checkRange(33, 2, "TITLE")
+          guard selectedText?.caseStyle?.textDecorationThickness == nil, state?.textDecorationThickness == 10.45
+            else { throw Failure("Range draft superseded by Auto") }
+          print("native typed range lengths passed")
           return
         }
         if trial == "small-caps-menu" {

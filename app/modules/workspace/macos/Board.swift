@@ -603,7 +603,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let underlineMenu = CaseMenu(frame: .zero, pullsDown: false)
   private let underlineStyles = ["SOLID", "DOTTED", "WAVY"]
   private let skipInk = DecorationButton()
-  private let lengthFields = [NSTextField(), NSTextField()]
+  // AppKit normally resigns the board before mouseDown. Take the
+  // selection first, then let the shared field editor receive focus.
+  private final class LengthField: NSTextField {
+    var keepsSelection = false
+    var beginRange: (() -> Void)?
+    override var acceptsFirstResponder: Bool { !keepsSelection && super.acceptsFirstResponder }
+    override func mouseDown(with event: NSEvent) {
+      if keepsSelection && isEnabled { selectText(nil) }
+      else { super.mouseDown(with: event) }
+    }
+    override func selectText(_ sender: Any?) {
+      if keepsSelection && isEnabled { beginRange?() }
+      super.selectText(sender)
+    }
+  }
+  private var rangeField: Int?
+  private var lengthRange: LabelSelection? {
+    didSet { if lengthRange == nil { rangeField = nil } }
+  }
+  private let lengthFields = [LengthField(), LengthField()]
   var evaluateLength: ((String, Double, Double, Int, NSEvent.ModifierFlags) -> Double?)?
   private var changedLength: NSTextField?
   private let lengthKeys = ["textDecorationThickness", "textUnderlineOffset"]
@@ -635,15 +654,37 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private func lengthNumber(_ i: Int, _ text: String, direction: Int = 0, modifiers: NSEvent.ModifierFlags = []) -> Double? {
-    guard let metrics = state?.automaticUnderline else { return nil }
-    let fixed = layerLength(i)
+    guard let metrics = lengthRange?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else { return nil }
+    let fixed = inspectedLength(i)
     let auto = i == 0 ? metrics.thickness : metrics.offset
     return evaluateLength?(text, fixed ?? floor(auto * 100 + 0.5) / 100, i == 0 ? 0 : -1000,
                            direction, modifiers)
   }
+  private func inspectedLength(_ i: Int) -> Double? {
+    if let style = lengthRange?.caseStyle { return i == 0 ? style.textDecorationThickness : style.textUnderlineOffset }
+    return layerLength(i)
+  }
+  private func finishRangeLength(_ i: Int, text: String, resume: Bool) {
+    guard let range = lengthRange else { return }
+    let value = changedLength === lengthFields[i] ? lengthNumber(i, text) : nil
+    let previous = inspectedLength(i)
+    changedLength = nil
+    lengthRange = nil
+    if resume {
+      lengthFields[i].abortEditing()
+      window?.makeFirstResponder(self)
+    }
+    selectedText = range
+    if let value, value != previous, let id = state?.textTarget, let engine {
+      requestLabelSelection(id, engine: engine, edit: .format(lengthKeys[i], nil, value: .fixed(value)))
+    }
+    if !resume { clearSelectedText() }
+    needsDisplay = true
+  }
   func controlTextDidEndEditing(_ notification: Notification) {
     guard let field = notification.object as? NSTextField,
-          let i = lengthFields.firstIndex(of: field) else { return }
+          let i = lengthFields.firstIndex(where: { $0 === field }) else { return }
+    if lengthRange != nil { return finishRangeLength(i, text: field.stringValue, resume: false) }
     defer { changedLength = nil; inspectTypography() }
     guard changedLength === field, !closed, !busy || editingInspector, start == nil,
           selectedText == nil, let id = state?.textTarget, let value = lengthNumber(i, field.stringValue),
@@ -680,11 +721,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if sender === skipInk {
       applyTypography("decorationSkipInk", .flag(skipInk.state == .on), id: id)
     } else if let i = lengthModes.firstIndex(where: { $0 === sender }) {
+      let automatic = lengthModes[i].indexOfSelectedItem == 0
       // A popup can keep the shared field editor alive. Discard its
       // draft so a later blur cannot overwrite this explicit choice.
       if lengthFields[i].currentEditor() != nil {
         changedLength = nil
-        lengthFields[i].abortEditing()
+        if lengthRange != nil { finishRangeLength(i, text: "", resume: true) }
+        else { lengthFields[i].abortEditing() }
       }
       guard let metrics = selectedText?.caseStyle?.automaticUnderline ?? state?.automaticUnderline else {
         inspectTypography()
@@ -694,7 +737,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       // JavaScript Math.round resolves negative ties toward positive infinity.
       let fixed = floor(value * 100 + 0.5) / 100
       applyTypography(lengthKeys[i],
-                      lengthModes[i].indexOfSelectedItem == 0 ? .automatic : .fixed(fixed), id: id)
+                      automatic ? .automatic : .fixed(fixed), id: id)
     } else if underlineStyles.indices.contains(underlineMenu.indexOfSelectedItem) {
       applyTypography("decorationStyle", .choice(underlineStyles[underlineMenu.indexOfSelectedItem]), id: id)
     }
@@ -712,9 +755,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func inspectTypography() {
-    let style = selectedText?.caseStyle
-    caseMenu.keepsSelection = selectedText != nil || measuringLabel
-    caseMenu.isEnabled = (!busy || editingInspector) && state?.textTarget != nil && markedInput == nil
+    let style = (lengthRange ?? selectedText)?.caseStyle
+    caseMenu.keepsSelection = selectedText != nil || measuringLabel || lengthRange != nil
+    let editable = (!busy || editingInspector) && state?.textTarget != nil && markedInput == nil
+    caseMenu.isEnabled = editable && lengthRange == nil
     for (i, button) in decorationButtons.enumerated() {
       button.keepsSelection = caseMenu.keepsSelection
       button.isEnabled = caseMenu.isEnabled
@@ -727,12 +771,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       ?? [layerLength(0), layerLength(1)]
     for (i, menu) in lengthModes.enumerated() {
       let field = lengthFields[i]
-      field.isEnabled = caseMenu.isEnabled && !caseMenu.keepsSelection
+      field.keepsSelection = selectedText != nil
+      field.isEnabled = editable && !measuringLabel && (rangeField == nil || rangeField == i)
       if field.currentEditor() == nil {
         field.stringValue = lengths[i].map { String($0) } ?? ""
       }
       menu.keepsSelection = caseMenu.keepsSelection
-      menu.isEnabled = caseMenu.isEnabled
+      menu.isEnabled = caseMenu.isEnabled || (editable && rangeField == i)
       if !measuringLabel, !editingInspector, menu.numberOfItems == 2 {
         menu.selectItem(at: lengths[i] == nil ? 0 : 1)
       }
@@ -1193,6 +1238,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       menu.action = #selector(changeUnderline(_:))
       addSubview(menu)
       addSubview(lengthLabels[i])
+      lengthFields[i].beginRange = { [weak self] in
+        guard let self, let range = self.selectedText else { return }
+        self.rangeField = i
+        self.lengthRange = range
+        self.clearSelectedText()
+      }
       let cell = LengthCell(textCell: "")
       cell.isEditable = true
       cell.isBezeled = true
@@ -1568,7 +1619,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // As in the browser, keep the whole-label control out of reach
     // during a text selection. Mod+K opens it for the measured range.
     let showLink = !panelsHidden && state?.textTarget != nil && state?.tour == false &&
-      (rangeLink != nil || (selectedText == nil && !measuringLabel))
+      (rangeLink != nil || (selectedText == nil && !measuringLabel && lengthRange == nil))
     let showCase = !panelsHidden && state?.tour == false && rangeLink == nil && state?.textCase != nil
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
@@ -1991,7 +2042,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
-      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? rangeLink?.selection ?? selectedText,
+      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? rangeLink?.selection ?? lengthRange ?? selectedText,
          selectedText.axes.count == 6, let context = NSGraphicsContext.current?.cgContext {
         let axes = selectedText.axes
         context.saveGState()
@@ -2207,7 +2258,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
-    if lengthFields.contains(field) { changedLength = field; return }
+    if lengthFields.contains(where: { $0 === field }) { changedLength = field; return }
     if field === linkField {
       field.textColor = .labelColor
       rangeLink?.typed = true
@@ -2261,6 +2312,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if !measuringLabel, hasMarkedText() {
       afterInspector { [weak self] in self?.run(onSuccess: onSuccess, action) }
       return
+    }
+    if lengthRange != nil {
+      lengthRange = nil
+      changedLength = nil
+      for field in lengthFields { field.abortEditing() }
     }
     if rangeLink != nil {
       linkField.abortEditing()
@@ -2686,22 +2742,36 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     applyingHistory = true
     apply(["kind": kind])
   }
+  private func stepLength(_ i: Int, _ textView: NSTextView, _ selector: Selector) -> Bool {
+    guard selector == #selector(NSResponder.moveUp(_:)) || selector == #selector(NSResponder.moveDown(_:)) else { return false }
+    let direction = selector == #selector(NSResponder.moveUp(_:)) ? 1 : -1
+    if let value = lengthNumber(i, textView.string, direction: direction) {
+      textView.string = String(value)
+      textView.selectAll(nil)
+      changedLength = lengthFields[i]
+    }
+    return true
+  }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     if let i = lengthFields.firstIndex(where: { $0 === control }) {
+      if lengthRange != nil {
+        switch selector {
+        case #selector(NSResponder.cancelOperation(_:)):
+          changedLength = nil
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)),
+             #selector(NSResponder.insertBacktab(_:)): break
+        default: return stepLength(i, textView, selector)
+        }
+        finishRangeLength(i, text: textView.string, resume: true)
+        return true
+      }
       switch selector {
       case #selector(NSResponder.cancelOperation(_:)):
         changedLength = nil
         window?.makeFirstResponder(self)
       case #selector(NSResponder.insertNewline(_:)):
         window?.makeFirstResponder(self)
-      case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
-        let direction = selector == #selector(NSResponder.moveUp(_:)) ? 1 : -1
-        if let value = lengthNumber(i, textView.string, direction: direction) {
-          textView.string = String(value)
-          textView.selectAll(nil)
-          changedLength = lengthFields[i]
-        }
-      default: return false
+      default: return stepLength(i, textView, selector)
       }
       return true
     }
