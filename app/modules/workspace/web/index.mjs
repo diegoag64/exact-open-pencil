@@ -1067,7 +1067,7 @@ class Workspace {
       if (label) {
         label.input.focus({ preventScroll: true });
         if (label === this.textSelection && !label.preedit && !label.linking)
-          this.formatLabel(label, toggle, undefined, input);
+          return this.formatLabel(label, toggle, undefined, input);
         return;
       }
       const format = { kind: "formatText", id, toggle, layer: true, start: 0, end: 0, input };
@@ -1127,7 +1127,7 @@ class Workspace {
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalizeNumberValue(Math.max(min, parsed.value));
-            if (value !== draft.current) applyStyle(key, value);
+            if (value !== draft.current) draft.commit = applyStyle(key, value);
           }
           this.inspectTypography();
         }
@@ -2182,14 +2182,18 @@ class Workspace {
   }
   finishLabelInput() {
     const selection = this.textSelection;
+    // Canvas pointerdown can end editing before the field blurs. Submit
+    // against the outgoing range and let a destination wait for its reply.
+    const draft = this.lengthDraft;
+    if (selection && draft?.label === selection) selection.input.focus({ preventScroll: true });
     if (selection?.point && selection.preedit) selection.endComposition();
     if (selection && (this.retainingLabel || selection.point?.check || selection.point?.edits.length)) {
       selection.finish = true;
-      return;
+      return draft?.commit;
     }
     // Capture the live edit before removing the composing textarea.
     const intent = selection?.changed && labelIntent(selection, selection.input.value);
-    this.clearTextSelection();
+    this.clearTextSelection(true, !!selection && this.switchingLabel?.outgoing === selection);
     if (selection?.ticks?.length) {
       // A format command may still have owned the worker on mouse-down.
       // Drain any later typing first and keep each tick as a separate edit.
@@ -2200,8 +2204,8 @@ class Workspace {
     }
     if (intent) return this.apply(intent, null, null, selection);
   }
-  clearTextSelection(repaint = true) {
-    this.selectingText = null;
+  clearTextSelection(repaint = true, keepDestination = false) {
+    if (!keepDestination) this.selectingText = null;
     const selection = this.textSelection;
     if (!selection) return;
     this.textSelection = null;
@@ -4820,11 +4824,12 @@ class Workspace {
         if (!this.busy && hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();
-          const point = this.switchingLabel = { id: hit.id, canvas: c,
+          const point = this.switchingLabel = { id: hit.id, canvas: c, outgoing: label,
             x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale,
             anchor: null, edits: [] };
           const tab = this.active, page = this.state.page;
           const commit = this.finishLabelInput();
+          if (this.textSelection === label) c.focus({ preventScroll: true });
           this.selectingText = c;
           return Promise.resolve(commit).then(() => {
             if (this.closed || this.active !== tab || this.state.page !== page || this.textSelection ||

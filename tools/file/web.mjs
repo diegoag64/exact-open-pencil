@@ -17934,7 +17934,29 @@ async function labelUnderlineNumbers(browser, engine) {
     });
     await ready(9);
     assert.equal(await thickness.inputValue(), "8 px");
-    console.log(engine, "typed thickness and offset, cancel, step, undo, range, save and queued expression");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await offset.focus();
+    await offset.fill("9");
+    await canvas.click({ position: { x: position.x + 320, y: position.y + 150 } });
+    await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    await tab.locator('[aria-busy="false"][data-revision]').waitFor();
+    assert.deepEqual(await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const run = n.styleRuns.find(r => r.start === 1);
+      return [n.textUnderlineOffset, run?.length, run?.style.textUnderlineOffset];
+    }), [3.5, 1, 9]);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await offset.focus();
+    await offset.fill("8");
+    await canvas.click({ position: { x: position.x, y: position.y + 90 } });
+    await tab.waitForFunction(() => document.querySelector("[data-revision]").shadowRoot.activeElement?.value === "1️⃣ Step");
+    await ready(11);
+    assert.equal(await input.inputValue(), "1️⃣ Step");
+    console.log(engine, "typed thickness and offset, cancel, step, undo, range, save, queued expression and canvas blur");
   }, { persistent: true });
 }
 
