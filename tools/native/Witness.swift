@@ -1755,7 +1755,15 @@ extension Board {
           openLabel(id, in: state?.activePane ?? 0)
           requestLabelSelection(id, engine: engine, edit: .move("right", false))
           for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          let press = NSEvent.mouseEvent(with: .leftMouseDown,
+            location: colorHex.convert(CGPoint(x: 8, y: 8), to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          guard measuringLabel, !colorHex.isEnabled else { throw Failure("Hex enabled during range measurement") }
+          colorHex.mouseDown(with: press)
+          guard colorHex.currentEditor() == nil, window.firstResponder === self else { throw Failure("Hex took pending range") }
           try await checkRange(46, 2, "TITLE")
+          print("native pending hex press ignored")
           try enterHex("0f0", cancel: true)
           try await checkRange(46, 2, "TITLE")
           guard colorHex.stringValue == "FF0000" else { throw Failure("Cancel color") }

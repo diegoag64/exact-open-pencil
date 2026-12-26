@@ -931,6 +931,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         menu.selectItem(at: lengths[i] == nil ? 0 : 1)
       }
     }
+    colorHex.keepsSelection = selectedText != nil || measuringLabel
+    colorHex.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeField == nil) && pendingColor == nil
     colorToggle.keepsSelection = caseMenu.keepsSelection
     colorToggle.isEnabled = caseMenu.isEnabled && !measuringLabel
     if !measuringLabel {
@@ -940,8 +942,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       colorToggle.title = custom ? "−" : "+"
       colorToggle.toolTip = colorLabels[custom ? 3 : 2]
       colorToggle.setAccessibilityLabel(colorToggle.toolTip)
-      colorHex.keepsSelection = selectedText != nil
-      colorHex.isEnabled = editable && (styleRange == nil || rangeField == nil) && pendingColor == nil
       colorHex.setAccessibilityLabel(colorLabels[0])
       colorLabel.stringValue = colorLabels[0]
       colorLabel.toolTip = colorLabels[0]
