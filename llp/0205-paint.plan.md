@@ -294,3 +294,5 @@
 [Exclude a saved effect frame from its own input](../evidence/0205.md#exclude-a-saved-effect-frame-from-its-own-input) checks both layer inputs before rasterization.
 
 [Check a rotated card before the wave](../evidence/0205.md#check-a-rotated-card-before-the-wave) covers opaque corners and a shadow inside the box.
+
+[Clip a shader to both strokes of a path](../evidence/0205.md#clip-a-shader-to-both-strokes-of-a-path) checks the stored frame on an in-memory vector.

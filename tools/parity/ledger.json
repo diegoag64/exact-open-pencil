@@ -605,9 +605,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a stroked path’s frame shows along every stroke, its widest included",
       "owner": "0205",
-      "expected": "a stroked path’s frame shows along every stroke, its widest included",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "The stored frame on a two-stroke vector keeps blue within the wider stroke and clears pixels beyond it in memory",
+      "evidence": "evidence/0205.md#clip-a-shader-to-both-strokes-of-a-path",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.full-box",

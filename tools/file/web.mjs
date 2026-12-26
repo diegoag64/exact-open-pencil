@@ -18351,6 +18351,82 @@ async function paintCardInputs(browser, engine) {
   }
 }
 
+async function paintPathClip(browser, engine) {
+  await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
+    if (!await tab.evaluate(() => !!navigator.gpu)) return;
+    const worker = tab.workers()[0];
+    // Materialize the lazy page, then leave it before changing the path.
+    const pages = await worker.evaluate(() => self.viewportTestGraph().getPages().map(p => p.id));
+    for (const index of [1, 0]) {
+      await canvas.press(index ? "PageDown" : "PageUp");
+      await tab.locator('[data-page="' + pages[index] + '"][aria-busy="false"]').waitFor();
+    }
+    // FIG has one weight for all strokes. Set up Core's unequal pair in memory.
+    const { page, path } = await worker.evaluate(() => {
+      const graph = self.viewportTestGraph(), page = graph.getPages()[1].id;
+      const [card] = graph.getChildren(page);
+      const { effects, pluginData } = card;
+      graph.deleteNode(card.id);
+      const board = graph.createNode("FRAME", page, { width: 40, height: 20, fills: [] });
+      const path = graph.createNode("VECTOR", board.id, {
+        width: 40, height: 20, fills: [], effects, pluginData,
+        strokes: [2, 10].map(weight => ({ ...card.fills[0], weight, align: "CENTER" })),
+        vectorNetwork: {
+          vertices: [{ x: 0, y: 10 }, { x: 40, y: 10 }],
+          segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }],
+          regions: [],
+        },
+      });
+      return { page, path: path.id };
+    });
+    await tab.evaluate(() => { window.pathRequests = 0; });
+    await canvas.press("PageDown");
+    await tab.locator('[data-page="' + page + '"][aria-busy="false"]').waitFor();
+    const bytes = await worker.evaluate(id => {
+      const graph = self.viewportTestGraph(), node = graph.getNode(id);
+      return [...graph.images.get(self.testShaderOfEffect(node, node.effects[0]).image)];
+    }, path);
+    const result = await tab.evaluate(async bytes => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+      try {
+        const surface = document.createElement("canvas");
+        surface.width = bitmap.width;
+        surface.height = bitmap.height;
+        const ctx = surface.getContext("2d");
+        ctx.drawImage(bitmap, 0, 0);
+        return [window.pathRequests, bitmap.width, bitmap.height,
+          ...[28, 38].map(y => [...ctx.getImageData(40, y, 1, 1).data])];
+      } finally { bitmap.close(); }
+    }, bytes);
+    console.log(engine, "path clip", JSON.stringify(result));
+    assert.deepEqual(result, [1, 80, 40, [0, 0, 255, 255], [0, 0, 0, 0]], engine + " widest path stroke");
+  }, { install: () => {
+    // Supply Core's solid blue rasterizer reply so only the worker's
+    // silhouette determines which pixels survive in the stored frame.
+    window.pathRequests = null;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const request = event.data?.procedural;
+          if (!request?.input) return;
+          event.stopImmediatePropagation();
+          // Leave the first visit without a cached 80 × 40 reply.
+          if (window.pathRequests === null) return event.ports[0].postMessage(null);
+          window.pathRequests++;
+          const surface = document.createElement("canvas");
+          surface.width = request.width;
+          surface.height = request.height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = "blue";
+          ctx.fillRect(0, 0, request.width, request.height);
+          event.ports[0].postMessage(Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
+        });
+      }
+    };
+  } });
+}
+
 async function paintWave(browser, engine) {
   function captureWave() {
     // The fixture has one raster request. Keep its reply before the
@@ -19596,6 +19672,7 @@ async function paintOverlap(browser, engine) {
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintCardInputs(browser, engine);
+  await paintPathClip(browser, engine);
   await paintShader(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);
