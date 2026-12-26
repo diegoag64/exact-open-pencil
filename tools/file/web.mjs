@@ -15143,10 +15143,19 @@ async function pathLabel(browser, engine) {
           const drag = await ask({ op: "selectText", id: mixed, point: { ...edge, word: false, anchor: 3 } });
           if (drag.offset !== 2 || drag.pathQuads.length !== 1 || Math.abs(drag.pathQuads[0][0][axis]) > 0.01 ||
               Math.abs(drag.pathQuads[0][1][axis] - 10) > 0.01) throw Error("Hebrew path drag " + JSON.stringify(drag));
-          for (const [along, expected] of [[11, 2], [33, 0], [35, 3], [43, 4]]) {
+          // The fixture has an identity layer transform. Compare world
+          // endpoints to local selection and draft ink, including click affinity.
+          for (const [along, expected, at] of [[5, 2, 10], [11, 2, 10], [33, 0, 34], [35, 3, 34], [43, 4, 44]]) {
             const point = turned ? { x: 61, y: along } : { x: along, y: 19 };
             const hit = await ask({ op: "textPoint", id: mixed, ...point });
-            if (hit.offset !== expected) throw Error("Hebrew boundary hit " + JSON.stringify([mode, along, hit]));
+            const click = await ask({ op: "draftPoint", id: mixed, text: "שׁבA", ...point });
+            const selection = await ask({ op: "selectText", id: mixed, point: { ...point, word: false } });
+            const redraw = await ask({ op: "draftText", id: mixed, text: "שׁבA", start: click.offset, pathHit: click.pathHit });
+            const matches = (p, q) => Math.abs(p[axis] - at) < 0.01 && Math.hypot(p.x - q.x, p.y - q.y) < 0.01;
+            if (![hit, click, selection].every(result => result.offset === expected) ||
+                !matches(hit.top, selection.pathCaret.to) || !matches(hit.bottom, selection.pathCaret.from) ||
+                !matches(click.top, redraw.pathCaret.to) || !matches(click.bottom, redraw.pathCaret.from))
+              throw Error("Hebrew boundary hit " + JSON.stringify([mode, along, hit, click, selection.pathCaret, redraw.pathCaret]));
           }
           if (String(await window.savedPathOffsets(mixed)) !== "2,0,0,3") throw Error("Changed Hebrew indices");
         }

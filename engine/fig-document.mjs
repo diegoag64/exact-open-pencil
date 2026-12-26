@@ -1067,7 +1067,7 @@ function moveText(editor, text, position, allowRange = false) {
   }
 }
 
-function selectionInk(editor, label, pointCaret) {
+function selectionInk(editor, label, pointCaret, missingMetrics = "Invalid text selection") {
   const range = editor.hasSelection();
   if (!label.textPathData) return { caret: range ? null : editor.getCaretRect(), rects: editor.getSelectionRects() };
   // Path quads and caret endpoints are local to the same label as the raster.
@@ -1075,7 +1075,7 @@ function selectionInk(editor, label, pointCaret) {
   // missing caret means Core could not resolve the underlying metrics.
   const reordered = range || !pointCaret ? reorderedPathInk(editor, label) : null;
   const pathCaret = pointCaret ?? reordered?.caret ?? editor.getPathCaret();
-  if (!pathCaret) throw Error("Invalid text selection");
+  if (!pathCaret) throw Error(missingMetrics);
   return { caret: null, rects: [], pathCaret: range ? null : pathCaret,
     pathQuads: range ? reordered?.quads ?? editor.getPathSelectionQuads() : [] };
 }
@@ -1520,9 +1520,8 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
       }
       const pointCaret = placeTextCursor(editor, label, local);
       if (label.textPathData) {
-        // Missing font metrics must never fall back to a flat paragraph.
-        const path = pointCaret ?? editor.getPathCaret();
-        if (!path) throw Error("Invalid text point");
+        // Resolve the same local edge as the overlay before mapping to world coordinates.
+        const { pathCaret: path } = selectionInk(editor, label, pointCaret, "Invalid text point");
         return { id, offset: editor.caretIndex,
           ...(pointCaret && op === "draftPoint" ? { pathHit: { x: local.x, y: local.y } } : {}),
           top: geometry.toWorld(label, path.to), bottom: geometry.toWorld(label, path.from) };
