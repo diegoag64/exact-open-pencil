@@ -392,6 +392,16 @@ function savedCircle(node) {
   if (side) return points;
 }
 
+function projectedBox(n, graph, row) {
+  const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
+  const axes = [a, b, c, d, tx, ty];
+  // Store an offset so a live move can carry the label without a worker round trip.
+  const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
+  const sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
+  const bounds = getNodeWorldBounds({ ...n, x: row.x, y: row.y });
+  return { axes, sizeAnchor, bounds };
+}
+
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
@@ -512,12 +522,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!world && (n.rotation || n.skew || ((circle || n.textPathData) && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
-      const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });
-      row.axes = [a, b, c, d, tx, ty];
-      // Store an offset so a live move can carry the label without a worker round trip.
-      const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
-      row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
-      row.bounds = getNodeWorldBounds({ ...n, x: row.x, y: row.y });
+      Object.assign(row, projectedBox(n, graph, row));
     }
     // Hidden members still contribute their transformed selection bounds.
     if (!n.visible) {
@@ -1080,6 +1085,7 @@ async function draftLabel(node, request) {
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
       const box = { width: label.width, height: label.height };
+      if (label.rotation) Object.assign(box, projectedBox(label, preview, label));
       if (!bounds) return { box, caret, rects, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
@@ -1260,17 +1266,18 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   const node = graph.getNode(id);
   if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || node.textPathData || !node.visible || node.locked ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
-  const geometry = createSceneGeometry(graph);
-  const local = geometry.toLocal(node, { x, y });
-  if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
   return withHeadlessExport(async (renderer, kit) => {
-    let label = node;
+    let label = node, source = graph;
     if (op === "draftPoint") {
       if (typeof text !== "string" || !text.isWellFormed()) throw Error("Invalid text draft");
       const prepared = await prepareDraft(renderer, node, { text, changes });
       if (!prepared) throw Error("text-too-large");
       label = prepared.label;
+      source = prepared.preview;
     }
+    const geometry = createSceneGeometry(source);
+    const local = geometry.toLocal(label, { x, y });
+    if (!local || !Number.isFinite(local.x) || !Number.isFinite(local.y)) throw Error("Invalid text transform");
     const editor = new TextEditor(kit);
     editor.setRenderer(renderer);
     try {
@@ -1289,8 +1296,8 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
       if (!caret) return { id, offset: editor.caretIndex, top: null, bottom: null };
       return {
         id, offset: editor.caretIndex,
-        top: geometry.toWorld(node, { x: caret.x, y: caret.y0 }),
-        bottom: geometry.toWorld(node, { x: caret.x, y: caret.y1 }),
+        top: geometry.toWorld(label, { x: caret.x, y: caret.y0 }),
+        bottom: geometry.toWorld(label, { x: caret.x, y: caret.y1 }),
       };
     } finally {
       editor.stop();

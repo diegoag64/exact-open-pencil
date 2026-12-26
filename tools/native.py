@@ -1429,13 +1429,14 @@ def verify_case_inspector(product, work):
         result = launch(product, target, trial, "wait:5500", "light")
         assert "native path selection passed" in result, result
 
-    target = work / "grow-label"
-    target.mkdir()
-    (target / "welcome.done").touch()
-    shutil.copy(work / "overlap-grow.fig", target / "gold-preview.fig")
-    result = launch(product, target, "grow-label", "wait:5500", "light")
-    assert "native third line caret" in result, result
-    assert "native text resizing passed" in result, result
+    for fixture in ("grow", "grow-turned"):
+        target = work / (fixture + "-label")
+        target.mkdir()
+        (target / "welcome.done").touch()
+        shutil.copy(work / f"overlap-{fixture}.fig", target / "gold-preview.fig")
+        result = launch(product, target, "grow-label", "wait:5500", "light")
+        assert "native third line caret" in result, result
+        assert "native text resizing passed" in result, result
 
     target = work / "bound-size"
     target.mkdir()

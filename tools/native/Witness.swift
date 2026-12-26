@@ -2513,14 +2513,20 @@ extension Board {
                         replacementRange: NSRange(location: NSNotFound, length: 0))
           try await settle()
           guard markedPreview?.size.height == 96, state?.revision == 0 else { throw Failure("Grow preview") }
-          let point = project(CGRect(x: row.x + 10, y: row.y + 80, width: 0, height: 0)).origin
+          let local = CGPoint(x: 10, y: 80)
+          let world = row.axes == nil ? CGPoint(x: row.x + 10, y: row.y + 80)
+            : CGPoint(x: row.x + 80 - 70 * cos(CGFloat.pi / 6) - 16, y: row.y + 48 - 35 + 32 * cos(CGFloat.pi / 6))
+          guard let axes = markedPreview?.selection.axes,
+                abs(local.applying(row.transform(at: row.box.origin, using: axes)).x - world.x) < 0.01
+            else { throw Failure("Grow axes") }
+          let point = project(CGRect(origin: world, size: .zero)).origin
           let event = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
           mouseDown(with: event)
           release(event)
           try await settle()
-          guard let caret = selectedText?.offset, (8..<13).contains(caret), state?.revision == 1,
+          guard let caret = selectedText?.offset, caret == 9, state?.revision == 1,
                 state?.selected?.height == 96 else { throw Failure("Grow click") }
           print("native third line caret", caret)
           guard !resizeMenu.isHidden, resizeMenu.titleOfSelectedItem == "Auto height" else { throw Failure("Resize menu") }

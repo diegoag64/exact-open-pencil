@@ -17234,6 +17234,7 @@ async function replaceLabel(browser, engine, preview = false) {
     await tab.goto(origin);
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
     const wide = preview ? [] : [...await readFile(capture + "/overlap-grow-width.fig")];
+    const turnedGrow = preview ? [] : [...await readFile(capture + "/overlap-grow-turned.fig")];
     const grow = preview ? [] : [...await readFile(capture + "/overlap-grow.fig")];
     const boundSize = preview ? [] : [...await readFile(capture + "/overlap-bound-size.fig")];
     const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
@@ -17241,7 +17242,7 @@ async function replaceLabel(browser, engine, preview = false) {
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
     const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, wide, boundSize, narrow, mixed: samples, truncated }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, turnedGrow, wide, boundSize, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17438,8 +17439,8 @@ async function replaceLabel(browser, engine, preview = false) {
           worker.terminate();
           start();
         }
-        {
-          const one = await ask({ op: "open", name: "Grow.fig", data: new Uint8Array(grow).buffer });
+        for (const fixture of [grow, turnedGrow]) {
+          const one = await ask({ op: "open", name: "Grow.fig", data: new Uint8Array(fixture).buffer });
           const id = one.rows[0].id;
           await ask({ intent: { kind: "select", ids: [id] } });
           const overflow = Array(129).fill("X").join("\n");
@@ -17459,7 +17460,20 @@ async function replaceLabel(browser, engine, preview = false) {
           worker.terminate();
           start();
           const copy = await ask({ op: "open", name: "Grow.fig", data: file.data });
-          if (copy.rows[0].height !== 96 || !same(copy.images[0], three.images[0])) throw Error("Auto height reopen");
+          // FIG stores matrix entries as float32. Compare the raster at
+          // its page position even if the local origin rounded on save.
+          const placed = state => ({ ...state.images[0], dx: state.rows[0].x + state.images[0].dx,
+            dy: state.rows[0].y + state.images[0].dy });
+          if (copy.rows[0].height !== 96 || !same(placed(copy), placed(three))) throw Error("Auto height reopen");
+          if (fixture === turnedGrow) {
+            const row = three.rows[0], restored = copy.rows[0];
+            if (!row.axes || row.axes.some((v, i) => v !== draft.box.axes[i] || Math.abs(v - restored.axes[i]) > 0.001) ||
+                Math.abs(row.x - restored.x) > 0.001 || Math.abs(row.y - restored.y) > 0.001)
+              throw Error("Rotated text placement " + JSON.stringify([draft.box, row, restored]));
+            worker.terminate();
+            start();
+            continue;
+          }
           const limit = Array(128).fill("X").join("\n");
           const atLimit = await ask({ intent: { kind: "replaceText", id: copy.rows[0].id, start: 0, end: text.length, text: limit } });
           if (atLimit.rows?.[0].height !== 4096) throw Error("Auto height limit " + String(atLimit));
@@ -17967,7 +17981,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, grow, wide, boundSize, narrow, mixed, truncated });
+    }, { data: [...bytes], preview, runs, tasks, grow, turnedGrow, wide, boundSize, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
@@ -17987,7 +18001,7 @@ async function replaceLabel(browser, engine, preview = false) {
 }
 
 async function labelGrowth(browser, engine) {
-  await withPaintFixture(browser, engine, "grow", async (canvas, tab) => {
+  for (const turned of [false, true]) await withPaintFixture(browser, engine, turned ? "grow-turned" : "grow", async (canvas, tab) => {
     const { e, f, a } = await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), stroke = ctx.strokeRect;
       ctx.strokeRect = function(x, y, w, h) {
@@ -17997,29 +18011,34 @@ async function labelGrowth(browser, engine) {
       const { e, f, a } = ctx.getTransform();
       return { e, f, a };
     });
-    const position = y => ({ x: e + 10 * a, y: f + y * a });
+    const position = y => {
+      if (!turned) return { x: e + 10 * a, y: f + y * a };
+      const cy = y === 16 ? 16 : 48, cos = Math.cos(Math.PI / 6);
+      return { x: e + (260 - 70 * cos - (y - cy) / 2) * a,
+        y: f + (130 + cy - 35 + (y - cy) * cos) * a };
+    };
     await canvas.dblclick({ position: position(16) });
     const input = tab.locator("textarea.label-input:focus");
     await input.fill("One\nTwo\nThree");
     await tab.waitForFunction(c => c.dataset.grown, await canvas.elementHandle());
     await canvas.click({ position: position(80) });
-    await tab.waitForFunction(el => el.matches(":focus") && el.selectionStart >= 8 && el.selectionStart < 13,
+    await tab.waitForFunction(el => el.matches(":focus") && el.selectionStart === 9,
       await input.elementHandle());
     await tab.locator('[data-revision="0"][data-dirty="false"]').waitFor();
-    console.log(engine, "auto height third line caret", await input.evaluate(el => el.selectionStart));
+    console.log(engine, turned, "auto height third line caret", await input.evaluate(el => el.selectionStart));
     const menu = tab.getByRole("combobox", { name: "Resizing", exact: true });
     const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
     assert.equal(await menu.inputValue(), "HEIGHT");
     await menu.selectOption("WIDTH_AND_HEIGHT");
     await ready(2);
-    assert.equal(await menu.inputValue(), "WIDTH_AND_HEIGHT");
+    await tab.waitForFunction(el => el.value === "WIDTH_AND_HEIGHT", await menu.elementHandle());
     await menu.selectOption("NONE");
     await ready(3);
-    assert.equal(await menu.inputValue(), "NONE");
+    await tab.waitForFunction(el => el.value === "NONE", await menu.elementHandle());
     await tab.keyboard.press("Escape");
     await tab.keyboard.press("ControlOrMeta+z");
     await ready(4);
-    assert.equal(await menu.inputValue(), "WIDTH_AND_HEIGHT");
+    await tab.waitForFunction(el => el.value === "WIDTH_AND_HEIGHT", await menu.elementHandle());
     console.log(engine, "resizing choices and Undo");
   });
 }

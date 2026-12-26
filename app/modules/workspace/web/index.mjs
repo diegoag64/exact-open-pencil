@@ -509,7 +509,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
     if (selection.includes(row.id)) {
       const box = draft?.ready && draft.id === row.id && draft.box;
       const resized = box && (box.width !== row.width || box.height !== row.height);
-      outlines.push({ x, y, row: resized ? { ...row, ...box, sizeAnchor: null, bounds: null } : row });
+      outlines.push({ x, y, row: resized ? { ...row, sizeAnchor: null, bounds: null, ...box } : row });
     }
     if (selection.length && (row.parts || row.contents || row.picked)) {
       for (const child of layerRows(row).slice(1)) {
@@ -2535,8 +2535,8 @@ class Workspace {
         (!word && !event.isPrimary) || (this.busy && !selection.formats) || pane.scale < minZoom) return false;
     const row = this.selected();
     const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
-    const local = new DOMMatrix(selection.axes).inverse().transformPoint({ x: x - row.x, y: y - row.y });
     const box = selection.ready && selection.box || row;
+    const local = new DOMMatrix(box.axes ?? selection.axes).inverse().transformPoint({ x: x - row.x, y: y - row.y });
     if (!(local.x >= 0 && local.x <= box.width && local.y >= 0 && local.y <= box.height)) return false;
     event.preventDefault();
     const { input } = selection;
@@ -4961,7 +4961,8 @@ class Workspace {
       const row = this.selected();
       ctx.save();
       ctx.translate(row.x, row.y);
-      ctx.transform(...this.textSelection.axes);
+      const draftAxes = this.textSelection.ready && this.textSelection.box?.axes;
+      ctx.transform(...(draftAxes || this.textSelection.axes));
       ctx.fillStyle = selectionColor;
       const caret = this.textSelection.caret;
       if (caret && !this.textSelection.caretHidden) ctx.fillRect(caret.x, caret.y0, 1.5 / displayScale, caret.y1 - caret.y0);

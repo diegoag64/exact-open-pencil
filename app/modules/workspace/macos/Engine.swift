@@ -427,8 +427,8 @@ struct Layer: Decodable {
     return distance
   }
   var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
-  func transform(at origin: CGPoint) -> CGAffineTransform {
-    guard let axes, axes.count == 6 else { return CGAffineTransform(translationX: origin.x, y: origin.y) }
+  func transform(at origin: CGPoint, using overrideAxes: [CGFloat]? = nil) -> CGAffineTransform {
+    guard let axes = overrideAxes ?? axes, axes.count == 6 else { return CGAffineTransform(translationX: origin.x, y: origin.y) }
     return CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3],
                              tx: origin.x + axes[4], ty: origin.y + axes[5])
   }
@@ -530,6 +530,7 @@ struct Checklist: Decodable {
 
 struct LabelPreview {
   let size: CGSize
+  let sizeAnchor: [CGFloat]?
   let id: String
   let selection: LabelSelection
   let image: Raster?
@@ -941,7 +942,10 @@ private final class Assets: NSObject, WKURLSchemeHandler {
   func preview(_ replacement: String, in base: LabelSelection, selected: NSRange,
                state: Snapshot, textSession: String) async throws -> LabelPreview {
     struct Draft: Decodable {
-      struct Box: Decodable { let width, height: CGFloat }
+      struct Box: Decodable {
+        let width, height: CGFloat
+        let axes, sizeAnchor: [CGFloat]?
+      }
       let box: Box
       let caret: LabelSelection.Caret?
       let rects: [LabelSelection.Highlight]
@@ -958,9 +962,9 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     let draft: Draft = try await request(["op": "draftText", "id": id, "revision": state.revision,
       "visit": state.visit, "textSession": textSession, "text": text, "changes": [change], "start": start, "end": end])
     let selection = LabelSelection(caseStyle: nil, textLink: nil, caret: draft.caret, offset: end, anchor: start,
-      text: text, axes: base.axes, rects: draft.rects)
+      text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects)
     return LabelPreview(size: CGSize(width: draft.box.width, height: draft.box.height),
-                        id: id, selection: selection, image: draft.images.first)
+                        sizeAnchor: draft.box.sizeAnchor, id: id, selection: selection, image: draft.images.first)
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

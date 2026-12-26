@@ -453,7 +453,7 @@ export function editedContent(node, changes, emptied = {}) {
 }
 
 export function canResizeLabel(node) {
-  return node.width > 0 && !node.rotation && !node.skew && !node.flipX && !node.flipY;
+  return node.width > 0 && !node.skew && !node.flipX && !node.flipY;
 }
 
 export function editableLabel(node, page) {

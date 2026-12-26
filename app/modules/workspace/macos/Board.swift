@@ -3184,7 +3184,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let width = text.size(withAttributes: attributes).width + 12
     var at = CGPoint(x: projected.midX, y: projected.maxY)
     var angle: CGFloat = 0
-    if let anchor = layer?.sizeAnchor, layer?.box.size == box.size, anchor.count == 3 {
+    let anchor = markedPreview?.id == layer?.id ? markedPreview?.sizeAnchor : layer?.sizeAnchor
+    if let anchor, anchor.count == 3 {
       at = CGPoint(x: projected.minX + anchor[0] * pane.scale, y: projected.minY + anchor[1] * pane.scale)
       angle = anchor[2] * .pi / 180
     }
@@ -3394,13 +3395,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let highlighted = hover?.index == index && hover?.id == row.id
           guard highlighted || selection.contains(row.id) else { continue }
           let box = displayedBox(row)
+          let axes = markedPreview?.id == row.id ? markedPreview?.selection.axes : nil
+          let placement = row.transform(at: box.origin, using: axes)
           if selection.contains(row.id) {
             if selection.count == 1 { sizeLayer = row }
-            selectedBounds = selectedBounds.union(CGRect(origin: .zero, size: box.size).applying(row.transform(at: box.origin)))
+            selectedBounds = selectedBounds.union(CGRect(origin: .zero, size: box.size).applying(placement))
           }
           Self.selectionColor.setStroke()
           let border = NSBezierPath()
-          let placement = row.transform(at: box.origin)
           if selection.count == 1, selection.contains(row.id), let path = row.letterPath {
             drawLetterPath(path, placement: placement, in: pane)
             continue
@@ -4533,7 +4535,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       rect = CGRect(x: box.x, y: box.y, width: box.width, height: box.height)
     } else { return .zero }
     let delta = displayedPan(in: index)
-    let box = surfaces[index].project(rect.applying(row.transform(at: row.box.origin)))
+    let box = surfaces[index].project(rect.applying(row.transform(at: row.box.origin, using: selection.axes)))
     actualRange?.pointee = selectedRange()
     return window.convertToScreen(convert(box.offsetBy(dx: delta.x, dy: delta.y), to: nil))
   }
@@ -5422,7 +5424,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
     var localBox = row.localBox
     if let preview, preview.id == id { localBox.size = preview.size }
-    if !localBox.contains(world.applying(row.transform(at: row.box.origin).inverted())) {
+    let axes = preview?.id == id ? preview?.selection.axes : nil
+    if !localBox.contains(world.applying(row.transform(at: row.box.origin, using: axes).inverted())) {
       guard let target = state.layerHit(in: index, at: world, scale: pane.scale),
             target.id != id, target.editableText == true, target.nested != true,
             event.modifierFlags.contains(.shift) || checklistHit(world, target: target, rows: state.rows) == nil else { return false }
