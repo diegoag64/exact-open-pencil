@@ -14787,11 +14787,14 @@ async function pathLabel(browser, engine) {
       const current = graph.getNode(id).derivedTextGlyphs;
       if (mode.rtlOffsets) {
         const { text, family, rtlOffsets, start } = mode;
-        const glyphs = rtlOffsets.map((firstCharacter, i) => ({
-          ...current[0], firstCharacter, y: 20, rotation: 0,
-          x: firstCharacter === start ? 10 : firstCharacter > start ? 0 : 34,
-          advance: firstCharacter === rtlOffsets[i + 1] ? 0 : firstCharacter === start ? 24 : 10,
-        }));
+        // Lay the glyphs out in visual order with the ligature at x=10.
+        const advances = rtlOffsets.map((n, i) => n === rtlOffsets[i + 1] ? 0 : n === start ? 24 : 10);
+        let x = 10 - advances.slice(0, rtlOffsets.indexOf(start)).reduce((sum, n) => sum + n, 0);
+        const glyphs = rtlOffsets.map((firstCharacter, i) => {
+          const glyph = { ...current[0], firstCharacter, x, y: 20, rotation: 0, advance: advances[i] };
+          x += advances[i];
+          return glyph;
+        });
         graph.updateNode(id, { text, fontFamily: family, fontWeight: 400, fontStyle: "Regular",
           italic: false, derivedTextGlyphs: glyphs });
         return;
@@ -15246,6 +15249,15 @@ async function pathLabel(browser, engine) {
           ["Path Arabic", "سلَاب", [4, 1, 1, 0], 1, 4],
           ["Path Arabic", "لَاب", [3, 0, 0], 0, 3],
           ["Path Arabic", "لَا", [2, 0, 0], 0, 2], // imported alef has its own box
+          // Another script first must not decide how the Arabic is shaped.
+          ["Path Arabic", "AB لَا", [0, 1, 2, 3, 3], 3, 6],
+          ["Path Arabic", "AB سلَا", [0, 1, 2, 4, 4, 3], 4, 7],
+          ["Path Arabic", "AB سلَاب", [0, 1, 2, 7, 4, 4, 3], 4, 7],
+          ["Path Arabic", "AB سلَاب", [0, 1, 2, 4, 4, 3], 4, 7], // clipped beh
+          ["Path Arabic", "AB سلَا CD", [0, 1, 2, 4, 4, 3, 7, 8, 9], 4, 7],
+          ["Path Arabic", "של سلَا", [4, 4, 3, 2, 1, 0], 4, 7],
+          ["Path Arabic", "AB سلَا", [0, 1, 2, 6, 4, 4, 3], 4, 6], // imported alef has its own box
+          ["Noto Naskh Arabic", "AB سلَا", [0, 1, 2, 4, 4, 3], 4, 6], // clipped alef
         ]) {
           if (family === "Path Arabic" && !sfArabic) continue;
           const mode = { family, text, rtlOffsets, start };

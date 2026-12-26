@@ -1439,6 +1439,21 @@ function sharedPathGeometry(label) {
   return { moving, quads };
 }
 
+// HarfBuzz shapes a whole string as the script of its first letter.
+// Pass only the letters around the hit that share its script, with
+// the spaces, digits and marks between them.
+const rtlScripts = ["Arab", "Hebr", "Syrc", "Thaa", "Nkoo", "Adlm"].map(script => ({
+  letter: new RegExp(`^\\p{sc=${script}}`, "u"),
+  run: new RegExp(`[\\p{scx=${script}}\\p{scx=Zyyy}\\p{scx=Zinh}]+`, "gu"),
+}));
+
+function rtlScriptRun(text, offset) {
+  const script = rtlScripts.find(s => s.letter.test(text.slice(offset)));
+  for (const { index, 0: run } of script ? text.matchAll(script.run) : [])
+    if (index <= offset && offset < index + run.length) return { index, text: run };
+  return { index: 0, text };
+}
+
 function sharedPathHit(label, local) {
   const visual = sharedPathGeometry(label);
   if (!visual) return;
@@ -1475,11 +1490,13 @@ function sharedPathHit(label, local) {
     const savedEnd = glyphs.reduce((min, g) =>
       g.firstCharacter > start ? Math.min(min, g.firstCharacter) : min, label.text.length);
     if (savedEnd > end) {
-      const run = shapedAdvancesSync(label.fontFamily, faceStyleKey(label), label.text, label.fontSize);
+      const { index: base, text } = rtlScriptRun(label.text, start);
+      const run = shapedAdvancesSync(label.fontFamily, faceStyleKey(label), text, label.fontSize)
+        ?.map(g => ({ ...g, cluster: g.cluster + base }));
       const group = run?.filter(g => g.cluster === start);
       if (group?.length === glyphs.filter(g => g.firstCharacter === start).length &&
           group.filter(g => g.advance > 0).length === 1) {
-        const limit = run.reduce((min, g) => g.cluster > start ? Math.min(min, g.cluster) : min, label.text.length);
+        const limit = run.reduce((min, g) => g.cluster > start ? Math.min(min, g.cluster) : min, base + text.length);
         if (limit > end && limit <= savedEnd) return { offset: limit, caret: { from, to } };
       }
     }
