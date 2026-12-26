@@ -629,7 +629,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let colorHex = StyleField()
   var parseDecorationHex: ((String, CGFloat) -> DecorationColor?)?
-  private weak var changedColor: StyleField?
+  private weak var changedColor: StyleField? {
+    didSet { if changedColor == nil && oldValue != nil { clearDecorationPreview() } }
+  }
   private var queuedPaint: DecorationColor?
   private var shownColor: DecorationColor? {
     if let style = (styleRange ?? selectedText)?.caseStyle { return style.decorationColor }
@@ -757,50 +759,59 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let lengthFields = [StyleField(), StyleField()]
   var evaluateNumber: ((String, Double, Double, Double?, Int, NSEvent.ModifierFlags) -> Double?)?
   private var changedLength: NSTextField? {
-    didSet { if changedLength == nil { clearLengthPreview() } }
+    didSet { if changedLength == nil { clearDecorationPreview() } }
   }
-  private var lengthPicture: (id: String, picture: (NSImage, CGPoint)?)?
-  private var nextLength: (index: Int, value: Double)?
-  private var drawingLength = false
-  private var lengthGeneration = 0
-  private func clearLengthPreview() {
-    lengthGeneration &+= 1
-    nextLength = nil
-    if lengthPicture != nil { lengthPicture = nil; needsDisplay = true }
+  private var decorationPicture: (id: String, picture: (NSImage, CGPoint)?)?
+  private var nextDecorationPreview: (toggle: String, value: TypographyValue)?
+  private var drawingDecoration = false
+  private var decorationGeneration = 0
+  private func clearDecorationPreview() {
+    decorationGeneration &+= 1
+    nextDecorationPreview = nil
+    if decorationPicture != nil { decorationPicture = nil; needsDisplay = true }
   }
   private func previewLength(_ index: Int, _ number: Double) {
-    nextLength = (index, number)
-    drawLengthPreview()
+    nextDecorationPreview = (lengthKeys[index], .fixed(number))
+    drawDecorationPreview()
   }
-  private func drawLengthPreview() {
-    guard !drawingLength, !busy, !closed, nextLength != nil else { return }
-    drawingLength = true
+  private func previewPaint(_ field: StyleField, _ text: String) {
+    guard let color = shownColor, let paint = editedPaint(field, text, color), paint != color else {
+      clearDecorationPreview()
+      return
+    }
+    nextDecorationPreview = ("decorationColor", .color(paint))
+    drawDecorationPreview()
+  }
+  private func drawDecorationPreview() {
+    guard !drawingDecoration, !busy, !closed, nextDecorationPreview != nil else { return }
+    drawingDecoration = true
     Task { @MainActor [weak self] in
       guard let self else { return }
-      defer { self.drawingLength = false }
-      while let next = self.nextLength, !self.closed, !self.busy,
+      defer { self.drawingDecoration = false }
+      while let next = self.nextDecorationPreview, !self.closed, !self.busy,
             let engine = self.engine, let state = self.state, let id = state.textTarget {
-        self.nextLength = nil
-        let generation = self.lengthGeneration
+        self.nextDecorationPreview = nil
+        let generation = self.decorationGeneration
         let range = self.styleRange
-        let preview: [String: Any] = ["toggle": self.lengthKeys[next.index], "input": next.value, "layer": range == nil]
+        let preview: [String: Any] = ["toggle": next.toggle, "input": next.value.input, "layer": range == nil]
+        let key = next.toggle == "decorationColor" ? "colorPreview" : "lengthPreview"
         var request: [String: Any] = ["op": "draftText", "id": id, "revision": state.revision,
-          "visit": state.visit, "start": range?.start ?? 0, "end": range?.end ?? 0, "lengthPreview": preview]
+          "visit": state.visit, "start": range?.start ?? 0, "end": range?.end ?? 0, key: preview]
         if let range { request["text"] = range.text }
         struct Draft: Decodable { let images: [Raster] }
         do {
           let draft: Draft = try await engine.request(request)
-          guard generation == self.lengthGeneration, self.nextLength == nil, !self.closed, !self.busy,
+          guard generation == self.decorationGeneration, self.nextDecorationPreview == nil, !self.closed, !self.busy,
                 self.engine === engine, self.state?.revision == state.revision, self.state?.textTarget == id else { continue }
           var picture: (NSImage, CGPoint)?
           if let image = draft.images.first {
-            guard let pixels = NSImage(data: image.data) else { throw Failure("Invalid underline preview") }
+            guard let pixels = NSImage(data: image.data) else { throw Failure("Invalid decoration preview") }
             picture = (pixels, CGPoint(x: image.dx, y: image.dy))
           }
-          self.lengthPicture = (id, picture)
+          self.decorationPicture = (id, picture)
           self.needsDisplay = true
         } catch {
-          if generation == self.lengthGeneration, self.nextLength == nil, !self.closed { self.showNotice(error.localizedDescription) }
+          if generation == self.decorationGeneration, self.nextDecorationPreview == nil, !self.closed { self.showNotice(error.localizedDescription) }
         }
       }
     }
@@ -1503,6 +1514,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         editor.string = String(value)
         editor.selectAll(nil)
         self.changedColor = self.channels[i]
+        self.previewPaint(self.channels[i], editor.string)
       }
       channel.cell = cell
     }
@@ -2560,11 +2572,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
     if let paint = field as? StyleField, paint === colorHex || channels.contains(paint) {
       changedColor = paint
-      if paint !== colorHex { return }
-      if let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText(), editor.string.utf16.count > 6 {
+      guard let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText() else { return }
+      if paint === colorHex && editor.string.utf16.count > 6 {
         editor.string = String(decoding: editor.string.utf16.prefix(6), as: UTF16.self)
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
       }
+      previewPaint(paint, editor.string)
       return
     }
     if let i = lengthFields.firstIndex(where: { $0 === field }) {
@@ -2685,7 +2698,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !closed {
         if let state { publishHistory(state) }
         inspect()
-        drawLengthPreview()
+        drawDecorationPreview()
         followUp?()
         openDrops(after: failure)
       }
@@ -3447,7 +3460,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var markedPreview: LabelPreview?
   private var markedPicture: (NSImage, CGPoint)?
   private func picture(_ id: String) -> (NSImage, CGPoint)? {
-    if let lengthPicture, lengthPicture.id == id { return lengthPicture.picture }
+    if let decorationPicture, decorationPicture.id == id { return decorationPicture.picture }
     return markedPreview?.id == id ? markedPicture : pictures[id]
   }
   private func discardPreview() {
@@ -5015,7 +5028,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if endingZoom { flushWheel() }
   }
   func dispose() {
-    clearLengthPreview()
+    clearDecorationPreview()
     clearSelectedText()
     removeCaretObservers()
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)

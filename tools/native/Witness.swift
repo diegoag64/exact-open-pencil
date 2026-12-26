@@ -1654,14 +1654,14 @@ extension Board {
             editor.insertText("12", replacementRange: editor.selectedRange())
             editor.selectAll(nil)
             editor.insertText("18", replacementRange: editor.selectedRange())
-            for _ in 0..<150 where drawingLength || nextLength != nil {
+            for _ in 0..<150 where drawingDecoration || nextDecorationPreview != nil {
               try await Task.sleep(for: .milliseconds(10))
             }
-            guard lengthPicture?.id == id, let preview = picture(id)?.0.tiffRepresentation, preview != original,
+            guard decorationPicture?.id == id, let preview = picture(id)?.0.tiffRepresentation, preview != original,
                   pictures[id]?.0.tiffRepresentation == original, state?.revision == 33,
                   (styleRange != nil) == range else { throw Failure("Length draft pixels range=\(range)") }
             editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
-            guard lengthPicture == nil, picture(id)?.0.tiffRepresentation == original,
+            guard decorationPicture == nil, picture(id)?.0.tiffRepresentation == original,
                   state?.revision == 33 else { throw Failure("Cancel thickness draft") }
           }
           try await previewThickness(true)
@@ -1670,7 +1670,7 @@ extension Board {
           try await previewThickness(false)
           try typeLength(0, "15")
           try await check(34, "TITLE", 3)
-          guard state?.textDecorationThickness == 15, lengthPicture == nil else { throw Failure("Preview commit") }
+          guard state?.textDecorationThickness == 15, decorationPicture == nil else { throw Failure("Preview commit") }
           history("undo")
           try await check(35, "TITLE", 3)
           guard state?.textDecorationThickness == 10.45 else { throw Failure("Undo preview commit") }
@@ -1834,6 +1834,33 @@ extension Board {
           try await check(52, "TITLE", 3)
           guard abs((state?.decorationColor?.a ?? 0) - 0.359) < 0.00001 else { throw Failure("Alpha steps") }
           print("native decoration channels passed")
+          @MainActor func previewPaintField(_ field: NSTextField, _ range: Bool) async throws {
+            let original = pictures[id]?.0.tiffRepresentation
+            field.selectText(nil)
+            guard let editor = field.currentEditor() as? NSTextView, original != nil
+              else { throw Failure("Preview focus") }
+            editor.insertText("33", replacementRange: editor.selectedRange())
+            editor.selectAll(nil)
+            editor.insertText(range ? "255" : "00FF00", replacementRange: editor.selectedRange())
+            for _ in 0..<150 where drawingDecoration || nextDecorationPreview != nil {
+              try await Task.sleep(for: .milliseconds(10))
+            }
+            guard decorationPicture?.id == id, let preview = picture(id)?.0.tiffRepresentation, preview != original,
+                  pictures[id]?.0.tiffRepresentation == original, state?.revision == 52,
+                  (styleRange != nil) == range else { throw Failure("Paint draft pixels range=\(range)") }
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            guard decorationPicture == nil, picture(id)?.0.tiffRepresentation == original,
+                  state?.revision == 52 else { throw Failure("Cancel paint draft") }
+          }
+          try await previewPaintField(colorHex, false)
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(52, 2, "TITLE")
+          if channels[1].isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+          try await previewPaintField(channels[1], true)
+          try await checkRange(52, 2, "TITLE")
+          print("native decoration draft pixels passed")
           return
         }
         if trial == "small-caps-menu" {
