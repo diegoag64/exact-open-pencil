@@ -96,19 +96,23 @@ function checkNode(node) {
 }
 
 function occupiedPagePositions(nodes, pageId) {
-  const byId = new Map(nodes.filter(node => node.id !== pageId && (node.pageId == null || node.pageId === pageId))
-    .map(node => [node.id, node]));
+  const byId = new Map(nodes.filter(node => node.id !== pageId).map(node => [node.id, node]));
   const occupied = new Set();
   for (const node of byId.values()) {
-    let { x, y } = node;
+    let { x, y, pageId: ownerPage } = node;
     const seen = new Set([node.id]);
-    let parent = byId.get(node.parentId);
+    let root = node;
+    let parent = byId.get(root.parentId);
     while (parent && !seen.has(parent.id)) {
       seen.add(parent.id);
       x += parent.x;
       y += parent.y;
-      parent = byId.get(parent.parentId);
+      ownerPage ??= parent.pageId;
+      root = parent;
+      parent = byId.get(root.parentId);
     }
+    if (ownerPage != null ? ownerPage !== pageId :
+      pageId != null && root.parentId != null && root.parentId !== pageId) continue;
     if (!parent && Number.isFinite(x) && Number.isFinite(y)) occupied.add(JSON.stringify([x, y]));
   }
   return occupied;

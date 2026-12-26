@@ -671,6 +671,30 @@ test("regular same-page paste offsets a detached child from its original page co
   controller.dispose();
 });
 
+test("cut and paste back ignores coincident nested layers on other pages", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "page-1";
+  const cases = [
+    [node("other-frame", 0, 0, { pageId: "page-2", parentId: "page-2" }), 3, 5],
+    [node("other-frame", 40, 60, { parentId: "page-2" }), -37, -55],
+  ];
+  for (const [frame, x, y] of cases) {
+    const doc = workspaceDocument("source", [
+      node("original", x, y, { pageId, parentId: pageId }),
+      frame,
+      node("other-child", x, y, { parentId: frame.id }),
+    ], controller);
+    await controller.cut({ doc, pageId, selectionIds: ["original"] });
+    const { inserted: [pasted] } = await controller.paste({ doc, pageId, clipboardData: clipboard });
+    assert.deepEqual([pasted.parentId, pasted.x, pasted.y], [pageId, x, y]);
+  }
+  controller.dispose();
+});
+
 test("workspace paste distinguishes two documents with the same page ID", async () => {
   let clipboard;
   class Clipboard extends BrowserTransferProvider {
