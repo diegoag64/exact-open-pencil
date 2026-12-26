@@ -23,6 +23,10 @@ const panelChoices = new Map([
   ["decorationSkipInk", [true, false]],
 ]);
 const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlineOffset", -1000]]);
+export function validUnderlineLength(toggle, value) {
+  return underlineLengths.has(toggle) && (value === null || (Number.isFinite(value) &&
+    value >= underlineLengths.get(toggle) && Number.isFinite(Math.fround(value))));
+}
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
@@ -316,8 +320,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           if (panelChoices.has(toggle) || underlineLengths.has(toggle)) {
             const value = intent.input;
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
-              : value === null || (Number.isFinite(value) && value >= underlineLengths.get(toggle) &&
-                Number.isFinite(Math.fround(value)));
+              : validUnderlineLength(toggle, value);
             return valid &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
               textRange(node.text, start, end) ? null : "invalid";

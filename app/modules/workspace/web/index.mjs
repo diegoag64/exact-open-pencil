@@ -1104,12 +1104,16 @@ class Workspace {
       field.onfocus = () => {
         const style = this.textSelection?.caseStyle ?? this.state;
         const current = field.lengthValue ?? Math.round(style.automaticUnderline[i ? "offset" : "thickness"] * 100) / 100;
-        this.lengthDraft = { field, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        this.lengthDraft = { field, key, current, id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.value = String(current);
         field.select();
       };
       field.oninput = () => {
-        if (this.lengthDraft?.field === field) this.lengthDraft.changed = true;
+        const draft = this.lengthDraft;
+        if (draft?.field !== field) return;
+        draft.changed = true;
+        if (/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i.test(field.value))
+          this.previewLength(draft, normalizeNumberValue(Math.max(min, Number(field.value))));
       };
       field.onkeydown = event => {
         const draft = this.lengthDraft;
@@ -1121,6 +1125,7 @@ class Workspace {
           field.value = String(stepNumberValue(parsed.ok ? parsed.value : draft.current,
             event.key === "ArrowUp" ? 1 : -1, 0.5, event, min));
           draft.changed = true;
+          this.previewLength(draft, Number(field.value));
         } else if (event.key === "Escape" || event.key === "Enter") {
           event.preventDefault();
           event.stopPropagation();
@@ -1135,6 +1140,8 @@ class Workspace {
         const draft = this.lengthDraft;
         if (draft?.field === field) {
           this.lengthDraft = null;
+          draft.raster?.bitmap.close();
+          if (draft.ready && !this.closed) this.paint();
           const parsed = evaluateNumberExpression(field.value, draft);
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
@@ -1960,6 +1967,39 @@ class Workspace {
       if (!this.closed && this.active === point.tab) this.command(...point.command);
     });
   }
+  async previewLength(draft, value) {
+    if (!Number.isFinite(Math.fround(value))) return;
+    draft.next = value;
+    if (draft.drawing || this.busy) return;
+    const { label, id, tab, key } = draft;
+    const worker = this.worker;
+    const current = () => !this.closed && this.lengthDraft === draft && this.active === tab &&
+      this.state?.textTarget === id && this.textSelection === label && !this.busy;
+    draft.drawing = true;
+    try {
+      while (current() && draft.next !== undefined) {
+        const input = draft.next;
+        delete draft.next;
+        const text = label?.input.value;
+        const result = await this.ask(worker, { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
+          text, changes: label && labelChanges(label, text), start: label?.input.selectionStart ?? 0,
+          end: label?.input.selectionEnd ?? 0, lengthPreview: { toggle: key, input, layer: !label } });
+        if (!current() || draft.next !== undefined) continue;
+        const raster = (await this.decode(result, true)).get(id);
+        if (!current() || draft.next !== undefined) {
+          raster?.bitmap.close();
+          continue;
+        }
+        draft.raster?.bitmap.close();
+        Object.assign(draft, { ready: true, raster });
+        this.paint();
+      }
+    } catch (error) {
+      if (current()) this.notice(error.message, true);
+    } finally {
+      draft.drawing = false;
+    }
+  }
   async previewLabel(selection) {
     const { input, id } = selection;
     selection.next = { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
@@ -1985,10 +2025,7 @@ class Workspace {
         try {
           // Only one response handler owns the worker. A commit can follow
           // the reply immediately, without waiting for bitmap decoding.
-          const reply = this.ask(worker, request);
-          worker.draftReply = reply.catch(() => {});
-          let result;
-          try { result = await reply; } finally { delete worker.draftReply; }
+          const result = await this.ask(worker, request);
           if (point) {
             if (this.textSelection !== selection || selection.point !== point) continue;
             if (selection.preedit) return;
@@ -2278,6 +2315,7 @@ class Workspace {
       this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
+      if (this.lengthDraft?.next !== undefined) this.previewLength(this.lengthDraft, this.lengthDraft.next);
     }
     if (retained && this.textSelection === retained && !this.closed) {
       // Even a failed file write can follow a committed document edit.
@@ -2990,7 +3028,15 @@ class Workspace {
     port.close();
   }
   ask(worker, message) {
-    if (worker.draftReply) return worker.draftReply.then(() => this.ask(worker, message));
+    // Text and underline previews can overlap. Keep one reply handler
+    // per worker and let a failed preview release the next request.
+    const send = () => this.sendRequest(worker, message);
+    const reply = worker.draftReply ? worker.draftReply.then(send) : send();
+    const tail = worker.draftReply = reply.catch(() => {});
+    tail.then(() => { if (worker.draftReply === tail) delete worker.draftReply; });
+    return reply;
+  }
+  sendRequest(worker, message) {
     // A save shows no new pictures, so fonts that arrived since the last request wait.
     if (!["save", "ack"].includes(message.op))
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
@@ -3879,7 +3925,8 @@ class Workspace {
     if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
       outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide,
-        this.textSelection?.canvas === canvas ? this.textSelection : null);
+        this.lengthDraft?.ready && this.lengthDraft.tab === this.active && this.lengthDraft.id === this.state.textTarget &&
+          canvas === this.activeCanvas() ? this.lengthDraft : this.textSelection?.canvas === canvas ? this.textSelection : null);
     }
     pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
@@ -5461,6 +5508,8 @@ class Workspace {
     tab.images.clear();
   }
   destroy() {
+    this.lengthDraft?.raster?.bitmap.close();
+    this.lengthDraft = null;
     this.clearTextSelection(false);
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
