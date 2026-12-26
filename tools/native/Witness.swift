@@ -541,6 +541,9 @@ extension Board {
                   state?.revision == revision else { throw Failure("Delete revision \(revision) got \(selectedText?.text ?? "-")") }
           }
           key(36)
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: true, keyCode: 36)!)
           key(123)
           key(51)
           try await check("1️⃣ Step", 0, 0)
@@ -563,6 +566,13 @@ extension Board {
           key(123, .shift)
           key(117)
           try await check("", 0, 7)
+          key(36, .option)
+          key(36, .control)
+          key(36, .command)
+          try await check("\n\n\n", 3, 10)
+          pasteLabel("Press #️⃣")
+          key(51, .option)
+          try await check("\n\n\nPress ", 9, 12)
           print("native label deletion passed")
           return
         }

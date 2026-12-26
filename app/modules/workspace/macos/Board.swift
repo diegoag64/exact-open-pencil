@@ -2518,6 +2518,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
        !busy, !hand, zoomKey == nil, let engine {
       guard !event.isARepeat, selectedText == nil else { return true }
       clearHover()
+      openingReturn = event.keyCode
       requestLabelSelection(id, engine: engine)
       return true
     }
@@ -2558,7 +2559,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     super.flagsChanged(with: event)
   }
 
+  private var openingReturn: UInt16?
   override func keyUp(with event: NSEvent) {
+    if openingReturn == event.keyCode { openingReturn = nil }
     if zoomKey == event.keyCode { zoomKey = nil; return }
     if event.keyCode == 49 && hand { hand = false; return }
     super.keyUp(with: event)
@@ -2663,7 +2666,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let flags = event.modifierFlags
     switch event.keyCode {
     case 36, 76:
-      guard flags.isDisjoint(with: [.command, .control, .option]) else { return false }
+      if event.isARepeat, openingReturn == event.keyCode { return true }
+      openingReturn = nil
       requestLabelSelection(id, engine: engine, edit: .replace("\n"))
     case 51, 117:
       let forward = event.keyCode == 117

@@ -17190,6 +17190,11 @@ async function replaceLabel(browser, engine, preview = false) {
           const backward = await step("backward", text.length);
           const forward = await step("forward", 0);
           const range = await step("backward", 0, text.length);
+          const partial = await step("backward", 1, 4);
+          const reversed = await step("forward", 4, 1);
+          if (partial.offset !== 0 || partial.anchor !== text.length ||
+              reversed.offset !== text.length || reversed.anchor !== 0)
+            throw Error("Deletion left part of a grapheme at a selection edge");
           if (backward.offset !== 3 || backward.anchor !== text.length || forward.offset !== 2 || forward.anchor !== 0 ||
               range.offset !== 0 || range.anchor !== text.length) throw Error("Logical deletion split a cluster or moved a range");
           const kept = await step("retain", emoji.offset, emoji.anchor);

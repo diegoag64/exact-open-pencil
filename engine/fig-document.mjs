@@ -928,6 +928,17 @@ function moveText(editor, text, position, allowRange = false) {
       if ((motion === "forward") === (editor.state.textDirection === "RTL")) editor.moveLeft(true);
       else editor.moveRight(true);
     }
+    // Word boundaries can lie inside a keycap. Deletion must cover the
+    // complete grapheme at either edge, including backward selections.
+    const a = editor.state.selectionAnchor, b = editor.caretIndex;
+    if (a !== b) {
+      const segments = new Intl.Segmenter("und", { granularity: "grapheme" }).segment(text);
+      const first = segments.containing(Math.min(a, b));
+      const last = segments.containing(Math.max(a, b) - 1);
+      const end = last.index + last.segment.length;
+      editor.state.selectionAnchor = a < b ? first.index : end;
+      editor.state.cursor = a < b ? end : first.index;
+    }
     return;
   }
   switch (motion) {
