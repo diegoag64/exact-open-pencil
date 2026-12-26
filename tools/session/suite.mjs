@@ -386,6 +386,37 @@ test("matching font metrics do not erase different bindings or links", () => {
   }
 });
 
+test("underline style and skip ink edit independent fields", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A😀g", textAutoResize: "NONE", textDecoration: "UNDERLINE",
+    styleRuns: [{ start: 1, length: 2, style: { italic: true } }],
+  });
+  const doc = bindDocument("underline", graph), writer = doc.attach("writer");
+  const style = "decorationStyle", skip = "decorationSkipInk";
+  const command = (toggle, input, start = 1, end = 3, layer) =>
+    ({ kind: "formatText", id: node.id, toggle, input, start, end, layer });
+  for (const bad of [command(style, "DASHED"), command(skip, 0), command(skip, "false"),
+    command(style, "SOLID", 2, 3), command(skip, true, 1, 3, true)]) reject(writer, bad, "invalid");
+  const selected = () => getStyleAt(node.styleRuns, 1);
+  send(writer, command(style, "WAVY"));
+  send(writer, command(skip, false));
+  equal(send(writer, command(skip, false)).revision, 2);
+  equal(selected(), { italic: true, textDecorationStyle: "WAVY", textDecorationSkipInk: false });
+  send(writer, command(style, "DOTTED", 3, 3));
+  equal([node.textDecorationStyle, selected().textDecorationStyle], ["DOTTED", "WAVY"]);
+  send(writer, command(style, "SOLID", 0, 0, true));
+  equal(selected(), { italic: true, textDecorationSkipInk: false });
+  send(writer, command(skip, false, 0, 0, true));
+  equal([node.textDecoration, node.textDecorationSkipInk, selected()], ["UNDERLINE", false, { italic: true }]);
+  for (let i = 0; i < 4; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal([node.textDecorationStyle, node.textDecorationSkipInk, selected()], ["SOLID", true, { italic: true }]);
+  send(writer, redo);
+  equal(selected().textDecorationStyle, "WAVY");
+  doc.close();
+});
+
 test("decoration controls follow the first shown character across mixed runs", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, {
@@ -1340,6 +1371,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 38) throw Error("incomplete session suite");
+if (passed.length !== 39) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

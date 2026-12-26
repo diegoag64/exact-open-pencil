@@ -16,6 +16,12 @@ const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
+const panelChoices = new Map([
+  ["case", ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]],
+  ["decoration", ["UNDERLINE", "STRIKETHROUGH"]],
+  ["decorationStyle", ["SOLID", "DOTTED", "WAVY"]],
+  ["decorationSkipInk", [true, false]],
+]);
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
 
@@ -32,7 +38,7 @@ function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
-  if (toggle === "case" || toggle === "decoration") {
+  if (panelChoices.has(toggle)) {
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
@@ -40,7 +46,9 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
       const offset = start === end ? 0 : start;
       const [style] = characterStyles(node, offset, offset + 1);
       patch = { textDecoration: style.textDecoration === input ? "NONE" : input };
-    } else patch = { textCase: input };
+    } else if (toggle === "decorationStyle") patch = { textDecorationStyle: input };
+    else if (toggle === "decorationSkipInk") patch = { textDecorationSkipInk: input };
+    else patch = { textCase: input };
     // An inspector change on a closed layer clears overrides for that field.
     // During editing a caret changes the base, leaving ranges intact.
     const changes = start === end
@@ -303,10 +311,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
-          if (toggle === "case" || toggle === "decoration") {
-            const choices = toggle === "case" ? ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
-              : ["UNDERLINE", "STRIKETHROUGH"];
-            return choices.includes(intent.input) &&
+          if (panelChoices.has(toggle)) {
+            return panelChoices.get(toggle).includes(intent.input) &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
               textRange(node.text, start, end) ? null : "invalid";
           }
@@ -486,6 +492,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "formatText": {
         let title = "Toggle " + intent.toggle;
         if (intent.toggle === "decoration") title = "Toggle " + intent.input.toLowerCase();
+        if (intent.toggle === "decorationStyle") title = "Change underline style";
+        if (intent.toggle === "decorationSkipInk") title = "Change underline skip ink";
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";
         editor.updateNodeWithUndo(id, content, title);

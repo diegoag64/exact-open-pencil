@@ -160,8 +160,12 @@ const compositeModes = new Set([
   "HUE", "SATURATION", "COLOR", "LUMINOSITY", "LINEAR_DODGE", "LINEAR_BURN",
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
+const textRasterFields = [
+  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase",
+  "textDecorationStyle", "textDecorationSkipInk",
+];
 const rasterFields = new Set([
-  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase", "derivedTextGlyphs", "derivedTextHeight",
+  ...textRasterFields, "derivedTextGlyphs", "derivedTextHeight",
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "layoutMode", "itemReverseZIndex", "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
@@ -1401,7 +1405,7 @@ export async function dispatch(message, rasterizer) {
   const release = rasterizer?.effectInput && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
     if (node?.type === "TEXT" && shaderEffectChain(node) &&
-        ["text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase"].some(key => key in changes))
+        textRasterFields.some(key => key in changes))
       redraw.add(node.parentId);
   });
   try {
