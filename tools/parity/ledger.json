@@ -477,10 +477,9 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::settling waits for a frame whose drawing has started",
       "owner": "0205",
-      "expected": "Web page navigation stays busy on the old page while the Wave reply is held and then shows the stored reply on the destination",
-      "evidence": "evidence/0205.md#wait-for-a-wave-already-drawing",
-      "target": "python3 tools/file.py --paint",
-      "result": "matched"
+      "expected": "settling waits for a frame whose drawing has started",
+      "target": null,
+      "result": "unmeasured"
     },
     {
       "id": "paint.shader.upright-input",
@@ -495,6 +494,16 @@
     },
     {
       "id": "paint.shader.content-redraw",
+      "host": "web",
+      "mode": "browser",
+      "selector": "packages/core/tests/editor/shaders/effects.test.ts::draws again when the layer’s content changes, not when it moves",
+      "owner": "0205",
+      "expected": "draws again when the layer’s content changes, not when it moves",
+      "target": null,
+      "result": "unmeasured"
+    },
+    {
+      "id": "paint.shader.content-redraw-return",
       "host": "web",
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::draws again when the layer’s content changes, not when it moves",
