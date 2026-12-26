@@ -213,6 +213,89 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "authoring-rectangle" {
+          newDesign()
+          try await settle()
+          insert()
+          try await settle()
+          guard let before = state, let first = before.rows.first, let window,
+                window.makeFirstResponder(self) else { throw Failure("Rectangle fixture") }
+          @MainActor func key(_ code: UInt16, _ text: String) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+              charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+            let point = singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+              clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          key(15, "r")
+          pointer(.leftMouseDown, 245, 166)
+          pointer(.leftMouseDragged, 180, 120)
+          guard state?.revision == before.revision else { throw Failure("Rectangle draft committed") }
+          pointer(.leftMouseUp, 180, 120)
+          try await settle()
+          guard let created = state, let row = created.rows.last, row.id != first.id,
+                created.rows.map(\.id) == [first.id, row.id], created.page == before.page,
+                created.selection == [row.id], created.revision == before.revision + 1,
+                created.undo == "Create rectangle" else { throw Failure("R drag did not create one rectangle") }
+          @MainActor func check(_ x: CGFloat, _ revision: Int) throws {
+            guard let state, let selected = state.selected, selected.id == row.id,
+                  state.rows.map(\.id) == created.rows.map(\.id), state.revision == revision,
+                  zip([selected.x, selected.y, selected.width, selected.height], [x, 120, 65, 46])
+                    .allSatisfy({ abs($0.0 - $0.1) <= 0.01 }) else { throw Failure("Rectangle bounds or history") }
+          }
+          try check(180, 2)
+          history("undo")
+          try await settle()
+          guard state?.rows.map(\.id) == [first.id], state?.redo == "Create rectangle"
+            else { throw Failure("Rectangle creation undo") }
+          history("redo")
+          try await settle()
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          try check(180, 4)
+          pointer(.leftMouseDown, 210, 140)
+          pointer(.leftMouseDragged, 234, 140)
+          pointer(.leftMouseUp, 234, 140)
+          try await settle()
+          try check(204, 5)
+          guard state?.undo == "Move" else { throw Failure("Canvas move history") }
+          history("undo")
+          try await settle()
+          try check(180, 6)
+          history("redo")
+          try await settle()
+          try check(204, 7)
+          history("undo")
+          try await settle()
+          try check(180, 8)
+          try type("204", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          try check(204, 9)
+          guard state?.undo == "Move" else { throw Failure("Properties move history") }
+          history("undo")
+          try await settle()
+          try check(180, 10)
+          history("redo")
+          try await settle()
+          try check(204, 11)
+          key(15, "r")
+          pointer(.leftMouseDown, 300, 200)
+          pointer(.leftMouseDragged, 350, 220)
+          key(53, "\u{1b}")
+          pointer(.leftMouseUp, 350, 220)
+          try await settle()
+          try check(204, 11)
+          print("Passed background rectangle authoring")
+          return
+        }
         if trial == "revision-panel" {
           let original = filename
           for code in ["fr", "de", "ja", "en"] {

@@ -2652,6 +2652,13 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
+def verify_authoring(product, folder):
+    (folder / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    result = launch(product, folder, "authoring-rectangle", "wait:9000", "light")
+    assert "Passed background rectangle authoring" in result, result
+
+
 def verify(product, folder, bun):
     verify_welcome_language(product, folder)
     original = folder / "gold-preview.fig"
@@ -2886,6 +2893,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
+    mode.add_argument("--authoring", action="store_true", help="run only the background rectangle drawing test")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -2901,7 +2909,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint:
+        if args.viewport or args.paint or args.authoring:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out)
         if not out:
@@ -2909,6 +2917,8 @@ if __name__ == "__main__":
             print("Capture", folder, flush=True)
             if args.paint:
                 verify_paint(product, folder)
+            elif args.authoring:
+                verify_authoring(product, folder)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)

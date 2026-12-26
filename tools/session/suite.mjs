@@ -1483,6 +1483,29 @@ test("source parity, two views, independent file, cancel and one commit", () => 
   other.close();
 });
 
+test("create rectangle with drawn bounds as one history step", () => {
+  const doc = openDocument("draw", ids());
+  const view = doc.attach("canvas");
+  const sibling = send(view, create).created;
+  const before = view.snapshot();
+  const drawn = { ...create, name: "Rectangle", x: -24.5, y: 91.25, width: 57.5, height: 31.75 };
+  for (const dimensions of [{ width: 0 }, { height: -1 }, { width: Infinity }, { height: NaN }]) {
+    reject(view, { ...drawn, ...dimensions }, "invalid");
+    equal(view.snapshot(), before);
+  }
+  const id = send(view, drawn).created;
+  const after = view.snapshot();
+  const { kind, ...geometry } = drawn;
+  equal(after.rows, [...before.rows, { id, parentId: before.page, ...geometry, opacity: 1 }]);
+  equal(after.selection, [id]);
+  equal(after.revision, before.revision + 1);
+  send(view, undo);
+  equal(view.snapshot().rows.map(row => row.id), [sibling]);
+  send(view, redo);
+  equal(view.snapshot().rows, after.rows);
+  doc.close();
+});
+
 test("selection restoration, nested batches, redo branch and replay", () => {
   const doc = openDocument("A", ids());
   const a = doc.attach("a"),
@@ -2026,6 +2049,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 61) throw Error("incomplete session suite");
+if (passed.length !== 62) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

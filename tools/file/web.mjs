@@ -25918,6 +25918,177 @@ async function paintOverlap(browser, engine) {
   }
 }
 
+async function drawRectangle(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.rectangleProjection = data.result.rows;
+          });
+        }
+        postMessage(...args) {
+          if (window.rectangleRequests) window.rectangleRequests.push(args[0]);
+          super.postMessage(...args);
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const canvas = tab.getByLabel("Drawing");
+    const board = tab.locator("[data-page]");
+    const snapshot = async revision => {
+      await board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`)).waitFor();
+      return board.evaluate(el => ({ ...el.dataset }));
+    };
+    await snapshot(0);
+    await tab.getByTestId("insert").click();
+    const before = await snapshot(1);
+    const canvasBox = await canvas.boundingBox();
+    const pointer = ([x, y]) => tab.mouse.move(canvasBox.x + 32 + x, canvasBox.y + 40 + y);
+    const press = async (start, end) => {
+      await pointer(start);
+      await tab.mouse.down();
+      await pointer(end);
+    };
+    const actions = id => tab.getByTestId(id).click();
+    const xField = tab.getByRole("spinbutton", { name: "X", exact: true });
+    const yField = tab.getByRole("spinbutton", { name: "Y", exact: true });
+    const near = (actual, expected) => assert(Math.abs(actual - expected) <= 0.01,
+      `rectangle bound: expected ${expected}, got ${actual}`);
+    const geometry = async (x, y, width, height) => {
+      const row = await tab.evaluate(id => window.rectangleProjection?.find(row => row.id === id), created.selection);
+      assert.ok(row, "Rectangle missing from the page projection");
+      assert.equal(row.parentId, created.page);
+      for (const [key, expected] of Object.entries({ x, y, width, height })) near(row[key], expected);
+      near(Number(await xField.inputValue()), x);
+      near(Number(await yField.inputValue()), y);
+    };
+    await canvas.press("r");
+    await press([245, 166], [180, 120]);
+    assert.deepEqual(await snapshot(1), before);
+    await tab.mouse.up();
+    const created = await snapshot(2);
+    assert.notEqual(created.selection, before.selection);
+    assert.equal(created.page, before.page);
+    assert.equal(created.children, before.children + "," + created.selection);
+    assert.equal(created.undo, "Create rectangle");
+    await geometry(180, 120, 65, 46);
+    await assert.rejects(() => geometry(180, 120, 66, 46), /rectangle bound/);
+    console.log("Rectangle negative control caught incorrect width", engine);
+    await actions("undo");
+    assert.equal((await snapshot(3)).children, before.children);
+    await actions("redo");
+    assert.equal((await snapshot(4)).children, created.children);
+    const reselect = async id => {
+      await tab.locator(`[data-layer="${id}"]`).click();
+      await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+      const selected = await snapshot(4);
+      assert.equal(selected.undo, created.undo);
+      assert.equal(selected.children, created.children);
+    };
+    await reselect(before.selection);
+    await reselect(created.selection);
+    await press([210, 140], [234, 140]);
+    await tab.mouse.up();
+    const moved = await snapshot(5);
+    assert.equal(moved.undo, "Move");
+    assert.equal(moved.children, created.children);
+    await geometry(204, 120, 65, 46);
+    await actions("undo");
+    await snapshot(6);
+    await geometry(180, 120, 65, 46);
+    await actions("redo");
+    await snapshot(7);
+    await geometry(204, 120, 65, 46);
+    await actions("undo");
+    await snapshot(8);
+    await xField.fill("204");
+    await xField.press("Enter");
+    const typed = await snapshot(9);
+    assert.deepEqual([typed.children, typed.selection, typed.undo], [moved.children, moved.selection, moved.undo]);
+    await geometry(204, 120, 65, 46);
+    await actions("undo");
+    await snapshot(10);
+    await geometry(180, 120, 65, 46);
+    await actions("redo");
+    const settled = await snapshot(11);
+    await geometry(204, 120, 65, 46);
+    for (const [end, cancel] of [[[350, 220], true], [[300, 220], false]]) {
+      await canvas.press("r");
+      await press([300, 200], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(11), settled);
+    }
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-rectangle.png" });
+    if (engine === "chromium") {
+      const session = await tab.context().newCDPSession(tab);
+      try {
+        await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+        const point = (x, y, id) => ({ x: canvasBox.x + x, y: canvasBox.y + y, id });
+        const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+        const node = await canvas.elementHandle();
+        const initial = await canvas.evaluate(c => c.toDataURL());
+        await canvas.press("r");
+        await touch("touchStart", [point(200, 240, 1)]);
+        await touch("touchMove", [point(240, 270, 1)]);
+        await tab.waitForFunction(([c, image]) => c.toDataURL() !== image, [node, initial]);
+        await touch("touchStart", [point(240, 270, 1), point(340, 270, 2)]);
+        await touch("touchMove", [point(240, 270, 1), point(440, 270, 2)]);
+        await tab.waitForFunction(c => c.getContext("2d").getTransform().a === 2, node, { timeout: 5000 });
+        await touch("touchCancel", []);
+        assert.deepEqual(await snapshot(11), settled);
+        console.log("Rectangle touch draft yields to pinch without a graph edit");
+      } finally {
+        await session.detach();
+      }
+    }
+    await actions("view-menu");
+    await tab.getByRole("menuitem", { name: "Split right", exact: true }).click();
+    const left = tab.getByLabel("Left view", { exact: true });
+    const right = tab.getByLabel("Right view", { exact: true });
+    const rightActive = tab.getByRole("button", { name: "Activate right view", exact: true });
+    await rightActive.and(tab.locator('[aria-pressed="true"]')).waitFor();
+    const split = await snapshot(11);
+    const dragIn = async (pane, x, y, dx) => {
+      const point = await pane.evaluate((c, [x, y]) => {
+        const rect = c.getBoundingClientRect(), transform = c.getContext("2d").getTransform();
+        return { x: rect.x + (transform.a * x + transform.e) * rect.width / c.width,
+          y: rect.y + (transform.d * y + transform.f) * rect.height / c.height };
+      }, [x, y]);
+      await tab.mouse.move(point.x, point.y);
+      await tab.mouse.down();
+      await tab.mouse.move(point.x + dx, point.y);
+      await tab.mouse.up();
+    };
+    await right.press("r");
+    await tab.evaluate(() => { window.rectangleRequests = []; });
+    await dragIn(left, 220, 140, 24);
+    const requests = await tab.evaluate(() => {
+      const requests = window.rectangleRequests;
+      delete window.rectangleRequests;
+      return requests;
+    });
+    assert.deepEqual(requests, [], "An armed rectangle press on an inactive pane must not send an intent");
+    assert.deepEqual(await snapshot(11), split);
+    assert.equal(await rightActive.getAttribute("aria-pressed"), "true");
+    await dragIn(right, 220, 140, 24);
+    const afterCancel = await snapshot(12);
+    assert.equal(afterCancel.children, split.children);
+    assert.equal(afterCancel.undo, "Move");
+    console.log("Inactive pane drag cancels rectangle mode without editing", engine);
+    console.log("Passed rectangle authoring", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function viewportTests(browser, engine) {
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
@@ -27205,21 +27376,24 @@ async function wideZoom() {
 }
 
 const paintOnly = process.argv[6] === "--paint";
+const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
-if (paintOnly || preparePageOnly || process.argv[6] === "--viewport") {
+const viewportOnly = process.argv[6] === "--viewport";
+if (paintOnly || preparePageOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
         if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine);
+        else if (authoringOnly) await drawRectangle(client, engine);
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        console.log(preparePageOnly ? "Passed paint prepare-page" :
+        if (!authoringOnly) console.log(preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
-      if (!paintOnly && !preparePageOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
+      if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
       await wk.close();
     }
