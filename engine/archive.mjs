@@ -130,7 +130,9 @@ function lateOwners(graph, late) {
 // fields it does not model. Late instances also reflect component edits
 // already. Read the original layers with a temporary reader so Core can
 // diff fields and overrides without hiding legitimate derived changes.
-async function restoreBaselines(graph, original) {
+// Core can also rewrite untouched layers, such as siblings that need new
+// positions. `written` holds the whole records of its last draft.
+async function restoreBaselines(graph, original, written = []) {
   const baseline = archiveBaseline(graph);
   const late = baseline?.loadedAfterEdits;
   if (!late?.size) return false;
@@ -144,6 +146,7 @@ async function restoreBaselines(graph, original) {
     }
   }
   const owners = lateOwners(graph, late);
+  for (const id of written) if (late.has(id)) owners.add(id);
   if (owners.size) {
     const source = await parseFigFile(original, { populate: "first-page" });
     try {
@@ -154,13 +157,18 @@ async function restoreBaselines(graph, original) {
           const page = await pendingFigPageOfNode(source, id);
           if (page) populateFigPage(source, page);
         }
-        const instance = graph.getNode(id).type === "INSTANCE";
         if (!source.getNode(id)) {
-          if (instance) throw Error("Missing original FIG instance " + id);
+          // Slot content has its record on the internal canvas, but only
+          // the page that shows it builds the layer.
+          const shown = graph.closest(id, node => node.type === "CANVAS");
+          if (shown) populateFigPage(source, shown.id);
+        }
+        if (!source.getNode(id)) {
           // Core can still save the whole record.
           owners.delete(id);
           continue;
         }
+        const instance = source.getNode(id).type === "INSTANCE";
         const pending = [id];
         while (pending.length) {
           const key = pending.pop();
@@ -188,14 +196,15 @@ function previewBackground(graph) {
 
 // Core regenerates the preview and supplies default document metadata on edits.
 // Keep the opened document's values, including extension keys inside preview fields.
-async function saveDocument(graph, original, metadata, background) {
+async function saveDocument(graph, original, metadata, background, written) {
   await restoreBaselines(graph, original);
-  // Export itself can populate pages that use an edited component. Discard
-  // that draft if it marked more records and serialize the loaded graph.
+  // Export itself can populate pages that use an edited component, or write
+  // whole records for late layers. Discard that draft and serialize again.
   let result;
   do {
+    written.clear();
     result = await figFormat.writeDocument(graph);
-  } while (await restoreBaselines(graph, original));
+  } while (await restoreBaselines(graph, original, written));
   const bytes = result.data;
   if (!metadata || (bytes.length === original.length && bytes.every((b, i) => b === original[i])))
     return result;
@@ -221,12 +230,14 @@ async function saveDocument(graph, original, metadata, background) {
 // Core imports a layer hyperlink onto every character but exports links
 // only in textData. When rewriting those runs, retire the old fallback
 // or a removed link will cover the gaps again on the next import.
-function preserveLinkRemovals(graph) {
+// Report the whole records of each draft through `written`.
+function interceptPatches(graph, written) {
   const archive = figArchive(graph);
   if (!archive) return;
   registerFigArchive(graph, {
     ...archive,
     patch(patch, input) {
+      for (const record of patch.records) if (record.guid) written.add(guidToString(record.guid));
       const before = archiveBaseline(graph)?.before;
       for (const field of patch.fields ?? []) {
         if (!field.set.textData) continue;
@@ -262,7 +273,8 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
-  preserveLinkRemovals(graph);
+  const written = new Set();
+  interceptPatches(graph, written);
   // Like Core's resize tool, retire the original FIG box when its
   // center changes. All writers must compute the new transform pivot,
   // including whole records for pages loaded after the first edit.
@@ -297,7 +309,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
       if (!graph.getPages().some(page => page.id === id)) throw Error("Unknown FIG page");
       return populateFigPage(graph, id);
     },
-    save: () => saveDocument(graph, bytes, metadata, background),
+    save: () => saveDocument(graph, bytes, metadata, background, written),
     close: () => stopFigReaderWorker(graph),
   };
 }

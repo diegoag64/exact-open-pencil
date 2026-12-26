@@ -170,6 +170,44 @@ if (file.endsWith("material3.fig")) {
   assert(equal(firstWrite, (await component.save()).data), "component save drift");
   component.close();
 }
+if (file.endsWith("slots.fig")) {
+  // Loading page two before or after the first edit must save the same records.
+  const session = await import(new URL("./session.mjs", import.meta.resolve(process.env.ADAPTER)).href);
+  const records = async (late, edits) => {
+    const opened = await openArchive(bytes);
+    if (!late) opened.load(second.id);
+    const doc = session.bindDocument("slots", opened.graph);
+    const view = doc.attach("writer");
+    const apply = intent => {
+      const reply = view.apply(view.request(intent));
+      assert(!reply.reason, JSON.stringify([intent, reply.reason]));
+    };
+    apply({ kind: "move", id: opened.graph.getChildren(page.id)[0].id, x: 5, y: 5 });
+    apply({ kind: "page", id: second.id });
+    let data;
+    for (const edit of edits) {
+      if (edit === "save") data = (await opened.save()).data;
+      else apply(edit);
+    }
+    doc.close();
+    opened.close();
+    const { codec, message } = wire(data);
+    return new Map(message.records.map(r => [r.id, codec.decodeNodeChange(r.value)]));
+  };
+  const move = id => ({ kind: "move", id, x: 7, y: 9 });
+  for (const edits of [
+    // An instance with slot content, which Figma stores on the internal canvas.
+    [move("14:82"), "save", { kind: "delete", id: "14:82" }, { kind: "undo" }, "save"],
+    // An edited set also writes its variants.
+    [move("14:34"), "save"],
+    [move("14:23"), "save", { kind: "delete", id: "14:23" }, { kind: "undo" }, "save"],
+    [{ kind: "delete", id: "14:23" }, "save"],
+  ]) {
+    const [early, late] = [await records(false, edits), await records(true, edits)];
+    assert.deepEqual([...late.keys()], [...early.keys()]);
+    for (const [id, record] of early) assert.deepEqual(late.get(id), record, id + JSON.stringify(edits));
+  }
+}
 if (file.endsWith("circle-text.fig")) {
   const red = { r: 1, g: 0, b: 0, a: 1 };
   setPageBackgrounds(graph, page, [

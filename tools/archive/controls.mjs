@@ -242,6 +242,9 @@ for (const late of [true, false]) {
   source.createNode("RECTANGLE", later.id, { name: "Deleted" });
   source.createNode("RECTANGLE", later.id, { name: "Untouched" });
   source.createNode("FRAME", later.id, { name: "Folder", width: 200, height: 200 });
+  const pile = source.createNode("FRAME", later.id, { name: "Pile", width: 200, height: 200 });
+  source.createNode("RECTANGLE", pile.id, { name: "Bottom" });
+  source.createNode("RECTANGLE", pile.id, { name: "Top" });
   const card = source.createNode("COMPONENT", later.id, { name: "Card" });
   source.createNode("TEXT", card.id, { name: "Label", text: "Before" });
   source.updateNode(source.createInstance(card.id, later.id).id, { name: "Use" });
@@ -278,6 +281,9 @@ for (const late of [true, false]) {
     graph.updateNode(named("Resized").id, { width: 64 });
     graph.reparentNode(moved.id, folder.id);
     graph.deleteNode(named("Deleted").id);
+    // Core gives the untouched sibling a new position too.
+    const pile = named("Pile");
+    graph.insertChildAt(graph.getChildren(pile.id)[1].id, pile.id, 0);
     graph.updateNode(use.id, { x: 33 });
     const own = graph.getChildren(use.id)[0].id;
     graph.updateNode(own, { text: "Own" });
@@ -296,6 +302,7 @@ for (const late of [true, false]) {
     assert.equal(read("Resized").width, 80);
     assert.equal(read("Moved").parentId, read("Folder").id);
     assert.equal(read("Deleted"), undefined);
+    assert.deepEqual(copy.graph.getChildren(read("Pile").id).map(n => n.name), ["Top", "Bottom"]);
     assert.equal(read("Use").x, 33);
     assert.equal(copy.graph.getChildren(read("Use").id)[0].text, "Own");
     assert.deepEqual(read("Linked").styleRuns.filter(r => r.style.hyperlink).map(r => [r.start, r.length]), [[3, 4]]);
