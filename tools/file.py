@@ -377,8 +377,8 @@ def verify_aurora_photo(capture):
 
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
-           cancellation=False, effect_undo=False, split_effects=False, authoring=False):
-    focused = prepare_page or cancellation or effect_undo or split_effects or authoring
+           cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False, authoring=False):
+    focused = prepare_page or cancellation or effect_undo or split_effects or hidden_effects or authoring
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
@@ -400,7 +400,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-split-effects" if split_effects else "--paint-effect-undo" if effect_undo
+    mode = ("--paint-hidden-effects" if hidden_effects else "--paint-split-effects" if split_effects
+            else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
             else "--viewport" if viewport else "--authoring" if authoring else native)
@@ -432,6 +433,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
     mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
     mode.add_argument("--paint-split-effects", action="store_true", help="check shader effect splitting and removal on Chromium and WebKit")
+    mode.add_argument("--paint-hidden-effects", action="store_true", help="check hidden shader effect splitting on Chromium and WebKit")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -443,11 +445,12 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
-        build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects)
+        build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
+              or options.paint_hidden_effects)
         if out:
             print(dist)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
                    effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
-                   authoring=options.authoring)
+                   hidden_effects=options.paint_hidden_effects, authoring=options.authoring)
