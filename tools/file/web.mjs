@@ -13613,8 +13613,8 @@ async function pageWorker(browser, engine) {
   }
 }
 
-async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200, install, installArg } = {}) {
-  const options = { locale: "en", colorScheme: "light",
+async function withPaintFixture(browser, engine, fixture, check, { disableGPU = false, persistent = false, deviceScaleFactor = 1, height = 1200, hasTouch = false, install, installArg } = {}) {
+  const options = { locale: "en", colorScheme: "light", hasTouch,
     viewport: { width: 2000, height }, deviceScaleFactor };
   const profile = persistent ? await browser.browserType().launchPersistentContext("", options) : await browser.newContext(options);
   try {
@@ -19561,8 +19561,10 @@ async function labelPaintSample(browser, engine) {
     await trigger.click();
     await pick.click();
     assert.equal(await pick.getAttribute("aria-pressed"), "true");
+    const picker = tab.getByRole("dialog", { name: "Edit color" });
     await tab.keyboard.press("Escape");
     assert.equal(await pick.getAttribute("aria-pressed"), "false");
+    assert.equal(await picker.isVisible(), true);
     await pick.click();
     await pick.click();
     assert.equal(await pick.getAttribute("aria-pressed"), "false");
@@ -19594,6 +19596,15 @@ async function labelPaintSample(browser, engine) {
         assert.ok(rgb.every((value, i) => Math.abs(grid[i + 4] - value) <= 2), JSON.stringify(grid));
         assert.equal(grid[7], 255);
         await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + "-loupe.png" });
+        const padding = await picker.evaluate(dialog => {
+          const { left, top, height } = dialog.getBoundingClientRect();
+          return { x: Math.ceil(left + 4), y: Math.floor(top + height / 2) };
+        });
+        assert.ok(padding.x > box.x && padding.x < box.x + box.width &&
+          padding.y > box.y && padding.y < box.y + box.height, "picker padding overlaps the canvas");
+        await tab.mouse.move(padding.x, padding.y);
+        await loupe.waitFor({ state: "hidden" });
+        assert.equal(await pick.getAttribute("aria-pressed"), "true");
         await tab.mouse.move(0, 0);
         await loupe.waitFor({ state: "hidden" });
       }
@@ -19645,6 +19656,7 @@ async function labelChannelScrub(browser, engine) {
     };
     const field = name => tab.getByRole("textbox", { name, exact: true });
     const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    const picker = tab.getByRole("dialog", { name: "Edit color" });
     await canvas.click({ position });
     await tab.getByRole("button", { name: "Underline", exact: true }).click();
     await ready(1);
@@ -19662,7 +19674,15 @@ async function labelChannelScrub(browser, engine) {
       assert.equal(await target.inputValue(), original);
       await tab.mouse.move(x + 2 + delta, y);
       assert.equal(await target.inputValue(), expected);
-      if (cancel) await tab.keyboard.press("Escape");
+      if (cancel) {
+        await tab.keyboard.down("Escape");
+        await tab.keyboard.down("Escape");
+        await tab.keyboard.up("Escape");
+        assert.equal(await picker.isVisible(), true, "held Escape keeps the picker open");
+        assert.equal(await target.inputValue(), original);
+        await tab.mouse.move(x + 2 + delta * 2, y);
+        assert.equal(await target.inputValue(), original, "cancelled capture ignores later moves");
+      }
       await tab.mouse.up();
     };
     await drag("Red", 300, "255");
@@ -19670,7 +19690,6 @@ async function labelChannelScrub(browser, engine) {
     assert.equal(await hex.inputValue(), "FF0000");
     await drag("Alpha", -50, "50", true);
     await ready(3);
-    await trigger.click();
     assert.equal(await field("Alpha").inputValue(), "100");
     await choose("hsl");
     await drag("Hue", 180, "180");
@@ -19683,6 +19702,10 @@ async function labelChannelScrub(browser, engine) {
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
     await trigger.click();
     await choose("hsb");
+    await drag("Alpha", -50, "50", true);
+    await ready(4);
+    assert.equal(await field("Alpha").inputValue(), "100");
+    assert.deepEqual(await tab.locator("textarea.label-input").evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await drag("Brightness", -50, "50");
     await ready(5);
     await input.waitFor();
@@ -19698,6 +19721,133 @@ async function labelChannelScrub(browser, engine) {
     }), false);
     console.log(engine, "channel drag threshold, first red, alpha Escape, hue and range brightness, Undo");
   });
+}
+
+async function labelChannelPreview(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const field = name => tab.getByRole("textbox", { name, exact: true });
+    const slider = name => tab.getByRole("slider", { name, exact: true });
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const hex = field("Decoration color"), area = tab.locator(".paint-area");
+    const palette = async () => [await hex.inputValue(), await area.getAttribute("aria-valuetext"),
+      await slider("Saturation").inputValue(), await slider("Brightness").inputValue()];
+    const move = async (name, delta) => {
+      const box = await field(name).boundingBox();
+      const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+      await tab.mouse.move(x, y);
+      await tab.mouse.down();
+      await tab.mouse.move(x + delta, y);
+    };
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    await move("Red", 255);
+    assert.equal(await hex.inputValue(), "FF0000", "hex previews the held RGB drag");
+    assert.equal(await area.getAttribute("aria-valuetext"), "Saturation 100%, Brightness 100%");
+    await ready(2);
+    assert.equal(await field("Red").inputValue(), "255");
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const pixels = ctx.getImageData(e + 14, f + 45, 95, 12).data;
+      return pixels.some((value, i) => i % 4 === 0 && value - pixels[i + 2] > 90);
+    }, await canvas.elementHandle());
+    await tab.screenshot({ path: capture + "/" + engine + "-channel-preview.png" });
+    await tab.mouse.up();
+    await ready(3);
+    await tab.keyboard.press("Escape");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    const format = tab.getByRole("combobox", { name: "RGB / HSL / HSB" });
+    await format.focus();
+    await format.selectOption("hsb");
+    const original = await palette();
+    await move("Brightness", -110);
+    assert.deepEqual(await palette(), ["000000", "Saturation 100%, Brightness 0%", "100", "0"]);
+    await ready(3);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.deepEqual(await palette(), original);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await ready(3);
+    await move("Saturation", -100);
+    assert.deepEqual(await palette(), ["FFFFFF", "Saturation 0%, Brightness 100%", "0", "100"]);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    assert.deepEqual(await palette(), original);
+    await ready(3);
+    console.log(engine, "held channel preview, neutral endpoints, range, and unchanged revision on Escape");
+  });
+}
+
+async function labelChannelTouch(browser, engine) {
+  if (engine !== "chromium") return;
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const red = tab.getByRole("textbox", { name: "Red", exact: true });
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    assert.equal(await red.evaluate(el => el.matches(":focus")), true);
+    const cdp = await tab.context().newCDPSession(tab);
+    const drag = async (field, end) => {
+      const box = await field.boundingBox();
+      const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+      const send = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await field.evaluate(el => {
+        el.touchEvents = [];
+        for (const type of ["gotpointercapture", "pointerup", "pointercancel", "lostpointercapture"])
+          el.addEventListener(type, event => {
+            el.touchPointer = event.pointerId;
+            el.touchEvents.push(type);
+          }, { once: true });
+      });
+      await send("touchStart", [{ x, y }]);
+      await send("touchMove", [{ x: x + 8, y }]);
+      await send("touchMove", [{ x: x + 44, y: y + 16 }]);
+      if (end === "lostpointercapture")
+        await field.evaluate(el => el.releasePointerCapture(el.touchPointer));
+      await send(end === "pointercancel" ? "touchCancel" : "touchEnd", []);
+      return field.evaluate(el => el.touchEvents);
+    };
+    assert.deepEqual(await drag(red, "pointerup"), ["gotpointercapture", "pointerup", "lostpointercapture"],
+      "the first touch drag on focused Red completes");
+    await ready(3);
+    assert.equal(await red.inputValue(), "44");
+    for (const [name, end] of [["Green", "pointercancel"], ["Blue", "lostpointercapture"]]) {
+      const field = tab.getByRole("textbox", { name, exact: true });
+      const events = await drag(field, end);
+      assert.ok(events.includes(end), events.join(", "));
+      await ready(3);
+      assert.equal(await field.inputValue(), "0");
+    }
+    await trigger.click();
+    await trigger.click();
+    await red.tap();
+    await red.click();
+    await red.press("Home");
+    await red.press("Shift+ArrowRight");
+    assert.deepEqual(await red.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 1]);
+    console.log(engine, "first touch drag, pointer cancellation, lost capture, and text selection");
+  }, { hasTouch: true });
 }
 
 async function labelPaintFormats(browser, engine) {
@@ -23644,6 +23794,8 @@ async function paintOverlap(browser, engine) {
   await labelSkipInk(browser, engine);
   await labelPaintSample(browser, engine);
   await labelChannelScrub(browser, engine);
+  await labelChannelPreview(browser, engine);
+  await labelChannelTouch(browser, engine);
   await labelPaintTracks(browser, engine);
   await labelPaintFormats(browser, engine);
   await labelPaintProfile(browser, engine);
