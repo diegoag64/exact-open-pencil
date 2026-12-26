@@ -1,4 +1,6 @@
 import { alignedInk, measureInk } from "./text-ink.mjs";
+import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
+import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { frameLabelPlacement } from "selection-placement";
@@ -900,13 +902,20 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   const changed = kind === "formatText" ? formattedContent(original, intent, graph)
     : editedContent(original, ordered ? changes : [{ start, end, text }], insertionStyle);
   if (changed) preview.updateNode(id, changed);
+  let patch;
   if (decoration) {
-    const patch = formattedContent(preview.getNode(id), decoration, graph);
+    patch = formattedContent(preview.getNode(id), decoration, graph);
     if (patch) preview.updateNode(id, patch);
   }
   const label = preview.getNode(id);
   await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
   await renderer.prepareForExport(preview, label.parentId, [id]);
+  // Compute the box after loading fonts, before measuring ink and carets.
+  if (label.textAutoResize === "HEIGHT" && (changed || patch)) {
+    const size = withTextMeasurer((node, width) => renderer.measureTextNode(node, width),
+      () => textAutoResizeChanges(preview, label, { ...changed, ...patch }));
+    preview.updateNode(id, size);
+  }
   // The first measurement can demand a fallback. A missing measurement
   // would make exportBounds silently use the fixed box instead of the ink.
   if (measureInk(renderer, label) === undefined) {
@@ -915,7 +924,7 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   }
   // The editor measures overflowing lines even on fixed boxes. Core uses
   // this height for the offscreen surfaces that draw shadows.
-  if (changed || decoration) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
+  if (label.textAutoResize === "NONE" && (changed || decoration)) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
   const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => alignedInk(exportBounds(preview, [id])));
   if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) return null;
   return { preview, bounds, label };
@@ -1487,7 +1496,9 @@ export async function dispatch(message, rasterizer) {
   });
   try {
     const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
-      ? await view.applyText(request, (edit, style) => withHeadlessExport(async renderer => !!(await prepareReplacement(renderer, edit, style))))
+      ? await withHeadlessExport(async renderer => view.applyText(request,
+        async (edit, style) => !!(await prepareReplacement(renderer, edit, style)),
+        (node, width) => renderer.measureTextNode(node, width)))
       : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {

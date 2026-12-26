@@ -5,6 +5,7 @@ import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
+import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
@@ -451,7 +452,8 @@ export function editedContent(node, changes, emptied = {}) {
 
 export function editableLabel(node, page) {
   return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
-    !node.internalOnly && !node.isMask && !node.textPathData && node.textAutoResize === "NONE";
+    !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
+      (node.textAutoResize === "HEIGHT" && node.width > 0 && !node.rotation && !node.skew && !node.flipX && !node.flipY));
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -726,6 +728,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (textEdits.has(kind)) {
       if (textBudget === measureText) return measureText;
       if (textBudget === false) return refuse("text-too-large");
+      // Never commit estimated dimensions in a session without a renderer.
+      if (graph.getNode(id).textAutoResize === "HEIGHT" && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     sequence++;
@@ -967,7 +971,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       },
       // Only valid, new text edits need fonts. Recheck the attachment,
       // visit and revision after the asynchronous measurement.
-      async applyText(message, fits) {
+      async applyText(message, fits, measure) {
         if (!textEdits.has(message?.intent?.kind)) return refuse("invalid");
         const request = structuredClone(message);
         const result = apply(view, request, measureText);
@@ -987,7 +991,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           if (checked !== measureText) return checked;
         }
         const accepted = await fits(structuredClone(request.intent), structuredClone(insertionStyle(view, request.intent)));
-        return apply(view, request, accepted === true);
+        const commit = () => apply(view, request, accepted === true);
+        return measure ? withTextMeasurer(measure, commit) : commit();
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
       // The layer itself, or the closest one around it that can be selected.

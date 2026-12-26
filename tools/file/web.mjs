@@ -17151,13 +17151,14 @@ async function replaceLabel(browser, engine, preview = false) {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
+    const grow = preview ? [] : [...await readFile(capture + "/overlap-grow.fig")];
     const boundSize = preview ? [] : [...await readFile(capture + "/overlap-bound-size.fig")];
     const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
     const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
     const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, boundSize, narrow, mixed: samples, truncated }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, grow, boundSize, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17351,6 +17352,27 @@ async function replaceLabel(browser, engine, preview = false) {
           const fixed = await selectBound();
           if (fixed.sizeBinding !== "unbound" || fixed.fontSize !== 24 || !same(boundInk(detached), boundInk(reopenedBound)))
             throw Error("Detached size reopen");
+          worker.terminate();
+          start();
+        }
+        {
+          const one = await ask({ op: "open", name: "Grow.fig", data: new Uint8Array(grow).buffer });
+          const id = one.rows[0].id;
+          await ask({ intent: { kind: "select", ids: [id] } });
+          const text = "One\nTwo\nThree";
+          const draft = await ask({ op: "draftText", id, text });
+          const three = await ask({ intent: { kind: "replaceText", id, start: 0, end: 3, text } });
+          if (three.rows?.[0].height !== 96 || three.rows[0].width !== 160 || !same(draft.images[0], three.images[0]))
+            throw Error("Auto height " + JSON.stringify([one.rows[0], three.rows?.[0] ?? three, draft.caret]));
+          const back = await ask({ intent: { kind: "undo" } });
+          if (back.rows[0].height !== 32 || !same(one.images[0], back.images[0])) throw Error("Auto height Undo");
+          await ask({ intent: { kind: "redo" } });
+          const file = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const copy = await ask({ op: "open", name: "Grow.fig", data: file.data });
+          if (copy.rows[0].height !== 96 || !same(copy.images[0], three.images[0])) throw Error("Auto height reopen");
           worker.terminate();
           start();
         }
@@ -17801,7 +17823,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, boundSize, narrow, mixed, truncated });
+    }, { data: [...bytes], preview, runs, tasks, grow, boundSize, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {

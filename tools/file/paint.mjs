@@ -1423,6 +1423,15 @@ async function caretPoints(graph, page, labels, name, positions) {
   }
 }
 
+// A page label that grows vertically.
+{
+  const graph = new SceneGraph();
+  graph.createNode("TEXT", graph.getPages()[0].id, { name: "Grow", text: "One",
+    fontFamily: "Inter", fontSize: 24, lineHeight: { value: 32, unit: "PIXELS" },
+    width: 160, height: 32, textAutoResize: "HEIGHT", fills: [ink(0, 0, 0)] });
+  await Bun.write(path + "-grow.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // A size binding on an editable text layer.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;

@@ -256,7 +256,7 @@ test("one text replacement preserves style, list state and history across panes"
                      { start: 6.5 }, { text: 1 }, { text: "\ud800" }])
     reject(writer, { ...replace, ...bad }, "invalid");
   for (const id of [other.id, graph.createNode("TEXT", frame.id, {}).id,
-    ...[{ locked: true }, { visible: false }, { internalOnly: true }, { isMask: true }, { textAutoResize: "HEIGHT" }]
+    ...[{ locked: true }, { visible: false }, { internalOnly: true }, { isMask: true }, { textAutoResize: "HEIGHT", rotation: 15 }]
       .map(props => graph.createNode("TEXT", page, { text: label.text, textAutoResize: "NONE", ...props }).id)])
     reject(writer, { ...replace, id }, "unknown-layer");
   send(writer, select(label.id));
@@ -1890,6 +1890,23 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 57) throw Error("incomplete session suite");
+{
+  const graph = new SceneGraph(ids());
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, { text: "A", width: 84, height: 30, textAutoResize: "HEIGHT" });
+  const doc = bindDocument("auto-height", graph), writer = doc.attach("writer");
+  const edit = { kind: "replaceText", id: label.id, start: 0, end: 1, text: "A\nB" };
+  reject(writer, edit, "unmeasured-text");
+  const measure = (node, width) => ({ width, height: node.text === "A" ? 30 : 61 });
+  equal((await writer.applyText(writer.request(edit), async () => true, measure)).revision, 1);
+  equal([label.width, label.height], [84, 61]);
+  send(writer, undo);
+  equal([label.text, label.height], ["A", 30]);
+  send(writer, redo);
+  equal([label.text, label.height], [edit.text, 61]);
+  doc.close();
+  passed.push("auto height requires a scoped measurer and preserves box history");
+}
+
+if (passed.length !== 58) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
