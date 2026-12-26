@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, setLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -963,8 +963,12 @@ class Workspace {
             <label hidden><span></span><select data-property="numberStyle"></select></label>
             <label hidden><span></span><select data-property="numberPosition"></select></label>
             <button type="button" class="more-features" aria-expanded="false" hidden></button>
-            <div class="named-features" role="group" hidden></div>
-            <div class="named-features" role="group" hidden></div>
+            <div class="named-features" data-section="letterCase" role="group" hidden></div>
+            <div class="named-features" data-section="numbers" role="group" hidden></div>
+            <div class="named-features" data-section="letterforms" role="group" hidden></div>
+            <div class="named-features" data-section="stylisticSets" role="group" hidden></div>
+            <div class="named-features" data-section="characterVariants" role="group" hidden></div>
+            <div class="named-features" data-section="other" role="group" hidden></div>
           </div>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -4387,12 +4391,14 @@ class Workspace {
     }
     const labels = setLabels[this.language];
     this.moreFeatures.textContent = labels[0];
-    this.moreFeatures.hidden = !style.stylisticSets.length && !style.characterVariants.length;
-    this.namedGroups.forEach((group, i) => {
-      const choices = i ? style.characterVariants : style.stylisticSets;
+    const details = detailLabels[this.language];
+    this.moreFeatures.hidden = !this.namedGroups.some(group => style[group.dataset.section].length);
+    this.namedGroups.forEach(group => {
+      const key = group.dataset.section;
+      const choices = style[key];
       group.hidden = !choices.length || this.moreFeatures.getAttribute("aria-expanded") !== "true";
       if (group.hidden) return;
-      const title = labels[1 + 2 * i];
+      const title = details[key] ?? labels[key === "stylisticSets" ? 1 : 3];
       group.setAttribute("aria-label", title);
       const tags = choices.map(item => item.tag).join(" ");
       if (group.dataset.tags !== tags) {
@@ -4403,7 +4409,8 @@ class Workspace {
       group.firstChild.textContent = title;
       choices.forEach(({ tag, name, enabled }, j) => {
         const button = group.children[j + 1];
-        button.textContent = name || labels[2 + 2 * i].replace("{number}", String(Number(tag.slice(2))));
+        const numbered = key === "stylisticSets" ? labels[2] : key === "characterVariants" ? labels[4] : null;
+        button.textContent = name || details[tag] || numbered?.replace("{number}", String(Number(tag.slice(2)))) || tag.toLowerCase();
         button.disabled = disabled;
         button.setAttribute("aria-checked", String(pending(tag) ?? enabled));
       });

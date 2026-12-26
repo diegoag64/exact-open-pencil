@@ -19305,6 +19305,41 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelDetails(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const input = tab.locator("textarea.label-input:focus");
+    const group = tab.getByRole("group", { name: "Font features", exact: true });
+    const more = group.getByRole("button", { name: "More features" });
+    const zero = group.getByRole("switch", { name: "Slashed zero", exact: true });
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.type("000");
+    await tab.keyboard.press("Shift+ArrowLeft");
+    await more.click();
+    await zero.click();
+    await ready(2);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [2, 3]);
+    await group.getByRole("switch", { name: "Slashed zero", checked: true }).waitFor();
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await zero.getAttribute("aria-checked"), "false");
+    const forms = group.getByRole("switch", { name: "Case-sensitive forms", exact: true });
+    await forms.click();
+    await ready(3);
+    assert.equal(await forms.getAttribute("aria-checked"), "true");
+    await tab.screenshot({ path: capture + "/" + engine + "-details.png" });
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    assert.equal(await forms.getAttribute("aria-checked"), "false");
+    console.log(engine, "slashed zero range, case-sensitive forms and Undo");
+  });
+}
+
 async function labelSets(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22218,6 +22253,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelDetails(browser, engine);
   await labelSets(browser, engine);
   await labelFigures(browser, engine);
   await labelFeatures(browser, engine);

@@ -19,7 +19,7 @@ import { typographyPanelMessageDefaults } from "./packages/vue/src/i18n/messages
 import { panelMessageDefaults } from "./packages/vue/src/i18n/messages/panels.ts";
 import { slideMessageDefaults } from "./packages/vue/src/i18n/messages/slides.ts";
 
-const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, setLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
+const { fontIssueLabels, plural, onlineFontLabels, systemFontLabels, fontCacheLabels, fallbackLabels, keepLabels, keptFontCounts, gamutLabels, zoomSpeedLabels, pixelSnapLabels, minimapLabels, tabEdited, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels, paletteLabels, fileLabels, viewLabels, editLabels, homeIntro, homeActions, searchLabels, clearLabels, noMatchLabels, recentLabels, resolveLocale } = await import(process.env.PORT_LOCALE);
 assert.deepEqual(Object.keys(searchLabels), AVAILABLE_LOCALES);
 for (const code of AVAILABLE_LOCALES) {
   const dir = LOCALE_DIR_NAMES[code];
@@ -154,6 +154,13 @@ for (const code of AVAILABLE_LOCALES) {
     typography.addDecorationColor, typography.removeDecorationColor]);
   assert.deepEqual(faceLabels[code], [menu.bold, menu.italic]);
   assert.deepEqual(decorationLabels[code], [menu.underline, menu.strikethrough]);
+  assert.deepEqual(detailLabels[code], {
+    letterCase: typography.letterCase, numbers: typography.numbers, letterforms: typography.letterforms,
+    other: typography.otherFeatures, CASE: typography.caseSensitiveForms, CPSP: typography.capitalSpacing,
+    FRAC: typography.fractions, ZERO: typography.slashedZero, DLIG: typography.rareLigatures,
+    ORDN: typography.ordinals, SALT: typography.stylisticAlternates, SWSH: typography.swashes,
+    TITL: typography.titlingAlternates, HLIG: typography.historicalLigatures, SINF: typography.scientificInferiors,
+  });
   assert.deepEqual(setLabels[code], [typography.moreFeatures, typography.stylisticSets,
     typography.stylisticSet.input ?? typography.stylisticSet, typography.characterVariants,
     typography.characterVariant.input ?? typography.characterVariant]);
