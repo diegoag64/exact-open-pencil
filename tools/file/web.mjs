@@ -17418,6 +17418,39 @@ async function replaceLabel(browser, engine, preview = false) {
         const axes = coordinates(listState);
         if (axes.wght !== 400 || axes.opsz !== 32 || !listState.opticalSizeAuto)
           throw Error("Layer font axes " + JSON.stringify([listState.fontAxes, listState.opticalSizeAuto]));
+        {
+          const axis = (tag, value, end = 0) => ({ ...tick, toggle: "fontAxis", input: { tag, value },
+            end, ...(end ? {} : { layer: true }) });
+          const propose = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes", start: 0, end: 3,
+            lengthPreview: { toggle: "fontAxis", input, layer: false } });
+          if (await propose({ tag: "wght", value: Infinity }) !== "Invalid font axis preview") throw Error("Axis validation");
+          const draft = await propose({ tag: "wght", value: 850 });
+          if (revision !== 0 || coordinates(draft.caseStyle).wght !== 850) throw Error("Axis draft");
+          const heavy = await ask({ intent: axis("wght", 850, 3) });
+          if (!same(boxes(draft), boxes(heavy)) || same(boxes(heavy), boxes(reopenedList))) throw Error("Axis repaint");
+          const small = await ask({ intent: axis("opsz", 14) });
+          if (small.opticalSizeAuto || coordinates(small).opsz !== 14 || coordinates(small).wght !== 850)
+            throw Error("Other axis lost " + JSON.stringify(small.fontAxes));
+          const auto = await ask({ intent: axis("opsz", "AUTO") });
+          if (!auto.opticalSizeAuto || !same(boxes(auto), boxes(heavy))) throw Error("Auto optical size");
+          const fixed = await ask({ intent: axis("opsz", "FIXED") });
+          if (fixed.opticalSizeAuto || coordinates(fixed).opsz !== 32) throw Error("Fixed optical size");
+          await ask({ intent: { kind: "undo" } });
+          const restored = await ask({ intent: { kind: "undo" } });
+          if (!same(boxes(restored), boxes(small)) || restored.opticalSizeAuto) throw Error("Axis Undo");
+          const file = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const reopened = await ask({ op: "open", name: "Axes.fig", data: file.data });
+          const selected = await selectTasks();
+          if (selected.opticalSizeAuto || coordinates(selected).opsz !== 14 || coordinates(selected).wght !== 850 ||
+              !same(boxes(reopened), boxes(small))) throw Error("Axis reopen " + JSON.stringify(selected.fontAxes));
+          worker.terminate();
+          start();
+          await ask({ op: "open", name: "List.fig", data: savedTasks.data });
+          await selectTasks();
+        }
         const sizeDraft = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes",
           start: 0, end: 3, lengthPreview: { toggle: "fontSize", input, layer: false } });
         if (await sizeDraft(0) !== "Invalid font size preview") throw Error("Invalid font size");

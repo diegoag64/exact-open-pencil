@@ -512,6 +512,19 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("axis updates reject invalid inputs and ignore unavailable axes", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontFamily: "Absent test family" });
+  const doc = bindDocument("axes", graph), writer = doc.attach("writer");
+  const axis = (tag, value) => ({ kind: "formatText", id: node.id, toggle: "fontAxis", input: { tag, value }, start: 0, end: 1 });
+  for (const bad of [axis("wght", "AUTO"), axis("opsz", "bad"), axis("wght", 1e39), axis("a", 1),
+    axis("abcd", null), axis("op\0z", 12), { ...axis("wght", 400), layer: true }]) reject(writer, bad, "invalid");
+  equal(send(writer, axis("wght", 850)).revision, 0);
+  equal(send(writer, axis("opsz", "FIXED")).dirty, false);
+  equal(node.styleRuns, []);
+  doc.close();
+});
+
 test("line height mode fixes automatic pixels and restores Auto on a range", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "ab", fontSize: 16, textAutoResize: "NONE",
@@ -1821,6 +1834,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 54) throw Error("incomplete session suite");
+if (passed.length !== 55) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

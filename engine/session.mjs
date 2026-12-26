@@ -90,7 +90,7 @@ export function validTextLength(key, input) {
     Number.isFinite(input.value) && Number.isFinite(Math.fround(input.value)) &&
     (key !== "lineHeight" || input.value >= 0);
 }
-const panelProperty = toggle => isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+const panelProperty = toggle => toggle === "fontAxis" || isTextLength(toggle) || detailTags.has(toggle) || isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "fontSize" || toggle === "maxLines";
 export const validFontSize = value => Number.isFinite(value) && value >= 1 && value <= 1000;
 // The FIG schema stores the line limit as a signed int.
@@ -195,6 +195,35 @@ export function fontAxes(shown) {
     opticalSizeFromFontSize: shown.opticalSizeFromFontSize }) ?? [];
 }
 
+export function validAxisInput(input) {
+  return typeof input?.tag === "string" && /^[ -~]{4}$/.test(input.tag) &&
+    (Number.isFinite(input.value) && Number.isFinite(Math.fround(input.value)) ||
+      input.tag === "opsz" && ["AUTO", "FIXED"].includes(input.value));
+}
+
+function axisChanges(node, start, end, layer, { tag, value }) {
+  const offset = start === end ? 0 : start;
+  const [shown] = characterStyles(node, offset, offset + 1);
+  const axis = fontAxes(shown).find(item => item.tag === tag);
+  if (!axis || (typeof value === "number" && (value < axis.min || value > axis.max))) return null;
+  const changes = tag === "opsz" ? { opticalSizeFromFontSize: value === "AUTO" } : {};
+  const rewrite = variations => {
+    const rest = variations.filter(item => item.axis !== tag);
+    if (value !== "AUTO") rest.push({ axis: tag, value: value === "FIXED" ? axis.value : value });
+    return rest;
+  };
+  if (!layer) {
+    const patch = { ...changes, fontVariations: rewrite(shown.fontVariations) };
+    return start === end ? patch : { styleRuns: styleRunsWithPatch(node, start, end, patch) };
+  }
+  // A layer edit replaces one axis on every run that owns coordinates.
+  // Passing fontVariations to layerTextStyleChanges would erase other axes.
+  const styleRuns = node.styleRuns.map(run => run.style.fontVariations
+    ? { ...run, style: { ...run.style, fontVariations: rewrite(run.style.fontVariations) } } : run);
+  return { styleRuns, ...layerTextStyleChanges({ ...node, styleRuns }, changes),
+    fontVariations: rewrite(node.fontVariations) };
+}
+
 export function lengthProperties(graph, node, start, end, shown) {
   const bindings = start === end ? node.boundVariables : shown.boundVariables;
   const result = { lineHeightMode: shown.lineHeight || bindings.lineHeight ? "FIXED" : "AUTO" };
@@ -210,6 +239,10 @@ export function lengthProperties(graph, node, start, end, shown) {
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }, graph) {
   if (panelProperty(toggle)) {
+    if (toggle === "fontAxis") {
+      const changes = axisChanges(node, start, end, layer, input);
+      return changes && Object.keys(changes).some(key => !isEqual(node[key], changes[key])) ? changes : null;
+    }
     if (isParagraphLength(toggle)) {
       // A layer edit clears only this field's paragraph overrides.
       const changes = layer
@@ -547,6 +580,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
               : detailTags.has(toggle) ? typeof value === "boolean"
               : isParagraphLength(toggle) ? validParagraphLength(value)
               : isTextLength(toggle) ? validTextLength(toggle, value)
+              : toggle === "fontAxis" ? validAxisInput(value)
               : toggle === "fontSize" ? validFontSize(value)
               : toggle === "maxLines" ? validMaxLines(value)
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
@@ -729,6 +763,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         break;
       case "formatText": {
         let title = "Toggle " + intent.toggle;
+        if (intent.toggle === "fontAxis") title = typeof intent.input.value === "number"
+          ? "Change " + intent.input.tag + " axis" : "Change optical size";
         if (intent.toggle === "numberStyle") title = "Change number style";
         if (intent.toggle === "numberPosition") title = "Change number position";
         if (featureToggle(intent.toggle)) title = "Change " + intent.toggle + " feature";

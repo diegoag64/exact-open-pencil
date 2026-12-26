@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -163,7 +163,7 @@ const compositeModes = new Set([
 const textRasterFields = [
   "listSpacing", "paragraphSpacing", "paragraphIndent",
   "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
-  "text", "styleRuns", "textParagraphs", "fontFeatures", "lineHeight", "letterSpacing", "fontSize", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
+  "text", "styleRuns", "textParagraphs", "fontFeatures", "lineHeight", "letterSpacing", "fontSize", "fontWeight", "italic", "fontVariations", "opticalSizeFromFontSize", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
 const rasterFields = new Set([
@@ -933,6 +933,9 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
     } else if (isTextLength(toggle)) {
       if (!validTextLength(toggle, input) || typeof layer !== "boolean" || !textRange(text, start, end) ||
           (layer && (start !== 0 || end !== 0))) throw Error("Invalid text length preview");
+    } else if (toggle === "fontAxis") {
+      if (!validAxisInput(input) || typeof layer !== "boolean" || !textRange(text, start, end) ||
+          (layer && (start !== 0 || end !== 0))) throw Error("Invalid font axis preview");
     } else if (toggle === "fontSize") {
       if (!validFontSize(input) || typeof layer !== "boolean" || !textRange(text, start, end) ||
           (layer && (start !== 0 || end !== 0))) throw Error("Invalid font size preview");
