@@ -1,7 +1,8 @@
 # LLP 0400: Preserve the SDK, CLI, tools and MCP contracts
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
+**Governs:** `engine/automation.mjs`, `engine/automation-cli.mjs`, `engine/automation-transport.mjs`, `tools/automation.py`, `tools/automation/`
 **Source:** `packages/core/src/figma-api`, `packages/core/src/openpencil-api`, `packages/core/src/tools/registry`, `packages/cli/src/commands`, `packages/mcp/src`, `src/app/automation`, `packages/core/tests/figma-api`, `packages/mcp/tests`, `tests/e2e/native/mcp.spec.ts`
 **Related:** LLP 0200, LLP 0204
 
@@ -19,3 +20,9 @@
 ## Verification
 
 3. Perform one creation via each adapter and compare graph, events and errors. Snapshot tool discovery, CLI JSON and exit codes. Reject wrong origins, invalid credentials and cross-tab mutations. Verify a tool batch undoes once. Recheck later domain tools at 0502.
+
+## Proof
+
+[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 loopback HTTP and headless CLI probes. The full `0400/automation` claim remains unmeasured.
+
+Next in Step 2: add a real stdio MCP entry point and verify its discovery and dispatch against the same scoped session. Session discovery and consent, browser transport, cancellation and root restrictions remain open. Keep the 0204 prerequisite for broader layer editing and leave Cloud pairing, hosted MCP and Cloud OAuth to 0403.

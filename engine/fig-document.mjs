@@ -954,13 +954,10 @@ async function drawPageFrames(page, rasterizer, { changedTextIds = [], onProgres
       }));
       // Attaching runs layout synchronously. Keep substituted text out of
       // Core's retry queue, which can reflow it when another weight loads.
-      let drawing;
-      withTextMeasurer((node, width) => renderer.nodeFontReadiness(node) === "substituted"
+      const measure = (node, width) => renderer.nodeFontReadiness(node) === "substituted"
         ? { width: node.width, height: node.height }
-        : renderer.measureTextNode(node, width), () => {
-        drawing = session.drawPageFrames(page, rasterizer, { renderer, ck, onProgress });
-      });
-      await drawing;
+        : renderer.measureTextNode(node, width);
+      await session.drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress });
       for (const [id, before] of previous) {
         const node = graph.getNode(id);
         const chain = node && shaderEffectChain(node);
@@ -1862,7 +1859,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "setShaderEffect", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1881,15 +1878,25 @@ export async function dispatch(message, rasterizer, onProgress) {
     intent = { kind: "batch", items };
   }
   const request = view.request(intent, message.requestId, message.revision);
-  // History can change text without naming its layer in the request.
+  // History can change text or effects without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
-  const release = rasterizer?.effectInput && graph.emitter.on("node:updated", (id, changes) => {
+  const release = (rasterizer?.effectInput || intent.kind === "setShaderEffect") && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
-    if (node?.type !== "TEXT" || !shaderEffectChain(node) ||
-        !textRasterFields.some(key => key in changes)) return;
-    if (!redraw.has(node.parentId)) redraw.set(node.parentId, new Set());
-    if ("text" in changes) redraw.get(node.parentId).add(id);
+    if (!node) return;
+    if (intent.kind === "setShaderEffect" && id === intent.id && "effects" in changes) {
+      const frame = node.effects[intent.index]?.shader?.image;
+      if (frame && !graph.images.has(frame)) privateFrames.add(frame);
+    }
+    if (!rasterizer?.effectInput) return;
+    const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
+    const changedEffect = ("effects" in changes || "pluginData" in changes) &&
+      graph.closest(id, layer => !!shaderEffectChain(layer));
+    if (!textEffect && !changedEffect) return;
+    const page = graph.pageOf(id);
+    if (!page) return;
+    if (!redraw.has(page)) redraw.set(page, new Set());
+    if (textEffect && "text" in changes) redraw.get(page).add(id);
   });
   try {
     const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
@@ -1905,7 +1912,7 @@ export async function dispatch(message, rasterizer, onProgress) {
     // The edit has already committed. A renderer failure must not hide
     // its new revision from the host.
     try { await drawPageFrames(page, rasterizer, { changedTextIds: [...changedTextIds] }); }
-    catch (error) { console.warn("Could not refresh text effects", error); }
+    catch (error) { console.warn("Could not refresh shader effects", error); }
   }
   return projection();
 }

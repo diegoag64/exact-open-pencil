@@ -145,6 +145,10 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if trial == "small-caps-save" {
+      completion(folder.appendingPathComponent("saved.fig"))
+      return
+    }
     if trial == "shortcuts" {
       completion(folder.appendingPathComponent("shortcut-copy-\(requests.count).fig"))
       return
@@ -195,7 +199,9 @@ extension Board {
     }
     let name = trial.hasPrefix("rtl-close-") ? "Design-تصميم-42.fig" :
       (["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig")
-    open(folder.appendingPathComponent(name))
+    let source = trial == "small-caps-reopen"
+      ? folder.deletingLastPathComponent().appendingPathComponent("saved.fig") : folder.appendingPathComponent(name)
+    open(source)
     if trial == "close-real-panel" { return }
     Task { @MainActor in
       do {
@@ -213,6 +219,135 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "authoring-rectangle" {
+          newDesign()
+          try await settle()
+          insert()
+          try await settle()
+          guard let before = state, let first = before.rows.first, let window,
+                window.makeFirstResponder(self) else { throw Failure("Rectangle fixture") }
+          @MainActor func key(_ code: UInt16, _ text: String) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+              charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat,
+                                  _ modifiers: NSEvent.ModifierFlags = []) {
+            let point = singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: modifiers,
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+              clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          key(15, "r")
+          pointer(.leftMouseDown, 245, 166)
+          pointer(.leftMouseDragged, 180, 120)
+          guard state?.revision == before.revision else { throw Failure("Rectangle draft committed") }
+          pointer(.leftMouseUp, 180, 120)
+          try await settle()
+          guard let created = state, let row = created.rows.last, row.id != first.id,
+                created.rows.map(\.id) == [first.id, row.id], created.page == before.page,
+                created.selection == [row.id], created.revision == before.revision + 1,
+                created.undo == "Create rectangle" else { throw Failure("R drag did not create one rectangle") }
+          @MainActor func check(_ x: CGFloat, _ revision: Int) throws {
+            guard let state, let selected = state.selected, selected.id == row.id,
+                  state.rows.map(\.id) == created.rows.map(\.id), state.revision == revision,
+                  zip([selected.x, selected.y, selected.width, selected.height], [x, 120, 65, 46])
+                    .allSatisfy({ abs($0.0 - $0.1) <= 0.01 }) else { throw Failure("Rectangle bounds or history") }
+          }
+          try check(180, 2)
+          history("undo")
+          try await settle()
+          guard state?.rows.map(\.id) == [first.id], state?.redo == "Create rectangle"
+            else { throw Failure("Rectangle creation undo") }
+          history("redo")
+          try await settle()
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          try check(180, 4)
+          pointer(.leftMouseDown, 210, 140)
+          pointer(.leftMouseDragged, 234, 140)
+          pointer(.leftMouseUp, 234, 140)
+          try await settle()
+          try check(204, 5)
+          guard state?.undo == "Move" else { throw Failure("Canvas move history") }
+          history("undo")
+          try await settle()
+          try check(180, 6)
+          history("redo")
+          try await settle()
+          try check(204, 7)
+          history("undo")
+          try await settle()
+          try check(180, 8)
+          try type("204", into: xField)
+          window.makeFirstResponder(self)
+          try await settle()
+          try check(204, 9)
+          guard state?.undo == "Move" else { throw Failure("Properties move history") }
+          history("undo")
+          try await settle()
+          try check(180, 10)
+          history("redo")
+          try await settle()
+          try check(204, 11)
+          key(15, "r")
+          pointer(.leftMouseDown, 300, 200)
+          pointer(.leftMouseDragged, 350, 220)
+          key(53, "\u{1b}")
+          pointer(.leftMouseUp, 350, 220)
+          try await settle()
+          try check(204, 11)
+
+          @MainActor func checkNewRectangle(_ expected: [CGFloat], _ revision: Int) throws {
+            guard let state, let selected = state.selected, selected.id != row.id,
+                  state.rows.map(\.id) == created.rows.map(\.id) + [selected.id],
+                  state.revision == revision, state.undo == "Create rectangle" else {
+              throw Failure("Expected one new rectangle at revision \(revision)")
+            }
+            let actual = [selected.x, selected.y, selected.width, selected.height]
+            guard actual == expected else { throw Failure("Rectangle bounds: expected \(expected), got \(actual)") }
+          }
+          @MainActor func shift(_ held: Bool) throws {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: held)
+              else { throw Failure("Could not construct Shift event") }
+            event.type = .flagsChanged
+            event.flags = held ? .maskShift : []
+            guard let flags = NSEvent(cgEvent: event) else { throw Failure("Could not bridge Shift event") }
+            flagsChanged(with: flags)
+          }
+          key(15, "r")
+          pointer(.leftMouseDown, 245, 166)
+          pointer(.leftMouseDragged, 180, 212)
+          let unconstrained = CGRect(x: 180, y: 166, width: 65, height: 46)
+          let square = CGRect(x: 180, y: 166, width: 65, height: 65)
+          guard rectangleDraw?.box == unconstrained else { throw Failure("Unconstrained rectangle draft") }
+          try shift(true)
+          let constrained = rectangleDraw?.box
+          try shift(false)
+          guard rectangleDraw?.box == unconstrained else { throw Failure("Shift up did not restore the draft") }
+          try shift(true)
+          guard state?.revision == 11 else { throw Failure("Shift draft committed before release") }
+          pointer(.leftMouseUp, 180, 212, .shift)
+          try await settle()
+          try checkNewRectangle([180, 166, 65, 65], 12)
+          guard constrained == square else { throw Failure("Shift down did not constrain the draft") }
+          history("undo")
+          try await settle()
+          guard state?.rows.map(\.id) == created.rows.map(\.id), state?.revision == 13
+            else { throw Failure("Square creation undo") }
+          key(15, "r")
+          pointer(.leftMouseDown, 180.4, 120.4)
+          pointer(.leftMouseDragged, 245.2, 166)
+          pointer(.leftMouseUp, 245.2, 166)
+          try await settle()
+          try checkNewRectangle([180, 120, 65, 46], 14)
+          print("Passed background Shift constraint, undo, and pixel snapping")
+          print("Passed background rectangle authoring")
+          return
+        }
         if trial == "revision-panel" {
           let original = filename
           for code in ["fr", "de", "ja", "en"] {
@@ -535,8 +670,8 @@ extension Board {
           try await settle()
           guard window.makeFirstResponder(self) else { throw Failure("Marked focus") }
           let automatic = NSRange(location: NSNotFound, length: 0)
-          @MainActor func key(_ code: UInt16) {
-            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          @MainActor func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
           }
@@ -658,9 +793,77 @@ extension Board {
           guard abs(origin.x - oldX - 16) < 0.01, !sendingWheel, wheelSteps.isEmpty else {
             throw Failure("Lost wheel after commit")
           }
+          guard selectedText?.text == "라", !hasMarkedText() else { throw Failure("Wheel closed the composed label") }
+          key(53)
           key(36)
           try await settle()
           guard selectedText?.text == "라" else { throw Failure("Wheel lost mark") }
+          var followUpFailures = [String]()
+          mark("마")
+          try await settle()
+          let beforeClick = origin.y
+          let edge = project(CGRect(x: 240, y: rectangle.box.maxY - 1, width: 0, height: 0)).origin
+          let edgePress = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(edge, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          wheelInput(at: point, dx: 0, dy: -8, flags: [])
+          guard busy, measuringLabel else { throw Failure("Wheel click was not delayed") }
+          mouseDown(with: edgePress)
+          release(edgePress)
+          try await settle()
+          if state?.selection != [rectangle.id] || abs(origin.y - beforeClick + 16) >= 0.01 ||
+             edge.y <= project(rectangle.box).maxY || start != nil {
+            followUpFailures.append("Wheel commit dropped press-time rectangle selection")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36)
+          try await settle()
+          guard selectedText?.text == "마" else { throw Failure("Wheel click lost composition") }
+          mark("바")
+          try await settle()
+          let beforeDeltas = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          guard busy, measuringLabel else { throw Failure("Wheel deltas were not delayed") }
+          wheelInput(at: point, dx: 5, dy: 0, flags: [])
+          wheelInput(at: point, dx: -2, dy: 0, flags: [])
+          try await settle()
+          if abs(origin.x - beforeDeltas - 22) >= 0.01 || sendingWheel || !wheelSteps.isEmpty {
+            followUpFailures.append("Wheel commit dropped additional deltas: \(origin.x - beforeDeltas)")
+          }
+          key(36)
+          try await settle()
+          guard selectedText?.text == "바" else { throw Failure("Accumulated wheel lost composition") }
+          if followUpFailures.isEmpty { print("native marked wheel click and accumulated deltas passed") }
+          mark("한")
+          insertText("한", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("moveLeftAndModifySelection:"))
+          try await settle()
+          if selectedText?.selectedString != "한" { followUpFailures.append("Forwarded Shift+Left lost selection") }
+          pasteLabel(" two three")
+          try await settle()
+          key(115)
+          try await settle()
+          mark("글")
+          insertText("글", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("moveWordRight:"))
+          try await settle()
+          let wordOffset = selectedText?.offset
+          doCommand(by: NSSelectorFromString("moveToBeginningOfLineAndModifySelection:"))
+          try await settle()
+          let lineRange = selectedRange()
+          key(115)
+          key(124)
+          key(124, .option)
+          try await settle()
+          if wordOffset == 1 || wordOffset != selectedText?.offset {
+            followUpFailures.append("Forwarded word movement lost: \(wordOffset ?? -1)")
+          }
+          key(123, [.command, .shift])
+          try await settle()
+          if lineRange.length == 0 || lineRange != selectedRange() { followUpFailures.append("Forwarded line selection lost") }
+          guard followUpFailures.isEmpty else { throw Failure(followUpFailures.joined(separator: "; ")) }
+          print("native forwarded marked selection, word and line movement passed")
           print("native label composition passed")
           return
         }
@@ -834,13 +1037,132 @@ extension Board {
           print("native label double click passed")
           return
         }
+        if trial == "navigate-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else {
+            throw Failure("Missing navigation label")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Navigation focus") }
+          @MainActor func key(_ code: UInt16, _ text: String = "", flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          key(36, "\r")
+          try await settle()
+          key(123)
+          try await settle()
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, selectedText?.caret != nil else {
+            throw Failure("Missing initial caret")
+          }
+          let point = project(CGRect(x: 30, y: 30, width: 0, height: 0)).origin
+          let oldX = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard abs(origin.x - oldX - 16) < 0.01, state?.revision == 0, state?.dirty == false else {
+            throw Failure("Pan did not move the camera without editing")
+          }
+          print("label pan moved the camera")
+          guard selectedText?.offset == 0, selectedText?.anchor == 0, window.firstResponder === self else {
+            throw Failure("Pan closed the label or moved the caret")
+          }
+          key(6, "z")
+          try await settle()
+          guard selectedText?.text == "zAB test", zoomKey == nil else { throw Failure("Typing after pan") }
+          key(124, flags: [.shift])
+          try await settle()
+          guard selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Missing range before zoom")
+          }
+          let beforeZoom = scale
+          magnifyInput(at: point, delta: 0.25)
+          try await settle()
+          guard scale > beforeZoom, state?.revision == 1,
+                selectedText?.anchor == 1, selectedText?.offset == 2, selectedText?.selectedString == "A" else {
+            throw Failure("Zoom changed the text range or did not move the camera")
+          }
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply") }
+          key(7, "x")
+          try await settle()
+          guard selectedText?.text == "zxB test", selectedText?.offset == 2, state?.revision == 2 else {
+            throw Failure("Typing after zoom")
+          }
+          let area = project(CGRect(x: 4, y: 4, width: 235, height: 75)).intersection(singlePane.bounds)
+          guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Navigation crop") }
+          cacheDisplay(in: area, to: rep)
+          guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Navigation pixels") }
+          try png.write(to: folder.appendingPathComponent("navigate-label.png"))
+
+          let afterZoom = origin.x
+          wheelInput(at: point, dx: 8, dy: 0, flags: [])
+          history("undo")
+          try await settle()
+          guard abs(origin.x - afterZoom - 16) < 0.01, state?.revision == 3,
+                selectedText?.text == "zAB test", selectedText?.anchor == 1, selectedText?.offset == 2 else {
+            throw Failure("Pan lost the queued Undo or its text range")
+          }
+          key(11, "b")
+          try await settle()
+          guard selectedText?.text == "zbB test", state?.revision == 4 else { throw Failure("Typing after Undo") }
+          split(down: false)
+          try await settle()
+          guard panes.count == 2, let pane = state?.activePane else { throw Failure("Missing split") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == "zbB test" else { throw Failure("Split label did not open") }
+          let other = 1 - pane
+          wheelInput(at: CGPoint(x: panes[other].bounds.midX, y: panes[other].bounds.midY), dx: 8, dy: 0, flags: [])
+          try await settle()
+          guard state?.activePane == other, selectedText == nil, state?.revision == 4 else {
+            throw Failure("An inactive pane inherited the open label")
+          }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          let activePane = panes[other]
+          wheelInput(at: CGPoint(x: activePane.bounds.midX, y: activePane.bounds.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Save Copy") }
+          key(8, "c")
+          afterInspector { [weak self] in self?.saveCopy() }
+          try await settle()
+          guard state?.revision == 5, state?.dirty == false,
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("closed.fig").path) else {
+            throw Failure("Pan dropped Save Copy queued after typing")
+          }
+          guard window.makeFirstResponder(self) else { throw Failure("Focus after Save Copy") }
+          key(36, "\r")
+          try await settle()
+          key(119)
+          try await settle()
+          guard let savedText = selectedText?.text else { throw Failure("Missing label before Escape") }
+          let paneAfterSave = panes[other].bounds
+          wheelInput(at: CGPoint(x: paneAfterSave.midX, y: paneAfterSave.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Escape") }
+          key(2, "d")
+          key(53, "\u{1b}")
+          guard selectedText == nil else { throw Failure("Escape did not close the label") }
+          try await settle()
+          guard selectedText == nil, state?.revision == 6, state?.dirty == true else {
+            throw Failure("Escape lost queued typing or reopened the label")
+          }
+          key(36, "\r")
+          try await settle()
+          guard selectedText?.text == savedText + "d" else { throw Failure("Queued typing did not survive reopening") }
+          print("native label navigation passed; changing panes closed the editor")
+          return
+        }
         if trial == "type-label" {
           guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
           apply(["kind": "select", "ids": [id]])
           try await settle()
           guard window.makeFirstResponder(self) else { throw Failure("Typing focus") }
-          @MainActor func press(_ code: UInt16, _ text: String) {
-            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          @MainActor func press(_ code: UInt16, _ text: String, flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
           }
@@ -878,6 +1200,77 @@ extension Board {
           try await settle()
           guard hiddenGrids == grids, scale == level, selectedText?.text == "AxB test"
             else { throw Failure("Canvas intercepted dead key") }
+          guard shortcut("a", code: 0) else { throw Failure("Select all for history") }
+          try await settle()
+          press(0, "a")
+          press(11, "b")
+          press(8, "c")
+          try await settle()
+          guard selectedText?.text == "abc", !measuringLabel else { throw Failure("Idle history setup") }
+          guard shortcut() else { throw Failure("Idle Cmd+Z was not handled") }
+          press(6, "z")
+          try await settle()
+          guard selectedText?.text == "AxBz test", selectedText?.offset == 4, zoomKey == nil else {
+            throw Failure("Idle Cmd+Z dropped the caret; next z did not type")
+          }
+          guard shortcut() else { throw Failure("Undo before idle Redo was not handled") }
+          try await settle()
+          guard shortcut(flags: [.command, .shift]) else { throw Failure("Idle Cmd+Shift+Z was not handled") }
+          press(12, "q")
+          try await settle()
+          guard let redone = selectedText, redone.start == 5, redone.end == 5, redone.text == "AxBzq test" else {
+            throw Failure("Idle Redo lost the caret or the next keystroke")
+          }
+          press(53, "\u{1b}")
+          guard let engine else { throw Failure("Layer removal engine") }
+          let updated: Snapshot = try await engine.request(["op": "testDeleteLayer", "id": id])
+          try show(updated)
+          guard state?.rows.layer(id) == nil, state?.undo != nil else { throw Failure("Layer removal setup") }
+          history("undo")
+          try await settle()
+          guard state?.labelTarget == id, state?.redo != nil else { throw Failure("Undo did not restore the layer") }
+          press(36, "\r")
+          try await settle()
+          guard selectedText != nil else { throw Failure("Restored layer is not editing") }
+          guard shortcut(flags: [.command, .shift]) else { throw Failure("Redo layer removal was not handled") }
+          try await settle()
+          guard state?.rows.layer(id) == nil, state?.labelTarget == nil,
+                selectedText == nil, !requestingText else { throw Failure("Removed label kept a caret") }
+          print("native idle label Undo/Redo and layer removal passed")
+          history("undo")
+          try await settle()
+          press(36, "\r")
+          try await settle()
+          guard let before = selectedText?.text else { throw Failure("No label for coalesced history") }
+          press(123, "")
+          try await settle()
+          pasteLabel("AB")
+          press(123, "", flags: .shift)
+          press(123, "", flags: .shift)
+          press(0, "A")
+          press(11, "B")
+          history("undo")
+          press(7, "x")
+          try await settle()
+          guard selectedText?.text == "x" + before, selectedText?.offset == 1 else {
+            throw Failure("Coalesced no-op lost queued key: \(selectedText?.text ?? "no caret"), revision \(state?.revision ?? -1)")
+          }
+          print("native coalesced no-op undo and queued typing passed")
+          guard let keycap = state?.rows.first(where: { $0.name == "Keycap" }) else { throw Failure("History switch target") }
+          let point = project(CGRect(x: keycap.x + 1, y: keycap.y + 20, width: 0, height: 0)).origin
+          let down = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          history("undo")
+          mouseDown(with: down)
+          release(down)
+          guard destinationLabel == keycap.id, measuringLabel else { throw Failure("History switch was not queued") }
+          press(124, "")
+          try await settle()
+          guard state?.labelTarget == keycap.id, selectedText?.offset == 3, selectedText?.anchor == 3 else {
+            throw Failure("History restored the previous label's caret after a switch: \(selectedText?.offset ?? -1)")
+          }
+          print("native idle history preserves a queued label switch and caret movement")
           print("native label typing passed")
           return
         }
@@ -907,6 +1300,7 @@ extension Board {
           try await check(" Step", 0, 1)
           history("undo")
           try await settle()
+          key(53)
           key(36)
           key(123)
           key(124)
@@ -970,9 +1364,20 @@ extension Board {
           try await settle()
           history("undo")
           try await settle()
+          key(53)
           key(36)
           try await settle()
           guard selectedText?.text == "AB test", state?.revision == 4, state?.dirty == false else { throw Failure("Paste Undo") }
+          @MainActor func clipboardKey(_ character: String, _ unmodified: String, _ code: UInt16) -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: character, charactersIgnoringModifiers: unmodified, isARepeat: true, keyCode: code)!
+            return performKeyEquivalent(with: event)
+          }
+          guard clipboardKey("c", "c", 8), clipboardKey("x", "x", 7), clipboardKey("v", "v", 9),
+                clipboardKey("x", "q", 7), clipboardKey("v", "j", 9),
+                !clipboardKey("q", "x", 7), !clipboardKey("j", "v", 9)
+            else { throw Failure("Clipboard key equivalents") }
           key(123)
           key(124)
           key(124)
@@ -1112,6 +1517,30 @@ extension Board {
                 state?.revision == 5, selectedText == nil else {
             throw Failure("Expected plain Tab to select the sibling")
           }
+          history("undo")
+          try await settle()
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          key(124, "")
+          try await settle()
+          let automatic = NSRange(location: NSNotFound, length: 0)
+          setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: automatic)
+          try await settle()
+          insertText("한", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("insertTab:"))
+          try await settle()
+          let indented: [Int] = try await engine.request(["op": "testIndentation", "id": id])
+          setMarkedText("글", selectedRange: NSRange(location: 1, length: 0), replacementRange: automatic)
+          try await settle()
+          insertText("글", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("insertBacktab:"))
+          try await settle()
+          let outdented: [Int] = try await engine.request(["op": "testIndentation", "id": id])
+          guard indented == [2,2,3], outdented == [2,2,2] else {
+            throw Failure("Forwarded Tab/Backtab lost indentation: \(indented), \(outdented)")
+          }
+          print("native forwarded marked Tab and Backtab passed")
           print("native label indentation passed")
           return
         }
@@ -1241,6 +1670,7 @@ extension Board {
           try await check(2, "")
           history("undo")
           try await check(3, url)
+          key(53)
           key(36)
           key(124)
           for _ in 0..<4 { key(123, .shift) }
@@ -1263,6 +1693,7 @@ extension Board {
             else { throw Failure("Collapsed link revision \(state?.revision ?? -1) links \(links)") }
           history("undo")
           try await check(6, "https://other.invalid")
+          key(53)
           key(36)
           key(124)
           for _ in 0..<4 { key(123, .shift) }
@@ -1305,6 +1736,9 @@ extension Board {
           try await check(6, [4,0,0,2,2,2,2])
           keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
           guard shortcut("u", code: 32, flags: .control) else { throw Failure("Control underline") }
           history("undo")
@@ -1337,6 +1771,17 @@ extension Board {
           try await check(15, [5,1,1,3,3,3,3])
           history("undo")
           try await check(16, [4,0,0,2,2,2,2])
+          clearSelectedText()
+          openLabel(id, in: state?.activePane ?? 0)
+          try await settle()
+          guard selectedText?.selectedString == "AB test" else { throw Failure("Missing Dvorak–QWERTY ⌘ selection") }
+          let italic = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "i", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 34)!
+          guard !copyKey(italic) else { throw Failure("Dvorak–QWERTY ⌘ Cmd+I routed to Copy instead of Italic") }
+          guard performKeyEquivalent(with: italic) else { throw Failure("Dvorak–QWERTY ⌘ Italic not handled") }
+          try await check(17, [6,2,2,2,2,2,2])
+          print("native Dvorak and Dvorak–QWERTY ⌘ Copy/Italic passed")
           print("native label formatting passed")
           return
         }
@@ -1389,6 +1834,13 @@ extension Board {
           print("native label selection passed")
           return
         }
+        if trial == "decoration-focus" { try await verifyDecorationFocus(); return }
+        if trial == "decoration-removal" { try await verifyDecorationRemoval(); return }
+        if trial == "decoration-sampling" || trial == "decoration-sampled-channel" {
+          try await verifyPendingDecorationSampling(blur: trial == "decoration-sampling")
+          return
+        }
+        if trial == "decoration-loupe" { try await verifyCoalescedDecorationLoupe(); return }
         if trial == "auto-underline-inspector" { try await testAutoUnderlineLengths(); return }
         if trial == "range-length-position-focus" { try await testRangeLengthPositionFocus(); return }
         if trial == "case-inspector" || trial == "p3-swatch" {
@@ -1629,7 +2081,7 @@ extension Board {
           try await check(28, "TITLE", 3)
           guard state?.textDecorationThickness == nil, lengthFields[0].currentEditor() == nil,
                 lengthModes[0].indexOfSelectedItem == 0 else { throw Failure("Auto after draft") }
-          let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+          let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
           print("native layer length mode after abort: firstResponder=\(responder)")
           guard window.firstResponder === self else { throw Failure("Length mode did not return focus to the board") }
           guard let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
@@ -1961,6 +2413,21 @@ extension Board {
             guard decorationPicture?.id == id, let preview = picture(id)?.0.tiffRepresentation, preview != original,
                   pictures[id]?.0.tiffRepresentation == original, state?.revision == 52,
                   (styleRange != nil) == range else { throw Failure("Paint draft pixels range=\(range)") }
+            if field === colorHex {
+              for invalid in ["", "0", "00", "00FF0"] {
+                editor.selectAll(nil)
+                if invalid.isEmpty { editor.deleteBackward(nil) }
+                else { editor.insertText(invalid, replacementRange: editor.selectedRange()) }
+                for _ in 0..<150 where drawingDecoration || nextDecorationPreview != nil {
+                  try await Task.sleep(for: .milliseconds(10))
+                }
+                guard editor.string == invalid, !drawingDecoration, nextDecorationPreview == nil,
+                      decorationPicture?.id == id, picture(id)?.0.tiffRepresentation == preview,
+                      pictures[id]?.0.tiffRepresentation == original, state?.revision == 52
+                  else { throw Failure("Invalid hex replaced valid preview: \(invalid)") }
+              }
+              print("native partial hex preview passed")
+            }
             editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
             guard decorationPicture == nil, picture(id)?.0.tiffRepresentation == original,
                   state?.revision == 52 else { throw Failure("Cancel paint draft") }
@@ -2967,7 +3434,8 @@ extension Board {
           print("checklist clicks passed")
           return
         }
-        if trial == "paint-roots" || trial == "paint-modes" || trial.hasPrefix("online-fonts") {
+        if ["paint-roots", "paint-modes", "small-caps-save", "small-caps-reopen"].contains(trial)
+            || trial.hasPrefix("online-fonts") {
           let modes = trial != "paint-roots"
           let patch = project(CGRect(x: 0, y: 0, width: modes ? 850 : 150, height: modes ? 340 : 100))
           guard scale == 1, bounds.contains(patch), let rep = bitmapImageRepForCachingDisplay(in: bounds)
@@ -2996,6 +3464,14 @@ extension Board {
             else { throw Failure("Direct blend pixels") }
           try data.write(to: folder.appendingPathComponent("direct.png"))
           print("paint roots passed")
+          if trial == "small-caps-save" {
+            apply(["kind": "create", "name": "Small caps save check", "x": 20, "y": 400, "width": 80, "height": 60])
+            try await settle()
+            guard state?.revision == 1, state?.dirty == true else { throw Failure("Small caps edit") }
+          } else if trial == "small-caps-reopen" {
+            guard state?.revision == 0, state?.dirty == false else { throw Failure("Small caps reopen") }
+            print("small caps copy reopened")
+          }
           return
         }
         if trial.hasPrefix("font-notice") {
@@ -7773,6 +8249,14 @@ extension Board {
     }
     Task { @MainActor in
       do {
+        if trial == "small-caps-save" {
+          guard state?.revision == 1, state?.dirty == true else { throw Failure("Small caps edit before Save Copy") }
+          saveCopy()
+          try await settle()
+          guard state?.revision == 1, state?.dirty == false else { throw Failure("Small caps Save Copy") }
+          print("small caps copy saved")
+          return
+        }
         if trial == "palette-save" {
           let id = active
           let retry = FileManager.default.fileExists(atPath: folder.appendingPathComponent("retry").path)
@@ -7850,6 +8334,241 @@ extension Board {
       if run > 0 { runs.append(["pathMs": pathMs, "missMs": missMs, "hitMs": hitMs]) }
     }
     try JSONEncoder().encode(runs).write(to: folder.appendingPathComponent("pointer.json"))
+  }
+
+  private func verifyDecorationFocus() async throws {
+    guard let window, let rows = state?.rows, rows.count > 1 else { throw Failure("Decoration focus layer") }
+    let id = rows[1].id
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    arabic = true
+    setMirror("on")
+    func tab(backwards: Bool = false) {
+      let text = backwards ? "\u{19}" : "\t"
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: backwards ? [.shift] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: text,
+        charactersIgnoringModifiers: text, isARepeat: false, keyCode: 48)!)
+    }
+    func verifyFocus(from start: NSView, custom: Bool) throws {
+      guard colorLabel.alignment == .right, colorValue.alignment == .right,
+            !colorToggle.isHidden, colorHex.isHidden != custom,
+            window.makeFirstResponder(start) else { throw Failure("Mirrored decoration focus layout") }
+      tab()
+      guard window.firstResponder === colorToggle else { throw Failure("Tab to decoration toggle") }
+      if custom {
+        tab()
+        guard colorHex.currentEditor() != nil else { throw Failure("Tab to decoration hex") }
+        tab(backwards: true)
+        guard window.firstResponder === colorToggle else { throw Failure("Backtab to decoration toggle") }
+      }
+      tab(backwards: true)
+      let responder: NSView = (start as? NSTextField)?.currentEditor() as NSView? ?? start
+      guard window.firstResponder === responder else { throw Failure("Backtab from decoration toggle") }
+      window.makeFirstResponder(self)
+    }
+    applyTypography("decoration", .choice("UNDERLINE"), id: id)
+    try await settle()
+    guard !skipInk.isHidden else { throw Failure("Missing Skip ink") }
+    try verifyFocus(from: skipInk, custom: false)
+    colorToggle.performClick(nil)
+    try await settle()
+    try verifyFocus(from: skipInk, custom: true)
+    applyTypography("decoration", .choice("STRIKETHROUGH"), id: id)
+    try await settle()
+    guard skipInk.isHidden, decorationButtons[1].state == .on,
+          let start = skipInk.previousValidKeyView else { throw Failure("Strike-only focus layout") }
+    try verifyFocus(from: start, custom: true)
+    colorToggle.performClick(nil)
+    try await settle()
+    try verifyFocus(from: start, custom: false)
+    print("native mirrored decoration focus passed")
+  }
+
+  private func verifyDecorationRemoval() async throws {
+    guard let window, let engine, let id = state?.rows.first?.id
+      else { throw Failure("Imported decoration layer") }
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    let expected = DecorationColor(r: 0.125, g: 0.375, b: 0.625, a: 0.375)
+    let override = DecorationColor(r: 0.625, g: 0.125, b: 0.375, a: 0.5)
+    func rangePaints() async throws -> [DecorationColor?] {
+      try await engine.request(["op": "testDecorationRuns", "id": id])
+    }
+    let original = try await rangePaints()
+    guard state?.decorationColor == expected, original == [nil, override],
+          state?.revision == 0, state?.undo == nil else { throw Failure("Imported fractional decoration") }
+    colorHex.selectText(nil)
+    guard let editor = colorHex.currentEditor() as? NSTextView else { throw Failure("Imported hex focus") }
+    editor.insertText("00FF00", replacementRange: editor.selectedRange())
+    guard changedColor === colorHex else { throw Failure("Missing hex draft before removal") }
+    colorToggle.performClick(nil)
+    try await settle()
+    guard state?.decorationColor == nil, state?.revision == 1, changedColor == nil
+      else { throw Failure("Remove while hex is still editing") }
+    history("undo")
+    try await settle()
+    let restored = try await rangePaints()
+    guard state?.decorationColor == expected, restored == original, state?.revision == 2,
+          state?.undo == nil, colorHex.stringValue == "20609F" else { throw Failure("Restore imported decoration") }
+    colorHex.selectText(nil)
+    guard colorHex.currentEditor() != nil, window.makeFirstResponder(self)
+      else { throw Failure("Leave untouched imported hex") }
+    try await settle()
+    let untouched = try await rangePaints()
+    guard state?.decorationColor == expected, untouched == original, state?.revision == 2,
+          state?.undo == nil, state?.redo != nil else { throw Failure("Untouched hex changed imported paint") }
+    print("native imported decoration removal passed")
+  }
+
+  private func waitForDecoration(_ label: String, until ready: () -> Bool) async throws {
+    for _ in 0..<150 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw Failure(label)
+  }
+
+  private func prepareDecorationSampling() async throws -> (String, CGPoint) {
+    guard let rows = state?.rows, rows.count > 1 else { throw Failure("Sample fixture") }
+    let id = rows[1].id
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    applyTypography("decoration", .choice("UNDERLINE"), id: id)
+    try await settle()
+    applyTypography("decorationColor", .color(DecorationColor(r: 0, g: 0, b: 0, a: 0.375)), id: id)
+    try await settle()
+    if sampleButton.isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+    guard !sampleButton.isHidden, sampleButton.isEnabled else { throw Failure("Missing eyedropper") }
+    let pane = singlePane
+    return (id, CGPoint(x: pane.origin.x + 80 * pane.scale, y: pane.origin.y + 90 * pane.scale))
+  }
+
+  private func verifyPendingDecorationSampling(blur: Bool) async throws {
+    let (id, point) = try await prepareDecorationSampling()
+    guard let engine, let window else { throw Failure("Sample fixture window") }
+    var hold = false
+    var received = false
+    engine.witnessNativeReply = { request in
+      guard hold, request["op"] as? String == "apply",
+            let intent = request["intent"] as? [String: Any],
+            intent["toggle"] as? String == "decorationColor" else { return }
+      received = true
+      while hold { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    defer { hold = false; engine.witnessNativeReply = nil }
+    func draft(_ field: StyleField, _ text: String) throws -> NSTextView {
+      field.selectText(nil)
+      guard let editor = field.currentEditor() as? NSTextView else { throw Failure("Sample draft focus") }
+      editor.insertText(text, replacementRange: editor.selectedRange())
+      guard changedColor === field else { throw Failure("Missing sample draft") }
+      return editor
+    }
+    func clickSample() {
+      mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+    func verifyBlur(_ field: StyleField, _ text: String, expected: DecorationColor,
+                    early: Bool = false, cancel: Bool = false) async throws {
+      let before = state?.revision
+      received = false
+      hold = true
+      _ = try draft(field, text)
+      sampleButton.performClick(nil)
+      guard let token = sampleToken, busy else { throw Failure("Eyedropper did not arm on blur") }
+      try await waitForDecoration("Missing delayed blur reply") { received }
+      guard sampleToken == token, state?.revision == before else { throw Failure("Eyedropper changed before blur reply") }
+      if early { clickSample() }
+      if cancel { cancelOperation(nil) }
+      hold = false
+      if cancel || !early {
+        try await settle()
+        guard state?.decorationColor == expected, state?.revision == before.map({ $0 + 1 })
+          else { throw Failure("Blur lost draft") }
+        if cancel {
+          guard sampleToken == nil, sampleButton.state == .off else { throw Failure("Cancelled sample restarted") }
+          return
+        }
+        guard sampleToken == token, sampleButton.state == .on else { throw Failure("Blur reply disarmed eyedropper") }
+        clickSample()
+      }
+      try await waitForDecoration("Sampling after blur did not finish") { sampleToken == nil && !busy }
+      guard state?.decorationColor == DecorationColor(r: 1, g: 1, b: 1, a: expected.a),
+            state?.revision == before.map({ $0 + 2 }) else { throw Failure("Sample after blur lost opacity") }
+    }
+    let black = DecorationColor(r: 0, g: 0, b: 0, a: 0.375)
+    if blur {
+      try await verifyBlur(colorHex, "FF0000", expected: DecorationColor(r: 1, g: 0, b: 0, a: 0.375))
+      applyTypography("decorationColor", .color(black), id: id)
+      try await settle()
+      try await verifyBlur(channels[3], "25", expected: DecorationColor(r: 0, g: 0, b: 0, a: 0.25), early: true)
+      try await verifyBlur(channels[3], "50", expected: DecorationColor(r: 1, g: 1, b: 1, a: 0.5),
+                           early: true, cancel: true)
+      print("native pending decoration sampling passed")
+      return
+    }
+    let before = state?.revision
+    received = false
+    hold = true
+    sampleButton.performClick(nil)
+    clickSample()
+    try await waitForDecoration("Missing delayed sampled paint reply") { received }
+    guard state?.decorationColor == black, state?.revision == before else { throw Failure("Sample reply was not held") }
+    let editor = try draft(channels[0], "128")
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    hold = false
+    try await settle()
+    guard let paint = state?.decorationColor, abs(paint.r - 128.0 / 255) < 0.000001,
+          paint.g == 1, paint.b == 1, paint.a == black.a,
+          state?.revision == before.map({ $0 + 2 }) else { throw Failure("Channel edit did not use queued sample") }
+    print("native queued sampled decoration passed")
+  }
+
+  private func verifyCoalescedDecorationLoupe() async throws {
+    let (_, center) = try await prepareDecorationSampling()
+    guard let engine, let window else { throw Failure("Loupe fixture window") }
+    var requests = [CGFloat]()
+    var released = 0
+    engine.witnessNativeReply = { request in
+      guard request["op"] as? String == "sampleLoupe", let x = request["x"] as? CGFloat else { return }
+      requests.append(x)
+      let ordinal = requests.count
+      while ordinal > released { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    defer { released = .max; engine.witnessNativeReply = nil }
+    func move(_ dx: CGFloat) {
+      let point = CGPoint(x: center.x + dx, y: center.y)
+      mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 0, pressure: 0)!)
+    }
+    sampleButton.performClick(nil)
+    move(0)
+    try await waitForDecoration("Missing first grid") { requests.count == 1 }
+    move(1)
+    move(2)
+    released = 1
+    try await waitForDecoration("Missing coalesced grid") { requests.count == 2 }
+    guard loupeDrawing, loupePixels?.count == 324, loupePoint?.x == center.x + 2,
+          abs(requests[1] - requests[0] - 2 / singlePane.scale) < 0.000001
+      else { throw Failure("Held latest request did not display completed grid") }
+    move(3)
+    let exit = NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+      trackingNumber: 0, userData: nil)!
+    mouseExited(with: exit)
+    guard loupePoint == nil, loupePixels == nil else { throw Failure("Loupe exit did not clear") }
+    move(2)
+    released = 2
+    try await waitForDecoration("Missing fresh grid after reentry") { requests.count == 3 }
+    guard loupePixels == nil, loupeDrawing, requests[2] == requests[1]
+      else { throw Failure("Exited grid reappeared on reentry") }
+    released = 3
+    try await waitForDecoration("Missing displayed reentry grid") { !loupeDrawing && loupePixels?.count == 324 }
+    cancelOperation(nil)
+    guard loupePixels == nil, loupePoint == nil, sampleToken == nil else { throw Failure("Loupe cancellation") }
+    print("native coalesced decoration loupe passed")
   }
 
   private func testAutoUnderlineLengths() async throws {
@@ -7955,7 +8674,7 @@ extension Board {
       guard let editor = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range thickness editor") }
       editor.insertText(String(12 + i), replacementRange: editor.selectedRange())
       let accepted = window.makeFirstResponder(field)
-      let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+      let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
       let focused = field.currentEditor().map { window.firstResponder === $0 } == true
       let axis = i == 0 ? "X" : "Y"
       print("native range length to \(axis): busy=\(busy) enabled=\(field.isEnabled) accepted=\(accepted) firstResponder=\(responder) focused=\(focused)")

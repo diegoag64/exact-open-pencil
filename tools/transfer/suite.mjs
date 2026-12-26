@@ -1,0 +1,605 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  BinaryHandleStore, DEFAULT_MAX_PAYLOAD_BYTES, TRANSFER_FLAVORS, TransferError, TransferSession,
+  decodeFigmaHtmlPayload, encodeFigmaHtmlPayload, negotiateClipboardFlavor, planPastePlacement,
+  shouldBypassCanvasTransfer, validateSafeSvg,
+} from "../../engine/transfer.mjs";
+import {
+  BrowserTransferProvider, MacOSTransferProvider, decodeTransferDocument, encodeTransferDocument,
+} from "../../engine/transfer-providers.mjs";
+import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
+
+const tests = [];
+const test = (name, run) => tests.push({ name, run });
+const error = code => cause => cause instanceof TransferError && cause.code === code;
+const bytes = value => new TextEncoder().encode(value);
+const base64 = value => Buffer.from(value).toString("base64");
+const file = (content, name = "photo.png") => ({ bytes: bytes(content), mimeType: "image/png", name });
+const node = (id, x = 12, y = 30, extra = {}) => ({ id, x, y, ...extra });
+const rawHtml = (meta, binary) => "<!--(figmeta)" + meta + "(/figmeta)--><!--(figma)" + binary + "(/figma)-->";
+const figma = encodeFigmaHtmlPayload({ meta: { name: "試験" }, binary: bytes("abc") });
+const destination = "destination";
+
+function document(nodes = [], handleStore) {
+  let sequence = 0;
+  const batches = [];
+  return {
+    nodes: [...nodes],
+    nextId: () => "inserted:" + ++sequence,
+    commitBatch(label, inserted) {
+      batches.push({ label, size: inserted.length });
+      this.nodes.push(...inserted);
+      return "undo:" + batches.length;
+    },
+    undo() {
+      const { size } = batches.pop();
+      for (const node of this.nodes.splice(-size)) {
+        for (const asset of node.assets ?? []) handleStore?.release(asset.handleId);
+      }
+    },
+    snapshot() { return structuredClone({ nodes: this.nodes, batches }); },
+  };
+}
+
+function provider(flavor, data, { platform = "macos", allowed = true, decodeFigma } = {}) {
+  return {
+    platform, decodeFigma,
+    async requestPermission(mode) {
+      assert.equal(mode, "read");
+      return allowed;
+    },
+    async readFlavors() { return [flavor]; },
+    async readFlavor(selected) { return data; },
+  };
+}
+
+const pasteInto = (session, targetDoc, options) => session.paste({ targetDoc, targetPageId: destination, ...options });
+async function refused(session, targetDoc, code, options) {
+  const before = targetDoc.snapshot();
+  await assert.rejects(pasteInto(session, targetDoc, options), error(code));
+  assert.deepEqual(targetDoc.snapshot(), before, "Atomic paste mismatch: target document changed after rejected payload");
+}
+
+test("seven clipboard flavors, ordered MIME negotiation and Sketch platform gating", () => {
+  const offers = [
+    "text/plain", "application/x-openpencil-style", "Files", "image/png", "image/svg+xml",
+    "com.bohemiancoding.sketch.v3", { type: "text/html", data: figma },
+  ];
+  assert.deepEqual(TRANSFER_FLAVORS, ["figma-html", "sketch-macos", "svg", "image", "files", "styles", "text"]);
+  for (const [index, flavor] of TRANSFER_FLAVORS.entries()) {
+    assert.equal(negotiateClipboardFlavor(offers.slice(0, offers.length - index)), flavor);
+    assert.equal(negotiateClipboardFlavor([flavor]), flavor);
+  }
+  for (const version of ["v2", "v3"]) {
+    assert.equal(negotiateClipboardFlavor(["com.bohemiancoding.sketch." + version]), "sketch-macos");
+  }
+  for (const type of ["png", "jpeg", "webp", "gif", "avif"]) {
+    assert.equal(negotiateClipboardFlavor(["image/" + type]), "image");
+  }
+  assert.equal(negotiateClipboardFlavor(offers.slice(0, -1), { platform: "web" }), "svg");
+  assert.equal(negotiateClipboardFlavor([{ type: "text/html", data: "<p>Not Figma</p>" }, "text/plain"]), "text");
+  assert.equal(negotiateClipboardFlavor(["text/html", "unknown"]), null);
+  assert.equal(negotiateClipboardFlavor([]), null);
+});
+
+test("native fields bypass canvas transfer without reading permission or changing the document", async () => {
+  const session = new TransferSession({ provider: {
+    requestPermission() { assert.fail("Native editing must not ask for clipboard access"); },
+  } });
+  const doc = document();
+  for (const focusTarget of [
+    { tagName: "INPUT" }, { tagName: "textarea" }, { tagName: "SELECT" },
+    { isContentEditable: true }, { isNativeField: true },
+  ]) {
+    assert.equal(shouldBypassCanvasTransfer(focusTarget), true);
+    assert.deepEqual(await pasteInto(session, doc, { focusTarget }), { bypassed: true, inserted: [] });
+  }
+  assert.equal(shouldBypassCanvasTransfer({ tagName: "CANVAS" }), false);
+  assert.equal(shouldBypassCanvasTransfer(null), false);
+  assert.deepEqual(doc.snapshot(), { nodes: [], batches: [] });
+});
+
+test("binary ownership, SHA-256 deduplication, bounds and stale handles", () => {
+  assert.equal(DEFAULT_MAX_PAYLOAD_BYTES, 50 * 1024 * 1024);
+  const store = new BinaryHandleStore({ maxBytes: 3 });
+  const input = Buffer.from("abc");
+  const first = store.acquire(input, { mimeType: "image/png", name: "photo.png" });
+  assert.deepEqual(first, {
+    handleId: "handle:1", digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    byteLength: 3, mimeType: "image/png", deduplicated: false,
+  });
+  input.fill(0);
+  assert.deepEqual(store.acquire(bytes("abc")), {
+    ...first, mimeType: "application/octet-stream", deduplicated: true,
+  });
+  store.read(first.handleId).fill(0);
+  assert.deepEqual(store.read(first.handleId), bytes("abc"));
+  assert.deepEqual(store.stats(), { liveCount: 1, releasedCount: 0, totalBytes: 3 });
+  assert.throws(() => store.acquire(bytes("abcd")), error("PAYLOAD_TOO_LARGE"));
+  assert.throws(() => store.acquire([1]), error("MALFORMED_PAYLOAD"));
+  assert.throws(() => store.read("handle:999"), error("UNKNOWN_HANDLE"));
+  store.release(first.handleId);
+  assert.deepEqual(store.read(first.handleId), bytes("abc"));
+  store.release(first.handleId);
+  assert.throws(() => store.read(first.handleId), error("HANDLE_RELEASED"));
+  const replacement = store.acquire(bytes("abc"));
+  assert.notEqual(replacement.handleId, first.handleId);
+  store.dispose();
+  assert.throws(() => store.read(replacement.handleId), error("HANDLE_RELEASED"));
+  assert.deepEqual(store.stats(), { liveCount: 0, releasedCount: 2, totalBytes: 0 });
+});
+
+test("Figma HTML envelopes round-trip and reject malformed or oversized input before decoding nodes", async () => {
+  const expected = { meta: { name: "試験" }, binary: bytes("abc") };
+  assert.deepEqual(decodeFigmaHtmlPayload(figma), expected);
+  const wrapped = "<meta charset='utf-8'><span data-metadata=\"" +
+    figma.replace("--><!--", "-->\"></span><span data-buffer=\"<!--") + "\"></span>";
+  assert.deepEqual(decodeFigmaHtmlPayload(wrapped), expected);
+  const target = document([node("existing")]);
+  const inputs = [
+    "<span>Missing markers</span>", rawHtml("e30=", ""), rawHtml("e30=", "!!!!"),
+    rawHtml("e30=", "A==="), rawHtml("e30=", "YR=="), rawHtml(base64("{"), "YQ=="),
+    rawHtml(base64("[]"), "YQ=="), rawHtml(base64("null"), "YQ=="), rawHtml("/w==", "YQ=="),
+  ];
+  for (const html of inputs) {
+    assert.throws(() => decodeFigmaHtmlPayload(html), error("MALFORMED_PAYLOAD"));
+    await refused(new TransferSession({ provider: provider("figma-html", html) }), target, "MALFORMED_PAYLOAD");
+  }
+  assert.throws(() => decodeFigmaHtmlPayload(figma, { maxBytes: 2 }), error("PAYLOAD_TOO_LARGE"));
+  const largeMeta = encodeFigmaHtmlPayload({ meta: { name: "x".repeat(64) }, binary: bytes("a") });
+  assert.throws(() => decodeFigmaHtmlPayload(largeMeta, { maxBytes: 64 }), error("PAYLOAD_TOO_LARGE"));
+  const envelopeSize = Buffer.byteLength(figma);
+  assert.deepEqual(decodeFigmaHtmlPayload(figma, { maxBytes: envelopeSize }), expected);
+  assert.throws(() => decodeFigmaHtmlPayload(" " + figma, { maxBytes: envelopeSize }), error("PAYLOAD_TOO_LARGE"));
+  const session = new TransferSession({
+    provider: provider({ type: "text/html", data: wrapped }, wrapped, {
+      decodeFigma(envelope) {
+        assert.deepEqual(envelope, expected);
+        return { nodes: [node("figma")] };
+      },
+    }),
+  });
+  assert.equal((await pasteInto(session, target, { pasteInPlace: true })).flavor, "figma-html");
+});
+
+test("unsafe SVG is refused without inserting content", async () => {
+  const target = document([node("existing")]);
+  for (const body of [
+    "<script />", "<g onload='run()' />", "<a href='javascript:run()' />", "<foreignObject />",
+    "<a href='java&#x73;cript:run()' />", "<a href='java&#10;script:run()' />",
+  ]) {
+    const svg = "<svg>" + body + "</svg>";
+    assert.throws(() => validateSafeSvg(svg), error("UNSAFE_MARKUP"));
+    await refused(new TransferSession({ provider: provider("image/svg+xml", svg) }), target, "UNSAFE_MARKUP");
+  }
+  assert.throws(() => validateSafeSvg("<div><svg/></div>"), error("MALFORMED_PAYLOAD"));
+  for (const malformed of ["<svg><g></rect></svg>", "<svg><g></svg>", "<svg><g/>", "<svg/><svg/>"]) {
+    assert.throws(() => validateSafeSvg(malformed), error("MALFORMED_PAYLOAD"));
+    await refused(new TransferSession({ provider: provider("svg", malformed) }), target, "MALFORMED_PAYLOAD");
+  }
+  const balanced = '<svg><!-- </svg> --><?example test?><g id="a>b"><![CDATA[</g>]]><rect/></g></svg>';
+  assert.equal(validateSafeSvg(balanced), balanced);
+  assert.throws(() => validateSafeSvg("<svg>é</svg>", { maxBytes: 12 }), error("PAYLOAD_TOO_LARGE"));
+  const svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>';
+  const svgWithText = "<svg><text>JavaScript: guide</text></svg>";
+  assert.equal(validateSafeSvg(svgWithText), svgWithText);
+  assert.throws(() => validateSafeSvg('<svg><a href="javascript:alert(1)">x</a></svg>'), error("UNSAFE_MARKUP"));
+  const pasted = await pasteInto(new TransferSession({ provider: provider("svg", svg) }), target);
+  assert.equal(pasted.inserted[0].svg, svg);
+});
+
+test("permission denial and unsupported flavor do not change the document", async () => {
+  const denied = provider("text", "unused", { allowed: false });
+  denied.readFlavors = () => assert.fail("Denied provider must not read clipboard");
+  const target = document([node("existing")]);
+  await refused(new TransferSession({ provider: denied }), target, "PERMISSION_DENIED");
+  await refused(new TransferSession({ provider: provider("unrecognized", null) }), target, "UNSUPPORTED_FLAVOR");
+  const empty = new TransferSession({ provider: provider("text", "") });
+  const before = target.snapshot();
+  assert.deepEqual(await pasteInto(empty, target), {
+    bypassed: false, flavor: "text", inserted: [], undoGroupId: null, deduplicatedAssets: 0,
+  });
+  assert.deepEqual(target.snapshot(), before);
+});
+
+test("one-pass ID remap, paste-in-place, same-page collision, cross-page paste and single-step undo", async () => {
+  const selection = [
+    node("parent", 12, 30, { childIds: ["child"], assets: [file("abc")] }),
+    node("child", 5, 8, { parentId: "parent", dependencyIds: ["parent", "external"], assets: [file("abc")] }),
+  ];
+  for (const [sourcePageId, pasteInPlace, pageOfExisting, offset] of [
+    [destination, true, destination, 0], [destination, false, destination, 16],
+    [destination, false, "different", 0], ["different", false, destination, 0],
+  ]) {
+    const handleStore = new BinaryHandleStore();
+    const target = document([node("existing", 12, 30, { pageId: pageOfExisting })], handleStore);
+    const before = target.snapshot();
+    const session = new TransferSession({
+      handleStore, provider: provider("com.bohemiancoding.sketch.v3", {
+        sourcePageId, nodes: [{ ...selection[0], parentId: sourcePageId }, selection[1]],
+      }),
+    });
+    const pasted = await pasteInto(session, target, { pasteInPlace });
+    assert.equal(pasted.bypassed, false);
+    assert.equal(pasted.flavor, "sketch-macos");
+    assert.equal(pasted.undoGroupId, "undo:1");
+    assert.equal(pasted.deduplicatedAssets, 1);
+    const [parent, child] = pasted.inserted;
+    assert.deepEqual([parent.id, child.id], ["inserted:1", "inserted:2"]);
+    assert.deepEqual([parent.childIds, child.parentId, child.dependencyIds], [[child.id], parent.id, [parent.id, "external"]]);
+    assert.deepEqual([parent.pageId, child.pageId], [destination, destination]);
+    assert.equal(parent.parentId, destination);
+    assert.deepEqual([parent.x, parent.y, child.x, child.y], [12 + offset, 30 + offset, 5 + offset, 8 + offset]);
+    assert.equal(parent.assets[0].handleId, child.assets[0].handleId);
+    assert.deepEqual(handleStore.read(parent.assets[0].handleId), bytes("abc"));
+    target.undo();
+    assert.deepEqual(target.snapshot(), before);
+    assert.throws(() => handleStore.read(parent.assets[0].handleId), error("HANDLE_RELEASED"));
+  }
+  const [placed] = planPastePlacement({
+    nodes: [node("first")], sourcePageId: destination, targetPageId: destination,
+    existingNodes: [node("existing")], offset: { x: -1, y: 2 }, nextId: () => "new",
+  });
+  assert.deepEqual(placed, { id: "new", x: 11, y: 32, pageId: destination });
+  assert.equal(selection[1].parentId, "parent");
+});
+
+test("a tab closing during pending clipboard decode does not publish a batch", async () => {
+  const target = document();
+  const handleStore = new BinaryHandleStore();
+  const existing = handleStore.acquire(bytes("abc"));
+  const { promise: started, resolve: start } = Promise.withResolvers();
+  const { promise: decode, resolve: finish } = Promise.withResolvers();
+  const session = new TransferSession({
+    handleStore, provider: provider("figma-html", figma, { decodeFigma() { start(); return decode; } }),
+  });
+  const pending = refused(session, target, "HANDLE_RELEASED");
+  await started;
+  handleStore.dispose();
+  finish({ nodes: [node("late")] });
+  await pending;
+  assert.throws(() => handleStore.read(existing.handleId), error("HANDLE_RELEASED"));
+});
+
+test("drop digests deduplicate content and an oversized file rolls back the batch and handle ownership", async () => {
+  const handleStore = new BinaryHandleStore();
+  const targetDoc = document([node("existing")], handleStore);
+  const before = targetDoc.snapshot();
+  const files = [file("abc"), file("abc", "renamed.png"), file("xyz")];
+  const session = new TransferSession({ handleStore, maxBytes: 3, provider: provider("files", files) });
+  const drop = files => session.dropFiles({ targetDoc, targetPageId: destination, files });
+  assert.throws(() => drop([files[0], files[1], file("oversized")]), error("PAYLOAD_TOO_LARGE"));
+  assert.deepEqual(targetDoc.snapshot(), before);
+  assert.deepEqual(handleStore.stats(), { liveCount: 0, releasedCount: 1, totalBytes: 0 });
+  assert.deepEqual(drop([]), { inserted: [], undoGroupId: null, deduplicatedAssets: 0 });
+  for (const fromClipboard of [false, true]) {
+    const result = fromClipboard ? await pasteInto(session, targetDoc) : drop(files);
+    assert.equal(result.undoGroupId, "undo:1");
+    assert.equal(result.deduplicatedAssets, 1);
+    assert.deepEqual(result.inserted.map(node => node.name), ["photo.png", "photo.png"]);
+    assert.notEqual(result.inserted[0].assets[0].digest, result.inserted[1].assets[0].digest);
+    assert.equal(handleStore.stats().totalBytes, 6);
+    targetDoc.undo();
+    assert.deepEqual(targetDoc.snapshot(), before);
+  }
+});
+
+async function malformedBatch(allowPartialOnError) {
+  const target = document([node("existing")]);
+  const handleStore = new BinaryHandleStore();
+  const session = new TransferSession({
+    allowPartialOnError, handleStore, provider: provider("figma-html", figma, {
+      decodeFigma: () => ({ nodes: [node("valid", 0, 0, { assets: [file("abc")] }), node("invalid", NaN)] }),
+    }),
+  });
+  await refused(session, target, "MALFORMED_PAYLOAD");
+  assert.equal(handleStore.stats().liveCount, 0);
+}
+
+test("a malformed node after a valid node and image leaves no partial insertion", () => malformedBatch(false));
+
+const png = new Uint8Array(Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=", "base64",
+));
+const pngType = "image/png";
+const textType = "text/plain";
+const htmlType = "text/html";
+const svgType = "image/svg+xml";
+const unsafeSvg = "<svg><script/></svg>";
+const clipboardItem = representations => ({
+  types: Object.keys(representations),
+  getType(type) {
+    const value = representations[type];
+    return value instanceof Blob ? value : new Blob([value], { type });
+  },
+});
+const eventTransfer = (strings = {}, files = []) => ({
+  types: [...Object.keys(strings), ...(files.length ? ["Files"] : [])],
+  files, getData: type => strings[type],
+});
+
+function sourceSelection() {
+  const sourcePageId = "source-page";
+  const handleStore = new BinaryHandleStore();
+  const image = handleStore.acquire(png, { mimeType: pngType, name: "one.png" });
+  const source = document([
+    node("instance", 12, 30, { parentId: sourcePageId, childIds: ["nested"], kind: "instance" }),
+    node("nested", 5, 8, { parentId: "instance", childIds: ["photo"], dependencyIds: ["instance"], kind: "instance" }),
+    node("photo", 2, 3, { parentId: "nested", kind: "image", assets: [image] }),
+  ]);
+  const figmaHtml = encodeTransferDocument({ sourcePageId, nodes: source.nodes }, { handleStore });
+  handleStore.dispose();
+  return { source, figmaHtml };
+}
+
+async function verifyDocumentPaste(provider) {
+  const handleStore = new BinaryHandleStore();
+  const target = document([node("existing")], handleStore);
+  const before = target.snapshot();
+  const { flavor, inserted, undoGroupId } = await pasteInto(new TransferSession({ provider, handleStore }), target);
+  assert.equal(flavor, "figma-html");
+  assert.equal(undoGroupId, "undo:1");
+  assert.equal(target.snapshot().batches.length, 1);
+  const [instance, nested, photo] = inserted;
+  assert.deepEqual(inserted.map(({ x, y, kind }) => [x, y, kind]), [
+    [12, 30, "instance"], [5, 8, "instance"], [2, 3, "image"],
+  ]);
+  assert.deepEqual(inserted.map(node => node.parentId), [destination, instance.id, nested.id]);
+  assert.deepEqual([instance.childIds, nested.childIds, nested.dependencyIds], [[nested.id], [photo.id], [instance.id]]);
+  const [asset] = photo.assets;
+  assert.equal(asset.digest, createHash("sha256").update(png).digest("hex"));
+  assert.deepEqual(handleStore.read(asset.handleId), png);
+  target.undo();
+  assert.deepEqual(target.snapshot(), before);
+  assert.throws(() => handleStore.read(asset.handleId), error("HANDLE_RELEASED"));
+  return asset.digest;
+}
+
+test("browser ClipboardItem negotiation, owned document copy and plain text fallback", async () => {
+  const { source, figmaHtml } = sourceSelection();
+  const before = source.snapshot();
+  let items;
+  const originalClipboardItem = globalThis.ClipboardItem;
+  globalThis.ClipboardItem = function(representations) { return clipboardItem(representations); };
+  try {
+    const provider = new BrowserTransferProvider({ clipboard: {
+      read: async options => {
+        assert.deepEqual(options, { unsanitized: [htmlType] });
+        return items;
+      },
+      write: async value => { items = value; },
+    } });
+    await provider.writeTransfer({ figmaHtml, plainText: "Copy label 日本語" });
+    const [item] = items;
+    assert.deepEqual(item.types, [htmlType, textType]);
+    const serialized = figmaHtml.replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;");
+    items[0] = clipboardItem({ [htmlType]: serialized, [textType]: await item.getType(textType).text() });
+    items.push(clipboardItem({ [pngType]: png }));
+    await verifyDocumentPaste(provider);
+    assert.deepEqual(source.snapshot(), before);
+    assert.equal(await provider.readFlavor("text"), "Copy label 日本語");
+    const clipboard = { readText: async () => "Copy label 日本語" };
+    const session = new TransferSession({ provider: new BrowserTransferProvider({ clipboard }) });
+    assert.equal((await pasteInto(session, document())).inserted[0].text, "Copy label 日本語");
+    for (const mimeType of ["png", "jpeg", "webp", "gif", "avif"].map(type => "image/" + type)) {
+      items = [clipboardItem({ [textType]: "label", [mimeType]: png })];
+      const inserted = (await pasteInto(new TransferSession({ provider }), document())).inserted;
+      assert.equal(inserted[0].assets[0].mimeType, mimeType);
+    }
+    items = [clipboardItem({ "web application/x-openpencil-style": '{"nodes":[{"id":"style","x":0,"y":0,"kind":"style"}]}' })];
+    assert.equal((await pasteInto(new TransferSession({ provider }), document())).inserted[0].kind, "style");
+    items = [clipboardItem({ [htmlType]: "<p>Ordinary HTML</p>", [textType]: "text" })];
+    assert.equal((await pasteInto(new TransferSession({ provider }), document())).flavor, "text");
+    items = [clipboardItem({ [htmlType]: figma, [textType]: "Unsupported foreign document" })];
+    assert.equal((await pasteInto(new TransferSession({ provider }), document())).inserted[0].text, "Unsupported foreign document");
+    items = [];
+    await refused(new TransferSession({ provider }), document(), "UNSUPPORTED_FLAVOR");
+  } finally {
+    if (originalClipboardItem === undefined) delete globalThis.ClipboardItem;
+    else globalThis.ClipboardItem = originalClipboardItem;
+  }
+});
+
+test("browser event clipboard image paste and drag-file extraction preserve bytes and deduplicate content", async () => {
+  const image = name => new File([png], name, { type: pngType });
+  const dropped = eventTransfer({}, [image("one.png"), image("different.png"), new File(["doc"], "notes.txt")]);
+  const clipboardData = eventTransfer({ [textType]: "fallback" }, [image("one.png")]);
+  const provider = new BrowserTransferProvider({ clipboardData, clipboard: { read: () => assert.fail("Event needs no clipboard permission") } });
+  const handleStore = new BinaryHandleStore();
+  const target = document([], handleStore);
+  const session = new TransferSession({ provider, handleStore });
+  clipboardData.files.length = 0;
+  const pasted = await pasteInto(session, target);
+  assert.equal(pasted.flavor, "image");
+  assert.equal(pasted.inserted[0].kind, "image");
+  assert.deepEqual(handleStore.read(pasted.inserted[0].assets[0].handleId), png);
+  target.undo();
+  const files = await provider.extractDropFiles(dropped);
+  const result = session.dropFiles({ targetDoc: target, targetPageId: destination, files });
+  assert.equal(result.deduplicatedAssets, 1);
+  assert.deepEqual(result.inserted.map(node => node.name), ["one.png", "notes.txt"]);
+  const batchProvider = new BrowserTransferProvider({ clipboardData: dropped });
+  const batch = await pasteInto(new TransferSession({ provider: batchProvider }), document());
+  assert.equal(batch.flavor, "files");
+  assert.deepEqual(batch.inserted.map(node => node.name), ["one.png", "notes.txt"]);
+  assert.deepEqual(await provider.extractDropFiles(eventTransfer()), []);
+  await assert.rejects(new BrowserTransferProvider({ maxBytes: png.byteLength }).extractDropFiles(dropped), error("PAYLOAD_TOO_LARGE"));
+  await assert.rejects(provider.extractDropFiles(eventTransfer({}, [new File([unsafeSvg], "bad.svg")])), error("UNSAFE_MARKUP"));
+});
+
+test("browser permission denial, malformed Figma HTML, oversized image and unsafe SVG never insert", async () => {
+  const target = document([node("existing")]);
+  for (const name of ["NotAllowedError", "SecurityError"]) {
+    const deny = () => { throw new DOMException("Blocked", name); };
+    for (const clipboard of [{ read: deny }, { readText: deny }, { read: async () => [{ types: [pngType], getType: deny }] }]) {
+      await refused(new TransferSession({ provider: new BrowserTransferProvider({ clipboard }) }), target, "PERMISSION_DENIED");
+    }
+  }
+  const unsafe = new BrowserTransferProvider({ clipboardData: eventTransfer({ [svgType]: unsafeSvg }) });
+  await refused(new TransferSession({ provider: unsafe }), target, "UNSAFE_MARKUP");
+  for (const html of [rawHtml(base64("{}"), "!!!!"), "<!--(figma)incomplete"]) {
+    const clipboardData = eventTransfer({ [htmlType]: html, [textType]: "fallback" });
+    await refused(new TransferSession({ provider: new BrowserTransferProvider({ clipboardData }) }), target, "MALFORMED_PAYLOAD");
+  }
+  const large = new BrowserTransferProvider({ maxBytes: 1, clipboard: {
+    read: async () => [clipboardItem({ [pngType]: png })],
+  } });
+  await refused(new TransferSession({ provider: large }), target, "PAYLOAD_TOO_LARGE");
+});
+
+test("AbortSignal cancels in-flight browser image and drag-file reads without a late batch", async () => {
+  const target = document([node("existing")]);
+  for (const drag of [false, true]) {
+    const { promise: started, resolve: start } = Promise.withResolvers();
+    const { promise: buffer, resolve: finish } = Promise.withResolvers();
+    const blob = { size: png.byteLength, type: pngType, arrayBuffer() { start(); return buffer; } };
+    const provider = new BrowserTransferProvider({ clipboardData: eventTransfer({}, [blob]) });
+    const abort = new AbortController();
+    const pending = drag ? assert.rejects(provider.extractDropFiles(eventTransfer({}, [blob]), { signal: abort.signal }), error("CANCELLED")) :
+      refused(new TransferSession({ provider }), target, "CANCELLED", { signal: abort.signal });
+    await started;
+    abort.abort();
+    await pending;
+    finish(png.buffer);
+  }
+});
+
+test("versioned transfer document codec bounds and validates decoded assets", () => {
+  const empty = encodeTransferDocument({ nodes: [] });
+  const { meta } = decodeFigmaHtmlPayload(empty);
+  assert.deepEqual(decodeTransferDocument(decodeFigmaHtmlPayload(empty)), { sourcePageId: undefined, nodes: [] });
+  assert.throws(() => decodeTransferDocument({ meta: { ...meta, version: 2 }, binary: bytes("{}") }), error("UNSUPPORTED_FLAVOR"));
+  for (const invalid of ["[", '{"nodes":[{"assets":[{"data":"!"}]}]}']) {
+    assert.throws(() => decodeTransferDocument({ meta, binary: bytes(invalid) }), error("MALFORMED_PAYLOAD"));
+  }
+  assert.throws(() => encodeTransferDocument({ nodes: [node("big", 0, 0, { assets: [file("abc")] })] }, { maxBytes: 2 }),
+    error("PAYLOAD_TOO_LARGE"));
+  const unsafe = encodeTransferDocument({ nodes: [node("svg", 0, 0, { svg: unsafeSvg })] });
+  assert.throws(() => decodeTransferDocument(decodeFigmaHtmlPayload(unsafe)), error("UNSAFE_MARKUP"));
+});
+
+test("macOS UTI mapping, Sketch decode and permission use the injected pasteboard", async () => {
+  const { figmaHtml } = sourceSelection();
+  const representations = {
+    "public.html": figmaHtml,
+    "public.svg-image": "<svg/>",
+    "public.png": png, "public.jpeg": png, "public.webp": png, "public.gif": png,
+    "com.compuserve.gif": png, "org.webmproject.webp": png,
+    "public.file-url": [file("file")],
+    "public.utf8-plain-text": "fallback",
+    "com.bohemiancoding.sketch.v3": bytes("Sketch"),
+    "com.bohemiancoding.sketch.v2": bytes("Sketch"),
+  };
+  let types = Object.keys(representations);
+  const pasteboard = {
+    readTypes: () => ({ types, changeCount: 9 }),
+    read(uti, { changeCount }) { assert.equal(changeCount, 9); return representations[uti]; },
+    readFiles: () => representations["public.file-url"],
+  };
+  const provider = new MacOSTransferProvider({ pasteboard, decodeSketch: data => {
+    assert.deepEqual(data, bytes("Sketch"));
+    return { nodes: [node("sketch")] };
+  } });
+  assert.equal(negotiateClipboardFlavor(await provider.readFlavors(), provider), "figma-html");
+  types = types.filter(type => type !== "public.html");
+  const session = new TransferSession({ provider });
+  assert.equal((await pasteInto(session, document())).flavor, "sketch-macos");
+  for (const [type, flavor] of Object.entries({
+    "public.svg-image": "svg", "public.png": "image", "public.jpeg": "image", "public.webp": "image", "public.gif": "image",
+    "public.file-url": "files", "public.utf8-plain-text": "text", "com.bohemiancoding.sketch.v2": "sketch-macos",
+  })) {
+    types = [type];
+    assert.equal((await pasteInto(session, document())).flavor, flavor);
+  }
+  for (const [type, mimeType] of [["com.compuserve.gif", "image/gif"], ["org.webmproject.webp", "image/webp"]]) {
+    types = [type, "public.utf8-plain-text"];
+    const pasted = await pasteInto(session, document());
+    assert.equal(pasted.flavor, "image");
+    assert.equal(pasted.inserted[0].assets[0].mimeType, mimeType);
+  }
+  types = [];
+  await refused(session, document(), "UNSUPPORTED_FLAVOR");
+  pasteboard.requestPermission = () => false;
+  await refused(session, document(), "PERMISSION_DENIED");
+});
+
+test("macOS paste skips Sketch when no decoder is available", async () => {
+  for (const uti of ["com.bohemiancoding.sketch.v3", "com.bohemiancoding.sketch.v2"]) {
+    const pasteboard = {
+      readTypes: () => ({ types: [uti, "public.utf8-plain-text"] }),
+      read(type) {
+        assert.equal(type, "public.utf8-plain-text");
+        return "fallback";
+      },
+    };
+    const session = new TransferSession({ provider: new MacOSTransferProvider({ pasteboard }) });
+    const pasted = await pasteInto(session, document());
+    assert.equal(pasted.flavor, "text");
+    assert.equal(pasted.inserted[0].text, "fallback");
+  }
+});
+
+if (process.platform === "darwin") {
+  test("background named NSPasteboard round-trip, fallback, size bound and cleanup", async () => {
+    const pasteboard = createNamedMacOSPasteboard();
+    const provider = new MacOSTransferProvider({ pasteboard });
+    const { figmaHtml } = sourceSelection();
+    const plainText = "Instance with photo 日本語";
+    const types = ["public.html", "public.png", "public.utf8-plain-text"];
+    const folder = await mkdtemp(".transfer-files-");
+    try {
+      await pasteboard.write({ [types[0]]: bytes(figmaHtml), [types[1]]: png, [types[2]]: bytes(plainText) });
+      const stored = await pasteboard.readTypes();
+      assert.ok(types.every(type => stored.types.includes(type)));
+      const offers = await provider.readFlavors();
+      assert.deepEqual((await provider.readFlavor("image", { offers })).bytes, png);
+      assert.equal(await provider.readFlavor("text", { offers }), plainText);
+      const digest = await verifyDocumentPaste(provider);
+      await provider.writeTransfer({ plainText });
+      await assert.rejects(provider.readFlavor("image", { offers }), error("PASTEBOARD_CHANGED"));
+      const pasted = await pasteInto(new TransferSession({ provider }), document());
+      assert.deepEqual([pasted.flavor, pasted.inserted[0].text], ["text", plainText]);
+      const filePath = join(folder, "copied.png");
+      await writeFile(filePath, png);
+      await pasteboard.write({ "public.file-url": bytes(pathToFileURL(filePath).href) });
+      const result = await pasteInto(new TransferSession({ provider }), document());
+      assert.deepEqual([result.flavor, result.inserted[0].assets[0].digest], ["files", digest]);
+      await pasteboard.write({ "public.png": png });
+      const bounded = new MacOSTransferProvider({ pasteboard, maxBytes: 1 });
+      await refused(new TransferSession({ provider: bounded }), document(), "PAYLOAD_TOO_LARGE");
+      console.log("NSPasteboard proof: HTML + PNG + text; nested coordinates 12,30 / 5,8 / 2,3; SHA-256 " +
+        digest + "; one-step undo; text fallback; file URL");
+    } finally {
+      await rm(folder, { recursive: true });
+      await pasteboard.clear();
+    }
+    assert.deepEqual((await pasteboard.readTypes()).types, []);
+    await pasteboard.clear();
+  });
+} else if (!process.argv.includes("--negative-control")) {
+  console.log("SKIP background named NSPasteboard round-trip (not macOS)");
+}
+
+if (process.argv.includes("--negative-control")) {
+  try {
+    await malformedBatch(true);
+    console.log("Negative control missed the partial insertion");
+  } catch (cause) {
+    if (!cause.message.startsWith("Atomic paste mismatch:")) throw cause;
+    console.error(cause.message);
+    console.error("Expected:", JSON.stringify(cause.expected));
+    console.error("Actual:  ", JSON.stringify(cause.actual));
+    process.exitCode = 1;
+  }
+} else {
+  for (const { name, run } of tests) {
+    await run();
+    console.log("PASS", name);
+  }
+  console.log(tests.length + " transfer checks passed");
+}

@@ -418,8 +418,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a cancelled page drawing does not fail the drawing queued after it",
       "owner": "0205",
       "expected": "a cancelled page drawing does not fail the drawing queued after it",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#cancel-a-page-draw-with-another-queued",
+      "target": "python3 tools/file.py --paint-cancellation",
+      "result": "matched"
     },
     {
       "id": "paint.shader.effect-undo",
@@ -428,8 +429,9 @@
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::an effect becomes a shader effect with its preset as one undo step",
       "owner": "0205",
       "expected": "an effect becomes a shader effect with its preset as one undo step",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#undo-a-shader-effect-edit",
+      "target": "python3 tools/file.py --paint-effect-undo",
+      "result": "matched"
     },
     {
       "id": "paint.shader.effect-chain",

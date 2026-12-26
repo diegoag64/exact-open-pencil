@@ -25,7 +25,7 @@ def package(work, out, test):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",
                     "--outfile=" + str(assets / "locale.js")], check=True, cwd=module.parent / "web",
-                   input=b'export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs"; export { parseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
+                   input=b'export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs"; export { parseColor, tryParseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
     web.palette_notices(assets)
     if test:
         # Mutate the fixture through the test engine only. A subsequent
@@ -34,6 +34,11 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testDeleteLayer") {
+    const { reason, revision, visit } = self.testDeleteLayer(message.id);
+    if (reason) throw Error(reason);
+    return gridExchange({ op: "refreshImages", revision, visit });
+  }
   if (message.op === "testIndentation")
     return JSON.stringify(self.viewportTestGraph().getNode(message.id).textParagraphs.map(p => p.indentation));
   if (message.op === "testLabelLists") {
@@ -54,6 +59,13 @@ window.exchange = async message => {
       const s = node.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style;
       return ((s?.fontWeight ?? node.fontWeight) === 700 ? 4 : 0) |
         ((s?.italic ?? node.italic) ? 2 : 0) | ((s?.textDecoration ?? node.textDecoration) === "UNDERLINE" ? 1 : 0);
+    }));
+  }
+  if (message.op === "testDecorationRuns") {
+    const node = self.viewportTestGraph().getNode(message.id);
+    return JSON.stringify(Array.from(node.text, (_, i) => {
+      const paint = node.styleRuns.find(r => r.start <= i && i < r.start + r.length)?.style.textDecorationFills?.[0];
+      return paint ? { ...paint.color, a: paint.opacity } : null;
     }));
   }
   if (message.op === "testChecklist")
@@ -87,7 +99,10 @@ window.exchange = async message => {
             raise RuntimeError("Expected one font download to replace in the test engine")
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
                           .replace('let files = FontFile.list(query["family"])',
-                                   'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])'))
+                                   'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])')
+                          .replace("  func request<T: Decodable>", "  var witnessNativeReply: (@MainActor ([String: Any]) async -> Void)?\n\n  func request<T: Decodable>")
+                          .replace("    return try JSONDecoder().decode(T.self, from: Data(json.utf8))",
+                                   "    await witnessNativeReply?(request)\n    return try JSONDecoder().decode(T.self, from: Data(json.utf8))"))
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
@@ -957,7 +972,34 @@ def verify_small_caps(product, work):
     target = work / "small-caps"
     target.mkdir()
     (target / "welcome.done").touch()
-    shutil.copy(work / "overlap-mac-small-caps.fig", target / "gold-preview.fig")
+    original = target / "gold-preview.fig"
+    shutil.copy(work / "overlap-mac-small-caps.fig", original)
+    initial = original.read_bytes()
+    saved = target / "saved.fig"
+    reopened = target / "reopened"
+    reopened.mkdir()
+    (reopened / "welcome.done").touch()
+
+    def ink(folder, stage):
+        bounds = {}
+        for picture in ("direct", "roots"):
+            shown = page_reader(folder, picture)
+            # Through the interior of the first glyph in each label, then
+            # the second glyph of the mixed-case label.
+            heights = [sum(shown(x, y + row) < 128 for row in range(120))
+                       for x, y in [(40, 30), (300, 30), (560, 30), (40, 180), (300, 180), (355, 180)]]
+            print(stage, picture, "small caps", heights, flush=True)
+            assert heights == [50, 60, 70, 60, 60, 50], (stage, picture, heights)
+            boxes = []
+            for left, top in [(20, 30), (280, 30), (540, 30), (20, 180), (280, 180)]:
+                pixels = [(x, y) for y in range(top, top + 120) for x in range(left, left + 240)
+                          if shown(x, y) < 128]
+                xs, ys = zip(*pixels)
+                boxes.append((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+            bounds[picture] = boxes
+            print(stage, picture, "small caps bounds", boxes, flush=True)
+        return bounds
+
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         clone = shutil.copytree(product, Path(tmp) / "Pencil.app", symlinks=True)
         with (clone / "Contents/Resources/Engine.bundle/engine.js").open("a") as js:
@@ -982,8 +1024,16 @@ def verify_small_caps(product, work):
 """ % base64.b64encode((SOURCE / font).read_bytes()).decode())
         subprocess.run(["codesign", "--force", "--sign", "-", clone], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", clone], check=True)
-        result = launch(clone, target, "paint-modes", "wait:6000", "light")
-        assert "paint roots passed" in result, result
+        result = launch(clone, target, "small-caps-save", "wait:6000;press:save;wait:4000", "light")
+        assert "paint roots passed" in result and "small caps copy saved" in result, result
+        assert original.read_bytes() == initial, "Save Copy changed the original FIG"
+        before = ink(target, "before Save Copy")
+        result = launch(clone, reopened, "small-caps-reopen", "wait:6000", "light")
+        assert "paint roots passed" in result and "small caps copy reopened" in result, result
+        after = ink(reopened, "after reopen")
+        assert after == before, (before, after)
+        subprocess.run([runtime(), "-e", (ROOT / "tools/file/read-small-caps.mjs").read_text()], cwd=SOURCE,
+                       check=True, env={**os.environ, "ORIGINAL_FIG": str(original), "SAVED_FIG": str(saved)})
         menu = work / "small-caps-menu"
         menu.mkdir()
         (menu / "welcome.done").touch()
@@ -991,14 +1041,6 @@ def verify_small_caps(product, work):
         result = launch(clone, menu, "small-caps-menu", "wait:4000", "light")
         assert "installed font names passed" in result, result
         assert "small caps menu passed" in result, result
-    for picture in ("direct", "roots"):
-        shown = page_reader(target, picture)
-        # Through the interior of the first glyph in each label, then
-        # the second glyph of the mixed-case label.
-        heights = [sum(shown(x, y + row) < 128 for row in range(120))
-                   for x, y in [(40, 30), (300, 30), (560, 30), (40, 180), (300, 180), (355, 180)]]
-        print(picture, "small caps", heights, flush=True)
-        assert heights == [50, 60, 70, 60, 60, 50], heights
 
 
 def verify_installed(product, work):
@@ -1307,6 +1349,15 @@ def verify_label_typing(product, work):
     assert "native label typing passed" in result, result
 
 
+def verify_label_navigation(product, work):
+    target = work / "navigate-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "navigate-label", "wait:7000", "light")
+    assert "native label navigation passed" in result, result
+
+
 def verify_label_delete(product, work):
     target = work / "delete-label"
     target.mkdir()
@@ -1399,7 +1450,7 @@ def verify_case_inspector(product, work):
     target.mkdir()
     (target / "welcome.done").touch()
     shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
-    result = launch(product, target, "case-inspector", "wait:10000", "light")
+    result = launch(product, target, "case-inspector", "wait:20000", "light")
     assert "case inspector passed" in result and "range case passed" in result, result
     assert "native decorations passed" in result and "native underline options passed" in result, result
     assert "native underline lengths passed" in result, result
@@ -1411,6 +1462,7 @@ def verify_case_inspector(product, work):
     assert "native decoration hex passed" in result, result
     assert "native decoration channels passed" in result, result
     assert "native decoration draft pixels passed" in result, result
+    assert "native partial hex preview passed" in result, result
     assert "native transparent swatch passed" in result, result
     assert "native decoration channel drags passed" in result, result
     assert "native decoration formats passed" in result, result
@@ -1502,6 +1554,19 @@ def verify_paint(product, work):
                                            "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
     verify_checklists(product, work)
     verify_link_inspector(product, work)
+    for trial, fixture, proof in [
+        ("decoration-removal", "overlap-decoration.fig", "native imported decoration removal passed"),
+        ("decoration-focus", "overlap-runs.fig", "native mirrored decoration focus passed"),
+        ("decoration-sampling", "overlap-runs.fig", "native pending decoration sampling passed"),
+        ("decoration-sampled-channel", "overlap-runs.fig", "native queued sampled decoration passed"),
+        ("decoration-loupe", "overlap-runs.fig", "native coalesced decoration loupe passed"),
+    ]:
+        target = work / trial
+        target.mkdir()
+        (target / "welcome.done").touch()
+        shutil.copy(work / fixture, target / "gold-preview.fig")
+        result = launch(product, target, trial, "wait:4000", "light")
+        assert proof in result, result
     verify_case_inspector(product, work)
     verify_label_selection(product, work)
     verify_label_links(product, work)
@@ -1509,6 +1574,7 @@ def verify_paint(product, work):
     verify_label_lists(product, work)
     verify_label_indent(product, work)
     verify_label_caret(product, work)
+    verify_label_navigation(product, work)
     verify_label_clipboard(product, work)
     verify_label_delete(product, work)
     verify_label_marked(product, work)
@@ -2642,6 +2708,13 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
+def verify_authoring(product, folder):
+    (folder / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    result = launch(product, folder, "authoring-rectangle", "wait:9000", "light")
+    assert "Passed background rectangle authoring" in result, result
+
+
 def verify(product, folder, bun):
     verify_welcome_language(product, folder)
     original = folder / "gold-preview.fig"
@@ -2876,6 +2949,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
+    mode.add_argument("--authoring", action="store_true", help="run only the background rectangle drawing test")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -2891,7 +2965,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint:
+        if args.viewport or args.paint or args.authoring:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out)
         if not out:
@@ -2899,6 +2973,8 @@ if __name__ == "__main__":
             print("Capture", folder, flush=True)
             if args.paint:
                 verify_paint(product, folder)
+            elif args.authoring:
+                verify_authoring(product, folder)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)

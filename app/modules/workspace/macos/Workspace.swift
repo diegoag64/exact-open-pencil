@@ -185,8 +185,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     if let labels = module.forProperty("decorationColorLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorationColor(labels)
-      board.parseDecorationHex = { text, alpha in
-        guard let result = module.forProperty("parseColor")?.call(withArguments: [text.hasPrefix("#") ? text : "#" + text]),
+      board.parseDecorationHex = { text, alpha, preview in
+        let parser = preview ? "tryParseColor" : "parseColor"
+        guard let result = module.forProperty(parser)?.call(withArguments: [text.hasPrefix("#") ? text : "#" + text]),
+              !result.isNull,
               let channels = result.toDictionary() as? [String: Double],
               let r = channels["r"], let g = channels["g"], let b = channels["b"] else { return nil }
         return DecorationColor(r: r, g: g, b: b, a: alpha)

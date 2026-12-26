@@ -2,6 +2,7 @@ import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-ch
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
@@ -1483,6 +1484,72 @@ test("source parity, two views, independent file, cancel and one commit", () => 
   other.close();
 });
 
+test("paint.shader.effect-undo", () => {
+  const graph = new SceneGraph();
+  const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
+    offset: { x: 0, y: 8 }, radius: 0, spread: 0, visible: true };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { effects: [shadow] });
+  const doc = bindDocument("effect-undo", graph);
+  const view = doc.attach("canvas");
+  const read = () => graph.getNode(id);
+  const wave = { components: [{ type: "WaveDistortion" }] };
+  const twirl = { components: [{ type: "Twirl" }] };
+  const intent = { kind: "setShaderEffect", id, index: 0, preset: wave };
+  const state = () => {
+    const { revision, dirty, undo, redo } = view.snapshot();
+    return [revision, dirty, undo, redo];
+  };
+  const initial = state();
+  const step = send(view, intent).undo;
+  const [effect] = read().effects;
+  equal([effect.type, effect.visible, shaderOfEffect(read(), effect)?.preset], ["SHADER", true, wave]);
+  equal(state(), [1, true, "Set shader effect", initial[3]]);
+  send(view, { ...intent, preset: twirl });
+  const verifyShader = preset => {
+    equal(read().effects[0].shader, effect.shader);
+    equal(shaderOfEffect(read(), read().effects[0])?.preset, preset);
+  };
+  verifyShader(twirl);
+  equal(state(), [2, true, step, initial[3]]);
+  send(view, undo);
+  verifyShader(wave);
+  equal(state(), [3, true, step, step]);
+  send(view, undo);
+  equal(read().effects, [shadow]);
+  equal(state(), [4, false, initial[2], step]);
+  reject(view, undo, "empty-history");
+  for (const bad of [{ index: -1 }, { index: 1 }, { preset: { components: [] } },
+    { preset: { components: [null] } }, { preset: { components: [{ type: "NotAShader" }] } }]) {
+    reject(view, { ...intent, ...bad }, "invalid");
+    equal(state(), [4, false, initial[2], step]);
+    equal(read().effects, [shadow]);
+  }
+  doc.close();
+});
+
+test("create rectangle with drawn bounds as one history step", () => {
+  const doc = openDocument("draw", ids());
+  const view = doc.attach("canvas");
+  const sibling = send(view, create).created;
+  const before = view.snapshot();
+  const drawn = { ...create, name: "Rectangle", x: -24.5, y: 91.25, width: 57.5, height: 31.75 };
+  for (const dimensions of [{ width: 0 }, { height: -1 }, { width: Infinity }, { height: NaN }]) {
+    reject(view, { ...drawn, ...dimensions }, "invalid");
+    equal(view.snapshot(), before);
+  }
+  const id = send(view, drawn).created;
+  const after = view.snapshot();
+  const { kind, ...geometry } = drawn;
+  equal(after.rows, [...before.rows, { id, parentId: before.page, ...geometry, opacity: 1 }]);
+  equal(after.selection, [id]);
+  equal(after.revision, before.revision + 1);
+  send(view, undo);
+  equal(view.snapshot().rows.map(row => row.id), [sibling]);
+  send(view, redo);
+  equal(view.snapshot().rows, after.rows);
+  doc.close();
+});
+
 test("selection restoration, nested batches, redo branch and replay", () => {
   const doc = openDocument("A", ids());
   const a = doc.attach("a"),
@@ -2214,6 +2281,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 65) throw Error("incomplete session suite");
+if (passed.length !== 67) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

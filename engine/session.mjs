@@ -20,6 +20,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { modeError, needsTextMeasurer, resolveOnPage, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
+import { drawableEffects } from "./layer-effects.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -131,7 +132,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "setShaderEffect", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -529,6 +530,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     typing = null;
   let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
+  let shaderDrawQueue = Promise.resolve();
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -595,7 +597,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   }
 
   function snapshot(view) {
-    return { ...metadata(view), rows: rows(view.page) };
+    return { ...metadata(view), rows: rows(view.page),
+      typingRecorded: typing?.view === view.token ? history.peekUndo()?.coalesceKey === typing.key : undefined };
   }
 
   function guideOwner(page, id) {
@@ -692,6 +695,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "opacity":
         if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+      case "setShaderEffect": {
+        const node = graph.getNode(id);
+        if (!node || id === page || graph.pageOf(id) !== page ||
+            graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
+        const { index, preset } = intent;
+        return Number.isInteger(index) && index >= 0 && node.effects[index] && drawableEffects(preset)
+          ? null : "invalid";
+      }
       case "delete":
         return live(page, id) ? null : "unknown-layer";
       case "variableMode":
@@ -926,6 +937,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "variableValue":
         setValue(editor, intent);
         break;
+      case "setShaderEffect":
+        editor.setShaderEffect([id], intent.index, intent.preset);
+        break;
       case "undo":
         history.undo();
         break;
@@ -1128,16 +1142,25 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
-    async drawPageFrames(page, rasterizer, { renderer, ck, onProgress } = {}) {
-      if (closed || !rasterizer) return;
-      editor.setShaderRasterizer(rasterizer);
-      try {
-        if (renderer) editor.setCanvasKit(ck, renderer);
-        await editor.drawPageShaderFrames(page, { onProgress });
-      } finally {
-        editor.setShaderRasterizer(null);
-        if (renderer) editor.removeCanvasRenderer(renderer);
-      }
+    drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress, signal } = {}) {
+      const drawing = shaderDrawQueue.then(async () => {
+        if (closed || !rasterizer) return;
+        signal?.throwIfAborted();
+        const current = editor;
+        current.setShaderRasterizer(rasterizer);
+        try {
+          const start = () => {
+            if (renderer) current.setCanvasKit(ck, renderer);
+            return current.drawPageShaderFrames(page, { onProgress, signal });
+          };
+          await (measure ? withTextMeasurer(measure, start) : start());
+        } finally {
+          current.setShaderRasterizer(null);
+          if (renderer) current.removeCanvasRenderer(renderer);
+        }
+      });
+      shaderDrawQueue = drawing.catch(() => {});
+      return drawing;
     },
     ready: () => (closed ? refuse("closed") : { ...header(), pageIds: graph.getPages().map(p => p.id) }),
     log: () => structuredClone(journal),
@@ -1186,7 +1209,7 @@ export function replay(doc, log, generateId) {
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "setShaderEffect"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };

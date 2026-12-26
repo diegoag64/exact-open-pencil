@@ -857,6 +857,7 @@ const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
 const welcomeKey = "pencil.welcome.v1";
 const appleKeys = /Mac|iPhone|iPad/.test(navigator.platform);
+const macWebKit = /Mac/.test(navigator.platform) && navigator.vendor === "Apple Computer, Inc.";
 const fileKeys = {
   KeyN: "new-design", KeyT: "new-tab", KeyO: "open", KeyS: "save-copy", KeyW: "close-tab", Comma: "settings",
 };
@@ -2193,6 +2194,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = () => {
+      this.rectangleTool = false;
       this.clearHover();
       this.releaseZoom();
       this.cancelWheel();
@@ -2642,8 +2644,11 @@ class Workspace {
       }
       const deleting = (e.key === "Backspace" || e.key === "Delete") && (e.altKey || e.metaKey || e.ctrlKey);
       // WebKit may decide how much to delete before firing beforeinput.
-      if (!deleting && selection.changed && !selection.point && (e.key === "Backspace" || (e.key === "Delete" && !e.shiftKey)))
-        selectCluster(e.key === "Backspace" ? "deleteContentBackward" : "deleteContentForward");
+      const controlDelete = macWebKit && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      const backward = e.key === "Backspace" || (controlDelete && e.key === "h");
+      const forward = !e.shiftKey && (e.key === "Delete" || (controlDelete && e.key === "d"));
+      if (!deleting && selection.changed && !selection.point && (backward || forward))
+        selectCluster(backward ? "deleteContentBackward" : "deleteContentForward");
       const { horizontal, motion, left, extend } = labelMovement(e, deleting);
       if ((horizontal || motion) && !input.hasAttribute("aria-invalid") && (selection.changed || !selection.text.includes("\r"))) {
         e.preventDefault();
@@ -4187,7 +4192,7 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "setShaderEffect", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message);
     });
@@ -4243,6 +4248,7 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
+      if (this.rectangleTool) this.cancelMove();
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -4622,6 +4628,8 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
+    if (this.rectangleTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
+        this.state?.activePane !== state.activePane)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -5460,7 +5468,7 @@ class Workspace {
       }
       ctx.restore();
     }
-    const marquee = this.drag?.canvas === canvas && this.drag.marquee;
+    const marquee = this.drag?.canvas === canvas && (this.drag.rectangle?.box ?? this.drag.marquee);
     if (marquee && marquee.width > 0 && marquee.height > 0) {
       const { x, y, width, height } = marquee;
       // A pending zoom can put the marquee in a newer camera than the
@@ -6440,6 +6448,22 @@ class Workspace {
         }
         return;
       }
+      if (this.rectangleTool && e.button === 0) {
+        e.preventDefault();
+        if (index !== (this.state.activePane ?? 0)) return this.cancelMove();
+        if (this.busy || pane.scale < minZoom) return;
+        c.focus();
+        if (!this.rectangleTool || this.busy) return;
+        const { left, top, scale } = pane;
+        const { page, visit, revision } = this.state;
+        c.setPointerCapture(e.pointerId);
+        this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
+          pressView: { left, top, scale },
+          rectangle: { tab: this.active, worker: this.worker, page, visit, revision,
+            snapToPixels: !this.pixelSnapOff,
+            x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
+        return;
+      }
       if (this.tabs.get(this.active)?.selectedGuide) {
         delete this.tabs.get(this.active).selectedGuide;
         this.paint();
@@ -6577,6 +6601,23 @@ class Workspace {
       }
       beginMove(e, hit, false, origin);
     };
+    const rectangleBounds = ({ offsetX, offsetY, shiftKey }, { rectangle, pressView: { left, top, scale } }) => {
+      const snap = rectangle.snapToPixels ? Math.round : value => value;
+      const x = snap(rectangle.x), y = snap(rectangle.y);
+      let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
+      if (shiftKey) {
+        const size = Math.max(Math.abs(dx), Math.abs(dy));
+        dx = Math.sign(dx) * size;
+        dy = Math.sign(dy) * size;
+      }
+      return { x: x + Math.min(0, dx), y: y + Math.min(0, dy), width: Math.abs(dx), height: Math.abs(dy) };
+    };
+    const updateRectangleConstraint = shiftKey => {
+      const drag = this.drag;
+      if (drag?.canvas !== c || !drag.rectangle?.point) return;
+      drag.rectangle.box = rectangleBounds({ ...drag.rectangle.point, shiftKey }, drag);
+      this.paintPane(pane, index);
+    };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (!this.drag) {
@@ -6602,6 +6643,11 @@ class Workspace {
         return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.rectangle) {
+        this.drag.rectangle.point = { offsetX: e.offsetX, offsetY: e.offsetY };
+        this.drag.rectangle.box = rectangleBounds(e, this.drag);
+        return this.paintPane(pane, index);
+      }
       if (this.drag.guideAxis) {
         const { guideAxis: axis, startX, startY } = this.drag;
         if (!this.drag.dragStarted && !isPastPointerDragThreshold(startX, startY, e.clientX, e.clientY)) return;
@@ -6684,6 +6730,17 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.rectangle) {
+        const { rectangle, pressView } = this.drag;
+        const box = rectangleBounds(e, this.drag);
+        this.cancelMove();
+        if (this.busy || this.active !== rectangle.tab || this.worker !== rectangle.worker ||
+            index !== (this.state.activePane ?? 0) || this.state.page !== rectangle.page ||
+            this.state.visit !== rectangle.visit || this.state.revision !== rectangle.revision ||
+            pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
+            !(box.width >= 1 && box.height >= 1)) return;
+        return this.apply({ kind: "create", name: "Rectangle", ...box });
+      }
       if (this.drag.tick) {
         c.onpointermove(e);
         const { dragStarted, tick, page, tab } = this.drag;
@@ -6769,6 +6826,7 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
+      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -6778,7 +6836,8 @@ class Workspace {
       if (this.hand === c) this.releaseHand();
       // A preceding zoom reply can transfer focus during the next press.
       if (this.drag?.zoomTool && this.drag.canvas === e.relatedTarget) return;
-      if (this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds) this.cancelMove();
+      if (this.rectangleTool || this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds)
+        this.cancelMove();
     };
     // Losing the pointer ends the preview. Only key-up or focus loss ends
     // a held tool, so the next press cannot become an unintended layer edit.
@@ -6843,11 +6902,25 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
+      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
+      if (e.key === "Escape" && !e.isComposing && this.rectangleTool) {
+        e.preventDefault();
+        return this.cancelMove();
+      }
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
+      if (!mod && !e.shiftKey && letter === "r" && !this.textSelection &&
+          index === (this.state.activePane ?? 0)) {
+        e.preventDefault();
+        if (!e.repeat && !this.drag && !this.busy) {
+          this.clearHover();
+          this.rectangleTool = true;
+        }
+        return;
+      }
       // Keep Backspace repeats on the canvas, including Shift for forward history.
       if (!mod && e.code === "Backspace") e.preventDefault();
       // Ignore another sibling step until the worker returns the new
