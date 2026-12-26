@@ -14828,6 +14828,10 @@ async function pathLabel(browser, engine) {
         const draft = await ask({ op: "draftText", id, text: "ABC", start: 0, end: 3 });
         if (draft.pathQuads?.length !== 3 || !draft.images?.length || draft.rects.length || draft.caret)
           throw Error("Bent draft " + String(draft));
+        const overflow = "W".repeat(40);
+        const tail = await ask({ op: "draftText", id, text: overflow, start: 39, end: 40 });
+        if (!tail.images?.length || tail.pathQuads?.length !== 0 || tail.pathCaret || tail.rects.length)
+          throw Error("Hidden path selection " + String(tail));
         const hit = await ask({ op: "draftPoint", id, text: "ABC", x: 70, y: 140 });
         const left = await ask({ op: "draftMove", id, text: "ABC", motion: "left", anchor: 3, offset: 3, extend: true });
         if (hit.offset !== 3 || left.offset !== 2 || left.anchor !== 3 || revision !== 0 ||

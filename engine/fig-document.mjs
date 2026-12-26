@@ -1067,10 +1067,12 @@ function selectionInk(editor, label) {
   const range = editor.hasSelection();
   if (!label.textPathData) return { caret: range ? null : editor.getCaretRect(), rects: editor.getSelectionRects() };
   // Path quads and caret endpoints are local to the same label as the raster.
-  const pathCaret = range ? null : editor.getPathCaret();
-  const pathQuads = range ? editor.getPathSelectionQuads() : [];
-  if (range ? !pathQuads.length : !pathCaret) throw Error("Invalid text selection");
-  return { caret: null, rects: [], pathCaret, pathQuads };
+  // A selection beyond the last visible glyph has no quads. Only a
+  // missing caret means Core could not resolve the underlying metrics.
+  const pathCaret = editor.getPathCaret();
+  if (!pathCaret) throw Error("Invalid text selection");
+  return { caret: null, rects: [], pathCaret: range ? null : pathCaret,
+    pathQuads: range ? editor.getPathSelectionQuads() : [] };
 }
 
 // A draft owns no revision, undo entry,
