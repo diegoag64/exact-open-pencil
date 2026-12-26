@@ -14770,6 +14770,8 @@ async function pathLabel(browser, engine) {
   try {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
+    await tab.exposeFunction("savedPathOffsets", id => tab.workers().at(-1).evaluate(id =>
+      self.viewportTestGraph().getNode(id).derivedTextGlyphs.map(g => g.firstCharacter), id));
     const bytes = await readFile(capture + "/overlap-path-label.fig");
     const absent = await readFile(capture + "/overlap-path-absent.fig");
     const result = await tab.evaluate(async ([data, absent]) => {
@@ -14879,16 +14881,16 @@ async function pathLabel(browser, engine) {
             second.images[0].data.length !== again.images[0].data.length ||
             !second.images[0].data.every((v, i) => v === again.images[0].data[i]))
           throw Error("Second path reopen " + JSON.stringify([origin(again), origin(second)]));
-        // The final B follows one shaped glyph with two UTF-16 units.
-        for (const text of ["A😀B", "e\u0301B"]) {
+        // The character before B may occupy multiple glyphs and UTF-16 units.
+        for (const text of ["A😀B", "e\u0301B", "👍🏽B", "🇺🇸B", "👩‍👩‍👧B", "é😀x\u0301B"]) {
           const original = await open(new Uint8Array(data).buffer);
           const id = original.rows[0].id, offset = text.length, anchor = offset - 1;
           await ask({ intent: { kind: "select", ids: [id] } });
           const draft = await ask({ op: "draftText", id, text, start: anchor, end: offset });
           if (draft.pathQuads?.length !== 1) throw Error("Missing final B in draft " + text);
-          const start = anchor - 2;
+          const start = new Intl.Segmenter("und", { granularity: "grapheme" }).segment(text).containing(anchor - 1).index;
           const cluster = await ask({ op: "draftText", id, text, start, end: anchor });
-          const [p, q] = cluster.pathQuads[0];
+          const p = cluster.pathQuads[0][0], q = cluster.pathQuads.at(-1)[1];
           for (const t of [0.4, 0.6]) {
             const at = await ask({ op: "draftPoint", id, text, x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) });
             if (at.offset !== (t < 0.5 ? start : anchor)) throw Error("Split path cluster " + JSON.stringify([text, t, at]));
@@ -14911,12 +14913,18 @@ async function pathLabel(browser, engine) {
               throw Error("Final B " + JSON.stringify([text, range.pathQuads, end]));
           };
           await check(edited);
-          await ask({ intent: { kind: "undo" } });
+          const undo = await ask({ intent: { kind: "undo" } });
+          if (undo.revision !== 2 || (await ask({ op: "selectText", id })).text !== "II")
+            throw Error("Undo path cluster " + text);
           await check(await ask({ intent: { kind: "redo" } }));
           const file = await ask({ op: "save" });
           await ask({ op: "ack", written: true });
           const restored = await open(file.data);
           await check(restored);
+          // The editor's temporary box offsets must never enter the file.
+          const offsets = await window.savedPathOffsets(restored.rows[0].id);
+          if (offsets.at(-1) !== anchor || offsets.some(i => i > start && i < anchor))
+            throw Error("Saved path offsets " + JSON.stringify([text, offsets]));
           if (edited.images[0].data.length !== restored.images[0].data.length ||
               !edited.images[0].data.every((v, i) => v === restored.images[0].data[i]) ||
               JSON.stringify(origin(edited)) !== JSON.stringify(origin(restored))) throw Error("Path cluster ink " + text);

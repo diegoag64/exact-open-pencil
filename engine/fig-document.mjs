@@ -1090,7 +1090,7 @@ async function draftLabel(node, request) {
     const editor = new TextEditor(kit);
     editor.setRenderer(renderer);
     try {
-      editor.start(label);
+      editor.start(pathEditorLabel(label));
       if (request.op === "draftMove") {
         moveText(editor, text, request);
         return { offset: editor.caretIndex, anchor: editor.state.selectionAnchor };
@@ -1280,6 +1280,34 @@ function selectAdjacentFrame(page, selection, step) {
 
 const pathGraphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 
+// Core ends each hit box at the next glyph's character offset. Give
+// the advancing glyphs of a shared grapheme distinct interior offsets
+// for hit testing only. Keep the original glyphs for drawing and saving.
+function pathEditorLabel(label) {
+  const glyphs = label.derivedTextGlyphs;
+  if (!label.textPathData || !glyphs?.length ||
+      !glyphs.some((g, i) => i && g.firstCharacter != null && g.firstCharacter === glyphs[i - 1].firstCharacter)) return label;
+  const parts = pathGraphemes.segment(label.text);
+  const boxes = [];
+  for (let i = 0; i < glyphs.length;) {
+    const start = glyphs[i].firstCharacter;
+    if (!Number.isInteger(start) || start < 0 || start >= label.text.length) return label;
+    let j = i + 1;
+    while (j < glyphs.length && glyphs[j].firstCharacter === start) j++;
+    if (j === i + 1) boxes.push(glyphs[i]);
+    else {
+      const part = parts.containing(start);
+      const end = start + part.segment.length;
+      if (part.index !== start || (j < glyphs.length && glyphs[j].firstCharacter !== end)) return label;
+      const moving = glyphs.slice(i, j).filter(g => g.advance > 0);
+      if (!moving.length || moving.length > end - start) return label;
+      moving.forEach((g, k) => boxes.push({ ...g, firstCharacter: start + Math.floor(k * (end - start) / moving.length) }));
+    }
+    i = j;
+  }
+  return { ...label, derivedTextGlyphs: boxes };
+}
+
 // Core divides each path advance into UTF-16 units. A click between
 // units of one grapheme must land on an editable boundary, even when
 // the following glyph turns a corner.
@@ -1321,7 +1349,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
     const editor = new TextEditor(kit);
     editor.setRenderer(renderer);
     try {
-      editor.start(label);
+      editor.start(pathEditorLabel(label));
       if (op === "draftPoint" && check === true) {
         const box = editor.checklistBoxAt(local.x, local.y);
         if (box !== null) return { id, checkAt: textParagraphRanges(label.text)[box].start };
@@ -1420,7 +1448,7 @@ export async function dispatch(message, rasterizer) {
       const editor = new TextEditor(kit);
       editor.setRenderer(renderer);
       try {
-        editor.start(node);
+        editor.start(pathEditorLabel(node));
         if (message.point !== undefined) {
           const { x, y, word, anchor } = message.point ?? {};
           if (message.position !== undefined || !Number.isFinite(x) || !Number.isFinite(y) ||

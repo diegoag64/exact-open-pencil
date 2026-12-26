@@ -232,12 +232,12 @@ function preserveLinkRemovals(graph) {
 
 // Core's path reflow keeps a prefix of the shaped run, but drops its
 // UTF-16 offsets. Without them the editor and FIG writer count glyphs.
-// Core's caret reader requires increasing offsets. Keep imported
-// positions, descending runs and multi-glyph clusters unchanged.
+// Keep shared cluster starts in the file. Leave imported indices and
+// descending runs untouched.
 export function indexedPathGlyphs(node, text, glyphs) {
   if (glyphs.some(g => g.firstCharacter != null)) return glyphs;
   const run = shapedAdvancesSync(node.fontFamily, faceStyleKey(node), text, node.fontSize);
-  if (!run || run.length < glyphs.length || run.some((g, i) => i && g.cluster <= run[i - 1].cluster) ||
+  if (!run || run.length < glyphs.length || run.some((g, i) => i && g.cluster < run[i - 1].cluster) ||
       glyphs.every((_, i) => run[i].cluster === i)) return glyphs;
   return glyphs.map((g, i) => ({ ...g, firstCharacter: run[i].cluster }));
 }
