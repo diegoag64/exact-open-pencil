@@ -10,7 +10,8 @@ import {
   shouldBypassCanvasTransfer, validateSafeSvg,
 } from "../../engine/transfer.mjs";
 import {
-  BrowserTransferProvider, MacOSTransferProvider, decodeTransferDocument, encodeTransferDocument,
+  BrowserTransferProvider, MacOSTransferProvider, captureWebTransfer, restoreWebTransfer,
+  decodeTransferDocument, encodeTransferDocument,
 } from "../../engine/transfer-providers.mjs";
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
 import { WorkspaceTransferController, bindWebWorkspace } from "../../engine/transfer-workspace.mjs";
@@ -330,6 +331,20 @@ const clipboardItem = representations => ({
 const eventTransfer = (strings = {}, files = []) => ({
   types: [...Object.keys(strings), ...(files.length ? ["Files"] : [])],
   files, getData: type => strings[type],
+});
+
+test("the web worker receives a synchronous snapshot of paste and dropped files", async () => {
+  const files = [new File([png], "pixel.png", { type: pngType }), new File([], "dropped.fig")];
+  const strings = { [textType]: "before", "text/uri-list": "ignored" };
+  const input = captureWebTransfer(eventTransfer(strings, files));
+  strings[textType] = "after";
+  const restored = restoreWebTransfer(input);
+  assert.deepEqual(restored.types, [textType]);
+  assert.equal(restored.getData(textType), "before");
+  assert.deepEqual(restored.files, files);
+  assert.equal(captureWebTransfer(undefined), undefined);
+  const empty = new BrowserTransferProvider({ clipboardData: restoreWebTransfer(captureWebTransfer(eventTransfer())) });
+  assert.deepEqual(await empty.readFlavors(), []);
 });
 
 async function sourceSelection() {

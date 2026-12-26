@@ -36,6 +36,9 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
+import { figTransferDocument } from "./fig-transfer.mjs";
+import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
+import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
@@ -1657,6 +1660,45 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   });
 }
 
+async function transfer(message, state) {
+  if ((message.pane ?? 0) !== (tree ? leaves(tree).indexOf(view) : 0)) throw Error("Pane changed");
+  const { action, input, transferPort } = message;
+  const data = input && restoreWebTransfer(input);
+  const provider = new BrowserTransferProvider({ clipboardData: data });
+  if (transferPort) provider.writeTransfer = representations => new Promise((resolve, reject) => {
+    transferPort.onmessage = ({ data: written }) => {
+      if (written === true) resolve();
+      else reject(Error("Clipboard write was denied"));
+    };
+    transferPort.postMessage(representations);
+  });
+  const controller = new WorkspaceTransferController({ provider });
+  const doc = figTransferDocument({
+    graph, view, state, handleStore: controller.getHandleStore(state.doc),
+    async decodeImage(bytes, type) {
+      const bitmap = await createImageBitmap(new Blob([bytes], { type }));
+      bitmap.close();
+    },
+  });
+  const options = { doc, pageId: state.page, selectionIds: state.selection };
+  try {
+    if (action === "copy" || action === "cut") {
+      if (!transferPort || !state.selection.length) throw Error("No clipboard target");
+      await controller[action](options);
+      if (action === "copy") return {};
+    } else if (action === "paste") {
+      await controller.paste(options);
+    } else if (action === "drop") {
+      const { deferredDocuments, inserted } = await controller.drop({ ...options, dataTransfer: data });
+      return { deferredDocuments, ...(inserted.length && { state: await projection() }) };
+    } else throw Error("Unsupported transfer action");
+    return { state: await projection() };
+  } finally {
+    controller.dispose();
+    transferPort?.close();
+  }
+}
+
 export async function dispatch(message, rasterizer, onProgress) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
@@ -1699,6 +1741,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "transfer") return transfer(message, current);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
     if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||

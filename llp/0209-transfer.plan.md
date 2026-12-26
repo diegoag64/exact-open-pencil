@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/fig-transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/web.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -41,8 +41,12 @@ cut, paste and file drop through a per-document controller and web event
 binding. The transfer suite and a background Chromium probe verify the
 boundary with synthetic documents, not the shipped workspace.
 
-Next open step: adapt the shipped web document session to the transfer
-controller's graph, undo and tab lifecycle, and route deferred design-file
-drops to the existing file-open path. Then verify the shipped web and native
-workspaces and a compatible external reader. Image/icon acquisition and
-crop/replacement are still open.
+[Step 4 shipped web transfer](../evidence/0209.md#step-4): connect the
+canvas binding to the FIG worker's graph and undo history. Verify clipboard
+copy/cut/paste, image drop and undo, field bypass, tab-close cancellation,
+and deferred design-file routing in the shipped Chromium workspace. The
+existing opener accepts FIG, not PEN.
+
+Next open step: connect the native workspace to the transfer controller and
+verify a nested selection with images across documents and in a compatible
+external reader. Image/icon acquisition and crop/replacement are still open.

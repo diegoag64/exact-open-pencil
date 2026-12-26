@@ -185,7 +185,7 @@ export function bindWebWorkspace({ target, getActiveState, controller, onResult,
           event.composedPath?.().some(shouldBypassCanvasTransfer)) return;
       if ((action === "dragover" || action === "drop") && !event.dataTransfer?.types.includes("Files")) return;
       try {
-        const state = getActiveState();
+        const state = getActiveState(event, action);
         if (!state?.doc || ((action === "copy" || action === "cut") && !state.selectionIds?.size &&
           !state.selectionIds?.length)) return;
         event.preventDefault();

@@ -267,13 +267,13 @@ export class TransferSession {
       ensureActive();
       if (this.allowPartialOnError && nodes.length) {
         const partial = nodes.map(({ assets, ...node }) => node);
-        targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, { ...payload, nodes: partial }, pasteInPlace));
+        await targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, { ...payload, nodes: partial }, pasteInPlace));
       }
       throw error;
     }
     try {
       const inserted = this.#place(targetDoc, targetPageId, { ...payload, nodes }, pasteInPlace);
-      const undoGroupId = inserted.length ? targetDoc.commitBatch("Paste", inserted) : null;
+      const undoGroupId = inserted.length ? await targetDoc.commitBatch("Paste", inserted) : null;
       return { bypassed: false, flavor, inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {
       this.#release(owned);
@@ -310,7 +310,7 @@ export class TransferSession {
         });
       }
       const inserted = this.#place(targetDoc, targetPageId, { nodes }, true);
-      const undoGroupId = inserted.length ? targetDoc.commitBatch("Drop files", inserted) : null;
+      const undoGroupId = inserted.length ? await targetDoc.commitBatch("Drop files", inserted) : null;
       return { inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {
       this.#release(owned);
