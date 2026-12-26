@@ -1509,6 +1509,12 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   }
   const suffix = covered ? "-covered-tasks" : hangingList ? "-other-hanging-tasks" : "-other-tasks";
   await Bun.write(path + suffix + ".fig", (await figFormat.writeDocument(graph)).data);
+  if (!covered) {
+    const other = graph.addPage("Other page");
+    graph.createNode("RECTANGLE", other.id, { width: 500, height: 160, fills: [ink(0.9, 0.9, 0.9)] });
+    await Bun.write(path + (hangingList ? "-split-hanging-tasks.fig" : "-split-tasks.fig"),
+      (await figFormat.writeDocument(graph)).data);
+  }
 }
 
 // A layer destination is read-only in the Link field, even before layout.

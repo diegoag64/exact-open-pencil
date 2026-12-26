@@ -99,12 +99,17 @@ function undoQueued(point, redo) {
     point.edits.push(...point.redo.pop());
     return true;
   }
-  if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
-  const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.undoPress);
-  if (point.edits[last]?.undoPress) return false;
-  if (point.edits[last]?.click?.check || (last < 0 && point.check)) {
-    // Defer native Undo until we know whether the press was a tick.
-    point.edits.push({ undoPress: true });
+  if (redo) {
+    if (point.edits.some(edit => edit.history)) {
+      point.edits.push({ history: "redo" });
+      return true;
+    }
+    return point.edits.some(edit => edit.inputType || edit.toggle);
+  }
+  const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.history);
+  if (point.edits[last]?.history || point.edits[last]?.click?.check || (last < 0 && point.check)) {
+    // Defer history until we know whether the press was a tick.
+    point.edits.push({ history: "undo" });
     return true;
   }
   if (last < 0) return false;
@@ -113,6 +118,15 @@ function undoQueued(point, redo) {
   while (type && first && point.edits[first - 1].inputType === type) first--;
   (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
   return true;
+}
+
+function replayLabelCommand(selection, command, text) {
+  selection.replaying = true;
+  try {
+    return document.execCommand(command, false, text);
+  } finally {
+    delete selection.replaying;
+  }
 }
 
 function labelMovement(e, deleting) {
@@ -2320,6 +2334,7 @@ class Workspace {
     // The worker may still be shaping the paragraph when typing starts.
     // Keep that input with its click instead of overwriting the old range.
     input.onbeforeinput = event => {
+      if (selection.dismissed && !selection.replaying) return event.preventDefault();
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
       if (inputType === "historyUndo") {
@@ -2363,6 +2378,7 @@ class Workspace {
       this.previewLabel(selection);
     };
     input.addEventListener("compositionstart", () => {
+      if (selection.dismissed) return;
       for (const control of this.typography) control.disabled = true;
       selection.preedit = { value: input.value, changed: selection.changed, invalid: input.hasAttribute("aria-invalid"),
         start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
@@ -2405,6 +2421,7 @@ class Workspace {
       if (e.key === "Enter") delete selection.decorationEnter;
     };
     input.onkeydown = e => {
+      if (selection.dismissed) return e.preventDefault();
       if (e.key === "Escape" && e.repeat) return e.preventDefault();
       if (e.key === "Enter" && selection.decorationEnter) {
         if (e.repeat) return e.preventDefault();
@@ -2475,11 +2492,12 @@ class Workspace {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        selection.dismissed = true;
         if (input.hasAttribute("aria-invalid")) this.clearTextSelection();
         else this.finishLabelInput();
         // A missed box needs the textarea's native history. Let dismissal
         // move focus to the canvas after replaying the requested Undo.
-        if (!selection.point?.edits.some(edit => edit.undoPress)) canvas.focus({ preventScroll: true });
+        if (!selection.point?.edits.some(edit => edit.history)) canvas.focus({ preventScroll: true });
       } else if (!selection.changed && ["Backspace", "Delete"].includes(e.key)) {
         e.preventDefault();
         input.oninput();
@@ -2505,7 +2523,7 @@ class Workspace {
     const anchor = extend ? (reverse ? end : start) : next;
     input.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
   }
-  canvasCheckbox(pane, event, target) {
+  canvasCheckbox(pane, event, target, index) {
     const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
     const hit = (row, hanging) => {
       const checks = this.images.get(row.id)?.checks;
@@ -2524,7 +2542,9 @@ class Workspace {
     };
     const direct = target && hit(target, false);
     if (direct) return direct;
-    for (const row of this.hangingChecklists) {
+    const page = this.state.panePages?.[index];
+    const hanging = page && page.page !== this.state.page ? page.rows : this.hangingChecklists;
+    for (const row of hanging) {
       if (row === target) continue;
       const outside = hit(row, true);
       if (outside) return outside;
@@ -2532,7 +2552,7 @@ class Workspace {
   }
   placeLabelCaret(canvas, pane, event, word = false) {
     const selection = this.textSelection;
-    if (selection?.canvas !== canvas || selection.preedit || (!selection.changed && selection.text.includes("\r")) ||
+    if (selection?.canvas !== canvas || selection.dismissed || selection.preedit || (!selection.changed && selection.text.includes("\r")) ||
         selection.input.hasAttribute("aria-invalid") || event.button || this.hand || this.zoomKey ||
         (!word && !event.isPrimary) || (this.busy && !selection.formats) || pane.scale < minZoom) return false;
     const row = this.selected();
@@ -2596,11 +2616,14 @@ class Workspace {
   replayLabelEdits(selection, point) {
     delete selection.point;
     const { input } = selection;
-    for (const [i, { inputType, data, left, extend, click, motion, toggle, input: linkInput, checkAt, undoPress }] of point.edits.entries()) {
-      if (undoPress) {
-        if (selection.formats) selection.formats.push({ history: "undo" });
-        else if (selection.rich?.saved && !selection.rich.steps.length) this.command("undo");
-        else if (selection.rich?.steps.length && this.host.shadowRoot.activeElement === input) document.execCommand("undo");
+    for (const [i, { inputType, data, left, extend, click, motion, toggle, input: linkInput, checkAt, history }] of point.edits.entries()) {
+      if (history) {
+        const rich = selection.rich;
+        if (selection.formats) selection.formats.push({ history });
+        else if ((history === "undo" ? rich?.steps.length : rich?.redo.length) &&
+            this.host.shadowRoot.activeElement === input) replayLabelCommand(selection, history);
+        else if (selection.formatHistory) this.queueLabelFormat(selection, { history });
+        else if (rich?.saved && !rich.steps.length) this.command(history);
         continue;
       }
       if (toggle) {
@@ -2633,12 +2656,13 @@ class Workspace {
       // may already have moved focus while the worker was answering.
       if (selection.rich) selection.rich.range = { start, end };
       if (this.host.shadowRoot.activeElement === input &&
-          document.execCommand(remove ? "delete" : "insertText", false, text)) continue;
+          replayLabelCommand(selection, remove ? "delete" : "insertText", text)) continue;
       input.setRangeText(text, start, end, "end");
       recordLabelChange(selection, inputType);
     }
     // Let the reply handler finish any blur first. Commands then see the
     // replayed buffer or join the ordinary committed-edit queue.
+    if (!selection.formats) delete selection.formatHistory;
     if (point.command?.[0] === "undo" && selection.formats && this.active === point.tab) {
       selection.formats.push({ history: "undo" });
       return;
@@ -2869,21 +2893,26 @@ class Workspace {
     if (toggle === "textDirection") label.pendingDirection = input;
     if (toggle === "numbers" || toggle === "bullets" || toggle === "listType") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
+    return this.queueLabelFormat(label, action);
+  }
+  queueLabelFormat(label, action) {
     if (label.formats) return void label.formats.push(action);
     label.formats = [action];
     // A retained Save drains shortcuts after writing its own snapshot.
     if (!this.busy) return this.run(() => this.drainFormats(label), false, false, true);
   }
   async drainFormats(label) {
-    let available = 0;
+    const historyCounts = label.formatHistory ?? { undo: 0, redo: 0 };
+    delete label.formatHistory;
     try {
       while (label.formats.length && !this.closed) {
         const { toggle, start, end, value, steps, history, input } = label.formats.shift();
         if (history) {
           // Never undo a different document action for a no-op toggle.
-          if (!available) continue;
+          if (!historyCounts[history]) continue;
           await this.applyOnce({ kind: history });
-          available--;
+          historyCounts[history]--;
+          historyCounts[history === "undo" ? "redo" : "undo"]++;
           this.previewLabel(label);
           if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
           continue;
@@ -2894,7 +2923,7 @@ class Workspace {
         const changes = steps.filter(step => pending.has(step)).map(step => step.change);
         if (changes.length) {
           await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
-          available = 0;
+          historyCounts.undo = historyCounts.redo = 0;
         }
         if (this.closed || value !== label.text) break;
         // Check the committed range after preceding typing, even if the
@@ -2926,13 +2955,16 @@ class Workspace {
           await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end, input });
         } finally {
           if (!this.closed && this.state.revision !== revision) {
-            available++;
+            historyCounts.undo++;
+            historyCounts.redo = 0;
             label.rich.saved = label.startedFromText = true;
             label.rich.redo.length = 0;
             this.previewLabel(label);
           }
         }
       }
+      // A queued click is measured after this edit run has released the worker.
+      if (label.point && !this.closed) label.formatHistory = historyCounts;
     } finally {
       delete label.pendingDirection;
       delete label.pendingList;
@@ -4041,6 +4073,20 @@ class Workspace {
     }, !request || (request.op === "fonts" && !request.retry));
   }
   async applyOnce(intent, request, { keepGuide = false, visibility = this.tabs.get(this.active)?.guideVisibility ?? 0 } = {}) {
+    if (intent?.kind === "paneCheck") {
+      const { index, page, tab, tick } = intent;
+      const current = () => !this.closed && this.active === tab &&
+        (this.state.panePages?.[index] ?? this.state).page === page;
+      if (!current()) return;
+      if (index !== (this.state.activePane ?? 0)) {
+        if (!this.state.paneSelections?.[index]) return;
+        await this.applyOnce(null, { op: "focusPane", index, revision: this.state.revision });
+      }
+      if (!current() || index !== (this.state.activePane ?? 0) || this.state.page !== page ||
+          !this.state.rows.some(row => row.id === tick.id)) return;
+      this.activeCanvas().focus({ preventScroll: true });
+      return this.applyOnce(tick);
+    }
     const guideVisibility = visibility;
     if (this.state.selection.length && ["addPageGuide", "addFrameGuide"].includes(intent?.kind)) {
       await this.applyOnce({ kind: "select", ids: [] });
@@ -5875,8 +5921,14 @@ class Workspace {
         });
       }
     };
-    const pressCheckbox = tick => {
-      // Focusing the canvas may have just submitted an inspector move.
+    const pressCheckbox = (tick, tab, page) => {
+      if (this.closed || this.active !== tab || (this.state.panePages?.[index] ?? this.state).page !== page) return;
+      if (index === (this.state.activePane ?? 0)) c.focus({ preventScroll: true });
+      else {
+        this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
+        tick = { kind: "paneCheck", index, tab, page, tick };
+      }
+      // Focusing or blurring may have just submitted an inspector move.
       if (this.busy && !this.editing) return;
       this.tickingCanvas = c;
       if (this.editing) this.pendingEdits.push({ tick });
@@ -5916,7 +5968,7 @@ class Workspace {
       if (label?.canvas === c && e.pointerType === "mouse" && !e.button && (!this.busy || label.formats) &&
           !label.preedit && !label.point && !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
         // Look through transparent frames just as for an idle canvas press.
-        const tick = !e.shiftKey && this.canvasCheckbox(pane, e, this.canvasHit(index, e, false, true));
+        const tick = !e.shiftKey && this.canvasCheckbox(pane, e, this.canvasHit(index, e, false, true), index);
         if (tick && tick.id !== label.id && !e.altKey && !e.ctrlKey && !e.metaKey) {
           pressedBox = true;
           e.preventDefault();
@@ -6016,22 +6068,22 @@ class Workspace {
       }
       const target = this.canvasHit(index, e, false, true);
       if ((!this.busy || this.tickingCanvas === c) && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
-          e.button === 0 && !this.textSelection &&
-          index === (this.state.activePane ?? 0) && !this.state.tour) {
-        const tick = this.canvasCheckbox(pane, e, target);
+          e.button === 0 && !this.textSelection) {
+        const tick = this.canvasCheckbox(pane, e, target, index);
         if (tick) {
           pressedBox = true;
           e.preventDefault();
-          c.focus({ preventScroll: true });
+          const tab = this.active, page = (this.state.panePages?.[index] ?? this.state).page;
           // Keep the worker free until a touch is known to be a tap.
           // Pinch and pointer cancellation both discard this capture.
           if (e.pointerType === "touch") {
+            if (index === (this.state.activePane ?? 0)) c.focus({ preventScroll: true });
             c.setPointerCapture(e.pointerId);
             this.drag = { canvas: c, pointer: e.pointerId, touch: true, tick,
-              startX: e.clientX, startY: e.clientY, tab: this.active, page: this.state.page };
+              startX: e.clientX, startY: e.clientY, tab, page };
             return;
           }
-          return pressCheckbox(tick);
+          return pressCheckbox(tick, tab, page);
         }
       }
       const scope = target?.parts;
@@ -6258,8 +6310,7 @@ class Workspace {
         c.onpointermove(e);
         const { dragStarted, tick, page, tab } = this.drag;
         this.drag = null;
-        if (!dragStarted && this.active === tab && this.state.page === page && index === (this.state.activePane ?? 0))
-          return pressCheckbox(tick);
+        if (!dragStarted) return pressCheckbox(tick, tab, page);
         return;
       }
       if (this.drag.guideAxis) {
