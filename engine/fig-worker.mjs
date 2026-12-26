@@ -19,19 +19,23 @@ self.onmessage = ({ data }) => {
   waiting.add(data);
   queue = queue.then(
     async (module) => {
-      waiting.delete(data);
       try {
         if ((data.fontList ?? 0) !== fontList) {
           await module.useBrowserFonts(data.fontList ?? 0);
           fontList = data.fontList ?? 0;
         }
+        // An opt-out can arrive while the page supplies its installed list.
+        // Keep this request cancellable until dispatch consumes the setting.
+        waiting.delete(data);
         self.postMessage({ result: await module.dispatch(data, pageRasterizer(data.effectInput)) });
       } catch (error) {
+        waiting.delete(data);
         self.postMessage({ error: error.message, unsupportedPage: error instanceof module.UnsupportedPage });
       }
       return module;
     },
     (error) => {
+      waiting.delete(data);
       self.postMessage({ error: error.message });
       throw error;
     },

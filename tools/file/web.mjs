@@ -20746,6 +20746,41 @@ async function paintSystemFonts(browser, engine) {
   }
 }
 
+// Opt-out arrives while the worker is waiting on another message port.
+async function stopDuringFontList(browser, engine) {
+  const profile = await browser.newContext();
+  const asked = [];
+  try {
+    const tab = await fontWindow(profile, asked, () => "faces");
+    const fixture = await readFile(capture + "/overlap-font-menu.fig");
+    const result = await tab.evaluate(bytes => new Promise((resolve, reject) => {
+      const worker = new Worker("/engine/worker.js", { type: "module" });
+      const timeout = setTimeout(() => reject(Error("Installed list timeout")), 15000);
+      let listed = false;
+      worker.onerror = event => reject(Error(event.message));
+      worker.onmessage = ({ data, ports }) => {
+        if (data.installedFonts) {
+          listed = true;
+          worker.postMessage({ stopOnlineFonts: true });
+          setTimeout(() => ports[0].postMessage([]), 100);
+          return;
+        }
+        clearTimeout(timeout);
+        worker.terminate();
+        if (data.error) reject(Error(data.error));
+        else resolve([listed, data.result.revision, data.result.fontIssues.map(issue => issue.family)]);
+      };
+      worker.postMessage({ op: "open", name: "List.fig", data: new Uint8Array(bytes).buffer,
+        fontList: 1, onlineFonts: true });
+    }), [...fixture]);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(result, [true, 0, ["Roboto Mono"]]);
+    console.log(engine, "provider stayed off during installed list");
+  } finally {
+    await profile.close();
+  }
+}
+
 async function onlineFaceMenu(browser, engine, retry = false) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 2000, height: 1200 } });
   const asked = [];
@@ -22807,6 +22842,7 @@ async function paintOverlap(browser, engine) {
   await paintSmallCaps(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
+  await stopDuringFontList(browser, engine);
   await onlineFaceMenu(browser, engine);
   await onlineFaceMenu(browser, engine, true);
   await paintOnline(browser, engine);
