@@ -17,12 +17,15 @@ export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTA
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
+  ["textTruncation", "Change text truncation"],
+  ["maxLines", "Change maxLines"],
   ["textAlignHorizontal", "Change text alignment"],
   ["textAlignVertical", "Change vertical text alignment"],
   ["textDirection", "Change text direction"],
   ["leadingTrim", "Change vertical trim"],
 ]);
 const panelChoices = new Map([
+  ["textTruncation", ["DISABLED", "ENDING"]],
   ["face", ["BOLD", "ITALIC"]],
   ["textDirection", ["AUTO", "LTR", "RTL"]],
   ["leadingTrim", ["NONE", "CAP_HEIGHT"]],
@@ -34,6 +37,10 @@ const panelChoices = new Map([
   ["decorationSkipInk", [true, false]],
 ]);
 const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlineOffset", -1000]]);
+const panelProperty = toggle => panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+  toggle === "decorationColor" || toggle === "maxLines";
+// The FIG schema stores the line limit as a signed int.
+export const validMaxLines = value => Number.isInteger(value) && value >= 1 && value <= 0x7fffffff;
 export function validUnderlineLength(toggle, value) {
   return underlineLengths.has(toggle) && (value === null || (Number.isFinite(value) &&
     value >= underlineLengths.get(toggle) && Number.isFinite(Math.fround(value))));
@@ -75,7 +82,7 @@ export function textRange(value, start, end) {
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
-  if (panelChoices.has(toggle) || underlineLengths.has(toggle) || toggle === "decorationColor") {
+  if (panelProperty(toggle)) {
     // Box properties apply to the whole layer even when text is selected.
     if (boxTitles.has(toggle))
       return node[toggle] === input ? null : { [toggle]: input };
@@ -364,9 +371,10 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           // caret inside a cluster, which is safe unless we edit its runs.
           if (["numbers", "bullets", "indent", "outdent"].includes(toggle))
             return validOffsets(node.text, start, end) ? null : "invalid";
-          if (panelChoices.has(toggle) || underlineLengths.has(toggle) || toggle === "decorationColor") {
+          if (panelProperty(toggle)) {
             const value = intent.input;
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
+              : toggle === "maxLines" ? validMaxLines(value)
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
             return valid &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&

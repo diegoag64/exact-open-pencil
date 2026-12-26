@@ -512,6 +512,30 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("truncation keeps the full text, character styles and explicit line limit", () => {
+  const graph = new SceneGraph(ids());
+  const runs = [{ start: 1, length: 2, style: { italic: true } }];
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A😀B", textAutoResize: "NONE", styleRuns: structuredClone(runs),
+  });
+  const doc = bindDocument("truncate", graph), writer = doc.attach("writer");
+  const command = (toggle, input) => ({ kind: "formatText", id: node.id, toggle, input, start: 1, end: 3 });
+  for (const value of [0, 1.5, -1, 0x80000000, null, "2"]) reject(writer, command("maxLines", value), "invalid");
+  reject(writer, command("textTruncation", "START"), "invalid");
+  send(writer, command("textTruncation", "ENDING"));
+  equal(node.maxLines, null);
+  send(writer, command("maxLines", 2));
+  equal(send(writer, command("maxLines", 2)).revision, 2);
+  send(writer, command("textTruncation", "DISABLED"));
+  equal([node.text, node.styleRuns, node.maxLines], ["A😀B", runs, 2]);
+  send(writer, undo);
+  equal([node.textTruncation, node.maxLines], ["ENDING", 2]);
+  send(writer, undo);
+  equal(node.maxLines, null);
+  equal(send(writer, undo).dirty, false);
+  doc.close();
+});
+
 test("alignment changes the text box and preserves selected character runs", () => {
   const graph = new SceneGraph(ids());
   const runs = [{ start: 1, length: 2, style: { italic: true } }];
@@ -1534,6 +1558,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 43) throw Error("incomplete session suite");
+if (passed.length !== 44) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

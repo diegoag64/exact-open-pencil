@@ -17155,7 +17155,8 @@ async function replaceLabel(browser, engine, preview = false) {
     const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, narrow, mixed: samples }) => {
+    const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17343,6 +17344,36 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(boxes(done), boxes(reopenedTasks))) throw Error("Reopened checkbox changed");
         worker.terminate();
         start();
+        const short = await ask({ op: "open", name: "Short.fig", data: new Uint8Array(truncated).buffer });
+        const clipped = short.rows.find(row => row.name === "Truncated 1").id;
+        const clipImage = state => state.images.find(image => image.id === clipped);
+        const lines = (toggle, input) => ask({ intent: { kind: "formatText", id: clipped,
+          start: 0, end: 0, layer: true, toggle, input } });
+        await ask({ intent: { kind: "select", ids: [clipped] } });
+        const previewLimit = input => ask({ op: "draftText", id: clipped, start: 0, end: 0,
+          lengthPreview: { toggle: "maxLines", input, layer: true } });
+        if (await previewLimit(1.5) !== "Invalid line limit preview") throw Error("Fractional preview");
+        const proposed = await previewLimit(2);
+        if (revision !== 0 || proposed.caseStyle.maxLines !== 2) throw Error("Line limit preview mutated the document");
+        const twoLines = await lines("maxLines", 2);
+        if (!same(clipImage(proposed), clipImage(twoLines))) throw Error("Line limit preview mismatch");
+        const full = await lines("textTruncation", "DISABLED");
+        if (same(clipImage(short), clipImage(twoLines)) || same(clipImage(twoLines), clipImage(full)) ||
+            !same(clipImage(twoLines), clipImage(await ask({ intent: { kind: "undo" } }))))
+          throw Error("Line cap repaint or Undo failed");
+        await ask({ intent: { kind: "redo" } });
+        const fullFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const fullAgain = await ask({ op: "open", name: "Full.fig", data: fullFile.data });
+        const limits = await ask({ intent: { kind: "select", ids: [clipped] } });
+        if (limits.textTruncation !== "DISABLED" || limits.maxLines !== 2 || !same(clipImage(full), clipImage(fullAgain)))
+          throw Error("Reopened truncation mismatch " + JSON.stringify([limits.textTruncation, limits.maxLines]));
+        if (!same(clipImage(twoLines), clipImage(await lines("textTruncation", "ENDING"))))
+          throw Error("Lost line cap");
+        worker.terminate();
+        start();
         const families = await ask({ op: "open", name: "Samples.fig", data: new Uint8Array(samples).buffer });
         const regular = families.rows.find(row => row.name === "Sample 3").id;
         for (const end of [0, 2]) {
@@ -17512,7 +17543,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, narrow, mixed });
+    }, { data: [...bytes], preview, runs, tasks, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {

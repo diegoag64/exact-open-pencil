@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, textRange, validDecorationColor, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -161,7 +161,7 @@ const compositeModes = new Set([
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const textRasterFields = [
-  "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim",
+  "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines",
   "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
@@ -926,7 +926,10 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
   }
   if (lengthPreview) {
     const { toggle, input, layer } = lengthPreview;
-    if (!validUnderlineLength(toggle, input) || (layer && (start !== 0 || end !== 0)))
+    if (toggle === "maxLines") {
+      if (!validMaxLines(input) || typeof layer !== "boolean" || !textRange(text, start, end) ||
+          (layer && (start !== 0 || end !== 0))) throw Error("Invalid line limit preview");
+    } else if (!validUnderlineLength(toggle, input) || (layer && (start !== 0 || end !== 0)))
       throw Error("Invalid underline preview");
     decoration = { toggle, input, start, end, layer };
   }
@@ -942,6 +945,7 @@ function caseAt(node, offset) {
   const smallCaps = !!tags?.includes("SMCP");
   return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
+    textTruncation: node.textTruncation, maxLines: node.maxLines,
     bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,
     textDecorationThickness: shown.textDecorationThickness, textUnderlineOffset: shown.textUnderlineOffset,
