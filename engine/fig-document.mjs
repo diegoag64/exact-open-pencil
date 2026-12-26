@@ -273,7 +273,7 @@ function supported(page) {
   );
 }
 
-async function open({ name, data }) {
+async function open({ name, data, recovered }) {
   if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
   archive = data === undefined ? null : await openArchive(data);
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
@@ -331,7 +331,7 @@ async function open({ name, data }) {
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
+  session = bindDocument(crypto.randomUUID(), graph, insertRectangle, recovered || archive?.repaired);
   view = session.attach("canvas");
 }
 
@@ -1660,6 +1660,11 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   });
 }
 
+async function serialize() {
+  separateEffectFrames();
+  return (await (archive ? archive.save() : figFormat.writeDocument(graph))).data;
+}
+
 export async function dispatch(message, rasterizer, onProgress) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
@@ -1698,6 +1703,8 @@ export async function dispatch(message, rasterizer, onProgress) {
     ticket = null;
     return projection();
   }
+  // A recovery draft writes the same bytes as Save without beginning one.
+  if (message.op === "snapshot") return { data: await serialize() };
   if (ticket) throw Error("Save in progress");
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
@@ -1851,8 +1858,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   if (message.op === "save") {
     ticket = session.beginSave();
     try {
-      separateEffectFrames();
-      const { data } = await (archive ? archive.save() : figFormat.writeDocument(graph));
+      const data = await serialize();
       return { data, revision: ticket.revision };
     } catch (error) {
       ticket.complete(false);

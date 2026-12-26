@@ -15,6 +15,7 @@ import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
+import { documentDrafts } from "./drafts.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -907,6 +908,9 @@ class Workspace {
     this.initialLanguage = html.getAttribute("lang");
     this.initialDirection = html.getAttribute("dir");
     this.tabs = new Map();
+    this.drafts = documentDrafts({
+      onError: error => { if (!this.closed) this.notice(new DocumentFailure("write", error), true); },
+    });
     this.active = "";
     this.untitled = 0;
     this.recent = [];
@@ -2181,6 +2185,8 @@ class Workspace {
       if (working || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
+        // Bring drafts up to date in case the person leaves anyway.
+        for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
       }
     };
     window.addEventListener("beforeunload", this.beforeUnload);
@@ -2259,6 +2265,8 @@ class Workspace {
       this.early = null;
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
+      // The demo address opens the tour alone; drafts wait for the app itself.
+      if (!demo) this.recoverDrafts().catch(error => { if (!this.closed) this.notice(new DocumentFailure("read", error), true); });
       if (!done) this.events.emit("welcome", demo ? "demo" : "home");
       if (demo) this.command("tour");
       else if (done && document.activeElement === document.body) this.focusHome();
@@ -4162,7 +4170,7 @@ class Workspace {
   }
   sendRequest(worker, message) {
     // A save shows no new pictures, so fonts that arrived since the last request wait.
-    if (!["save", "ack"].includes(message.op))
+    if (!["save", "ack", "snapshot"].includes(message.op))
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
@@ -4283,6 +4291,39 @@ class Workspace {
     this.redrawFonts();
     if (focusTab) this.events.emit("tabFocus", id);
   }
+  async recoverDrafts() {
+    for (const { id, name, bytes } of await this.drafts.recover()) {
+      if (this.closed) return;
+      const worker = new Worker(new URL("engine/worker.js", document.baseURI), { type: "module" });
+      try {
+        const state = await this.ask(worker, { op: "open", name, data: bytes.buffer, recovered: true });
+        const images = await this.decode(state);
+        if (this.closed) {
+          for (const { bitmap } of images.values()) bitmap.close();
+          return worker.terminate();
+        }
+        const untitled = name.match(/^Untitled(?: (\d+))?\.fig$/);
+        if (untitled) this.untitled = Math.max(this.untitled, Number(untitled[1] ?? 1));
+        this.tabs.set(id, { worker, filename: name, images, state });
+        this.activate(id);
+        this.trackDraft(id);
+      } catch (error) {
+        // Keep an unreadable draft for a later build.
+        worker.terminate();
+        this.drafts.release(id);
+        if (!this.closed) this.notice(new DocumentFailure("open", error), true);
+      }
+    }
+  }
+  trackDraft(id) {
+    const tab = this.tabs.get(id);
+    if (tab.state.tour) return;
+    tab.draft ??= this.drafts.track(id, {
+      state: () => ({ name: tab.filename, revision: tab.state.revision, dirty: tab.state.dirty }),
+      snapshot: async () => (await this.ask(tab.worker, { op: "snapshot" })).data,
+    });
+    tab.draft.changed();
+  }
   closeTab(id, fromMenu = false, middle = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
@@ -4317,7 +4358,9 @@ class Workspace {
   removeTab(id, middle = false) {
     const keys = [...this.tabs.keys()];
     const index = keys.indexOf(id);
-    this.release(this.tabs.get(id));
+    const tab = this.tabs.get(id);
+    tab.draft?.discard().catch(error => this.notice(new DocumentFailure("write", error), true));
+    this.release(tab);
     this.previews.removed(id);
     this.tabs.delete(id);
     // A middle click leaves focus where it was. Fall back if that control is going away.
@@ -4516,6 +4559,7 @@ class Workspace {
         const ack = await this.ask(tab.worker, { op: "ack", revision, written: key !== undefined });
         if (!background) this.update(ack);
         else tab.state = ack;
+        this.trackDraft(id);
       }
     }
     if (this.closed) return;
@@ -4625,6 +4669,7 @@ class Workspace {
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
+    this.trackDraft(this.active);
     this.previews.updated(this.active);
     this.hover = null;
     if (this.state?.page !== state.page || this.state?.revision !== state.revision ||
@@ -7025,6 +7070,7 @@ class Workspace {
     this.sidebarObserver.disconnect();
     this.observer.disconnect();
     for (const tab of this.tabs.values()) this.release(tab);
+    this.drafts.dispose();
     this.tabs.clear();
     this.loading?.terminate();
     if (this.url) URL.revokeObjectURL(this.url);

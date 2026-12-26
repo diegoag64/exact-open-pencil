@@ -26245,6 +26245,15 @@ async function webkitTour() {
   }
 }
 
+// A closed page's unsaved tabs come back in the next one unless their drafts go too.
+async function forgetDrafts(tab) {
+  await tab.evaluate(() => new Promise((done, fail) => {
+    const request = indexedDB.deleteDatabase("pencil-drafts");
+    request.onsuccess = done;
+    request.onerror = () => fail(request.error);
+  }));
+}
+
 async function paletteShortcut(chord, opener) {
   const search = page.getByTestId("command-search");
   await page.keyboard.press(chord);
@@ -27262,6 +27271,7 @@ if (paintOnly || preparePageOnly || process.argv[6] === "--viewport") {
   log.push({ stage: "palette-open" });
   await paletteAdjacent(historyTab, "chromium");
   log.push({ stage: "palette-adjacent" });
+  await forgetDrafts(historyTab);
   await historyTab.close();
   await homeFocus(browser, "chromium");
   log.push({ stage: "home-focus" });
@@ -27339,6 +27349,7 @@ if (paintOnly || preparePageOnly || process.argv[6] === "--viewport") {
   assert(await page.getByTestId("undo").isDisabled());
   await paletteShortcut("Control+k");
   await paletteHistory();
+  await forgetDrafts(page);
   await page.close();
   log.push({ stage: "offline-tour" });
   await start();
@@ -27679,6 +27690,7 @@ if (paintOnly || preparePageOnly || process.argv[6] === "--viewport") {
   await visibleTab("Unsaved");
   log.push({ stage: "overflowing-tabs" });
   await wideZoom();
+  await forgetDrafts(page);
   await page.close();
   await start();
   await page.setViewportSize({ width: 1280, height: 800 });

@@ -33,6 +33,8 @@ def bundle_web_helpers(folder):
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "shaders.mjs")],
                    cwd=SOURCE, check=True)
     bundle_palette(folder / "palette.mjs")
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/drafts.mjs", "--bundle",
+                    "--format=esm", "--outfile=" + str(folder / "drafts.mjs")], cwd=SOURCE, check=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "text-input.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { nextGraphemeBoundary, previousGraphemeBoundary } from "./packages/core/src/text/graphemes.ts";'
@@ -391,6 +393,9 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
             else "--viewport" if viewport else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
+    if not mode:
+        subprocess.run(["node", ROOT / "tools/file/drafts.mjs", SOURCE, dist, SOURCE / FIXTURE, capture],
+                       check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     if prepare_page:
         return capture
