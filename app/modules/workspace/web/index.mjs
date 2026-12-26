@@ -1034,6 +1034,10 @@ class Workspace {
         else event.preventDefault();
       };
       control.onkeydown = event => {
+        // Enter activates on keydown. Its repeats will reach the
+        // textarea after the button returns focus to the selection.
+        if (event.key === "Enter" && control !== this.caseSelect && this.textSelection)
+          this.textSelection.decorationEnter = true;
         if (event.key === "Escape" && this.textSelection) {
           event.stopPropagation();
           this.textSelection.input.focus({ preventScroll: true });
@@ -1626,7 +1630,14 @@ class Workspace {
     input.onselectionchange = () => {
       if (this.textSelection === selection && selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
     };
+    input.onkeyup = e => {
+      if (e.key === "Enter") delete selection.decorationEnter;
+    };
     input.onkeydown = e => {
+      if (e.key === "Enter" && selection.decorationEnter) {
+        if (e.repeat) return e.preventDefault();
+        delete selection.decorationEnter;
+      }
       if (selection.preedit || e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyK" &&
           this.canFormatLabel(selection) && this.find("#design-panel").getClientRects().length) {

@@ -17878,15 +17878,19 @@ async function labelDecorations(browser, engine) {
     if (engine === "webkit") await line.focus();
     else await cases.press("Tab");
     assert(await line.evaluate(el => el.matches(":focus")));
-    await line.press("Space");
+    await tab.keyboard.down("Enter");
     await check(2, "NUUNNNN", "U");
-    await input.waitFor();
+    await tab.keyboard.down("Enter");
+    await tab.keyboard.up("Enter");
+    assert.deepEqual(await input.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]), ["AB test", 1, 3]);
+    assert(await input.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown",
+      { key: "Enter", repeat: true, cancelable: true }))), "keyup releases the decoration guard");
     await tab.keyboard.press("Escape");
     await check(2, "NUUNNNN", "N");
     await strike.click();
     await check(3, "SSSSSSS", "S");
     await tab.screenshot({ path: capture + "/" + engine + "-strikethrough.png" });
-    await strike.click();
+    await strike.press("Space");
     await check(4, "NNNNNNN", "N");
     await tab.getByTestId("undo").click();
     await check(5, "SSSSSSS", "S");
