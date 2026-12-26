@@ -465,18 +465,18 @@ export const underlineLabels = {
 };
 
 export const pickerLabels = {
-  "en": ["Edit color", "Red", "Green", "Blue", "Alpha"],
-  "ar": ["تعديل اللون", "أحمر", "أخضر", "أزرق", "ألفا"],
-  "de": ["Farbe bearbeiten", "Rot", "Grün", "Blau", "Alpha"],
-  "es": ["Editar color", "Rojo", "Verde", "Azul", "Alfa"],
-  "fr": ["Modifier la couleur", "Rouge", "Vert", "Bleu", "Alpha"],
-  "it": ["Modifica colore", "Rosso", "Verde", "Blu", "Alfa"],
-  "ja": ["色を編集", "赤", "緑", "青", "アルファ"],
-  "ko": ["색상 편집", "빨강", "초록", "파랑", "알파"],
-  "pl": ["Edytuj kolor", "Czerwony", "Zielony", "Niebieski", "Alfa"],
-  "pt-BR": ["Editar cor", "Vermelho", "Verde", "Azul", "Alfa"],
-  "ru": ["Изменить цвет", "Красный", "Зелёный", "Синий", "Альфа"],
-  "zh-CN": ["编辑颜色", "红色", "绿色", "蓝色", "透明度"],
+  "en": ["Edit color", "Red", "Green", "Blue", "Alpha", "Hue"],
+  "ar": ["تعديل اللون", "أحمر", "أخضر", "أزرق", "ألفا", "تدرّج اللون"],
+  "de": ["Farbe bearbeiten", "Rot", "Grün", "Blau", "Alpha", "Farbton"],
+  "es": ["Editar color", "Rojo", "Verde", "Azul", "Alfa", "Tono"],
+  "fr": ["Modifier la couleur", "Rouge", "Vert", "Bleu", "Alpha", "Teinte"],
+  "it": ["Modifica colore", "Rosso", "Verde", "Blu", "Alfa", "Tonalità"],
+  "ja": ["色を編集", "赤", "緑", "青", "アルファ", "色相"],
+  "ko": ["색상 편집", "빨강", "초록", "파랑", "알파", "색조"],
+  "pl": ["Edytuj kolor", "Czerwony", "Zielony", "Niebieski", "Alfa", "Odcień"],
+  "pt-BR": ["Editar cor", "Vermelho", "Verde", "Azul", "Alfa", "Matiz"],
+  "ru": ["Изменить цвет", "Красный", "Зелёный", "Синий", "Альфа", "Тон"],
+  "zh-CN": ["编辑颜色", "红色", "绿色", "蓝色", "透明度", "色相"],
 };
 
 export const decorationColorLabels = {

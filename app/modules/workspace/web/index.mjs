@@ -12,8 +12,19 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { parseColor, colorToHexRaw, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { parseColor, colorToHexRaw, convertToHsb, convertToRgb, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
+
+// Match the pinned color model. Picking a hue gives neutral colors
+// saturation, and black also gains brightness.
+function paintHSB({ r, g, b, a }) {
+  return convertToHsb({ space: "rgb", r: r * 255, g: g * 255, b: b * 255, alpha: a });
+}
+function paintWithHue(color, hue) {
+  const hsb = paintHSB(color);
+  const rgb = convertToRgb({ ...hsb, h: hue % 360, s: hsb.s || 100, b: hsb.b || 100 });
+  return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+}
 
 // Match OpenPencil's 32px viewport cursors and WebKitGTK theme fallback.
 const cursorFor = (svg, name) => IS_WEBKITGTK ? name
@@ -872,6 +883,7 @@ class Workspace {
           </div>
           <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
             <strong></strong>
+            <input type="range" min="0" max="360" data-test-id="color-slider-hue">
             <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
             <div>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
           </div>
@@ -1045,14 +1057,14 @@ class Workspace {
     this.colorToggle = this.colorGroup.querySelector("button:last-child");
     this.paintTrigger = this.colorGroup.querySelector(".paint-trigger");
     this.picker = this.find(".paint-picker");
-    this.alpha = this.picker.querySelector('[type="range"]');
+    [this.hue, this.alpha] = this.picker.querySelectorAll('[type="range"]');
     this.channels = [...this.picker.querySelectorAll("[data-channel]")];
     this.underlineOptions = this.find(".underline-options");
     this.underlineStyle = this.underlineOptions.querySelector("select");
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.alpha, ...this.channels];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.hue, this.alpha, ...this.channels];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1115,61 +1127,67 @@ class Workspace {
       picker.style.top = Math.max(4, Math.min(innerHeight - picker.offsetHeight - 4, box.top)) + "px";
       this.channels[0].focus({ preventScroll: true });
     };
-    const alpha = this.alpha;
-    // Keep a press out of history until release. Own the pointer so
-    // cancelling also stops the browser from changing the thumb.
-    const moveAlpha = event => {
-      const draft = this.styleDraft;
-      if (draft?.field !== alpha || draft.pointer !== event.pointerId) return;
-      const box = alpha.getBoundingClientRect();
-      alpha.value = 100 * (event.clientX - box.left) / box.width;
-      draft.value = alpha.valueAsNumber / 100;
-      this.channels[3].value = Math.round(draft.value * 100);
-      this.previewStyle(draft, { ...draft.color, a: draft.value });
-    };
-    const releaseAlpha = commit => {
-      const draft = this.styleDraft;
-      if (draft?.field !== alpha) return;
-      this.styleDraft = null;
-      if (alpha.hasPointerCapture(draft.pointer)) alpha.releasePointerCapture(draft.pointer);
-      draft.raster?.bitmap.close();
-      if (draft.ready && !this.closed) this.paint();
-      if (commit && draft.value !== draft.color.a && draft.tab === this.active &&
-          draft.id === this.state?.textTarget && draft.label === this.textSelection)
-        applyStyle("decorationColor", { ...draft.color, a: draft.value }, alpha);
-      this.inspectTypography();
-    };
-    alpha.onpointerdown = event => {
-      event.preventDefault();
-      if (event.button || !event.isPrimary || this.styleDraft?.field === alpha) return;
-      alpha.focus({ preventScroll: true });
-      if (root.activeElement !== alpha || !this.shownPaint) return;
-      this.styleDraft = { field: alpha, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint,
-        id: this.state.textTarget, tab: this.active, label: this.textSelection };
-      alpha.setPointerCapture(event.pointerId);
-      moveAlpha(event);
-    };
-    alpha.onpointermove = moveAlpha;
-    alpha.onpointerup = alpha.onpointercancel = alpha.onlostpointercapture = event => {
-      if (this.styleDraft?.pointer === event.pointerId) releaseAlpha(event.type === "pointerup");
-    };
-    const leaveAlpha = alpha.onblur;
-    alpha.onblur = event => { releaseAlpha(false); leaveAlpha(event); };
-    picker.onbeforetoggle = event => { if (event.newState === "closed") releaseAlpha(false); };
-    alpha.onkeydown = event => {
-      if (event.key === "Escape") {
+    for (const slider of [this.hue, this.alpha]) {
+      const paintAt = color => slider === this.hue ? paintWithHue(color, slider.valueAsNumber)
+        : { ...color, a: slider.valueAsNumber / 100 };
+      // Keep a press out of history until release. Own the pointer so
+      // cancelling also stops the browser from changing the thumb.
+      const moveSlider = event => {
+        const draft = this.styleDraft;
+        if (draft?.field !== slider || draft.pointer !== event.pointerId) return;
+        const box = slider.getBoundingClientRect();
+        slider.value = Number(slider.max) * (event.clientX - box.left) / box.width;
+        draft.paint = paintAt(draft.color);
+        this.channels.forEach((field, i) => {
+          field.value = Math.round(draft.paint[field.dataset.channel] * (i === 3 ? 100 : 255));
+        });
+        this.alpha.style.setProperty("--paint", "#" + colorToHexRaw(draft.paint));
+        this.previewStyle(draft, draft.paint);
+      };
+      const releaseSlider = commit => {
+        const draft = this.styleDraft;
+        if (draft?.field !== slider) return;
+        this.styleDraft = null;
+        if (slider.hasPointerCapture(draft.pointer)) slider.releasePointerCapture(draft.pointer);
+        draft.raster?.bitmap.close();
+        if (draft.ready && !this.closed) this.paint();
+        if (commit && ["r", "g", "b", "a"].some(k => draft.paint[k] !== draft.color[k]) && draft.tab === this.active &&
+            draft.id === this.state?.textTarget && draft.label === this.textSelection)
+          applyStyle("decorationColor", draft.paint, slider);
+        this.inspectTypography();
+      };
+      slider.onpointerdown = event => {
         event.preventDefault();
-        event.stopPropagation();
-        if (event.repeat) return;
-        if (this.styleDraft?.field === alpha) return releaseAlpha(false);
-        (this.textSelection?.input ?? trigger).focus({ preventScroll: true });
-        picker.hidePopover();
-      } else if (this.styleDraft?.field === alpha) event.preventDefault();
-    };
-    alpha.oninput = () => {
-      if (this.shownPaint && this.styleDraft?.field !== alpha)
-        applyStyle("decorationColor", { ...this.shownPaint, a: alpha.valueAsNumber / 100 }, alpha);
-    };
+        if (event.button || !event.isPrimary || this.styleDraft?.pointer != null) return;
+        slider.focus({ preventScroll: true });
+        if (root.activeElement !== slider || !this.shownPaint) return;
+        this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint,
+          id: this.state.textTarget, tab: this.active, label: this.textSelection };
+        slider.setPointerCapture(event.pointerId);
+        moveSlider(event);
+      };
+      slider.onpointermove = moveSlider;
+      slider.onpointerup = slider.onpointercancel = slider.onlostpointercapture = event => {
+        if (this.styleDraft?.pointer === event.pointerId) releaseSlider(event.type === "pointerup");
+      };
+      const leaveSlider = slider.onblur;
+      slider.onblur = event => { releaseSlider(false); leaveSlider(event); };
+      picker.addEventListener("beforetoggle", event => { if (event.newState === "closed") releaseSlider(false); });
+      slider.onkeydown = event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          if (this.styleDraft?.field === slider) return releaseSlider(false);
+          (this.textSelection?.input ?? trigger).focus({ preventScroll: true });
+          picker.hidePopover();
+        } else if (this.styleDraft?.field === slider) event.preventDefault();
+      };
+      slider.oninput = () => {
+        if (this.shownPaint && this.styleDraft?.field !== slider)
+          applyStyle("decorationColor", paintAt(this.shownPaint), slider);
+      };
+    }
     for (const field of this.channels) {
       const key = field.dataset.channel, max = key === "a" ? 100 : 255;
       field.onpointerdown = event => {
@@ -3795,6 +3813,11 @@ class Workspace {
     this.customPaint = queuedPaint === "TEXT" || !!color;
     if (!color && this.picker.matches(":popover-open")) this.picker.hidePopover();
     const [edit, ...names] = pickerLabels[this.language];
+    this.hue.setAttribute("aria-label", names[4]);
+    if (color && this.styleDraft?.field !== this.hue) {
+      const hue = paintHSB(color).h;
+      if (hue !== 0 || this.hue.valueAsNumber !== 360) this.hue.value = hue;
+    }
     this.alpha.setAttribute("aria-label", names[3]);
     if (color && this.styleDraft?.field !== this.alpha) {
       this.alpha.value = color.a * 100;
@@ -4542,7 +4565,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.alpha || this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return field === this.hue || field === this.alpha || this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;

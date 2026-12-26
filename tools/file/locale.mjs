@@ -148,7 +148,7 @@ for (const code of AVAILABLE_LOCALES) {
     typography.decorationDotted, typography.decorationWavy, typography.skipInk]);
   const picker = code === "en" ? pickerPanelMessageDefaults :
     await Bun.file(`packages/vue/src/i18n/locales/${dir}/panels/pickers.json`).json();
-  assert.deepEqual(pickerLabels[code], [picker.editColor, picker.red, picker.green, picker.blue, picker.alpha]);
+  assert.deepEqual(pickerLabels[code], [picker.editColor, picker.red, picker.green, picker.blue, picker.alpha, picker.hue]);
   assert.deepEqual(decorationColorLabels[code], [typography.decorationColor, typography.decorationTextColor,
     typography.addDecorationColor, typography.removeDecorationColor]);
   assert.deepEqual(decorationLabels[code], [menu.underline, menu.strikethrough]);

@@ -18190,6 +18190,57 @@ async function labelUnderlineNumbers(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelPaintHue(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const hue = tab.getByRole("slider", { name: "Hue" });
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    await hue.click();
+    await ready(3);
+    assert.equal(await hex.inputValue(), "00FFFF");
+    await hue.press("Escape");
+    await hex.fill("804040");
+    await hex.press("Enter");
+    await ready(4);
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    await hue.click();
+    await ready(5);
+    assert.equal(await hex.inputValue(), "408080");
+    await hue.press("End");
+    await ready(6);
+    assert.equal(await hex.inputValue(), "804040");
+    await hue.press("Escape");
+    await input.waitFor();
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await tab.getByTestId("undo").click();
+    await ready(7);
+    const range = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const paint = n.styleRuns.find(run => run.start === 1).style.textDecorationFills[0];
+      return [paint.color.r, paint.color.g, paint.color.b].map(v => Math.round(v * 255));
+    });
+    assert.deepEqual(range, [64, 128, 128]);
+    console.log(engine, "hue from black, retained saturation and brightness, wraparound, Undo");
+  });
+}
+
 async function labelPaintAlpha(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21075,6 +21126,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelPaintHue(browser, engine);
   await labelPaintAlpha(browser, engine);
   await labelPaintPicker(browser, engine);
   await labelDecorationHex(browser, engine);

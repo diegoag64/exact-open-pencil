@@ -38,7 +38,8 @@ def bundle_web_helpers(folder):
                    input=(b'export { nextGraphemeBoundary, previousGraphemeBoundary } from "./packages/core/src/text/graphemes.ts";'
                           b'export { paragraphIndexAt, paragraphStylesAfterEdit } from "./packages/scene-graph/src/text/paragraphs.ts";'
                           b'export { evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./packages/vue/src/controls/number-expression/evaluate.ts";'
-                          b'export { colorToHexRaw, parseColor } from "./packages/scene-graph/src/color/index.ts";'
+                          b'export { colorToHexRaw, parseColor, rgba255ToColor } from "./packages/scene-graph/src/color/index.ts";'
+                          b'export { convertToHsb, convertToRgb } from "./node_modules/reka-ui/src/shared/color/convert.ts";'
                           b'export { linkFromInput } from "./packages/core/src/text/links.ts";'
                           b'export { resolveTextDirection } from "./packages/scene-graph/src/text/direction.ts";'))
     # Settings counts and clears the fonts that the document workers keep.
