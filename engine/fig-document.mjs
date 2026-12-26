@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -945,13 +945,14 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
 // shows the first character of the layer, as in selection-style.ts.
 function caseAt(node, offset, start = 0, end = node.text.length) {
   const [shown] = characterStyles(node, offset, offset + 1);
-  const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
+  const available = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown));
+  const tags = available?.map(feature => feature.tag.toUpperCase());
   const smallCaps = !!tags?.includes("SMCP");
   return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
     ...paragraphProperties(node, start, end), hangingList: node.hangingList,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
     textTruncation: node.textTruncation, maxLines: node.maxLines,
-    commonFeatures: featureStates(shown),
+    commonFeatures: featureStates(shown), ...figureProperties(shown.fontFeatures, available),
     bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,
     textDecorationThickness: shown.textDecorationThickness, textUnderlineOffset: shown.textUnderlineOffset,

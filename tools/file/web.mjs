@@ -17404,6 +17404,24 @@ async function replaceLabel(browser, engine, preview = false) {
         const allArrows = await ask({ intent: { ...alternates, start: 0, end: 0, layer: true } });
         if (allArrows.commonFeatures.CALT || same(boxes(allArrows), boxes(arrowCopy)) ||
             !same(boxes(arrowCopy), boxes(await ask({ intent: { kind: "undo" } })))) throw Error("Layer features or Undo");
+        const digits = await ask({ intent: { kind: "replaceText", id: tasksId, start: 0, end: 9, text: "101010101" } });
+        const figures = (toggle, input) => ask({ intent: { ...tick, toggle, input, layer: true } });
+        if (!digits.numberStyles.includes("TNUM_LNUM") || !digits.numberPositions.includes("SUPS"))
+          throw Error("Figure choices " + JSON.stringify([digits.numberStyles, digits.numberPositions]));
+        const tabular = await figures("numberStyle", "TNUM_LNUM");
+        const raised = await figures("numberPosition", "SUPS");
+        if (same(boxes(digits), boxes(tabular)) || same(boxes(tabular), boxes(raised)))
+          throw Error("Number style or position did not repaint");
+        const numberFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const reopenedDigits = await ask({ op: "open", name: "Digits.fig", data: numberFile.data });
+        const digitState = await selectTasks();
+        if (digitState.numberStyle !== "TNUM_LNUM" || digitState.numberPosition !== "SUPS" ||
+            !same(boxes(raised), boxes(reopenedDigits))) throw Error("Reopened figures changed");
+        if (!same(boxes(tabular), boxes(await figures("numberPosition", "NORMAL"))) ||
+            !same(boxes(digits), boxes(await figures("numberStyle", "DEFAULT")))) throw Error("Reset figures");
         worker.terminate();
         start();
         const short = await ask({ op: "open", name: "Short.fig", data: new Uint8Array(truncated).buffer });

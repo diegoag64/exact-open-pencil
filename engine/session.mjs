@@ -5,7 +5,10 @@ import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
-import { featureEnabled, withFeatures } from "../node_modules/@open-pencil/vue/src/controls/typography/features.ts";
+import {
+  featureEnabled, fontFeatureSections, NUMBER_STYLE_FEATURES, numberPositionChanges, numberPositionOf,
+  numberStyleChanges, numberStyleOf, withFeatures,
+} from "../node_modules/@open-pencil/vue/src/controls/typography/features.ts";
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -30,7 +33,25 @@ const commonFeatures = ["LIGA", "CALT", "KERN"];
 export function featureStates(style) {
   return Object.fromEntries(commonFeatures.map(tag => [tag, featureEnabled(style.fontFeatures, tag)]));
 }
+// Keep an imported choice visible even if the new face cannot set it.
+// The default is useful only when there is another choice to reset.
+function offeredWith(options, current, fallback) {
+  if (current === fallback || options.includes(current)) return options;
+  return options.length ? [...options, current] : [fallback, current];
+}
+
+export function figureProperties(features, available) {
+  if (!available) return { numberStyles: [], numberPositions: [] };
+  const sections = fontFeatureSections(available);
+  const numberStyle = numberStyleOf(features), numberPosition = numberPositionOf(features);
+  return { numberStyle, numberPosition,
+    numberStyles: offeredWith(sections.numberStyles, numberStyle, "DEFAULT"),
+    numberPositions: offeredWith(sections.numberPositions, numberPosition, "NORMAL") };
+}
+
 const panelChoices = new Map([
+  ["numberStyle", Object.keys(NUMBER_STYLE_FEATURES)],
+  ["numberPosition", ["NORMAL", "SUPS", "SUBS"]],
   ...commonFeatures.map(tag => [tag, [true, false]]),
   ["hangingList", [true, false]],
   ["listType", ["NONE", "UNORDERED", "ORDERED", "CHECKLIST"]],
@@ -136,9 +157,12 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
-    if (commonFeatures.includes(toggle)) {
-      const [shown] = characterStyles(node, start === end ? 0 : start, (start === end ? 0 : start) + 1);
-      patch = { fontFeatures: withFeatures(shown.fontFeatures, { [toggle]: input }) };
+    if (commonFeatures.includes(toggle) || toggle === "numberStyle" || toggle === "numberPosition") {
+      const offset = start === end ? 0 : start;
+      const [shown] = characterStyles(node, offset, offset + 1);
+      const changes = toggle === "numberStyle" ? numberStyleChanges(input)
+        : toggle === "numberPosition" ? numberPositionChanges(input) : { [toggle]: input };
+      patch = { fontFeatures: withFeatures(shown.fontFeatures, changes) };
     } else if (toggle === "face") {
       const offset = start === end ? 0 : start;
       const [shown] = characterStyles(node, offset, offset + 1);
@@ -596,6 +620,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         break;
       case "formatText": {
         let title = "Toggle " + intent.toggle;
+        if (intent.toggle === "numberStyle") title = "Change number style";
+        if (intent.toggle === "numberPosition") title = "Change number position";
         if (commonFeatures.includes(intent.toggle)) title = "Change " + intent.toggle + " feature";
         if (intent.toggle === "listType") title = "Change list style";
         if (intent.toggle === "face") title = intent.input === "BOLD" ? "Change font weight" : "Toggle italic";

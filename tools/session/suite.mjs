@@ -2,7 +2,7 @@ import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-ch
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { bindDocument, decorationColor, openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, figureProperties, openDocument, replay } from "../../engine/session.mjs";
 import { receive } from "../../engine/projection.mjs";
 
 const passed = [];
@@ -509,6 +509,34 @@ test("underline style and skip ink edit independent fields", () => {
   equal([node.textDecorationStyle, node.textDecorationSkipInk, selected()], ["SOLID", true, { italic: true }]);
   send(writer, redo);
   equal(selected().textDecorationStyle, "WAVY");
+  doc.close();
+});
+
+test("number styles and positions reset their own tags in a single edit", () => {
+  const graph = new SceneGraph(ids());
+  const on = tag => ({ tag, enabled: true });
+  const original = ["ZERO", "ONUM", "SUBS"].map(on);
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "123", textAutoResize: "NONE", fontFeatures: structuredClone(original),
+  });
+  const doc = bindDocument("figures", graph), writer = doc.attach("writer");
+  const set = (toggle, input) => ({ kind: "formatText", id: node.id, toggle, input, start: 0, end: 0, layer: true });
+  const offered = () => figureProperties(node.fontFeatures, [{ tag: "tnum" }]);
+  equal(offered().numberStyles, ["DEFAULT", "TNUM_LNUM", "PNUM_ONUM"]);
+  equal(offered().numberPositions, ["NORMAL", "SUBS"]);
+  reject(writer, set("numberStyle", "TNUM"), "invalid");
+  reject(writer, set("numberPosition", "DEFAULT"), "invalid");
+  send(writer, set("numberStyle", "TNUM_LNUM"));
+  equal(node.fontFeatures, ["ZERO", "SUBS", "TNUM", "LNUM"].map(on));
+  send(writer, set("numberPosition", "SUPS"));
+  equal(node.fontFeatures, ["ZERO", "TNUM", "LNUM", "SUPS"].map(on));
+  send(writer, set("numberPosition", "NORMAL"));
+  equal(offered().numberPositions, []);
+  send(writer, set("numberStyle", "DEFAULT"));
+  equal(node.fontFeatures, [on("ZERO")]);
+  for (let i = 0; i < 3; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal(node.fontFeatures, original);
   doc.close();
 });
 
@@ -1639,6 +1667,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 47) throw Error("incomplete session suite");
+if (passed.length !== 48) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
