@@ -580,6 +580,28 @@ extension Board {
           try await settle()
           guard selectedText?.text == "XAB test", selectedText?.offset == 1, state?.revision == 1
             else { throw Failure("Point then type") }
+          insertText("Y")
+          let other = project(CGRect(x: 220, y: 125, width: 0, height: 0)).origin
+          let press = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(other, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          mouseDown(with: press)
+          release(press)
+          insertText("!")
+          try await settle()
+          guard selectedText?.text == "1️⃣ Step!", state?.revision == 3 else { throw Failure("Type through label switch") }
+          click(12)
+          try await settle()
+          guard selectedText?.text == "XYAB test", selectedText?.offset == 0 else { throw Failure("Source changed on switch") }
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!)
+          history("undo")
+          try await settle()
+          guard state?.revision == 4, state?.dirty == true else { throw Failure("Destination Undo") }
+          history("undo")
+          try await settle()
+          guard state?.revision == 5, state?.dirty == false else { throw Failure("Source Undo") }
           print("native label point passed")
           return
         }

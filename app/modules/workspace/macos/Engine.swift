@@ -36,7 +36,7 @@ struct Layer: Decodable {
   let p3Blend: String?
   let guides: [CanvasGuide]?
   let id, name: String
-  let hidden, unpainted, locked, textBox: Bool?
+  let hidden, unpainted, locked, textBox, editableText: Bool?
   let x, y, width, height: CGFloat
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?

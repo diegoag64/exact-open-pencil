@@ -2681,6 +2681,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     case paste(() -> String?)
     case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
     case replace(String, typed: Bool = false)
+    case switchTo(String, CGPoint)
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
     case format(String, NSEvent?)
@@ -2692,6 +2693,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
   }
   private var labelEdits = [LabelEdit]()
+  // A second press can arrive while the original label is still selected.
+  private var destinationLabel: String?
   private func editLabelKey(_ event: NSEvent) -> Bool {
     guard canReplaceText, let id = state?.textTarget, let engine else { return false }
     let flags = event.modifierFlags
@@ -2751,11 +2754,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     run { [self] in
       // A positionless measurement selects everything. Keep the exact
       // ranges on either side of edits that this queue can undo or redo.
+      var id = id
       typealias Change = (before: LabelSelection, after: LabelSelection)
       var undo = [Change](), redo = [Change]()
       var grouped: String?
       defer {
         measuringLabel = false
+        destinationLabel = nil
         if selectedText == nil { typingGroup = nil }
         labelEdits.removeAll()
         requestingText = false
@@ -2784,6 +2789,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           continue
         }
         guard state.textTarget == id else { return }
+        if case .switchTo(let target, let point) = labelEdits.first {
+          labelEdits.removeFirst()
+          try await submit(["kind": "select", "ids": [target]])
+          guard !closed, let updated = self.state, updated.textTarget == target else { return }
+          id = target
+          labelSession = UUID().uuidString
+          undo.removeAll()
+          redo.removeAll()
+          beforeHistory = nil
+          let placed: LabelSelection = try await engine.request(["op": "selectText", "id": id,
+            "revision": updated.revision, "visit": updated.visit,
+            "point": ["x": point.x, "y": point.y, "word": false] as [String: Any]])
+          guard !closed else { return }
+          current = placed
+          if !labelEdits.isEmpty { continue }
+          finishLabelMeasurement(placed, updated)
+          return
+        }
         if current != nil, case .paste(let read) = labelEdits.first {
           labelEdits.removeFirst()
           if let text = read(), !text.isEmpty, !text.utf8.contains(0) {
@@ -3264,7 +3287,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
   private func placeLabelCaret(_ event: NSEvent) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
-          let state, let id = state.textTarget, let row = state.rows.first(where: { $0.id == id }),
+          let state, let id = destinationLabel ?? state.textTarget, let row = state.rows.first(where: { $0.id == id }),
           let engine else { return false }
     let index = state.activePane ?? 0
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -3276,8 +3299,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
-    guard row.localBox.contains(world.applying(row.transform(at: row.box.origin).inverted())),
-          event.modifierFlags.contains(.shift) || checklistHit(world, target: row, rows: state.rows) == nil else { return false }
+    if !row.localBox.contains(world.applying(row.transform(at: row.box.origin).inverted())) {
+      guard let target = state.layerHit(in: index, at: world, scale: pane.scale),
+            target.id != id, target.editableText == true, target.nested != true,
+            event.modifierFlags.contains(.shift) || checklistHit(world, target: target, rows: state.rows) == nil,
+            hiddenGuides.contains(active) || guideHit(p, in: pane, state: state) == nil else { return false }
+      clearHover()
+      destinationLabel = target.id
+      requestLabelSelection(id, engine: engine, edit: .switchTo(target.id, world))
+      if event.clickCount == 1 { labelDrag = (target.id, index, world) }
+      return true
+    }
+    guard event.modifierFlags.contains(.shift) || checklistHit(world, target: row, rows: state.rows) == nil else { return false }
     clearHover()
     let edit: LabelEdit = event.clickCount >= 3 ? .move("all", false)
       : .point(world, word: event.clickCount == 2, extend: event.modifierFlags.contains(.shift))
@@ -3289,7 +3322,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   private var labelDrag: (id: String, index: Int, world: CGPoint)?
   private func extendLabelDrag(_ event: NSEvent) {
     guard let drag = labelDrag, canReplaceText, let state, let engine,
-          state.textTarget == drag.id, (state.activePane ?? 0) == drag.index else {
+          (destinationLabel ?? state.textTarget) == drag.id, (state.activePane ?? 0) == drag.index else {
       labelDrag = nil
       return
     }
