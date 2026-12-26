@@ -1594,7 +1594,7 @@ class Workspace {
         if (!draft.color) return this.previewStyle(draft, value);
         draft.previewOrigin ??= { areaHue: this.areaHue, areaPoint: this.areaPoint, hue: this.hue.value };
         const model = channelModel(draft, value), paint = channelPaint(draft, value, model);
-        this.syncPaintControls(paint, model);
+        this.syncPaintControls(paint, model, draft.previewOrigin);
         this.previewStyle(draft, paint);
       };
       field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
@@ -4425,18 +4425,18 @@ class Workspace {
       this.alpha.style.setProperty("--fade", pickerGradient([{ ...color, a: 0 }, { ...color, a: 1 }]));
     }
   }
-  syncArea(color) {
+  syncArea(color, origin = this) {
     const { h, s, b } = paintHSB(color);
-    if (s > 0 && b > 0) this.areaHue = h;
+    this.areaHue = s > 0 && b > 0 ? h : origin.areaHue;
     this.area.style.setProperty("--hue", String(this.areaHue ?? 0));
-    const point = this.areaPoint;
+    const point = origin.areaPoint;
     const keep = (old, value) => Math.round(old) === Math.round(value) ? old : Math.round(value);
     // Black has no recoverable saturation. Keep the active area coordinate.
     this.positionArea(point && b === 0 ? point.s : keep(point?.s, s), keep(point?.b, b));
   }
-  syncPaintControls(color, preview) {
+  syncPaintControls(color, preview, origin) {
     const field = this.styleDraft?.field;
-    if (color && field !== this.area) this.syncArea(color);
+    if (color && field !== this.area) this.syncArea(color, origin);
     if (color && field !== this.hue) {
       const hue = preview && preview.space !== "rgb" ? preview.h : paintHSB(color).h;
       if (hue !== 0 || this.hue.valueAsNumber !== 360) this.hue.value = hue;

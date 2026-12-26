@@ -19850,6 +19850,47 @@ async function labelChannelTouch(browser, engine) {
   }, { hasTouch: true });
 }
 
+async function labelChannelBlackEndpoint(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    const area = tab.locator(".paint-area");
+    const colorArea = () => area.getAttribute("aria-valuetext");
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await hex.fill("FF8080");
+    await hex.press("Enter");
+    await ready(3);
+    await tab.getByRole("button", { name: "Edit color", exact: true }).click();
+    await tab.getByRole("combobox", { name: "RGB / HSL / HSB" }).selectOption("hsl");
+    const box = await tab.getByRole("textbox", { name: "Lightness", exact: true }).boundingBox();
+    const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+    assert.equal(await colorArea(), "Saturation 50%, Brightness 100%");
+    await tab.mouse.move(x, y);
+    await tab.mouse.down();
+    await tab.mouse.move(x - 35, y);
+    assert.equal(await colorArea(), "Saturation 100%, Brightness 80%");
+    await tab.mouse.move(x - 80, y);
+    const blackPreview = await colorArea();
+    await tab.mouse.up();
+    await ready(4);
+    const blackCommit = await colorArea();
+    assert.equal(await hex.inputValue(), "000000");
+    await area.press("PageUp");
+    await ready(5);
+    assert.deepEqual([blackPreview, blackCommit, await hex.inputValue()],
+      ["Saturation 50%, Brightness 0%", "Saturation 50%, Brightness 0%", "1A0D0D"]);
+    console.log(engine, "HSL Lightness through a transient color to black, then area brightness");
+  });
+}
+
 async function labelPaintFormats(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -23795,6 +23836,7 @@ async function paintOverlap(browser, engine) {
   await labelPaintSample(browser, engine);
   await labelChannelScrub(browser, engine);
   await labelChannelPreview(browser, engine);
+  await labelChannelBlackEndpoint(browser, engine);
   await labelChannelTouch(browser, engine);
   await labelPaintTracks(browser, engine);
   await labelPaintFormats(browser, engine);
