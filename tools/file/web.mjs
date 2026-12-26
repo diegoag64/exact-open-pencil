@@ -17414,10 +17414,16 @@ async function replaceLabel(browser, engine, preview = false) {
           await ask({ op: "open", name: "List.fig", data: savedTasks.data });
           await selectTasks();
         }
+        const coordinates = state => Object.fromEntries(state.fontAxes.map(axis => [axis.tag, axis.value]));
+        const axes = coordinates(listState);
+        if (axes.wght !== 400 || axes.opsz !== 32 || !listState.opticalSizeAuto)
+          throw Error("Layer font axes " + JSON.stringify([listState.fontAxes, listState.opticalSizeAuto]));
         const sizeDraft = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes",
           start: 0, end: 3, lengthPreview: { toggle: "fontSize", input, layer: false } });
         if (await sizeDraft(0) !== "Invalid font size preview") throw Error("Invalid font size");
         const proposedSize = await sizeDraft(23.5);
+        if (coordinates(proposedSize.caseStyle).opsz !== 23.5 || !proposedSize.caseStyle.opticalSizeAuto)
+          throw Error("Draft font axes " + JSON.stringify(proposedSize.caseStyle.fontAxes));
         if (proposedSize.caseStyle.fontSize !== 23.5 || revision !== 0) throw Error("Font size preview");
         const sized = await ask({ intent: { ...tick, toggle: "fontSize", input: 23.5, end: 3 } });
         if (sized.fontSize !== 23.5 || !same(boxes(sized), boxes(proposedSize)) ||
@@ -19522,7 +19528,7 @@ async function labelFeatures(browser, engine) {
 }
 
 async function labelBoundSize(browser, engine) {
-  await withPaintFixture(browser, engine, "bound-size", async (canvas, tab) => {
+  await withPaintFixture(browser, engine, "mixed-height", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
       return { x: e + 40, y: f + 30 };

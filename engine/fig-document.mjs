@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -960,6 +960,7 @@ function caseAt(node, offset, start = 0, end) {
     textTruncation: node.textTruncation, maxLines: node.maxLines,
     commonFeatures: featureStates(shown), ...figureProperties(shown.fontFeatures, available),
     ...lengthProperties(graph, node, start, end ?? start, shown),
+    fontAxes: fontAxes(shown), opticalSizeAuto: shown.opticalSizeFromFontSize,
     fontSize: shown.fontSize, ...sizeBinding(graph, node, start, end ?? start),
     bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,

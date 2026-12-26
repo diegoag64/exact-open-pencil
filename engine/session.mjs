@@ -3,7 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
-import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
+import { drawnFontAxes, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
@@ -185,6 +185,14 @@ function numberBinding(graph, node, start, end, field) {
 export function sizeBinding(graph, node, start, end) {
   const { state, value } = numberBinding(graph, node, start, end, "fontSize");
   return state === "bound" ? { sizeBinding: state, fontSize: value } : { sizeBinding: state };
+}
+
+// Match typography/axes.ts. Use the loaded family and slant, including
+// named instance coordinates and optical size clamped to the font's range.
+export function fontAxes(shown) {
+  return drawnFontAxes({ family: shown.fontFamily, weight: shown.fontWeight, italic: shown.italic,
+    fontSize: shown.fontSize, variations: shown.fontVariations,
+    opticalSizeFromFontSize: shown.opticalSizeFromFontSize }) ?? [];
 }
 
 export function lengthProperties(graph, node, start, end, shown) {
