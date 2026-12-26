@@ -165,6 +165,39 @@ test("frames in nested sections can be selected for navigation only", () => {
   session.close();
 });
 
+test("adjacent typing groups stop at save, a new selection and another writer", () => {
+  const graph = new SceneGraph(ids());
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "A", textAutoResize: "NONE" });
+  const doc = bindDocument("typing", graph), a = doc.attach("a"), b = doc.attach("b");
+  const type = (view, text, start = node.text.length, end = start) => send(view, {
+    kind: "replaceText", id: node.id, start, end, text, textSession: "label", typing: "group"
+  });
+  type(a, "Hi", 0, 1);
+  type(a, " ");
+  type(a, "😀");
+  equal(node.text, "Hi 😀");
+  send(a, undo);
+  equal(node.text, "A");
+  send(a, redo);
+  equal(node.text, "Hi 😀");
+  type(a, "!");
+  doc.beginSave().complete(true);
+  type(a, "b");
+  type(a, "c");
+  send(a, undo);
+  equal(node.text, "Hi 😀!");
+  equal(a.snapshot().dirty, false);
+  type(a, "X");
+  type(b, "Y");
+  send(a, undo);
+  equal(node.text, "Hi 😀!X");
+  type(a, "Z");
+  type(a, "q", 0, 2);
+  send(a, undo);
+  equal(node.text, "Hi 😀!XZ");
+  doc.close();
+});
+
 test("empty-label styles stay within one editing session and view", () => {
   const graph = new SceneGraph(ids());
   const label = graph.createNode("TEXT", graph.getPages()[0].id, {
@@ -1224,6 +1257,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 35) throw Error("incomplete session suite");
+if (passed.length !== 36) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -419,6 +419,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
   }
   private func clearSelectedText() {
+    if !measuringLabel { typingGroup = nil }
     requestingText = false
     if selectedText != nil { selectedText = nil; needsDisplay = true }
   }
@@ -2567,8 +2568,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     super.keyUp(with: event)
   }
 
+  override func insertText(_ value: Any) {
+    guard canReplaceText, let id = state?.textTarget, let engine else { return super.insertText(value) }
+    let text = (value as? NSAttributedString)?.string ?? (value as? String)
+    guard let text, !text.isEmpty, !text.utf8.contains(0) else { return }
+    requestLabelSelection(id, engine: engine, edit: .replace(text, typed: true))
+  }
   override func keyDown(with event: NSEvent) {
     if editLabelKey(event) || moveLabel(event) { return }
+    // Let AppKit interpret printable keys, including Space and the
+    // canvas tool letters. Marked text has a separate input protocol.
+    if canReplaceText, event.modifierFlags.isDisjoint(with: [.command, .control]),
+       let scalar = event.characters?.unicodeScalars.first, scalar.value >= 32,
+       scalar.value != 127, !(0xF700...0xF8FF).contains(scalar.value) {
+      interpretKeyEvents([event])
+      return
+    }
     if event.keyCode == 53, requestingText || selectedText != nil {
       clearSelectedText()
       if let state { showRevision(state) }
@@ -2651,14 +2666,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     return nil
   }
   private var labelSession = UUID().uuidString
+  private var typingGroup: (key: String, origin: LabelSelection)?
   private var measuringLabel = false
   private enum LabelEdit {
     case paste(() -> String?)
     case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
-    case replace(String)
+    case replace(String, typed: Bool = false)
     case move(String, Bool)
     case format(String, NSEvent?)
     case history(String)
+
+    var isTyping: Bool {
+      if case .replace(_, true) = self { return true }
+      return false
+    }
   }
   private var labelEdits = [LabelEdit]()
   private func editLabelKey(_ event: NSEvent) -> Bool {
@@ -2708,7 +2729,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // A middle-button pan can leave the selection visible during a drag.
     // Never create a queue unless run can actually start its consumer.
     guard !closed, measuringLabel || (!busy && start == nil) else { return }
-    if let edit { labelEdits.append(edit) } else { labelSession = UUID().uuidString }
+    if let edit { labelEdits.append(edit) }
+    else {
+      labelSession = UUID().uuidString
+      typingGroup = nil
+    }
     if measuringLabel { return }
     measuringLabel = true
     var current = selectedText
@@ -2718,14 +2743,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       // ranges on either side of edits that this queue can undo or redo.
       typealias Change = (before: LabelSelection, after: LabelSelection)
       var undo = [Change](), redo = [Change]()
+      var grouped: String?
       defer {
         measuringLabel = false
+        if selectedText == nil { typingGroup = nil }
         labelEdits.removeAll()
         requestingText = false
       }
       // Rebuild the selection after layout changes. Commands received while
       // waiting for Enter or an earlier format keep their own Undo steps.
       while !closed, let state {
+        if labelEdits.first?.isTyping == false { typingGroup = nil }
         if case .history(let kind) = labelEdits.first {
           labelEdits.removeFirst()
           if (kind == "undo" ? state.undo : state.redo) != nil {
@@ -2760,11 +2788,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           }
           continue
         }
-        if let range = current, case .replace(let replacement) = labelEdits.first {
+        if let range = current, case .replace(let replacement, let typed) = labelEdits.first {
           labelEdits.removeFirst()
           if range.start == range.end && replacement.isEmpty { continue }
-          try await submit(["kind": "replaceText", "id": id, "start": range.start,
-                            "end": range.end, "text": replacement, "textSession": labelSession])
+          var intent: [String: Any] = ["kind": "replaceText", "id": id, "start": range.start,
+                                       "end": range.end, "text": replacement, "textSession": labelSession]
+          if typed {
+            if typingGroup == nil { typingGroup = (UUID().uuidString, range) }
+            intent["typing"] = typingGroup?.key
+          }
+          try await submit(intent)
           guard !closed, let updated = self.state, updated.textTarget == id else { return }
           let offset = range.start + replacement.utf16.count
           let result: LabelSelection = try await engine.request(["op": "selectText", "id": id,
@@ -2772,7 +2805,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             "position": ["motion": "retain", "extend": false, "offset": offset, "anchor": offset] as [String: Any]])
           guard !closed else { return }
           if state.revision != updated.revision {
-            undo.append((range, result))
+            if let typingGroup, typed {
+              if grouped == typingGroup.key { undo.removeLast() }
+              grouped = typingGroup.key
+              undo.append((typingGroup.origin, result))
+            } else {
+              undo.append((range, result))
+            }
             redo.removeAll()
           }
           current = result

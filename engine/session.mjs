@@ -163,7 +163,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   let revision = 0,
     sequence = 0,
     closed = false,
-    picker = null;
+    picker = null,
+    typing = null;
   let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
   // After Core trims history, undoing every remaining step no longer
@@ -373,6 +374,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       view.selection = [];
       view.draft = null;
       if (picker?.view === view.token) picker = null;
+      if (typing?.view === view.token) typing = null;
       sequence++;
       journal.push({ view: view.token, intent });
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
@@ -411,6 +413,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const previous = kind === "select" ? null : rows(page);
     let created;
     if (kind !== "opacity" && kind !== "select") picker = null;
+    const typed = kind === "replaceText" && key(intent.textSession) && key(intent.typing);
+    if (typed) {
+      if (typing?.view !== view.token || typing.id !== id || typing.session !== intent.textSession ||
+          typing.group !== intent.typing || typing.offset !== intent.start || intent.start !== intent.end) {
+        typing = { view: view.token, id, session: intent.textSession, group: intent.typing, key: uuid() };
+      }
+      typing.offset = intent.start + intent.text.length;
+    } else if (kind !== "camera") typing = null;
     switch (kind) {
       case "select":
         editor.select(intent.ids);
@@ -458,15 +468,16 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "replaceText": {
         const replace = ({ start, end, text }) => editor.replaceTextMatches(
           [{ field: "text", nodeId: id, text: graph.getNode(id).text, start, end }], text, { keepCase: false });
-        if (kind === "replaceText" && !style) replace(intent);
+        if (kind === "replaceText" && !style && !typed) replace(intent);
         else history.runBatch("Edit text", () => {
+          if (typed && !style) return replace(intent);
           // Let Core follow a changed string (including text bindings) once.
           // Restore the projected runs and paragraphs in the same undo step.
           const node = graph.getNode(id);
           if (content.text !== node.text) replace({ start: 0, end: node.text.length, text: content.text });
           if (node.text === content.text && textChanged(node, content))
             editor.updateNodeWithUndo(id, { styleRuns: content.styleRuns, textParagraphs: content.textParagraphs });
-        });
+        }, typed ? typing.key : undefined);
         break;
       }
       case "move":
@@ -672,6 +683,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     beginSave() {
       if (closed || saving) throw new Error("save unavailable");
       picker = null;
+      typing = null;
       journal.push({ save: "begin" });
       const ticket = { ...header(), cursor: cursor() };
       saving = ticket;

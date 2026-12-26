@@ -525,6 +525,42 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "type-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Typing focus") }
+          @MainActor func press(_ code: UInt16, _ text: String) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+          }
+          press(36, "\r")
+          press(6, "z")
+          press(49, " ")
+          press(45, "n")
+          try await settle()
+          guard selectedText?.text == "z n", !hand, zoomKey == nil else { throw Failure("Canvas intercepted typing") }
+          insertText(NSAttributedString(string: "한😀"))
+          try await settle()
+          guard selectedText?.text == "z n한😀", selectedText?.offset == 6 else { throw Failure("Committed string") }
+          press(53, "\u{1b}")
+          history("undo")
+          try await settle()
+          press(36, "\r")
+          try await settle()
+          guard selectedText?.text == "AB test", state?.dirty == false else { throw Failure("Typing group Undo") }
+          press(123, "")
+          press(124, "")
+          press(11, "b")
+          press(0, "a")
+          history("undo")
+          press(7, "x")
+          try await settle()
+          guard selectedText?.text == "AxB test", selectedText?.offset == 2 else { throw Failure("Queued typing Undo") }
+          print("native label typing passed")
+          return
+        }
         if trial == "delete-label" {
           guard let window, let id = state?.rows.first(where: { $0.name == "Keycap" })?.id else { throw Failure("No keycap") }
           apply(["kind": "select", "ids": [id]])
