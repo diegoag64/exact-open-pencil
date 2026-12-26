@@ -170,6 +170,12 @@ test("unsafe SVG is refused without inserting content", async () => {
     await refused(new TransferSession({ provider: provider("image/svg+xml", svg) }), target, "UNSAFE_MARKUP");
   }
   assert.throws(() => validateSafeSvg("<div><svg/></div>"), error("MALFORMED_PAYLOAD"));
+  for (const malformed of ["<svg><g></rect></svg>", "<svg><g></svg>", "<svg><g/>", "<svg/><svg/>"]) {
+    assert.throws(() => validateSafeSvg(malformed), error("MALFORMED_PAYLOAD"));
+    await refused(new TransferSession({ provider: provider("svg", malformed) }), target, "MALFORMED_PAYLOAD");
+  }
+  const balanced = '<svg><!-- </svg> --><?example test?><g id="a>b"><![CDATA[</g>]]><rect/></g></svg>';
+  assert.equal(validateSafeSvg(balanced), balanced);
   assert.throws(() => validateSafeSvg("<svg>é</svg>", { maxBytes: 12 }), error("PAYLOAD_TOO_LARGE"));
   const svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>';
   const svgWithText = "<svg><text>JavaScript: guide</text></svg>";

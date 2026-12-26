@@ -174,12 +174,26 @@ export function decodeFigmaHtmlPayload(html, { maxBytes = DEFAULT_MAX_PAYLOAD_BY
 }
 
 const svgMarkup = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+const svgTag = /^<(\/?)([:_\p{L}][:_\p{L}\p{N}.\p{M}-]*)([\s\S]*?)>$/u;
 
 export function validateSafeSvg(svgText, { maxBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
   if (typeof svgText !== "string") throw malformed();
   checkSize(Buffer.byteLength(svgText), maxBytes);
-  for (const [tag] of svgText.matchAll(svgMarkup)) {
-    if (tag.startsWith("<!--") || tag.startsWith("<![CDATA[")) continue;
+  const open = [];
+  let cursor = 0;
+  let hasRoot = false;
+  const checkText = text => {
+    if (text.includes("<") || (!open.length && text.trim())) throw malformed();
+  };
+  for (const match of svgText.matchAll(svgMarkup)) {
+    const [tag] = match;
+    checkText(svgText.slice(cursor, match.index));
+    cursor = match.index + tag.length;
+    if (tag.startsWith("<!--") && tag.endsWith("-->")) continue;
+    if (tag.startsWith("<![CDATA[") && tag.endsWith("]]>")) {
+      if (!open.length) throw malformed();
+      continue;
+    }
     const expanded = tag.replace(/&#(x[\da-f]+|\d+);|&colon;/gi, (_, body) => {
       if (!body) return ":";
       const code = body[0].toLowerCase() === "x" ? parseInt(body.slice(1), 16) : Number(body);
@@ -189,10 +203,22 @@ export function validateSafeSvg(svgText, { maxBytes = DEFAULT_MAX_PAYLOAD_BYTES 
         /javascript\s*:/i.test(expanded.replace(/[\t\r\n]/g, ""))) {
       throw new TransferError("UNSAFE_MARKUP");
     }
+    if (tag.startsWith("<?") && tag.endsWith("?>")) continue;
+    const element = svgTag.exec(tag);
+    if (!element) throw malformed();
+    const [, closing, name, rest] = element;
+    if (closing) {
+      if (rest.trim() || open.pop() !== name) throw malformed();
+    } else {
+      if (!open.length) {
+        if (hasRoot || name !== "svg") throw malformed();
+        hasRoot = true;
+      }
+      if (!tag.endsWith("/>")) open.push(name);
+    }
   }
-  if (!/^\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?=[\s/>])[^>]*>/i.test(svgText)) {
-    throw malformed();
-  }
+  checkText(svgText.slice(cursor));
+  if (!hasRoot || open.length) throw malformed();
   return svgText;
 }
 
