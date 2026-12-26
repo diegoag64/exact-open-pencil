@@ -14819,16 +14819,19 @@ async function pathLabel(browser, engine) {
         graph.updateNode(id, { text: "fiB", derivedTextGlyphs: glyphs });
         return;
       }
-      if (mode === "tamil-boundary" || mode === "emoji-boundary") {
-        const tamil = mode === "tamil-boundary";
+      if (mode === "tamil-boundary" || mode === "tamil-clipped" || mode === "tamil-measured" || mode === "emoji-boundary") {
+        const tamil = mode !== "emoji-boundary";
         const indices = tamil ? [0, 1, 1, 1, 4, 3] : [0, 0, 5, 4];
-        const widths = tamil ? [10, 20, 2, 2, 10, 10] : [12, 12, 10, 10];
+        // HarfBuzz advances for Tamil Sangam MN and Lucida Grande at 24 px.
+        const widths = mode === "tamil-measured" ? [10, 17.859, 17.098, 12.059, 15.480, 15.480] :
+          tamil ? [10, 20, 2, 2, 10, 10] : [12, 12, 10, 10];
         let x = tamil ? -10 : 0;
         const glyphs = indices.map((firstCharacter, i) => {
           const g = { ...current[0], firstCharacter, x, y: 20, advance: widths[i], rotation: 0 };
           x += g.advance;
           return g;
         });
+        if (mode === "tamil-clipped" || mode === "tamil-measured") glyphs.pop();
         graph.updateNode(id, { text: tamil ? "Aகொאא" : "👍🏽אב", textDirection: "LTR", derivedTextGlyphs: glyphs });
         return;
       }
@@ -15082,9 +15085,17 @@ async function pathLabel(browser, engine) {
         // The next visual glyph skips over the logical end of the shared group.
         for (const [mode, text, start, end, offsets] of [
           ["tamil-boundary", "Aகொאא", 1, 3, "0,1,1,1,4,3"],
+          ["tamil-clipped", "Aகொאא", 1, 3, "0,1,1,1,4"],
           ["emoji-boundary", "👍🏽אב", 0, 4, "0,0,5,4"],
         ]) {
           await window.sharedPath(mixed, mode);
+          if (mode === "tamil-clipped") {
+            const visible = await ask({ op: "draftText", id: mixed, text, start, end });
+            const hidden = await ask({ op: "draftText", id: mixed, text, start: end, end: end + 1 });
+            const width = visible.pathQuads.reduce((sum, [a, b]) => sum + b.x - a.x, 0);
+            if (Math.abs(width - 24) > 0.01 || hidden.pathQuads.length)
+              throw Error("Clipped RTL successor " + JSON.stringify([width, hidden.pathQuads]));
+          }
           for (const x of [11.5, 12.5, 23.5]) {
             const expected = x < 12 ? start : end, edge = x < 12 ? 0 : 24;
             const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
@@ -15101,6 +15112,10 @@ async function pathLabel(browser, engine) {
           if (Math.abs(width - 24) > 0.01 || String(await window.savedPathOffsets(mixed)) !== offsets)
             throw Error("Short path selection " + JSON.stringify([mode, width]));
         }
+        await window.sharedPath(mixed, "tamil-measured");
+        const measured = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 1, offset: 3 } });
+        if (measured.pathQuads.length !== 3 || Math.abs(measured.pathQuads.at(-1)[1].x - 47.016) > 0.01)
+          throw Error("Short Tamil Sangam selection " + JSON.stringify(measured.pathQuads));
         await window.sharedPath(mixed, "ligature");
         const firstLetter = await ask({ op: "selectText", id: mixed, position: { motion: "retain", extend: false, anchor: 0, offset: 1 } });
         if (firstLetter.pathQuads.length !== 1 || Math.abs(firstLetter.pathQuads[0][1].x - 12) > 0.01)

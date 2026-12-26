@@ -1309,10 +1309,15 @@ function pathEditorLabel(label) {
       const part = parts.containing(start);
       const boundary = part.index + part.segment.length;
       const next = j < glyphs.length ? glyphs[j].firstCharacter : boundary;
-      // The logical successor can lie on either side of the group in
-      // visual order. Require its stored index so we don't split a ligature.
+      // The logical successor can lie on either side in visual order.
+      // If clipped, a change from LTR to a strong RTL run still proves
+      // a shaping boundary. A missing index alone may be a ligature.
       if (next > boundary) storedIndices ??= new Set(glyphs.map(g => g.firstCharacter));
-      const skipped = next > boundary && storedIndices.has(boundary);
+      const skipped = next > boundary && (storedIndices.has(boundary) ||
+        (Number.isInteger(next) && next < label.text.length &&
+          detectTextDirection(part.segment) === "LTR" &&
+          detectTextDirection(parts.containing(boundary).segment) === "RTL" &&
+          detectTextDirection(parts.containing(next).segment) === "RTL"));
       const end = skipped ? boundary : next;
       const moving = glyphs.slice(i, j).filter(g => g.advance > 0);
       if (!Number.isInteger(end) || end <= start || end > label.text.length || !moving.length) {
