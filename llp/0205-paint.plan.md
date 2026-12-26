@@ -310,3 +310,5 @@
 [Count a Figma custom effect beside a Wave](../evidence/0205.md#count-a-figma-custom-effect-beside-a-wave) checks which effect keeps the Blur variable.
 
 [Restore the opacity expression from the image](../evidence/0205.md#restore-the-opacity-expression-from-the-image) tracks the difference from Core for scaled opacity.
+
+[Write one image for two legacy names](../evidence/0205.md#write-one-image-for-two-legacy-names) checks both fill references and the ZIP member count.

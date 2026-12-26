@@ -661,8 +661,9 @@
       "selector": "packages/core/tests/io/formats/fig/roundtrip/shaders/fills.test.ts::images stored under other names are written once, under the SHA-1 of their bytes",
       "owner": "0205",
       "expected": "images stored under other names are written once, under the SHA-1 of their bytes",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#write-one-image-for-two-legacy-names",
+      "target": "python3 tools/file.py --paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.fig-stand-in",

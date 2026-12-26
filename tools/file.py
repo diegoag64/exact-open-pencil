@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import ROOT, SOURCE, WORK, LEDGER, check_asset, runtime
@@ -328,6 +329,18 @@ await Bun.write(process.env.MATRIX + ".fig", (await figFormat.writeDocument(grap
                    env={**os.environ, "MATRIX": str(capture / "overlap-boolean")})
 
 
+def verify_photo_archive(capture):
+    # A map in the reader can hide duplicate ZIP entries.
+    png = (capture / "overlap-photos.png").read_bytes()
+    key = "images/" + hashlib.sha1(png).hexdigest()
+    for name in ["photos", "chromium-photos-1", "chromium-photos-2", "webkit-photos-1", "webkit-photos-2"]:
+        with zipfile.ZipFile(capture / f"overlap-{name}.fig") as archive:
+            images = [item.filename for item in archive.infolist()
+                      if item.filename.startswith("images/") and not item.is_dir()]
+            assert images == [key], (name, images)
+            assert archive.read(key) == png, name
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False):
     if (viewport or paint) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
@@ -352,6 +365,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False):
                    check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     if not viewport and native is None:
+        verify_photo_archive(capture)
         subprocess.run([bun, "-e", (ROOT / "tools/file/read-shared.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "CAPTURE": str(capture)})
     if viewport or paint:

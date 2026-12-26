@@ -582,6 +582,20 @@ for (let i = 0; i < 40 * 20; i++)
 const posterBytes = encodeImage(ck, { width: 40, height: 20, pixels: posterPixels });
 const posterHash = new Bun.CryptoHasher("sha1").update(posterBytes).digest("hex");
 posters.images.set(posterHash, posterBytes);
+
+// Core's writer normalizes legacy image names before the browser sees
+// the file. The web probe restores them in memory before the first save.
+const legacyPhotos = new SceneGraph();
+for (const [index, key] of ["0123456789abcdef0123456789abcdef01234567",
+  "fedcba9876543210fedcba9876543210fedcba98"].entries()) {
+  legacyPhotos.images.set(key, posterBytes.slice());
+  legacyPhotos.createNode("RECTANGLE", legacyPhotos.getPages()[0].id, {
+    name: "Photo " + index, x: index * 40, width: 40, height: 40, fills: [imageFill(key)],
+  });
+}
+await Bun.write(path + "-photos.png", posterBytes);
+await Bun.write(path + "-photos.fig", (await figFormat.writeDocument(legacyPhotos)).data);
+
 const video = { ...imageFill(posterHash), type: "VIDEO", videoHash: "a".repeat(40) };
 const rightHalf = { m00: 0.5, m01: 0, m02: 0.5, m10: 0, m11: 1, m12: 0 };
 for (const [index, paint] of [

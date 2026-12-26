@@ -18714,6 +18714,41 @@ async function paintWave(browser, engine) {
   }, { install: captureWaveInputs });
 }
 
+async function savePaintCopy(tab, name) {
+  await tab.getByTestId("insert").click();
+  await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+  await tab.getByTestId("save").click();
+  await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+  const pending = tab.waitForEvent("download");
+  await tab.getByRole("link", { name: "Download FIG" }).click();
+  await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+}
+
+async function paintLegacyImages(browser, engine) {
+  let name = "photos";
+  const legacy = ["0123456789abcdef0123456789abcdef01234567", "fedcba9876543210fedcba9876543210fedcba98"];
+  for (const pass of [1, 2]) {
+    await withPaintFixture(browser, engine, name, async (_, tab) => {
+      if (pass === 1) {
+        const state = await tab.workers()[0].evaluate(keys => {
+          const graph = self.viewportTestGraph();
+          const [[hash, bytes]] = graph.images;
+          graph.images.delete(hash);
+          for (const [index, key] of keys.entries()) {
+            const photo = graph.getChildren(graph.getPages()[0].id).find(n => n.name === "Photo " + index);
+            graph.images.set(key, bytes.slice());
+            graph.updateNode(photo.id, { fills: [{ ...photo.fills[0], imageHash: key }] });
+          }
+          return [[...graph.images.keys()], graph.getChildren(graph.getPages()[0].id).map(n => n.fills[0].imageHash)];
+        }, legacy);
+        assert.deepEqual(state, [legacy, legacy]);
+      }
+      name = engine + "-photos-" + pass;
+      await savePaintCopy(tab, name);
+    }, { persistent: true, disableGPU: true });
+  }
+}
+
 async function paintStandins(browser, engine) {
   for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {
     let name = "standin-" + kind;
@@ -18738,13 +18773,7 @@ async function paintStandins(browser, engine) {
           assert.deepEqual(scale, [{ opacity: 0.01, "effects/2/radius": 2 }, 8, 0.5], engine + " restored shadow scale");
         }
         name = engine + "-standin-" + kind + "-" + pass;
-        await tab.getByTestId("insert").click();
-        await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
-        await tab.getByTestId("save").click();
-        await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
-        const pending = tab.waitForEvent("download");
-        await tab.getByRole("link", { name: "Download FIG" }).click();
-        await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+        await savePaintCopy(tab, name);
       }, { persistent: true, disableGPU: true });
     }
   }
@@ -19908,6 +19937,7 @@ async function paintOverlap(browser, engine) {
   await paintStyledWave(browser, engine);
   await paintShader(browser, engine);
   await paintStandins(browser, engine);
+  await paintLegacyImages(browser, engine);
   await paintShaderUpdates(browser, engine);
   await paintCycles(browser, engine);
   await paintBooleans(browser, engine);

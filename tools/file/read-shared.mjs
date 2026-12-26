@@ -231,3 +231,15 @@ for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {
     console.log(name, "shader frame and restored layer", bytes.length);
   }
 }
+
+// Core must resolve both photo references to the original PNG.
+const photoBytes = new Uint8Array(await Bun.file(process.env.CAPTURE + "/overlap-photos.png").arrayBuffer());
+const photoHash = new Bun.CryptoHasher("sha1").update(photoBytes).digest("hex");
+for (const name of ["photos", "chromium-photos-1", "chromium-photos-2", "webkit-photos-1", "webkit-photos-2"]) {
+  const graph = await parseFigFile(await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer());
+  const photos = graph.getChildren(graph.getPages()[0].id).filter(node => node.name.startsWith("Photo "));
+  assert.deepEqual(photos.map(n => [n.name, n.fills[0]?.imageHash]), [["Photo 0", photoHash], ["Photo 1", photoHash]], name);
+  assert.deepEqual([...graph.images.keys()], [photoHash], name);
+  assert.deepEqual(graph.images.get(photoHash), photoBytes, name);
+  console.log(name, "shared photo", photoHash);
+}
