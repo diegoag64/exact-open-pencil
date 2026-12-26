@@ -1965,6 +1965,29 @@ extension Board {
           try await check(63, "TITLE", 3)
           guard colorHex.stringValue == "00FFFF" else { throw Failure("Undo sample") }
           print("native decoration sample passed")
+          let panOrigin = singlePane.origin
+          @MainActor func middle(_ type: NSEvent.EventType, _ dx: CGFloat) -> NSEvent {
+            let point = CGPoint(x: singlePane.bounds.midX + dx, y: singlePane.bounds.midY)
+            let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            let mouse = event.cgEvent!
+            mouse.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+            return NSEvent(cgEvent: mouse)!
+          }
+          for dx: CGFloat in [0, 32] {
+            if sampleButton.isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+            sampleButton.performClick(nil)
+            guard sampleToken != nil else { throw Failure("Missing armed sample") }
+            otherMouseDown(with: middle(.otherMouseDown, 0))
+            guard panDrag != nil else { throw Failure("Middle press") }
+            if dx != 0 { otherMouseDragged(with: middle(.otherMouseDragged, dx)) }
+            otherMouseUp(with: middle(.otherMouseUp, dx))
+            try await check(63, "TITLE", 3)
+            guard sampleToken == nil, start == nil, panDrag == nil, wheelSteps.isEmpty,
+                  abs(singlePane.origin.x - panOrigin.x - dx) < 0.01 else { throw Failure("Stuck pan while sampling") }
+          }
+          print("native sampling pan passed")
           return
         }
         if trial == "small-caps-menu" {

@@ -4398,6 +4398,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
           surfaces[index].scale >= minZoom, window?.makeFirstResponder(self) == true else { return }
+    cancelPaintSample()
     clearHover()
     start = point
     panDrag = (index, .zero, middle)
@@ -5124,7 +5125,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
-    if sampleToken != nil { cancelPaintSample(); return }
+    cancelPaintSample()
     labelDrag = nil
     let endingZoom = toolZoom != nil
     if endingZoom {
