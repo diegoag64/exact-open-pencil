@@ -1,9 +1,10 @@
 # LLP 0209: Transfer selections and media across applications
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
+**Governs:** `engine/transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -19,3 +20,15 @@
 ## Verification
 
 3. Exchange nested instances with images between two documents and a compatible external reader. Compare relative positions, resource digests, single-step undo and plain text fallback. Deny permission, paste malformed HTML, drop duplicate files and close a tab during image decode.
+
+## Proof
+
+[Step 1 transfer boundary](../evidence/0209.md): add the host-independent
+clipboard flavor negotiation, owned binary handle store, Figma HTML envelope
+and SVG validation, paste-in-place/cross-page placement, and atomic batch
+commit boundary without touching workspace UI or active 0201/0202/0204/0205/0206
+files.
+
+Next open step: wire browser Clipboard API and macOS pasteboard providers
+behind `engine/transfer.mjs`, connect image/icon acquisition and cross-document
+FIG payload exchange, and run Step 3 end-to-end verification on shipped hosts.

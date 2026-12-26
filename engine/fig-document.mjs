@@ -954,13 +954,10 @@ async function drawPageFrames(page, rasterizer, { changedTextIds = [], onProgres
       }));
       // Attaching runs layout synchronously. Keep substituted text out of
       // Core's retry queue, which can reflow it when another weight loads.
-      let drawing;
-      withTextMeasurer((node, width) => renderer.nodeFontReadiness(node) === "substituted"
+      const measure = (node, width) => renderer.nodeFontReadiness(node) === "substituted"
         ? { width: node.width, height: node.height }
-        : renderer.measureTextNode(node, width), () => {
-        drawing = session.drawPageFrames(page, rasterizer, { renderer, ck, onProgress });
-      });
-      await drawing;
+        : renderer.measureTextNode(node, width);
+      await session.drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress });
       for (const [id, before] of previous) {
         const node = graph.getNode(id);
         const chain = node && shaderEffectChain(node);
