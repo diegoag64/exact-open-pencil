@@ -14817,14 +14817,34 @@ async function pathLabel(browser, engine) {
         await ask({ op: "ack", written: true });
         const copy = await open(saved.data);
         const last = copy.images[0];
-        return { samples, moved: !copy.rows[0].editableText && copy.rows[0].x === move.x && copy.rows[0].y === move.y,
+        const path = selected.rows[0].letterPath;
+        const ends = [path.start, path.points.at(-1)].map(p => [Math.round(p.x), Math.round(p.y)]);
+        return { ends, samples, moved: !copy.rows[0].editableText && copy.rows[0].x === move.x && copy.rows[0].y === move.y,
           same: first.dx === last.dx && first.dy === last.dy && first.data.length === last.data.length &&
             first.data.every((v, i) => v === last.data[i]) };
       } finally { worker?.terminate(); }
     }, [...bytes]);
     console.log(engine, "path label", result);
-    assert.deepEqual(result, { samples: [255, 255, 0], moved: true, same: true });
+    assert.deepEqual(result, { ends: [[0, 20], [60, 80]], samples: [255, 255, 0], moved: true, same: true });
   } finally { await tab.close(); }
+  await withPaintFixture(browser, engine, "path-label", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + 12 * a, y: f + 10 * a };
+    });
+    await canvas.click({ position });
+    await tab.mouse.move(0, 0);
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const { a, e, f } = ctx.getTransform();
+      const blue = (x, y) => {
+        const pixels = ctx.getImageData(e + x * a - 1, f + y * a - 1, 3, 3).data;
+        return pixels.some((b, i) => i % 4 === 2 && b - pixels[i - 2] > 60);
+      };
+      return blue(30, 20) && blue(60, 60) && blue(50, 40) && blue(0, 17) && !blue(0, 20) && !blue(35, 35);
+    }, await canvas.elementHandle());
+    console.log(engine, "path selection curve, center and start");
+  });
 }
 
 // Compare the committed image with a fresh render at the same position.

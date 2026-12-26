@@ -521,7 +521,28 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
   return outlines;
 }
 
-function drawSelectionOutlines(ctx, outlines, scale) {
+function drawLetterPath(ctx, { box, points, closed, start }, scale) {
+  ctx.save();
+  ctx.globalAlpha = 0.6;
+  ctx.setLineDash([4 / scale, 4 / scale]);
+  ctx.strokeRect(box.x, box.y, box.width, box.height);
+  ctx.restore();
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+  if (closed) ctx.closePath();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2, arm = 6 / scale;
+  ctx.moveTo(cx - arm, cy);
+  ctx.lineTo(cx + arm, cy);
+  ctx.moveTo(cx, cy - arm);
+  ctx.lineTo(cx, cy + arm);
+  ctx.stroke();
+  ctx.fillStyle = "white";
+  ctx.fillRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
+  ctx.strokeRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
+}
+
+function drawSelectionOutlines(ctx, outlines, scale, single) {
   if (!outlines.length) return;
   ctx.save();
   // Default OpenPencil accent, one screen pixel regardless of zoom.
@@ -531,7 +552,8 @@ function drawSelectionOutlines(ctx, outlines, scale) {
     ctx.save();
     ctx.translate(x, y);
     if (row.axes) ctx.transform(...row.axes);
-    ctx.strokeRect(0, 0, row.width, row.height);
+    if (single && row.letterPath) drawLetterPath(ctx, row.letterPath, scale);
+    else ctx.strokeRect(0, 0, row.width, row.height);
     ctx.restore();
   }
   ctx.restore();
@@ -4947,7 +4969,7 @@ class Workspace {
       for (const r of this.textSelection.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
     }
-    drawSelectionOutlines(ctx, outlines, displayScale);
+    drawSelectionOutlines(ctx, outlines, displayScale, selection.length === 1);
     if (!this.state.tour && selection.length && !(this.drag?.canvas === canvas && this.drag.boxIds)) {
       // A hidden member affects dimensions, never the painted outlines.
       let members = outlines;

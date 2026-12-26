@@ -5,7 +5,8 @@ import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/cha
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
-import { createSceneGeometry, panelNumber, panelPosition } from "@open-pencil/core/geometry";
+import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
+import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "@open-pencil/core/geometry";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
@@ -1178,6 +1179,23 @@ async function render(rows) {
 // Frame navigation and the font notice can select layers inside closed
 // containers. Expose their outlines without changing the pointer hit tree.
 function pickRows(rows, ids) {
+  // Only single selections need the curve. Send local coordinates so a
+  // live drag or zoom can reuse the same samples as Core's canvas.
+  if (ids.length === 1) {
+    const row = rows.find(item => item.id === ids[0]);
+    const node = row?.textBox && graph.getNode(row.id);
+    const path = node?.textPathData && selectionPath(node);
+    if (path) {
+      const { data, box, sampled } = path;
+      const steps = Math.max(64, Math.min(1024, Math.ceil(sampled.length)));
+      const at = distance => {
+        const { x, y } = pointAtArc(sampled, distance);
+        return { x, y };
+      };
+      const points = Array.from({ length: steps + 1 }, (_, i) => at(sampled.length * i / steps));
+      row.letterPath = { box, points, closed: !!sampled.closed, start: at(textPathStartArc(data, sampled)) };
+    }
+  }
   const known = new Set();
   const walk = row => {
     known.add(row.id);
