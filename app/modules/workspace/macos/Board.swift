@@ -1632,6 +1632,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         context.concatenate(CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3],
                                               tx: row.x + axes[4], ty: row.y + axes[5]))
         context.setFillColor(Self.selectionColor.withAlphaComponent(0.3).cgColor)
+        if let caret = selectedText.caret, pane.scale > 0 {
+          let width = 1 / pane.scale
+          context.setFillColor(Self.selectionColor.cgColor)
+          context.fill(CGRect(x: caret.x - width / 2, y: caret.y0, width: width, height: caret.y1 - caret.y0))
+        }
         for box in selectedText.rects {
           context.fill(CGRect(x: box.x, y: box.y, width: box.width, height: box.height))
         }
@@ -2522,6 +2527,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
 
   override func keyDown(with event: NSEvent) {
+    if moveLabel(event) { return }
     if event.keyCode == 53, requestingText || selectedText != nil {
       clearSelectedText()
       if let state { showRevision(state) }
@@ -2547,8 +2553,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
     if event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
        window?.firstResponder === self, let id = state?.textTarget, let engine,
-       requestingText || (selectedText != nil && state?.listParagraphs != nil) {
-      requestLabelSelection(id, engine: engine, format: event.modifierFlags.contains(.shift) ? "outdent" : "indent", tab: event)
+       requestingText || selectedText?.touchesList(state?.listParagraphs) == true {
+      requestLabelSelection(id, engine: engine, edit: .format(event.modifierFlags.contains(.shift) ? "outdent" : "indent", event))
       return
     }
     if event.keyCode == 48 && selectionKey(event) { return }
@@ -2605,18 +2611,42 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   private var measuringLabel = false
   private enum LabelEdit {
+    case move(String, Bool)
     case format(String, NSEvent?)
     case history(String)
   }
   private var labelEdits = [LabelEdit]()
-  private func requestLabelSelection(_ id: String, engine: Engine, format: String? = nil, tab: NSEvent? = nil) {
+  private func moveLabel(_ event: NSEvent) -> Bool {
+    guard requestingText || selectedText != nil, !closed, window?.firstResponder === self,
+          window?.attachedSheet == nil, let id = state?.textTarget, let engine else { return false }
+    let flags = event.modifierFlags
+    let command = !flags.isDisjoint(with: [.command, .control])
+    let motion: String
+    switch event.keyCode {
+    case 123: motion = command ? "start" : flags.contains(.option) ? "wordLeft" : "left"
+    case 124: motion = command ? "end" : flags.contains(.option) ? "wordRight" : "right"
+    case 125: motion = "down"
+    case 126: motion = "up"
+    case 115: motion = "start"
+    case 119: motion = "end"
+    default:
+      guard command, flags.isDisjoint(with: [.option, .shift]),
+            typesOther(event, comma: false) ? event.keyCode == 0 : event.charactersIgnoringModifiers?.lowercased() == "a"
+        else { return false }
+      motion = "all"
+    }
+    requestLabelSelection(id, engine: engine, edit: .move(motion, flags.contains(.shift)))
+    return true
+  }
+  private func requestLabelSelection(_ id: String, engine: Engine, edit: LabelEdit? = nil) {
     // A middle-button pan can leave the selection visible during a drag.
     // Never create a queue unless run can actually start its consumer.
     guard !closed, measuringLabel || (!busy && start == nil) else { return }
-    if let format { labelEdits.append(.format(format, tab)) }
+    if let edit { labelEdits.append(edit) }
     if measuringLabel { return }
     measuringLabel = true
-    var text = selectedText?.text
+    var current = selectedText
+    var beforeHistory: LabelSelection?
     run { [self] in
       defer {
         measuringLabel = false
@@ -2630,19 +2660,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           labelEdits.removeFirst()
           if (kind == "undo" ? state.undo : state.redo) != nil {
             try await submit(["kind": kind])
-            text = nil
+            if let current { beforeHistory = current }
+            current = nil
           }
           continue
         }
         guard state.textTarget == id else { return }
-        if let text, case .format(let toggle, let tab) = labelEdits.first {
+        if let current, case .format(let toggle, let tab) = labelEdits.first {
           labelEdits.removeFirst()
-          let length = text.utf16.count
           if let tab {
             // A pending list toggle can turn every line plain. Decide
             // against the resulting snapshot before consuming Tab.
-            let paragraphs = 1 + text.utf8.dropLast().count(where: { $0 == 10 })
-            if state.listParagraphs?.prefix(paragraphs).contains(where: { $0.listType != "NONE" }) != true {
+            if !current.touchesList(state.listParagraphs) {
               if !labelEdits.isEmpty { continue }
               if requestingText, afterEdit == nil {
                 afterEdit = { [weak self] in
@@ -2654,13 +2683,33 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
               return
             }
           }
-          try await submit(["kind": "formatText", "id": id, "toggle": toggle, "start": 0, "end": length])
+          try await submit(["kind": "formatText", "id": id, "toggle": toggle, "start": current.start, "end": current.end])
           continue
         }
-        let selection: LabelSelection = try await engine.request(["op": "selectText", "id": id,
-          "revision": state.revision, "visit": state.visit])
+        var request: [String: Any] = ["op": "selectText", "id": id, "revision": state.revision, "visit": state.visit]
+        if let current {
+          var motion = "retain", extend = false
+          if case .move(let next, let shift) = labelEdits.first {
+            labelEdits.removeFirst()
+            motion = next
+            extend = shift
+          }
+          if motion != "all" {
+            request["position"] = ["motion": motion, "extend": extend, "offset": current.offset, "anchor": current.anchor] as [String: Any]
+          }
+        }
+        let selection: LabelSelection = try await engine.request(request)
         guard !closed else { return }
-        text = selection.text
+        if let prior = beforeHistory {
+          beforeHistory = nil
+          // Formatting history leaves text intact. Only reuse the old
+          // offsets after checking the exact UTF-16 buffer.
+          if prior.text.utf16.elementsEqual(selection.text.utf16) {
+            current = prior
+            continue
+          }
+        }
+        current = selection
         if !labelEdits.isEmpty { continue }
         showRevision(state)
         guard requestingText, window?.firstResponder === self else { return }
@@ -2672,7 +2721,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     requestingText = true
   }
   private func textCopy() -> NSPasteboardItem? {
-    guard !closed, window?.firstResponder === self, let text = selectedText?.text, !text.isEmpty else { return nil }
+    guard !closed, window?.firstResponder === self, let text = selectedText?.selectedString else { return nil }
     let item = NSPasteboardItem()
     return item.setString(text, forType: .string) ? item : nil
   }
@@ -2692,18 +2741,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if !modifiers.isEmpty, moveLabel(event) { return true }
     // A character shortcut such as Dvorak C can share a physical key
     // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
-       selectedText?.text.isEmpty == false {
+       selectedText?.selectedString != nil {
       if !event.isARepeat { copy(nil) }
       return true
     }
     if !closed, window?.attachedSheet == nil, window?.firstResponder === self,
        requestingText || selectedText != nil, let id = state?.textTarget, let engine,
        let toggle = labelFormat(event, modifiers) {
-      if !event.isARepeat { requestLabelSelection(id, engine: engine, format: toggle) }
+      if !event.isARepeat { requestLabelSelection(id, engine: engine, edit: .format(toggle, nil)) }
       return true
     }
     if !closed, window?.attachedSheet == nil, let command = fileCommand(event) {

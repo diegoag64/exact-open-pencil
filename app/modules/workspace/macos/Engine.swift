@@ -428,6 +428,24 @@ struct Layer: Decodable {
 }
 
 struct LabelSelection: Decodable {
+  struct Caret: Decodable { let x, y0, y1: CGFloat }
+  let caret: Caret?
+  let offset, anchor: Int
+  var start: Int { min(offset, anchor) }
+  var end: Int { max(offset, anchor) }
+  var selectedString: String? {
+    guard start >= 0, end <= text.utf16.count, start < end else { return nil }
+    return (text as NSString).substring(with: NSRange(location: start, length: end - start))
+  }
+  func touchesList(_ paragraphs: [Snapshot.Paragraph]?) -> Bool {
+    guard let paragraphs else { return false }
+    // A newline at the end of the range belongs to the preceding line.
+    let units = text.utf16
+    let first = units.prefix(start).count(where: { $0 == 10 })
+    let last = units.prefix(max(start, end - 1)).count(where: { $0 == 10 })
+    return paragraphs.prefix(last + 1).dropFirst(first).contains { $0.listType != "NONE" }
+  }
+
   struct Highlight: Decodable {
     let x, y, width, height: CGFloat
   }

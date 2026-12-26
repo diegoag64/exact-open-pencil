@@ -1201,6 +1201,15 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_label_caret(product, work):
+    target = work / "caret-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "caret-label", "wait:6500", "light")
+    assert "native label caret passed" in result, result
+
+
 def verify_label_indent(product, work):
     target = work / "indent-label"
     target.mkdir()
@@ -1268,6 +1277,7 @@ def verify_paint(product, work):
     verify_label_formats(product, work)
     verify_label_lists(product, work)
     verify_label_indent(product, work)
+    verify_label_caret(product, work)
     verify_installed(product, work)
     verify_font_notice(product, work)
     verify_online_fonts(product, work)

@@ -525,6 +525,60 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "caret-label" {
+          guard let window, let engine, let rows = state?.rows, let runs = rows.first(where: { $0.name == "Runs" }),
+                let keycap = rows.first(where: { $0.name == "Keycap" }) else { throw Failure("Missing range labels") }
+          @MainActor func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: code == 36 ? "\r" : "", charactersIgnoringModifiers: "",
+              isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func range(_ anchor: Int, _ offset: Int, _ copy: String?) async throws {
+            try await settle()
+            guard let s = selectedText, s.anchor == anchor, s.offset == offset, (s.caret != nil) == (anchor == offset),
+                  s.rects.isEmpty == (anchor == offset), textCopy()?.string(forType: .string) == copy else {
+              throw Failure("Expected \(anchor) to \(offset), got \(selectedText?.anchor ?? -1) to \(selectedText?.offset ?? -1)")
+            }
+          }
+          apply(["kind": "select", "ids": [runs.id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Caret focus") }
+          key(36)
+          key(123)
+          try await range(0, 0, nil)
+          key(124, .shift)
+          key(124, .shift)
+          guard shortcut("u", code: 32) else { throw Failure("Underline range") }
+          try await range(0, 2, "AB")
+          let styles: [Int] = try await engine.request(["op": "testLabelStyles", "id": runs.id])
+          guard styles == [5,1,0,2,2,2,2], state?.revision == 1 else { throw Failure("Wrong partial style") }
+          guard shortcut("b", code: 11) else { throw Failure("Bold range") }
+          history("undo")
+          guard shortcut("i", code: 34) else { throw Failure("Italic range") }
+          try await range(0, 2, "AB")
+          let ordered: [Int] = try await engine.request(["op": "testLabelStyles", "id": runs.id])
+          guard ordered == [7,3,0,2,2,2,2], state?.revision == 4 else { throw Failure("History lost range") }
+          key(119)
+          key(123, [.shift, .option])
+          try await range(7, 3, "test")
+          guard shortcut("a", code: 0) else { throw Failure("Select text") }
+          try await range(0, 7, "AB test")
+          key(53)
+          history("undo")
+          try await settle()
+          history("undo")
+          try await settle()
+          apply(["kind": "select", "ids": [keycap.id]])
+          try await settle()
+          key(36)
+          key(115)
+          key(124, .shift)
+          try await range(0, 3, "1️⃣")
+          guard state?.revision == 6, state?.dirty == false else { throw Failure("Navigation wrote a change") }
+          print("native label caret passed")
+          return
+        }
         if trial == "indent-label" {
           guard let window, let engine, let id = state?.rows.first(where: { $0.name == "Tasks" })?.id
             else { throw Failure("No Tasks label") }
