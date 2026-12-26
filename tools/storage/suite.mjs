@@ -583,7 +583,7 @@ for (const choice of ["save-as", "reload", "overwrite"]) {
     assert.equal(a.dirty(), true);
     a.move(32);
     a.controller.notifyEdit();
-    const result = await a.controller.resolveConflict(choice, { target: "copy" });
+    const result = await a.controller.resolveConflict(choice, choice === "save-as" ? { target: "copy" } : {});
     assert.equal(result.ok, true);
     assert.deepEqual(a.controller.state(), { status: "idle" });
     if (choice === "reload") {
@@ -633,6 +633,28 @@ sessionTest("explicit overwrite recreates a deleted bound file", open =>
     assert.equal((await a.controller.save()).ok, true);
     checkBytes(await provider.read("original"), newer);
   }));
+
+sessionTest("undo to clean after a save conflict removes the abandoned recovery draft", async open => {
+  const provider = memoryStorage(), draftKey = record("draft", "workspace");
+  await seed(provider);
+  const a = await autosave(open, provider);
+  assert.equal((await a.controller.save()).ok, true);
+  a.move(32);
+  await seed(provider, "original", external);
+  assert.equal((await a.controller.save()).status, "conflict");
+  checkBytes(await provider.get(draftKey), newer);
+  a.undo();
+  assert.equal(a.dirty(), false);
+  a.controller.notifyEdit();
+  assert.deepEqual(await a.controller.flush(), { ok: true });
+  assert.equal(await provider.get(draftKey), null);
+  assert.equal(a.controller.state().status, "conflict");
+  const result = await a.controller.resolveConflict("reload");
+  assert.equal(result.ok, true);
+  checkBytes(result.bytes, external);
+  assert.equal(result.draft, null);
+  result.doc.close();
+});
 
 sessionTest("reload refuses to abandon the latest edit when its draft cannot be written", async open => {
   const backing = memoryStorage(), draftKey = record("draft", "workspace");

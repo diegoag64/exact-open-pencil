@@ -36,7 +36,7 @@ export function createAutosaveController({
     pending = false;
     try {
       if (dirty()) await doc.persistDraft(session, capture);
-      else if (!saveFailure) await doc.discardDraft(session);
+      else await doc.discardDraft(session);
     } catch (error) {
       if (closed) return disposed;
       draftFailure = failed(error);
