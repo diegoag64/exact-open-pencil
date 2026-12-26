@@ -444,7 +444,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var checks = [String: Checklist]()
   private final class ChecklistPresses {
-    var targets = [(String, Int)]()
+    var targets = [(id: String, start: Int, pane: Int, page: String)]()
   }
   // Only the deferred inspector command or the running edit owns a batch.
   // Dropping either on failure also discards the presses that depended on it.
@@ -5409,19 +5409,31 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return nil
   }
 
-  private func tick(_ hit: (String, Int)) {
-    if let ticks { ticks.targets.append(hit); return }
+  private func tick(_ hit: (String, Int), pane: Int, page: String) {
+    let target = (id: hit.0, start: hit.1, pane: pane, page: page)
+    if let ticks { ticks.targets.append(target); return }
+    guard let engine else { return }
     let batch = ChecklistPresses()
-    batch.targets.append(hit)
+    batch.targets.append(target)
     ticks = batch
     afterInspector { [weak self] in
       guard let self, self.window?.makeFirstResponder(self) == true else { return }
       self.run { [self] in
         var index = 0
-        while index < batch.targets.count, !self.closed {
-          let (id, start) = batch.targets[index]
-          try await self.submit(["kind": "formatText", "id": id, "toggle": "check", "start": start, "end": start])
+        while index < batch.targets.count, !self.closed, self.engine === engine, let current = self.state {
+          let (id, start, pane, page) = batch.targets[index]
           index += 1
+          guard (0..<(current.paneSelections?.count ?? 1)).contains(pane),
+                (current.panePages?[pane].page ?? current.page) == page else { continue }
+          if pane != (current.activePane ?? 0) {
+            let result: Snapshot = try await engine.request(["op": "focusPane", "index": pane,
+              "revision": current.revision, "visit": current.visit])
+            guard !self.closed, self.engine === engine else { return }
+            try self.show(result)
+          }
+          guard let active = self.state, (active.activePane ?? 0) == pane, active.page == page,
+                active.rows.contains(where: { $0.id == id }) else { continue }
+          try await self.submit(["kind": "formatText", "id": id, "toggle": "check", "start": start, "end": start])
         }
         self.ticks = nil
       }
@@ -5645,10 +5657,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if !secondary && !sendingWheel && inspectorFocused {
       guard window?.makeFirstResponder(self) == true else { return }
     }
-    if !checks.isEmpty, !secondary, start == nil, index == (state.activePane ?? 0),
+    let panePage = state.panePages?[index]
+    if !checks.isEmpty, !secondary, start == nil,
        event.modifierFlags.isDisjoint(with: [.shift, .option, .command, .control]),
-       let marker = checklistHit(world, target: hit, rows: state.rows) {
-      tick(marker)
+       let marker = checklistHit(world, target: hit, rows: panePage?.rows ?? state.rows) {
+      tick(marker, pane: index, page: panePage?.page ?? state.page)
       return
     }
     if ticks != nil { return }
