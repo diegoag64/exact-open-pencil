@@ -444,10 +444,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func clearSelectedText(keepMark: Bool = false) {
     if !keepMark { discardPreview() }
     if !measuringLabel { typingGroup = nil }
-    if resumingLabelAfterWheel {
-      resumingLabelAfterWheel = false
+    if resumeWheelLabel != nil {
+      resumeWheelLabel = nil
       labelEdits.removeAll()
-      afterEdit = nil
       destinationLabel = nil
     }
     labelDrag = nil
@@ -4117,7 +4116,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()
     guard rangeLink == nil, !closed else { return false }
-    if measuringLabel || resumingLabelAfterWheel {
+    if measuringLabel || resumeWheelLabel != nil {
       labelEdits.append(.history(kind))
       return true
     }
@@ -4609,7 +4608,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return expected
   }
   func setMarkedText(_ value: Any, selectedRange selected: NSRange, replacementRange: NSRange) {
-    guard canReplaceText, !sendingWheel || resumingLabelAfterWheel || afterEdit == nil,
+    guard canReplaceText, !sendingWheel || resumeWheelLabel != nil || afterEdit == nil,
           let id = state?.labelTarget, let engine, let expected = inputRange(replacementRange),
           let text = (value as? NSAttributedString)?.string ?? (value as? String) else { return }
     guard !text.isEmpty else { discardPreview(); return }
@@ -4850,16 +4849,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard !closed, measuringLabel || (!busy && start == nil) ||
       (sendingWheel && selectedText != nil && edit != nil) else { return }
     if let edit {
-      if sendingWheel && !resumingLabelAfterWheel {
+      if sendingWheel && resumeWheelLabel == nil {
         guard afterEdit == nil else { return }
-        resumingLabelAfterWheel = true
-        afterEdit = { [weak self] in
+        resumeWheelLabel = { [weak self] in
           guard let self, self.canReplaceText, self.selectedText != nil,
                 self.state?.labelTarget == id, !self.labelEdits.isEmpty else {
             self?.labelEdits.removeAll()
-            return
+            return false
           }
           self.measureLabel(id, engine: engine)
+          return true
         }
       }
       if !edit.isPreview { finishMarkedInput() }
@@ -5132,7 +5131,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
     finishMarkedInput()
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
-    if requestingText || resumingLabelAfterWheel {
+    if requestingText || resumeWheelLabel != nil {
       requestLabelSelection(id, engine: engine, edit: .transfer(cut: cut, write: write))
     } else if !cut || selectedText?.allowsReplacement("") == true, let item = textCopy(), write(item), cut {
       requestLabelSelection(id, engine: engine, edit: .replace(""))
@@ -5224,7 +5223,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return .zero
   }
   private var sendingWheel = false
-  private var resumingLabelAfterWheel = false
+  private var resumeWheelLabel: (() -> Bool)?
 
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
@@ -5278,7 +5277,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func queueNavigation(at point: CGPoint, dx: CGFloat = 0, dy: CGFloat = 0,
                                shift: Bool = false, zoom: CGFloat? = nil, world: CGPoint? = nil) {
     guard !closed, state?.tour == false, start == nil, resizing == nil,
-          !busy || (sendingWheel && afterEdit == nil),
+          !busy || (sendingWheel && afterEdit == nil && resumeWheelLabel == nil),
           !inspectorFocused else { return }
     layoutSubtreeIfNeeded()
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -5344,7 +5343,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     run(keepingLabel: index == (state.activePane ?? 0)) { [self] in
       defer {
         sendingWheel = false
-        resumingLabelAfterWheel = false
+        resumeWheelLabel = nil
         if pendingPan != nil {
           pendingPan = nil
           needsDisplay = true
@@ -5358,7 +5357,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         try show(result)
         if selectedText != nil { inputContext?.invalidateCharacterCoordinates() }
         // Give the first queued command priority over residual momentum.
-        if afterEdit == nil {
+        if let resume = resumeWheelLabel {
+          let command = afterEdit
+          afterEdit = { [weak self] in
+            if resume() { self?.afterEdit = command }
+            else { command?() }
+          }
+          wheelSteps.removeAll()
+        } else if afterEdit == nil {
           afterEdit = { [weak self] in self?.flushWheel() }
         } else {
           wheelSteps.removeAll()
@@ -5503,7 +5509,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func placeLabelCaret(_ event: NSEvent, preview: LabelPreview?) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
-          !sendingWheel || resumingLabelAfterWheel || afterEdit == nil,
+          !sendingWheel || resumeWheelLabel != nil || afterEdit == nil,
           let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.first(where: { $0.id == id }),
           let engine else { return false }
     let index = state.activePane ?? 0
@@ -5663,7 +5669,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if zoomKey != nil && !secondary {
-      guard !busy || (sendingWheel && afterEdit == nil), start == nil, pane.scale >= minZoom else { return }
+      guard !busy || (sendingWheel && afterEdit == nil && resumeWheelLabel == nil),
+            start == nil, pane.scale >= minZoom else { return }
       selectedGuide = nil
       start = p
       zoomOutCursor = event.modifierFlags.contains(.option)

@@ -915,6 +915,20 @@ extension Board {
           guard state?.activePane == other, selectedText == nil, state?.revision == 4 else {
             throw Failure("An inactive pane inherited the open label")
           }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          key(36, "\r")
+          try await settle()
+          let activePane = panes[other]
+          wheelInput(at: CGPoint(x: activePane.bounds.midX, y: activePane.bounds.midY), dx: 8, dy: 0, flags: [])
+          guard sendingWheel else { throw Failure("Missing pending camera reply before Save Copy") }
+          key(8, "c")
+          afterInspector { [weak self] in self?.saveCopy() }
+          try await settle()
+          guard state?.revision == 5, state?.dirty == false,
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("closed.fig").path) else {
+            throw Failure("Pan dropped Save Copy queued after typing")
+          }
           print("native label navigation passed; changing panes closed the editor")
           return
         }
