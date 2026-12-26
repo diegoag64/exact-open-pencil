@@ -2578,10 +2578,14 @@ class Workspace {
     if (!draft.unit) return value;
     return { value, unit: suffix === "%" ? "PERCENT" : suffix === "px" ? "PIXELS" : draft.unit };
   }
-  async previewStyle(draft, value, suffix) {
+  previewStyle(draft, value, suffix) {
     if (draft.key !== "decorationColor" && !Number.isFinite(Math.fround(value))) return;
     draft.workingValue = value;
     draft.next = this.lengthInput(draft, value, suffix);
+    if (draft.unit) draft.unit = draft.next.unit;
+    return this.drawStylePreview(draft);
+  }
+  async drawStylePreview(draft) {
     if (draft.drawing || this.busy) return;
     const { label, id, tab, key } = draft;
     const worker = this.worker;
@@ -2942,7 +2946,7 @@ class Workspace {
       const finishSample = this.finishSampleEdit;
       this.finishSampleEdit = null;
       finishSample?.(failure);
-      if (this.styleDraft?.next !== undefined) this.previewStyle(this.styleDraft, this.styleDraft.next);
+      if (this.styleDraft?.next !== undefined) this.drawStylePreview(this.styleDraft);
     }
     if (retained && this.textSelection === retained && !this.closed) {
       // Even a failed file write can follow a committed document edit.

@@ -19657,11 +19657,36 @@ async function labelTextLengths(browser, engine) {
       await tab.keyboard.press("Enter");
       await ready(revision);
     };
-    await enter(height, "130%", 2);
+    // Commit and start the next draft in one task, before the worker
+    // can reply. The queued preview must retain its typed unit.
+    await height.evaluate((el, next) => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.op === "draftText" && message.lengthPreview?.toggle === "letterSpacing") {
+          window.queuedTracking = message.lengthPreview.input;
+          Worker.prototype.postMessage = post;
+        }
+        return post.call(this, message, ...args);
+      };
+      el.focus();
+      el.value = "130%";
+      el.dispatchEvent(new Event("input"));
+      next.focus();
+      next.value = "2px";
+      next.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    }, await tracking.elementHandle());
+    await ready(2);
+    await tab.waitForFunction(() => window.queuedTracking?.value === 3 && window.queuedTracking.unit === "PIXELS");
+    await tab.keyboard.press("Escape");
     assert.equal(await height.inputValue(), "130%");
     await enter(height, "*1.1", 3);
     assert.equal(await height.inputValue(), "143%");
-    await enter(tracking, "1+1PX", 4);
+    await tracking.click();
+    await tab.keyboard.type("1PX");
+    await tab.keyboard.press("ArrowUp");
+    await tracking.fill("1+1");
+    await tab.keyboard.press("Enter");
+    await ready(4);
     assert.equal(await tracking.inputValue(), "2px");
     await tab.screenshot({ path: capture + "/" + engine + "-text-lengths.png" });
     await tab.getByTestId("undo").click();
