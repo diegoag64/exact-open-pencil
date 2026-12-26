@@ -1259,6 +1259,15 @@ extension Board {
             else { throw Failure("Collapsed link revision \(state?.revision ?? -1) links \(links)") }
           history("undo")
           try await check(6, "https://other.invalid")
+          key(36)
+          key(124)
+          for _ in 0..<4 { key(123, .shift) }
+          try await settle()
+          let untouched = try openLink()
+          guard untouched.string == "https://other.invalid", window.makeFirstResponder(self),
+                !busy, !measuringLabel, rangeLink == nil, selectedText == nil else {
+            throw Failure("Unchanged link blocked canvas press")
+          }
           print("native range link passed")
           return
         }

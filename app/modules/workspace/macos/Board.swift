@@ -2423,6 +2423,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private enum LinkEdit {
     case field(String)
     case remove
+
+    func applies(to selection: LabelSelection) -> Bool {
+      switch self {
+      case .field(let input):
+        return selection.textLink?.type != "NODE" && input != (selection.textLink?.value ?? "")
+      case .remove: return true
+      }
+    }
   }
 
   private func endRangeLink(_ edit: LinkEdit?, resume: Bool) {
@@ -2439,7 +2447,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     selectedText = draft.selection
     requestingText = measuringLabel && resume
     needsDisplay = true
-    if let edit, draft.selection != nil || draft.typed {
+    // An unchanged field must not make the board busy during a press
+    // that can start a move or a marquee.
+    if let edit, draft.selection.map(edit.applies) ?? draft.typed {
       requestLabelSelection(id, engine: engine, edit: .format("link", nil, edit))
     }
     // Blur can move focus back to the board before the submission
@@ -3173,12 +3183,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                        "start": current.start, "end": current.end]
           // Only Remove can clear a layer destination. An early field
           // submission may arrive before its destination is known.
-          switch link {
-          case .field(let input):
-            guard current.textLink?.type != "NODE", input != (current.textLink?.value ?? "") else { continue }
-            intent["input"] = input
-          case .remove: intent["input"] = ""
-          case nil: break
+          if let link {
+            guard link.applies(to: current) else { continue }
+            switch link {
+            case .field(let input): intent["input"] = input
+            case .remove: intent["input"] = ""
+            }
           }
           try await submit(intent)
           if state.revision != self.state?.revision {
