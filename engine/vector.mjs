@@ -252,10 +252,16 @@ export function createVectorController(editor) {
     const updated = editor.graph.getNode(es.nodeId);
     if (!updated || updated.type !== "VECTOR" || !updated.vectorNetwork) return;
     const abs = transformVectorNetwork(
-      getWorldMatrix(editor.graph, es.nodeId),
+      getWorldMatrix(updated, editor.graph),
       updated.vectorNetwork,
     );
     es.origNetwork = cloneVectorNetwork(updated.vectorNetwork);
+    es.origBounds = {
+      x: updated.x,
+      y: updated.y,
+      width: updated.width,
+      height: updated.height,
+    };
     es.origAbsNetwork = abs;
     es.regions = abs.regions.map((r) => ({
       windingRule: r.windingRule,
@@ -365,15 +371,11 @@ export function createVectorController(editor) {
         return false;
       }
       commitNodeEditPreservingPaints(es);
-      es.changeStart = cloneVectorNetwork({
-        vertices: es.vertices,
-        segments: es.segments,
-        regions: es.regions,
-      });
       const next = { ...es.vertices[vertexIndex] };
       if (cornerRadius === 0) delete next.cornerRadius;
       else next.cornerRadius = cornerRadius;
       es.vertices[vertexIndex] = next;
+      commitNodeEditPreservingPaints(es);
       return true;
     }
     const node = editor.graph.getNode(nodeId);
@@ -539,18 +541,8 @@ export function createVectorController(editor) {
     exitNodeEdit: (commit = true, options) => {
       const es = editor.getNodeEditState();
       if (!commit || !es) return editor.exitNodeEditMode(commit, options);
-      const node = editor.graph.getNode(es.nodeId);
-      const savedRegions = node?.vectorNetwork ? structuredClone(node.vectorNetwork.regions) : [];
-      if (!hasSavedRegionPaints(savedRegions)) {
-        return editor.exitNodeEditMode(true, options);
-      }
-      if (!geometryDiffers(es)) {
-        return editor.exitNodeEditMode(false, options);
-      }
-      editor.undo.runBatch("Edit vector", () => {
-        editor.exitNodeEditMode(true, options);
-        restoreRegionPaints(es.nodeId, savedRegions);
-      });
+      commitNodeEditPreservingPaints(es);
+      return editor.exitNodeEditMode(false, options);
     },
     nodeEditState: () => editor.getNodeEditState(),
     selectVertex: (index, addToSelection = false) =>

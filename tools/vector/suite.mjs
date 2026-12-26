@@ -372,7 +372,7 @@ await runCase("holes_and_region_fills", async () => {
   editor.undoAction();
   assert.equal(editor.graph.getNode(donut.id).vectorNetwork.regions[0].fills[0].color.r, 0.18);
 
-  // Regression: corner edits in node-edit mode preserve region fills and fillStyleId.
+  // Regression: corner edits in node-edit mode preserve region fills/fillStyleId and record undo immediately.
   assert.equal(
     vec.setRegions(donut.id, [
       {
@@ -386,11 +386,31 @@ await runCase("holes_and_region_fills", async () => {
   );
   vec.enterNodeEdit(donut.id);
   assert.equal(vec.setVertexCornerRadius(donut.id, 0, 10), true);
+  // Undo while still in node-edit mode reverts only the corner radius (does not close path mode).
+  editor.undoAction();
+  assert.notEqual(vec.nodeEditState(), null, "undo must keep node-edit mode open");
+  assert.equal(editor.graph.getNode(donut.id).vectorNetwork.vertices[0].cornerRadius, undefined);
+  editor.redoAction();
+  assert.equal(editor.graph.getNode(donut.id).vectorNetwork.vertices[0].cornerRadius, 10);
   vec.exitNodeEdit(true);
   const afterCorner = editor.graph.getNode(donut.id).vectorNetwork;
   assert.equal(afterCorner.vertices[0].cornerRadius, 10);
   assert.equal(afterCorner.regions[0].fills[0].color.r, 0.18);
   assert.equal(afterCorner.regions[0].fillStyleId, "style:region-primary");
+
+  // Regression: undoing exitNodeEdit on a painted path reopens node-edit without reverting geometry.
+  editor.undoAction();
+  assert.notEqual(vec.nodeEditState(), null, "first undo after exit reopens node-edit mode");
+  assert.equal(editor.graph.getNode(donut.id).vectorNetwork.vertices[0].cornerRadius, 10);
+  vec.exitNodeEdit(true);
+
+  // Regression: fill-only edit during node-edit preserves imported strokeGeometry on exit.
+  const importedStrokeGeom = [{ path: "M0 0L10 0", windingRule: "NONZERO" }];
+  editor.graph.updateNode(donut.id, { strokeGeometry: importedStrokeGeom });
+  vec.enterNodeEdit(donut.id);
+  assert.equal(vec.setRegionFills(donut.id, 0, [solidPaint(0.4, 0.6, 0.8)]), true);
+  vec.exitNodeEdit(true);
+  assert.deepEqual(editor.graph.getNode(donut.id).strokeGeometry, importedStrokeGeom);
 
   // Regression: setRegionFills & setRegions during active node-edit preserve both handle and region edits on exit.
   vec.enterNodeEdit(donut.id);
