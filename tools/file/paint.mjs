@@ -1059,6 +1059,14 @@ await Bun.write(path + "-around.fig", (await figFormat.writeDocument(around)).da
   await Bun.write(path + "-standin-sticky.fig", (await figFormat.writeDocument(doc)).data);
 }
 
+for (const kind of ["hidden", "tall", "rotated"]) {
+  const doc = new SceneGraph(), page = doc.getPages()[0].id;
+  if (kind === "hidden") doc.createNode("RECTANGLE", page, { width: 240, height: 240, fills: [ink(1, 0, 0)] });
+  createSticky(doc, page, { text: kind === "tall" ? "Line\n".repeat(25) : "Note" },
+    { visible: kind !== "hidden", rotation: kind === "rotated" ? 45 : 0 });
+  await Bun.write(path + "-" + kind + "-sticky.fig", (await figFormat.writeDocument(doc)).data);
+}
+
 // A Figma reader sees the saved image in a locked rectangle just
 // above the original layer. OpenPencil restores the effect on import.
 for (const kind of ["plain", "glass", "bound", "scaled", "mixed", "fade"]) {

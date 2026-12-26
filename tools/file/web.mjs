@@ -18750,19 +18750,19 @@ async function paintLegacyImages(browser, engine) {
   }
 }
 
-async function moveSticky(browser, engine, fixture, expected) {
+async function moveSticky(browser, engine, fixture, expected, point = [60, 60]) {
   await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
-    const { x, y, a, pixels } = await canvas.evaluate(c => {
+    const { x, y, a, pixels } = await canvas.evaluate((c, [px, py]) => {
       const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
       const box = c.getBoundingClientRect();
-      return { x: box.x + e + 60 * a, y: box.y + f + 60 * a, a,
-        pixels: [60, 200].map(x => [...ctx.getImageData(e + x * a, f + 60 * a, 1, 1).data]) };
-    });
+      return { x: box.x + e + px * a, y: box.y + f + py * a, a,
+        pixels: [px, 200].map(x => [...ctx.getImageData(e + x * a, f + py * a, 1, 1).data]) };
+    }, point);
     assert.deepEqual(pixels, expected, engine + " " + fixture);
     const state = () => tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
-      const [sticky] = graph.getChildren(graph.getPages()[0].id);
-      return [sticky.type, sticky.x, sticky.y, graph.getChildren(sticky.id).map(n => [n.text, n.x, n.y])];
+      return graph.getChildren(graph.getPages()[0].id).map(n =>
+        [n.type, n.x, n.y, graph.getChildren(n.id).map(child => [child.text, child.x, child.y])]);
     });
     const before = await state();
     await tab.mouse.move(x, y);
@@ -18770,10 +18770,18 @@ async function moveSticky(browser, engine, fixture, expected) {
     await tab.mouse.move(x + 30 * a, y + 20 * a, { steps: 5 });
     await tab.mouse.up();
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
-    assert.deepEqual(before.slice(0, 3), ["STICKY", 0, 0]);
+    const target = fixture === "hidden-sticky" ? "RECTANGLE" : "STICKY";
+    assert.equal(before[0][0], target);
+    if (fixture === "hidden-sticky") assert.equal(before[1][0], "STICKY");
     const moved = await state();
-    assert.deepEqual(moved, ["STICKY", 30, 20, before[3]]);
-    console.log(engine, fixture, before, moved);
+    // Pixel snapping rounds the outer corner of the rotated 240 square.
+    const edge = fixture === "rotated-sticky" ? 120 - 120 * Math.SQRT2 : 0;
+    const adjust = Math.round(edge) - edge;
+    assert.ok(Math.abs(moved[0][1] - (30 + adjust)) < 1e-6, fixture);
+    assert.ok(Math.abs(moved[0][2] - (20 + adjust)) < 1e-6, fixture);
+    assert.deepEqual(moved[0][3], before[0][3]);
+    assert.deepEqual(moved.slice(1), before.slice(1));
+    console.log(engine, fixture, moved.map(row => row.slice(0, 3)));
     await tab.getByTestId("undo").click();
     await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
     assert.deepEqual(await state(), before);
@@ -19967,7 +19975,11 @@ async function paintOverlap(browser, engine) {
   await paintLiveWave(browser, engine);
   await paintStyledWave(browser, engine);
   await paintShader(browser, engine);
-  await moveSticky(browser, engine, "plain-sticky", [[168, 218, 255, 255], [168, 218, 255, 255]]);
+  const noteBlue = [[168, 218, 255, 255], [168, 218, 255, 255]];
+  await moveSticky(browser, engine, "plain-sticky", noteBlue);
+  await moveSticky(browser, engine, "hidden-sticky", [[255, 0, 0, 255], [255, 0, 0, 255]]);
+  await moveSticky(browser, engine, "tall-sticky", noteBlue, [150, 400]);
+  await moveSticky(browser, engine, "rotated-sticky", noteBlue, [265, 120]);
   await moveSticky(browser, engine, "standin-sticky", [[0, 255, 0, 255], [0, 0, 255, 255]]);
   await paintStandins(browser, engine);
   await paintLegacyImages(browser, engine);

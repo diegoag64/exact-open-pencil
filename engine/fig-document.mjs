@@ -395,7 +395,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
     // The snapshot precedes export. Hug sizing can change the frame itself
     // as well as its children, so fit and clipping need the resolved box.
-    if (!row.nested && n.type === "FRAME" && n.layoutMode !== "NONE") {
+    if (!row.nested && (n.type === "FRAME" || n.type === "STICKY") && n.layoutMode !== "NONE") {
       row.width = n.width;
       row.height = n.height;
     }
@@ -491,7 +491,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       }
     }
     const circle = coverage && n.type === "ELLIPSE";
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && !circle) continue;
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle) continue;
     if (!world && (n.rotation || n.skew || (circle && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
@@ -522,6 +522,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       fills: n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
+    // A generated note has a rectangular surface. Give the hit tester
+    // its shape without changing the document type or exposing children.
+    if (n.type === "STICKY") row.outline.type = "RECTANGLE";
     if (world) row.worldOutline = true;
     if (circle) {
       row.outline.arcData = n.arcData;
