@@ -4252,7 +4252,7 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "setShaderEffect", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
