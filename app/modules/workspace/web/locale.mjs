@@ -494,6 +494,21 @@ export const decorationColorLabels = {
   "zh-CN": ["装饰颜色", "文本颜色", "添加装饰颜色", "移除装饰颜色"],
 };
 
+export const faceLabels = {
+  "en": ["Bold", "Italic"],
+  "ar": ["غامق", "مائل"],
+  "de": ["Fett", "Kursiv"],
+  "es": ["Negrita", "Cursiva"],
+  "fr": ["Gras", "Italique"],
+  "it": ["Grassetto", "Corsivo"],
+  "ja": ["太字", "斜体"],
+  "ko": ["굵게", "기울임꼴"],
+  "pl": ["Pogrubienie", "Kursywa"],
+  "pt-BR": ["Negrito", "Itálico"],
+  "ru": ["Жирный", "Курсив"],
+  "zh-CN": ["加粗", "斜体"],
+};
+
 export const decorationLabels = {
   "en": ["Underline", "Strikethrough"],
   "ar": ["تسطير", "يتوسطه خط"],

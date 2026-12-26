@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, alignmentLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -913,6 +913,8 @@ class Workspace {
           </div>
           <label class="text-case" hidden><span></span><select data-property="text-case"></select></label>
           <div class="decorations" hidden>
+            <button type="button" data-face value="BOLD" aria-pressed="false"><b>B</b></button>
+            <button type="button" data-face value="ITALIC" aria-pressed="false"><i>I</i></button>
             <button type="button" value="UNDERLINE" aria-pressed="false"><u>U</u></button>
             <button type="button" value="STRIKETHROUGH" aria-pressed="false"><s>S</s></button>
           </div>
@@ -1128,7 +1130,8 @@ class Workspace {
     this.caseGroup = this.find(".text-case");
     this.caseSelect = this.caseGroup.querySelector("select");
     this.decorations = this.find(".decorations");
-    this.decorationButtons = [...this.decorations.querySelectorAll("button")];
+    this.faceButtons = [...this.decorations.querySelectorAll("button[data-face]")];
+    this.decorationButtons = [...this.decorations.querySelectorAll("button:not([data-face])")];
     this.colorGroup = this.find(".decoration-color");
     this.colorHex = this.colorGroup.querySelector("input");
     this.colorToggle = this.colorGroup.querySelector("button:last-child");
@@ -1153,7 +1156,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, ...this.alignButtons, this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, ...this.alignButtons, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1200,6 +1203,7 @@ class Workspace {
       button.onclick = () => applyStyle(button.parentElement.dataset.property, button.value);
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
+    for (const button of this.faceButtons) button.onclick = () => applyStyle("face", button.value);
     for (const button of this.decorationButtons) button.onclick = () => applyStyle("decoration", button.value);
     this.colorToggle.onclick = () => applyStyle("decorationColor", this.customPaint ? null : "TEXT");
     this.underlineStyle.onchange = () => applyStyle("decorationStyle", this.underlineStyle.value);
@@ -2937,6 +2941,11 @@ class Workspace {
       mode.setAttribute("aria-label", lengths[i * 2 + 1]);
       mode.replaceChildren(new Option(lengths[4], "AUTO"), new Option(lengths[5], "FIXED"));
     });
+    this.faceButtons.forEach((button, i) => {
+      const label = faceLabels[code][i];
+      button.title = label + " (" + (appleKeys ? "⌘" : "Ctrl+") + button.value[0] + ")";
+      button.setAttribute("aria-label", label);
+    });
     this.decorationButtons.forEach((button, i) => {
       button.title = decorationLabels[code][i];
       button.setAttribute("aria-label", button.title);
@@ -4233,6 +4242,8 @@ class Workspace {
     this.colorToggle.textContent = this.customPaint ? "−" : "+";
     this.colorToggle.title = this.customPaint ? remove : add;
     this.colorToggle.setAttribute("aria-label", this.colorToggle.title);
+    for (const button of this.faceButtons)
+      button.setAttribute("aria-pressed", String(style[button.value.toLowerCase()]));
     for (const button of this.decorationButtons)
       button.setAttribute("aria-pressed", String(style.textDecoration === button.value));
     for (const menu of this.boxMenus) {

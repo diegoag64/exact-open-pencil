@@ -19154,6 +19154,41 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelFaceButtons(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const bold = tab.getByRole("button", { name: "Bold", exact: true });
+    const italic = tab.getByRole("button", { name: "Italic", exact: true });
+    const input = tab.locator("textarea.label-input:focus");
+    const check = async (revision, b, i) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      await tab.waitForFunction(([x, y, b, i]) => x.getAttribute("aria-pressed") === String(b) &&
+        y.getAttribute("aria-pressed") === String(i), [await bold.elementHandle(), await italic.elementHandle(), b, i]);
+    };
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "Shift+ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await check(0, true, false);
+    await bold.click();
+    await check(1, false, false);
+    await italic.click();
+    await check(2, false, true);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 2]);
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await bold.click();
+    await check(3, true, true);
+    await italic.click();
+    await check(4, true, false);
+    await tab.getByTestId("undo").click();
+    await check(5, true, true);
+    console.log(engine, "mixed range weight, slant, layer face and Undo");
+  });
+}
+
 async function labelBoxOptions(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -19286,7 +19321,14 @@ async function labelDecorations(browser, engine) {
     await cases.focus();
     // WebKit's default Tab order skips buttons.
     if (engine === "webkit") await line.focus();
-    else await cases.press("Tab");
+    else {
+      await cases.press("Tab");
+      for (const name of ["Bold", "Italic"]) {
+        const face = tab.getByRole("button", { name, exact: true });
+        assert(await face.evaluate(el => el.matches(":focus")));
+        await face.press("Tab");
+      }
+    }
     assert(await line.evaluate(el => el.matches(":focus")));
     await tab.keyboard.down("Enter");
     await check(2, "NUUNNNN", "U");
@@ -21742,6 +21784,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelFaceButtons(browser, engine);
   await labelBoxOptions(browser, engine);
   await labelAlignment(browser, engine);
   await labelDecorations(browser, engine);
