@@ -617,9 +617,85 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let sampleButton = DecorationButton()
   private var sampleToken: UUID?
   private var samplingPoint = false
+  private var loupePoint: CGPoint?
+  private var loupePixels: [UInt8]? {
+    didSet {
+      if (oldValue == nil) != (loupePixels == nil) { window?.invalidateCursorRects(for: self) }
+      needsDisplay = true
+    }
+  }
+  private var loupeDrawing = false
+  private let loupeCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
+  private func clearLoupe() {
+    loupePoint = nil
+    if loupePixels != nil { loupePixels = nil }
+  }
+  private func moveLoupe(to point: CGPoint) {
+    guard let state, sampleToken != nil, !samplingPoint else { clearLoupe(); return }
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    let index = state.activePane ?? 0
+    guard surfaces.indices.contains(index), surfaces[index].bounds.contains(point) else { clearLoupe(); return }
+    guard point != loupePoint else { return }
+    loupePoint = point
+    needsDisplay = true
+    refreshLoupe()
+  }
+  private func refreshLoupe() {
+    guard !loupeDrawing, let token = sampleToken, let point = loupePoint,
+          let engine, let state, !closed, !samplingPoint else { return }
+    let index = state.activePane ?? 0
+    let pane = panes.isEmpty ? singlePane : panes[index]
+    let delta = displayedPan(in: index)
+    let x = (point.x - pane.origin.x - delta.x) / pane.scale
+    let y = (point.y - pane.origin.y - delta.y) / pane.scale
+    loupeDrawing = true
+    Task { @MainActor [weak self] in
+      struct Grid: Decodable { let pixels: [UInt8]? }
+      let grid: Grid? = try? await engine.request(["op": "sampleLoupe", "revision": state.revision,
+        "page": state.page, "visit": state.visit, "x": x, "y": y, "scale": pane.scale])
+      guard let self else { return }
+      self.loupeDrawing = false
+      guard self.sampleToken == token, self.loupePoint == point else { self.refreshLoupe(); return }
+      guard !self.closed, !self.samplingPoint, let bytes = grid?.pixels, bytes.count == 9 * 9 * 4
+        else { self.clearLoupe(); return }
+      self.loupePixels = bytes
+    }
+  }
+  private func drawLoupe() {
+    guard let point = loupePoint, let bytes = loupePixels else { return }
+    let wide = state?.colorSpace == "display-p3"
+    let left = point.x - 42, top = point.y - 42
+    let card = CGRect(x: left, y: top, width: 84, height: 106)
+    let outline = NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8)
+    NSColor.windowBackgroundColor.setFill()
+    outline.fill()
+    NSColor.separatorColor.setStroke()
+    outline.stroke()
+    for i in 0..<81 {
+      let offset = i * 4
+      let r = CGFloat(bytes[offset]) / 255, g = CGFloat(bytes[offset + 1]) / 255, b = CGFloat(bytes[offset + 2]) / 255
+      let color = wide ? NSColor(displayP3Red: r, green: g, blue: b, alpha: 1)
+                       : NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+      let pixel = CGRect(x: left + 6 + CGFloat(i % 9) * 8, y: top + 6 + CGFloat(i / 9) * 8, width: 8, height: 8)
+      color.setFill()
+      pixel.fill()
+      NSColor.black.withAlphaComponent(0.12).setStroke()
+      NSBezierPath(rect: pixel).stroke()
+      if i == 40 { CGRect(x: left + 7, y: top + 86, width: 12, height: 12).fill() }
+    }
+    let center = CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)
+    NSColor.white.setStroke()
+    NSBezierPath(rect: center.insetBy(dx: -1, dy: -1)).stroke()
+    NSColor.black.setStroke()
+    NSBezierPath(rect: center).stroke()
+    let hex = bytes[160...162].map { String(format: "%02X", $0) }.joined()
+    (hex as NSString).draw(at: CGPoint(x: left + 24, y: top + 85), withAttributes: [
+      .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.labelColor])
+  }
   private func cancelPaintSample() {
     guard sampleToken != nil else { return }
     sampleToken = nil
+    clearLoupe()
     samplingPoint = false
     sampleButton.state = .off
     window?.invalidateCursorRects(for: self)
@@ -646,6 +722,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let pane = surfaces[index], delta = displayedPan(in: index)
     let x = (point.x - pane.origin.x - delta.x) / pane.scale
     let y = (point.y - pane.origin.y - delta.y) / pane.scale
+    clearLoupe()
     samplingPoint = true
     Task { @MainActor [weak self] in
       struct Sample: Decodable { let color: DecorationColor? }
@@ -1931,9 +2008,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsDisplay = true
   }
 
-  override func mouseExited(with event: NSEvent) { clearHover() }
+  override func mouseExited(with event: NSEvent) { clearLoupe(); clearHover() }
 
   override func mouseMoved(with event: NSEvent) {
+    if sampleToken != nil { moveLoupe(to: convert(event.locationInWindow, from: nil)); return }
     updateHover(at: event.locationInWindow, command: event.modifierFlags.contains(.command))
   }
 
@@ -1983,7 +2061,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if sampleToken != nil {
       let surfaces = panes.isEmpty ? [singlePane] : panes
       let index = state?.activePane ?? 0
-      if surfaces.indices.contains(index) { addCursorRect(surfaces[index].bounds, cursor: .crosshair) }
+      if surfaces.indices.contains(index) { addCursorRect(surfaces[index].bounds, cursor: loupePixels == nil ? .crosshair : loupeCursor) }
     } else if let cursor = navigationCursor {
       for pane in panes.isEmpty ? [singlePane] : panes {
         addCursorRect(pane.bounds, cursor: cursor)
@@ -2623,6 +2701,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         NSBezierPath(roundedRect: notice.frame.insetBy(dx: -6, dy: -4), xRadius: 6, yRadius: 6).fill()
       }
     }
+    drawLoupe()
   }
 
   private func inspect() {

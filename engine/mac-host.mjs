@@ -119,6 +119,7 @@ async function exchange(message) {
       text: "Port witness", fontSize: 16, fontFamily: "Inter", fontWeight: 400,
     });
   }
+  if (result.pixels instanceof Uint8Array) result.pixels = Array.from(result.pixels);
   traceRows(result.rows);
   for (const page of result.panePages ?? []) if (page.rows !== result.rows) traceRows(page.rows);
   if (result.data) result.data = encode(result.data);

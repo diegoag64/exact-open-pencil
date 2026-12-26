@@ -2002,6 +2002,20 @@ extension Board {
           try await check(64, "TITLE", 3)
           guard channels[0].currentEditor() == nil else { throw Failure("Stale hue editor") }
           print("native pending format switch passed")
+          sampleButton.performClick(nil)
+          let center = CGPoint(x: singlePane.origin.x + 80 * singlePane.scale, y: singlePane.origin.y + 90 * singlePane.scale)
+          moveLoupe(to: center)
+          clearLoupe()
+          moveLoupe(to: center)
+          for _ in 0..<200 where loupeDrawing { try await Task.sleep(nanoseconds: 10_000_000) }
+          guard let grid = loupePixels, grid.count == 324, grid[160...163].allSatisfy({ $0 == 255 }),
+                loupePoint == center else { throw Failure("Sample grid") }
+          guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing loupe capture") }
+          cacheDisplay(in: bounds, to: rep)
+          cancelOperation(nil)
+          guard loupePixels == nil, loupePoint == nil, sampleToken == nil else { throw Failure("Loupe cancel") }
+          try await check(64, "TITLE", 3)
+          print("native decoration loupe passed")
           return
         }
         if trial == "small-caps-menu" {

@@ -1398,6 +1398,7 @@ def verify_case_inspector(product, work):
     assert "native decoration sample passed" in result, result
     assert "native sampling pan passed" in result, result
     assert "native pending format switch passed" in result, result
+    assert "native decoration loupe passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "p3-swatch"
