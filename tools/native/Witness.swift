@@ -996,6 +996,21 @@ extension Board {
             throw Failure("Coalesced no-op lost queued key: \(selectedText?.text ?? "no caret"), revision \(state?.revision ?? -1)")
           }
           print("native coalesced no-op undo and queued typing passed")
+          guard let keycap = state?.rows.first(where: { $0.name == "Keycap" }) else { throw Failure("History switch target") }
+          let point = project(CGRect(x: keycap.x + 1, y: keycap.y + 20, width: 0, height: 0)).origin
+          let down = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          history("undo")
+          mouseDown(with: down)
+          release(down)
+          guard destinationLabel == keycap.id, measuringLabel else { throw Failure("History switch was not queued") }
+          press(124, "")
+          try await settle()
+          guard state?.labelTarget == keycap.id, selectedText?.offset == 3, selectedText?.anchor == 3 else {
+            throw Failure("History restored the previous label's caret after a switch: \(selectedText?.offset ?? -1)")
+          }
+          print("native idle history preserves a queued label switch and caret movement")
           print("native label typing passed")
           return
         }

@@ -4961,6 +4961,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           undo.removeAll()
           redo.removeAll()
           beforeHistory = nil
+          caretAfterHistory = nil
           droppedTyping = false
           let placed: LabelSelection = try await engine.request(["op": "selectText", "id": id,
             "revision": updated.revision, "visit": updated.visit,
