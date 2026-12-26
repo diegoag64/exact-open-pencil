@@ -2102,7 +2102,8 @@ class Workspace {
       const save = latin ? event.key.toLowerCase() === "s" : event.code === "KeyS";
       // Behind a dialog the browser would still offer to save the web page.
       if (save) event.preventDefault();
-      const command = !latin && !event.shiftKey && (appleKeys ? event.metaKey : event.ctrlKey) && fileKeys[event.code];
+      const command = !latin && (appleKeys ? event.metaKey : event.ctrlKey) &&
+        (event.shiftKey ? (save ? "save-as" : null) : fileKeys[event.code]);
       if (!command || modal()) return;
       event.preventDefault();
       if (!event.repeat) this.events.emit("shortcut", command);

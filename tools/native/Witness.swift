@@ -145,6 +145,10 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if trial == "shortcuts" {
+      completion(folder.appendingPathComponent("shortcut-copy-\(requests.count).fig"))
+      return
+    }
     if trial.hasPrefix("commands-panel-"), let window {
       chooseSaveURL(window, completion: completion)
       return
@@ -7806,17 +7810,31 @@ extension Board {
     try type("91", into: xField)
     try await press("s", 1)
     try expect(requests == ["save"] && state?.revision == 2 && state?.selected?.x == 91, "save commits X")
+    try type("92", into: xField)
+    try await press("S", 1, [.command, .shift])
+    try expect(requests == ["save", "save"] && state?.revision == 3 && state?.selected?.x == 92, "Save As commits X")
+    try type("93", into: xField)
+    try await press("Ś", 1, [.command, .shift])
+    try expect(requests.count == 2 && state?.revision == 3, "Save As ignores an accented Latin letter")
+    try await press("Ы", 1, [.command, .shift])
+    try expect(requests.count == 3 && state?.revision == 4 && state?.selected?.x == 93, "Save As accepts Russian S")
+    open(folder.appendingPathComponent("shortcut-copy-2.fig"))
+    try await settle()
+    try expect(active != document && state?.rows.contains { $0.name == "Port witness" && $0.x == 92 } == true,
+               "Save As copy reopens with X")
+    try await press("w", 13)
+    try expect(order == [document], "close the saved copy")
     // Control+N moves the caret in Mac text fields.
-    try type("91", into: xField)
+    try type("93", into: xField)
     try await press("\u{e}", 45, .control)
     try expect(order.count == 1, "leaves Control+N alone")
     try await press("o", 31)
-    try expect(requests == ["save", "open"], "open")
+    try expect(requests == ["save", "save", "save", "open"], "open")
     try await press("t", 17)
     let picker = active
     try expect(order.count == 2 && picker != document && state == nil, "new tab")
     try await press("s", 1)
-    try expect(requests.count == 2, "nothing to save")
+    try expect(requests.count == 4, "nothing to save")
     // The new tab focuses its search field, whose editor sees Tab first.
     try expect(window.firstResponder is NSTextView, "search focus")
     try await press("\t", 48, .control)
@@ -7848,15 +7866,27 @@ extension Board {
     try await press("t", 17)
     try await press("w", 13)
     try expect(windowsClosed == 0 && order == [document], "settings keep the keys")
+    try await press("S", 1, [.command, .shift])
+    try await press("Ы", 1, [.command, .shift])
+    try expect(requests.count == 4, "settings block Save As")
     let file = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "File" }?.items ?? []
     print("file menu", file.map { $0.title + ":" + $0.keyEquivalent })
     try expect(["New design", "New tab", "Open…", "Save Copy", "Close tab", "Select previous tab", "Select next tab"]
       .allSatisfy { title in file.contains { $0.title == title } }, "File menu")
+    try expect(file.contains {
+      $0.title == "Save as…" &&
+        (($0.keyEquivalent == "S" && $0.keyEquivalentModifierMask == .command) ||
+         ($0.keyEquivalent.lowercased() == "s" && $0.keyEquivalentModifierMask == [.command, .shift]))
+    }, "File menu has Save As with its key")
     print("shortcuts true")
   }
 
   func testSave() {
-    if trial == "shortcuts" { requests.append("save"); return }
+    if trial == "shortcuts" {
+      requests.append("save")
+      saveCopy()
+      return
+    }
     if trial.hasPrefix("commands-panel-") {
       observePanel(opening: false)
       saveCopy()

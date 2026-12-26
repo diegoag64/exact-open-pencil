@@ -4915,6 +4915,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     // AppKit types Shift+Tab as a back-tab.
     if event.keyCode == 48, flags == [.control, .shift] { return "previous-tab" }
+    if event.keyCode == 1, flags == [.command, .shift], typesOther(event, comma: false) { return "save-as" }
     guard flags == .command, typesOther(event, comma: true) else { return nil }
     return [45: "new-design", 17: "new-tab", 31: "open", 1: "save-copy", 13: "close-tab", 43: "settings"][event.keyCode]
   }
