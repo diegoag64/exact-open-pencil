@@ -13,7 +13,7 @@ import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLa
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
-import { paintChannels, channelPaint } from "./paint-channels.mjs";
+import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
@@ -978,21 +978,23 @@ class Workspace {
             <span></span><div><button type="button" class="paint-trigger" aria-haspopup="dialog"><i aria-hidden="true"></i></button><span></span><input data-property="color-hex" dir="ltr" maxlength="6" autocomplete="off" spellcheck="false"><button type="button"></button></div>
           </div>
           <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
-            <strong></strong>
-            <button type="button" data-test-id="color-eyedropper" aria-pressed="false"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6l6 6m-4-4 5-5a1.5 1.5 0 0 1 2 2l-5 5m-3-3-6 6-1 5 5-1 6-6"/></svg></button>
+            <div class="paint-picker-surface">
+              <strong></strong>
+              <button type="button" data-test-id="color-eyedropper" aria-pressed="false"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6l6 6m-4-4 5-5a1.5 1.5 0 0 1 2 2l-5 5m-3-3-6 6-1 5 5-1 6-6"/></svg></button>
+              <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><canvas width="64" height="64" aria-hidden="true" hidden></canvas></button>
+              <input type="range" min="0" max="360" data-test-id="color-slider-hue">
+              <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
+              <div><select data-test-id="color-format-select" aria-label="RGB / HSL / HSB"><option value="rgb">RGB</option><option value="hsl">HSL</option><option value="hsb">HSB</option></select>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
+              <div class="paint-tracks" hidden>
+                <label><span></span><input type="range" min="0" max="100" step="0.1"></label>
+                <label><span></span><input type="range" min="0" max="100" step="0.1"></label>
+                <small dir="auto"></small>
+              </div>
+            </div>
             <span class="sample-target" hidden></span>
             <span class="sample-loupe" data-test-id="eyedropper-loupe" hidden aria-hidden="true">
               <canvas width="9" height="9"></canvas><i></i><span data-test-id="eyedropper-loupe-value"></span>
             </span>
-            <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><canvas width="64" height="64" aria-hidden="true" hidden></canvas></button>
-            <input type="range" min="0" max="360" data-test-id="color-slider-hue">
-            <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
-            <div><select data-test-id="color-format-select" aria-label="RGB / HSL / HSB"><option value="rgb">RGB</option><option value="hsl">HSL</option><option value="hsb">HSB</option></select>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
-            <div class="paint-tracks" hidden>
-              <label><span></span><input type="range" min="0" max="100" step="0.1"></label>
-              <label><span></span><input type="range" min="0" max="100" step="0.1"></label>
-              <small dir="auto"></small>
-            </div>
           </div>
           <div class="font-features" role="group" hidden>
             <button type="button" role="switch" data-feature="LIGA"></button>
@@ -1319,6 +1321,10 @@ class Workspace {
     // A press on this transparent part of the popover samples the canvas
     // without light-dismiss, caret movement or selecting the sampled layer.
     let sampling;
+    const surface = picker.querySelector(".paint-picker-surface");
+    surface.onpointerdown = event => {
+      if (sampling && event.target === surface) event.preventDefault();
+    };
     const loupe = picker.querySelector(".sample-loupe");
     const hideLoupe = () => {
       if (sampling) sampling.hover = null;
@@ -1460,7 +1466,7 @@ class Workspace {
       this.placePicker();
       this.channels[0].focus({ preventScroll: true });
       // The first field receives keyboard focus before any pointer press.
-      if (this.styleDraft?.field === this.channels[0]) this.styleDraft.opened = true;
+      if (this.styleDraft?.field === this.channels[0]) this.channels[0].setAttribute("data-scrub", "");
     };
     const areaPaint = (color, x, y) => {
       const s = Math.max(0, Math.min(100, x)), b = Math.max(0, Math.min(100, y));
@@ -1568,12 +1574,12 @@ class Workspace {
       field.onpointerdown = event => {
         if (event.button) return;
         if (this.styleDraft?.drag || event.isPrimary === false) return event.preventDefault();
-        if (root.activeElement === field && !this.styleDraft?.opened) return;
+        if (root.activeElement === field && !field.hasAttribute("data-scrub")) return;
         event.preventDefault();
         field.focus({ preventScroll: true });
         const draft = this.styleDraft;
         if (draft?.field !== field) return;
-        draft.opened = false;
+        field.removeAttribute("data-scrub");
         field.setPointerCapture(event.pointerId);
         draft.drag = { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
       };
@@ -1589,7 +1595,11 @@ class Workspace {
         const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + Math.round(drag.distance) * step)));
         field.value = String(value);
         draft.changed = draft.mixed || value !== draft.current;
-        this.previewStyle(draft, draft.color ? channelPaint(draft, value) : value);
+        if (!draft.color) return this.previewStyle(draft, value);
+        draft.previewOrigin ??= { areaHue: this.areaHue, areaPoint: this.areaPoint, hue: this.hue.value };
+        const model = channelModel(draft, value), paint = channelPaint(draft, value, model);
+        this.syncPaintControls(paint, model, draft.previewOrigin);
+        this.previewStyle(draft, paint);
       };
       field.onpointerup = field.onpointercancel = field.onlostpointercapture = event => {
         const draft = this.styleDraft, drag = draft?.drag;
@@ -1610,7 +1620,7 @@ class Workspace {
     };
     for (const field of this.channels) {
       wireScrub(field, 0, 1);
-      field.onfocus = () => {
+      const begin = () => {
         const color = this.shownPaint;
         if (!color) return;
         const channel = field.dataset.channel, format = this.paintFormat.value;
@@ -1619,6 +1629,19 @@ class Workspace {
           id: this.state.textTarget, tab: this.active, label: this.textSelection };
         field.select();
       };
+      field.onfocus = begin;
+      const clear = draft => {
+        this.styleDraft = null;
+        stopScrub(field, draft);
+        if (!draft.changed && draft.previewOrigin) {
+          const { areaHue, areaPoint, hue } = draft.previewOrigin;
+          this.areaHue = areaHue;
+          this.areaPoint = areaPoint;
+          this.hue.value = hue;
+        }
+        draft.raster?.bitmap.close();
+        if (draft.ready && !this.closed) this.paint();
+      };
       const number = draft => {
         const parsed = evaluateNumberExpression(field.value, draft);
         return parsed.ok ? Math.min(draft.max, Math.max(0, parsed.value)) : undefined;
@@ -1626,7 +1649,7 @@ class Workspace {
       field.oninput = () => {
         const draft = this.styleDraft;
         if (draft?.field !== field) return;
-        draft.opened = false;
+        field.removeAttribute("data-scrub");
         draft.changed = true;
         const value = number(draft);
         if (value !== undefined) this.previewStyle(draft, channelPaint(draft, value));
@@ -1634,7 +1657,7 @@ class Workspace {
       field.onkeydown = event => {
         const draft = this.styleDraft;
         if (event.isComposing || draft?.field !== field) return;
-        draft.opened = false;
+        if (event.key !== "Escape") field.removeAttribute("data-scrub");
         if (["ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
@@ -1644,20 +1667,27 @@ class Workspace {
         } else if (["Escape", "Enter"].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
-          if (event.key === "Escape") draft.changed = false;
-          else if (this.textSelection) this.textSelection.decorationEnter = true;
+          if (event.key === "Escape") {
+            if (event.repeat) return;
+            draft.changed = false;
+            if (draft.drag) {
+              clear(draft);
+              this.inspectTypography();
+              begin();
+              field.setAttribute("data-scrub", "");
+              return;
+            }
+          } else if (this.textSelection) this.textSelection.decorationEnter = true;
           (this.textSelection?.input ?? trigger).focus({ preventScroll: true });
           picker.hidePopover();
         }
       };
       const leave = field.onblur;
       field.onblur = event => {
+        field.removeAttribute("data-scrub");
         const draft = this.styleDraft;
         if (draft?.field === field) {
-          this.styleDraft = null;
-          stopScrub(field, draft);
-          draft.raster?.bitmap.close();
-          if (draft.ready && !this.closed) this.paint();
+          clear(draft);
           const value = number(draft);
           if (draft.changed && value !== undefined && value !== draft.current && draft.tab === this.active &&
               draft.id === this.state?.textTarget && draft.label === this.textSelection) {
@@ -4336,7 +4366,7 @@ class Workspace {
     picker.style.left = Math.max(4, Math.min(innerWidth - picker.offsetWidth - 4, x)) + "px";
     picker.style.top = Math.max(4, Math.min(innerHeight - picker.offsetHeight - 4, box.top)) + "px";
   }
-  syncTracks(color, model, labels) {
+  syncTracks(color, model, labels, preview) {
     const format = this.paintFormat.value;
     this.paintTracks.hidden = format === "rgb";
     if (this.paintTracks.hidden || !color) return;
@@ -4344,8 +4374,8 @@ class Workspace {
     this.paintTracks.lastElementChild.textContent = format === "hsl" ? hslHint : hsbHint;
     const hex = colorToHexRaw(color);
     this.modelSliders.forEach((slider, i) => {
-      const retained = slider.edit?.hex === hex ? slider.edit : null;
-      if (this.styleDraft?.pointer == null) slider.edit = retained;
+      const retained = !preview && slider.edit?.hex === hex ? slider.edit : null;
+      if (this.styleDraft?.pointer == null && !preview) slider.edit = retained;
       const draft = this.styleDraft?.track;
       const native = draft?.slider === slider ? draft.model : retained?.model ?? model;
       const axis = format[i + 1];
@@ -4367,10 +4397,10 @@ class Workspace {
       } else slider.style.background = getSliderGradient(native, channel, format);
     });
   }
-  syncChannels(color) {
+  syncChannels(color, preview) {
     const format = this.paintFormat.value;
-    const values = color && paintChannels(color, format);
-    this.syncTracks(color, values, pickerLabels[this.language]);
+    const values = preview ?? (color && paintChannels(color, format));
+    this.syncTracks(color, values, pickerLabels[this.language], !!preview);
     const [, red, green, blue, alpha, hue, saturation, brightness, lightness] = pickerLabels[this.language];
     const names = format === "rgb" ? [red, green, blue, alpha]
       : [hue, saturation, format === "hsl" ? lightness : brightness, alpha];
@@ -4399,14 +4429,33 @@ class Workspace {
       this.alpha.style.setProperty("--fade", pickerGradient([{ ...color, a: 0 }, { ...color, a: 1 }]));
     }
   }
-  syncArea(color) {
+  syncArea(color, origin = this) {
     const { h, s, b } = paintHSB(color);
-    if (s > 0 && b > 0) this.areaHue = h;
+    this.areaHue = s > 0 && b > 0 ? h : origin.areaHue;
     this.area.style.setProperty("--hue", String(this.areaHue ?? 0));
-    const point = this.areaPoint;
+    const point = origin.areaPoint;
     const keep = (old, value) => Math.round(old) === Math.round(value) ? old : Math.round(value);
     // Black has no recoverable saturation. Keep the active area coordinate.
     this.positionArea(point && b === 0 ? point.s : keep(point?.s, s), keep(point?.b, b));
+  }
+  syncPaintControls(color, preview, origin) {
+    const field = this.styleDraft?.field;
+    if (color && field !== this.area) this.syncArea(color, origin);
+    if (color && field !== this.hue) {
+      const hue = preview && preview.space !== "rgb" ? preview.h : paintHSB(color).h;
+      if (hue !== 0 || this.hue.valueAsNumber !== 360) this.hue.value = hue;
+    }
+    if (color && field !== this.alpha) {
+      this.alpha.value = color.a * 100;
+      this.syncPickerProfile(color);
+    }
+    this.syncChannels(color, preview);
+    const hex = color && colorToHexRaw(color);
+    const swatch = this.colorGroup.querySelector("i");
+    swatch.hidden = !color;
+    swatch.style.backgroundColor = !color ? "" : this.state.colorSpace === "display-p3" ? pickerCSS({ ...color, a: 1 }) : "#" + hex;
+    swatch.style.opacity = color?.a ?? 1;
+    if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
     return [...this.fields, this.linkInput, ...this.typography];
@@ -4480,35 +4529,20 @@ class Workspace {
     this.customPaint = queuedPaint === "TEXT" || !!color;
     if (!color && this.picker.matches(":popover-open")) this.picker.hidePopover();
     const [edit, ...names] = pickerLabels[this.language];
-    if (color && this.styleDraft?.field !== this.area) this.syncArea(color);
     this.hue.setAttribute("aria-label", names[4]);
-    if (color && this.styleDraft?.field !== this.hue) {
-      const hue = paintHSB(color).h;
-      if (hue !== 0 || this.hue.valueAsNumber !== 360) this.hue.value = hue;
-    }
     this.alpha.setAttribute("aria-label", names[3]);
-    if (color && this.styleDraft?.field !== this.alpha) {
-      this.alpha.value = color.a * 100;
-      this.syncPickerProfile(color);
-    }
     this.eyedropper.title = names[10];
     this.eyedropper.setAttribute("aria-label", names[10]);
-    this.picker.firstElementChild.textContent = edit;
+    this.picker.querySelector("strong").textContent = edit;
     this.picker.setAttribute("aria-label", edit);
     this.paintTrigger.setAttribute("aria-label", edit);
     this.paintTrigger.hidden = !color;
-    this.syncChannels(color);
+    this.syncPaintControls(color);
     this.colorGroup.firstElementChild.textContent = colorLabel;
-    const hex = color && colorToHexRaw(color);
-    const swatch = this.colorGroup.querySelector("i");
-    swatch.hidden = !color;
-    swatch.style.backgroundColor = !color ? "" : state.colorSpace === "display-p3" ? pickerCSS({ ...color, a: 1 }) : "#" + hex;
-    swatch.style.opacity = color?.a ?? 1;
     this.paintTrigger.nextElementSibling.textContent = this.customPaint ? "…" : inherited;
     this.paintTrigger.nextElementSibling.hidden = !!color;
     this.colorHex.hidden = !color;
     this.colorHex.setAttribute("aria-label", colorLabel);
-    if (this.styleDraft?.field !== this.colorHex) this.colorHex.value = hex || "";
     this.colorToggle.textContent = this.customPaint ? "−" : "+";
     this.colorToggle.title = this.customPaint ? remove : add;
     this.colorToggle.setAttribute("aria-label", this.colorToggle.title);
