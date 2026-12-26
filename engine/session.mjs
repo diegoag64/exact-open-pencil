@@ -17,6 +17,7 @@ import {
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
@@ -120,6 +121,8 @@ export function validDecorationColor(input) {
 const flexModes = ["HORIZONTAL", "VERTICAL"];
 const autoModes = [...flexModes, "GRID"];
 const layoutModes = ["NONE", ...autoModes];
+const alignments = ["MIN", "CENTER", "MAX"];
+const sizingAxes = new Map([["widthSizing", "HORIZONTAL"], ["heightSizing", "VERTICAL"]]);
 const layoutLengths = new Map([
   ["itemSpacing", flexModes], ["gridColumnGap", ["GRID"]], ["gridRowGap", ["GRID"]],
   ["paddingTop", autoModes], ["paddingRight", autoModes], ["paddingBottom", autoModes], ["paddingLeft", autoModes],
@@ -726,10 +729,19 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         return live(page, id) ? null : "unknown-layer";
       case "layout": {
         if (!live(page, id)) return "unknown-layer";
-        const { type, layoutMode } = graph.getNode(id);
+        const { type, layoutMode, layoutWrap } = graph.getNode(id);
+        const { field } = intent;
         if (!frameTypes.has(type)) return "invalid";
-        if (intent.field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
-        return layoutLengths.get(intent.field)?.includes(layoutMode) &&
+        if (field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
+        if (field === "alignment") {
+          if (!flexModes.includes(layoutMode) || !value || typeof value !== "object" || Array.isArray(value)) return "invalid";
+          const { primary, counter } = value;
+          return alignments.includes(counter) && (alignments.includes(primary) ||
+            (primary === "SPACE_BETWEEN" && layoutWrap !== "WRAP")) ? null : "invalid";
+        }
+        if (sizingAxes.has(field))
+          return autoModes.includes(layoutMode) && (value === "FIXED" || value === "HUG") ? null : "invalid";
+        return layoutLengths.get(field)?.includes(layoutMode) &&
           Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
       }
       case "undo":
@@ -873,8 +885,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    let layoutChange;
     if (kind === "layout") {
-      if (graph.getNode(id)[intent.field] === intent.value) return metadata(view);
+      const node = graph.getNode(id);
+      const { field, value } = intent;
+      const axis = sizingAxes.get(field);
+      layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
+        : axis ? axisSizingUpdates(graph, node, axis, value) : { [field]: value };
+      if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
       // Core would estimate the size of any auto-resizing text it lays out again.
       if (!getTextMeasurer() && resizesText(id)) return refuse("unmeasured-text");
     }
@@ -950,8 +968,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           editor.setLayoutMode(id, value);
           break;
         }
-        const title = `Change ${field}`;
-        const change = () => editor.updateNodeWithUndo(id, { [field]: value }, title);
+        const title = field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
+        const change = () => editor.updateNodeWithUndo(id, layoutChange, title);
         if (!graph.getNode(id).boundVariables[field]) change();
         else history.runBatch(title, () => {
           editor.unbindVariable(id, field);

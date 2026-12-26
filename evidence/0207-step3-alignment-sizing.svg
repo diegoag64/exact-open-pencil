@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="465" viewBox="0 0 820 465" role="img" aria-labelledby="title">
+  <title id="title">LLP 0207 Step 3: Alignment and sizing transactions</title>
+  <style>text{font-family:system-ui,sans-serif;fill:#18324c}.label{font-size:16px;font-weight:600}.meta{font-size:12px;fill:#3a536b}</style>
+  <rect width="820" height="465" fill="#fff"/>
+  <text x="30" y="35" font-size="24" font-weight="700">LLP 0207 · Alignment and sizing transactions</text>
+  <g transform="translate(30 83)">
+    <text y="-13" class="label">Fixed column · before</text>
+    <rect width="180" height="110" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="0" y="0" width="30" height="20" rx="2" fill="#a5d6ff" stroke="#466783"><title>Icon: x=0, y=0, w=30, h=20 (parent-local)</title></rect>
+    <rect x="0" y="28" width="56" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Title: x=0, y=28, w=56, h=16 (parent-local)</title></rect>
+    <text y="129" class="meta">180 × 110 document units</text>
+  </g>
+  <g transform="translate(300 83)">
+    <text y="-13" class="label">Bottom centre · both axes</text>
+    <rect width="180" height="110" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="75" y="66" width="30" height="20" rx="2" fill="#a5d6ff" stroke="#466783"><title>Icon: x=75, y=66, w=30, h=20 (parent-local)</title></rect>
+    <rect x="62" y="94" width="56" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Title: x=62, y=94, w=56, h=16 (parent-local)</title></rect>
+    <text y="129" class="meta">180 × 110 document units</text>
+  </g>
+  <g transform="translate(570 83)">
+    <text y="-13" class="label">Hug width and height</text>
+    <rect width="56" height="36" rx="3" fill="#f1f7fc" stroke="#466783"/>
+    <rect x="13" y="0" width="30" height="20" rx="2" fill="#a5d6ff" stroke="#466783"><title>Icon: x=13, y=0, w=30, h=20 (parent-local)</title></rect>
+    <rect x="0" y="20" width="56" height="16" rx="2" fill="#89e6cb" stroke="#466783"><title>Title: x=0, y=20, w=56, h=16 (parent-local)</title></rect>
+    <text y="55" class="meta">56 × 36 document units</text>
+  </g>
+  <text x="30" y="443" class="meta">Verified against pinned OpenPencil · 1 SVG unit = 1 document unit · Hover for exact parent-local bounds</text>
+</svg>
