@@ -618,7 +618,7 @@ async function projection(index = chapter, prepared) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
       state.textLink = textLinkAt(node, 0);
-      Object.assign(state, caseAt(node, 0));
+      Object.assign(state, await caseAt(node, 0));
       // A keyboard commit can beat the draft's first layout reply.
       for (const { start, length, style } of node.styleRuns) {
         if (style.hyperlink?.type === "NODE") (state.layerLinks ??= []).push({ start, end: start + length });
@@ -957,8 +957,14 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
 
 // The panel follows the first selected character. A collapsed range
 // shows the first character of the layer, as in selection-style.ts.
-function caseAt(node, offset, start = 0, end) {
+async function caseAt(node, offset, start = 0, end) {
   const [shown] = characterStyles(node, offset, offset + 1);
+  // The first displayed style menu should already reflect the provider's
+  // weights. Core caches negative lookups too, until its sources change.
+  if (onlineFontsAllowed() && fontManager.loadedFamilyFaces(shown.fontFamily) === undefined &&
+      !fontManager.familyFacesSync(shown.fontFamily)) {
+    await fontManager.familyFaces(shown.fontFamily);
+  }
   const available = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown));
   const tags = available?.map(feature => feature.tag.toUpperCase());
   const smallCaps = !!tags?.includes("SMCP");
@@ -1052,7 +1058,7 @@ async function draftLabel(node, request) {
       const rects = editor.getSelectionRects();
       const offset = start === end ? 0 : start;
       const textLink = textLinkAt(label, offset);
-      const caseStyle = caseAt(label, offset, start, end);
+      const caseStyle = await caseAt(label, offset, start, end);
       if (!bounds) return { caret, rects, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
@@ -1343,7 +1349,7 @@ export async function dispatch(message, rasterizer) {
         const start = Math.min(editor.caretIndex, anchorIndex);
         const offset = editor.hasSelection() ? start : 0;
         return { text: node.text, plain, direction: node.textDirection,
-          textLink: textLinkAt(node, offset), caseStyle: caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
+          textLink: textLinkAt(node, offset), caseStyle: await caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
           offset: editor.caretIndex, anchor: anchorIndex,
           caret: editor.hasSelection() ? null : editor.getCaretRect(),
           rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };

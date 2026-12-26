@@ -18102,6 +18102,14 @@ async function fontWindow(profile, asked, answer) {
     if (answer() === "silent") return;
     if (answer() === "slow") await new Promise(resolve => setTimeout(resolve, 400));
     const file = await fontsource(request.url(), source + "/tests/fixtures/fonts");
+    if (answer() === "faces" && new URL(request.url()).pathname === "/v1/fonts/roboto-mono") {
+      // The weight lookup asks for individual styles as well as the variable file.
+      const detail = JSON.parse(file.body);
+      detail.variants = { 400: { normal: { latin: { url: {
+        woff2: "https://cdn.jsdelivr.net/fontsource/fonts/roboto-mono:400/latin-normal.woff2"
+      } } } } };
+      file.body = Buffer.from(JSON.stringify(detail));
+    }
     return route.fulfill(file ? { contentType: file.type, body: file.body, headers: { "Access-Control-Allow-Origin": "*" } } : { status: 404 });
   });
   await tab.goto(origin);
@@ -20728,6 +20736,34 @@ async function paintSystemFonts(browser, engine) {
   }
 }
 
+async function onlineFaceMenu(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 2000, height: 1200 } });
+  const asked = [];
+  try {
+    const tab = await fontWindow(profile, asked, () => "faces");
+    await tab.getByTestId("welcome-skip").click();
+    await openFile(tab, capture + "/overlap-font-menu.fig");
+    await tab.locator(".layers button").getByText("Quick Mono", { exact: true }).click();
+    const menu = tab.getByRole("combobox", { name: "Font weight", exact: true });
+    const options = () => menu.locator("option").allTextContents();
+    assert.equal(await tab.getByRole("combobox", { name: "Font family", exact: true }).inputValue(), "Roboto Mono");
+    assert.ok((await options()).includes("Black"));
+    assert.deepEqual(asked, []);
+    await tab.keyboard.press("ControlOrMeta+,");
+    await tab.getByTestId("settings-online-fonts").click();
+    await tab.locator('[data-testid="settings-clear-fonts"][aria-disabled="false"]').waitFor();
+    await tab.getByTestId("app-settings-done").click();
+    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await menu.locator("option").filter({ hasText: "Black" }).waitFor({ state: "detached" });
+    const weights = await options();
+    console.log(engine, "online weights before first edit", weights);
+    assert.deepEqual(weights, ["Regular"]);
+    assert.ok(asked.length);
+  } finally {
+    await profile.close();
+  }
+}
+
 // Online fonts stay off until asked for, then draw like Core with the same
 // files. The stand-in answers for Fontsource, so nothing leaves this machine.
 async function paintOnline(browser, engine) {
@@ -22752,6 +22788,7 @@ async function paintOverlap(browser, engine) {
   await paintSmallCaps(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
+  await onlineFaceMenu(browser, engine);
   await paintOnline(browser, engine);
   await paintEvery(browser, engine);
   await paintFillKinds(browser, engine);

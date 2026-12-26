@@ -1747,6 +1747,15 @@ async function listIssues(data) {
 await Bun.write(path + "-font-issues.json", JSON.stringify(await listIssues(issueFile)));
 await Bun.write(path + "-faces-issues.json", JSON.stringify(await listIssues(faces.file)));
 
+// A selectable text layer whose provider offers fewer than nine weights.
+{
+  const graph = new SceneGraph();
+  graph.createNode("TEXT", graph.getPages()[0].id, { name: "Quick Mono", text: "Quick Mono",
+    fontFamily: "Roboto Mono", fontWeight: 400, fontSize: 36, textAutoResize: "NONE",
+    width: 600, height: 48, fills: [ink(0, 0, 0)] });
+  await Bun.write(path + "-font-menu.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // Two lines that need a downloaded font, drawn by Core without and with one.
 const { fontsource, split } = await import(process.env.EFFECTS.replace("engine/layer-effects.mjs", "tools/file/fontsource.mjs"));
 const onlineGraph = new SceneGraph(), onlineBoard = onlineGraph.createNode("FRAME", onlineGraph.getPages()[0].id,
