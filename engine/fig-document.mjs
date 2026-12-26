@@ -1398,13 +1398,15 @@ function descendingPathHit(label, local) {
   while (j < moving.length && moving[j].firstCharacter === start) j++;
   if (j - i < 2 || !(moving[i - 1]?.firstCharacter > start || moving[j]?.firstCharacter < start)) return;
   const part = pathGraphemes.segment(label.text).containing(start);
-  // A descending neighbour may be the end of a different run.
-  if (part?.index !== start || detectTextDirection(part.segment) !== "RTL") return;
+  if (part?.index !== start) return;
   const end = start + part.segment.length;
   if (glyphs.some(g => g.firstCharacter > start && g.firstCharacter < end)) return;
   const { trailing } = measurePathHit(quads.slice(i, j), local);
   const [from, to] = trailing ? [quads[j - 1][1], quads[j - 1][2]] : [quads[i][0], quads[i][3]];
-  return { offset: trailing ? start : end, caret: { from, to } };
+  // A descending neighbour can belong to a different directional run.
+  // Both directions need visual boxes, but only RTL reverses the edges.
+  const rtl = detectTextDirection(part.segment) === "RTL";
+  return { offset: trailing === rtl ? start : end, caret: { from, to } };
 }
 
 function measurePathHit(quads, local) {

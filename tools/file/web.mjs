@@ -14789,6 +14789,14 @@ async function pathLabel(browser, engine) {
         graph.updateNode(id, { text: prefix + "שׁב", derivedTextGlyphs: glyphs });
         return;
       }
+      if (mode === "ltr-before-rtl") {
+        const glyphs = [2, 3, 3, 3, 1, 0].map((firstCharacter, i) => ({
+          ...current[0], firstCharacter, x: [-10, 0, 20, 22, 24, 34][i], y: 20,
+          advance: [10, 20, 2, 2, 10, 10][i],
+        }));
+        graph.updateNode(id, { text: "א Aகொ", textDirection: "RTL", derivedTextGlyphs: glyphs });
+        return;
+      }
       if (mode === "wide-first" || mode === "wide-last" || mode === "prefixed" || mode === "mixed-ltr") {
         const advances = mode === "wide-last" ? [2, 2, 20, 10] : [20, 2, 2, 10];
         const glyphs = advances.map((advance, i) => ({
@@ -15028,6 +15036,18 @@ async function pathLabel(browser, engine) {
           const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
           if (hit.offset !== expected) throw Error("Prefixed path hit " + JSON.stringify([x, hit]));
         }
+        await window.sharedPath(mixed, "ltr-before-rtl");
+        for (const [x, expected, edge] of [[13.5, 5, 24], [10.5, 3, 0]]) {
+          const hit = await ask({ op: "textPoint", id: mixed, x, y: 19 });
+          const range = await ask({ op: "selectText", id: mixed, point: { x, y: 19, word: false } });
+          const text = "א Aகொ";
+          const click = await ask({ op: "draftPoint", id: mixed, text, x, y: 19 });
+          const redraw = await ask({ op: "draftText", id: mixed, text, start: click.offset, pathHit: click.pathHit });
+          if (hit.offset !== expected || range.offset !== expected || click.offset !== expected ||
+              ![hit.top, range.pathCaret.from, redraw.pathCaret.from].every(p => Math.abs(p.x - edge) < 0.01))
+            throw Error("Tamil before descending run " + JSON.stringify([x, hit, range.offset, click]));
+        }
+        if (String(await window.savedPathOffsets(mixed)) !== "2,3,3,3,1,0") throw Error("Changed mixed offsets");
         // The three boxes of shin with a dot span 10..34 in visual order.
         for (const [mode, start, offsets] of [
           ["rtl", 0, "2,0,0,0"], ["mixed-rtl", 1, "0,3,1,1,1"], ["turned-rtl", 0, "2,0,0,0"],
