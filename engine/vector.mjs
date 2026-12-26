@@ -1,0 +1,435 @@
+// Framework-neutral vector network and path editing controller (LLP 0208).
+// Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
+// the stroke endpoint inspection, editing and swapping rules out of Vue.
+import { deleteVectorParts, regenerateFillGeometry } from "@open-pencil/core/vector";
+import {
+  arrowEndpointAngle,
+  isArrowCap,
+  openPathEnds,
+  vertexCap,
+} from "@open-pencil/scene-graph/arrow-caps";
+import { getNodeLocalMatrix } from "@open-pencil/scene-graph/coordinate";
+import { cloneVectorNetwork } from "@open-pencil/scene-graph/copy";
+import { findInstanceAncestor } from "@open-pencil/scene-graph/instances";
+import { strokeRuns } from "@open-pencil/scene-graph/paths";
+import { straightNetwork } from "@open-pencil/scene-graph/vector-network";
+
+const CHANGE_ENDPOINTS = "Change stroke endpoints";
+const VALID_SIDES = new Set(["start", "end"]);
+const VALID_CAPS = new Set([
+  "NONE",
+  "ROUND",
+  "SQUARE",
+  "ARROW_LINES",
+  "ARROW_EQUILATERAL",
+  "TRIANGLE_FILLED",
+  "CIRCLE_FILLED",
+  "DIAMOND_FILLED",
+]);
+
+function strokedPath(node) {
+  if (!node || !Array.isArray(node.strokes) || node.strokes.length === 0) return null;
+  if (node.strokes.some((stroke) => (stroke.cap ?? node.strokeCap) !== node.strokeCap)) return null;
+  if (node.type === "VECTOR") return node.vectorNetwork;
+  if (node.type !== "LINE") return null;
+  return straightNetwork({ x: 0, y: 0 }, { x: node.width, y: node.height });
+}
+
+function pathEnds(graph, node) {
+  const network = strokedPath(node);
+  if (!network || network.regions.length) return null;
+  if (node.type === "LINE" && findInstanceAncestor(graph, node.id)) return null;
+  const runs = strokeRuns(network.segments);
+  if (runs.length !== 1 || runs[0].closed) return null;
+  const [run] = runs;
+
+  const order = [run.start];
+  for (const index of run.segments) {
+    const segment = network.segments[index];
+    if (segment.start === segment.end) return null;
+    const current = order[order.length - 1];
+    order.push(segment.start === current ? segment.end : segment.start);
+  }
+
+  const endpoint = (side) => {
+    const step = side === "start" ? 1 : -1;
+    let i = side === "start" ? 0 : order.length - 1;
+    const index = order[i];
+    const hidden = [];
+    while (i + step >= 0 && i + step < order.length) {
+      const edge = run.segments[Math.min(i, i + step)];
+      const at = network.segments[edge].start === order[i] ? "start" : "end";
+      if (arrowEndpointAngle(network, edge, at) !== null) break;
+      hidden.push(order[i]);
+      i += step;
+    }
+    const own = vertexCap(network.vertices[index], node.strokeCap);
+    const cap = hidden.length > 0 && isArrowCap(own) ? "NONE" : own;
+    return { index, anchor: order[i], hidden, cap };
+  };
+
+  const start = endpoint("start");
+  if (start.hidden.length === run.segments.length) return null;
+  return { node, network, start, end: endpoint("end") };
+}
+
+function openCaps(node) {
+  const network = strokedPath(node);
+  if (!network) return null;
+  const caps = openPathEnds(network, node.strokeCap)
+    .filter(({ segment, side }) => arrowEndpointAngle(network, segment, side) !== null)
+    .map(({ cap }) => cap);
+  return caps.length > 0 ? caps : null;
+}
+
+function sharedValue(values) {
+  if (values.length === 0) return undefined;
+  return values.every((value) => value === values[0]) ? values[0] : undefined;
+}
+
+function pruneEnds(network, remove, start) {
+  const pruned = deleteVectorParts(network, [], remove);
+  const newStart = start - remove.filter((index) => index < start).length;
+  if (strokeRuns(pruned.segments)[0].start !== newStart) {
+    const first = pruned.segments[0];
+    pruned.segments[0] = {
+      start: first.end,
+      end: first.start,
+      tangentStart: first.tangentEnd,
+      tangentEnd: first.tangentStart,
+    };
+  }
+  return pruned;
+}
+
+function layerCap(node, start, end) {
+  if (start === end) return start;
+  return isArrowCap(node.strokeCap) ? "NONE" : node.strokeCap;
+}
+
+function asVector(line) {
+  const before = getNodeLocalMatrix(line);
+  const after = getNodeLocalMatrix({ ...line, type: "VECTOR" });
+  return {
+    type: "VECTOR",
+    x: line.x + before[2] - after[2],
+    y: line.y + before[5] - after[5],
+  };
+}
+
+function applyPathCaps(editor, path, start, end) {
+  if (start === path.start.cap && end === path.end.cap) return false;
+  const { node } = path;
+  const network = cloneVectorNetwork(path.network);
+  const strokeCap = layerCap(node, start, end);
+  const remove = [];
+  for (const side of ["start", "end"]) {
+    const point = path[side];
+    const cap = side === "start" ? start : end;
+    if (isArrowCap(cap)) remove.push(...point.hidden);
+    const vertex = network.vertices[isArrowCap(cap) ? point.anchor : point.index];
+    if (cap === strokeCap) delete vertex.strokeCap;
+    else vertex.strokeCap = cap;
+  }
+  const startIndex = isArrowCap(start) ? path.start.anchor : path.start.index;
+  const vectorNetwork = remove.length ? pruneEnds(network, remove, startIndex) : network;
+  const changes = { vectorNetwork };
+  if (node.type === "LINE") Object.assign(changes, asVector(node));
+  if (strokeCap !== node.strokeCap) changes.strokeCap = strokeCap;
+  if (node.strokeGeometry.length) changes.strokeGeometry = [];
+  editor.updateNodeWithUndo(node.id, changes, CHANGE_ENDPOINTS);
+  return true;
+}
+
+function resolveNodes(graph, nodeIds) {
+  if (!Array.isArray(nodeIds) || nodeIds.length === 0) return [];
+  const resolved = [];
+  for (const id of nodeIds) {
+    const node = graph.getNode(id);
+    if (!node) return [];
+    resolved.push(node);
+  }
+  return resolved;
+}
+
+function assertValidCap(cap) {
+  if (!VALID_CAPS.has(cap)) throw new TypeError(`Invalid stroke cap: ${cap}`);
+}
+
+/**
+ * Create a framework-neutral vector and path editing controller bound to an
+ * OpenPencil Core editor instance.
+ */
+export function createVectorController(editor) {
+  if (!editor || !editor.graph) throw new TypeError("editor required");
+
+  function inspectStrokeEndpoints(nodeIds) {
+    const nodes = resolveNodes(editor.graph, nodeIds);
+    if (nodes.length === 0) return null;
+    const paths = nodes.map((node) => pathEnds(editor.graph, node));
+    if (paths.every((path) => path !== null)) {
+      return {
+        kind: "pair",
+        start: sharedValue(paths.map((path) => path.start.cap)),
+        end: sharedValue(paths.map((path) => path.end.cap)),
+        canSwap: paths.some((path) => path.start.cap !== path.end.cap),
+      };
+    }
+    const caps = nodes.map(openCaps);
+    if (!caps.every((ends) => ends !== null)) return null;
+    return { kind: "all", cap: sharedValue(caps.flat()) };
+  }
+
+  function editEndpoints(nodeIds, action) {
+    const nodes = resolveNodes(editor.graph, nodeIds);
+    if (nodes.length === 0) return false;
+    const paths = nodes.map((node) => pathEnds(editor.graph, node));
+    if (!paths.every((path) => path !== null)) return false;
+    let changed = false;
+    const run = () => {
+      for (const path of paths) {
+        if (action(path)) changed = true;
+      }
+    };
+    if (paths.length > 1) editor.undo.runBatch(CHANGE_ENDPOINTS, run);
+    else run();
+    return changed;
+  }
+
+  function setStrokeEndpoint(nodeIds, side, cap) {
+    if (!VALID_SIDES.has(side)) throw new TypeError(`Invalid endpoint side: ${side}`);
+    assertValidCap(cap);
+    return editEndpoints(nodeIds, (path) =>
+      applyPathCaps(
+        editor,
+        path,
+        side === "start" ? cap : path.start.cap,
+        side === "end" ? cap : path.end.cap,
+      ),
+    );
+  }
+
+  function swapStrokeEndpoints(nodeIds) {
+    return editEndpoints(nodeIds, (path) =>
+      applyPathCaps(editor, path, path.end.cap, path.start.cap),
+    );
+  }
+
+  function setAllStrokeEndpoints(nodeIds, cap) {
+    assertValidCap(cap);
+    const state = inspectStrokeEndpoints(nodeIds);
+    if (!state || state.kind !== "all") return false;
+    const nodes = resolveNodes(editor.graph, nodeIds);
+    const run = () => {
+      for (const node of nodes) {
+        const changes = { strokeCap: cap };
+        if (node.type === "VECTOR" && node.vectorNetwork) {
+          const network = cloneVectorNetwork(node.vectorNetwork);
+          for (const vertex of network.vertices) delete vertex.strokeCap;
+          changes.vectorNetwork = network;
+        }
+        if (node.strokeGeometry.length) changes.strokeGeometry = [];
+        editor.updateNodeWithUndo(node.id, changes, CHANGE_ENDPOINTS);
+      }
+    };
+    if (nodes.length > 1) editor.undo.runBatch(CHANGE_ENDPOINTS, run);
+    else run();
+    return true;
+  }
+
+  function setVertexCornerRadius(nodeId, vertexIndex, cornerRadius) {
+    if (!Number.isFinite(cornerRadius) || cornerRadius < 0) {
+      throw new TypeError("cornerRadius must be a finite non-negative number");
+    }
+    const es = editor.getNodeEditState();
+    if (es && es.nodeId === nodeId) {
+      if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || vertexIndex >= es.vertices.length) {
+        return false;
+      }
+      editor.nodeEditPushHistory();
+      const next = { ...es.vertices[vertexIndex] };
+      if (cornerRadius === 0) delete next.cornerRadius;
+      else next.cornerRadius = cornerRadius;
+      es.vertices[vertexIndex] = next;
+      return true;
+    }
+    const node = editor.graph.getNode(nodeId);
+    if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
+    if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || vertexIndex >= node.vectorNetwork.vertices.length) {
+      return false;
+    }
+    const network = cloneVectorNetwork(node.vectorNetwork);
+    if (cornerRadius === 0) delete network.vertices[vertexIndex].cornerRadius;
+    else network.vertices[vertexIndex].cornerRadius = cornerRadius;
+    const fillGeometry = regenerateFillGeometry(network, node.fillGeometry);
+    editor.updateNodeWithUndo(
+      node.id,
+      { vectorNetwork: network, fillGeometry, strokeGeometry: [] },
+      "Edit vertex corner radius",
+    );
+    return true;
+  }
+
+  function setRegionFills(nodeId, regionIndex, fills) {
+    const node = editor.graph.getNode(nodeId);
+    if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
+    const network = cloneVectorNetwork(node.vectorNetwork);
+    if (!Number.isInteger(regionIndex) || regionIndex < 0 || regionIndex >= network.regions.length) {
+      return false;
+    }
+    if (fills === undefined) delete network.regions[regionIndex].fills;
+    else network.regions[regionIndex].fills = structuredClone(fills);
+    const fillGeometry = regenerateFillGeometry(network, node.fillGeometry);
+    editor.updateNodeWithUndo(
+      node.id,
+      { vectorNetwork: network, fillGeometry },
+      "Edit region fill",
+    );
+    return true;
+  }
+
+  function setRegions(nodeId, regions) {
+    const node = editor.graph.getNode(nodeId);
+    if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
+    const network = cloneVectorNetwork(node.vectorNetwork);
+    network.regions = regions.map((region) => ({
+      windingRule: region.windingRule ?? "EVENODD",
+      loops: region.loops.map((loop) => [...loop]),
+      ...(region.fills !== undefined ? { fills: structuredClone(region.fills) } : {}),
+    }));
+    const fillGeometry = regenerateFillGeometry(network, node.fillGeometry);
+    editor.updateNodeWithUndo(
+      node.id,
+      { vectorNetwork: network, fillGeometry },
+      "Edit vector regions",
+    );
+    return true;
+  }
+
+  function reverseOpenPath(nodeId) {
+    const node = editor.graph.getNode(nodeId);
+    if (!node || node.type !== "VECTOR" || !node.vectorNetwork) return false;
+    if (node.vectorNetwork.regions.length > 0) return false;
+    const runs = strokeRuns(node.vectorNetwork.segments);
+    if (runs.length !== 1 || runs[0].closed) return false;
+    if (runs[0].segments.some((i) => {
+      const seg = node.vectorNetwork.segments[i];
+      return seg.start === seg.end;
+    })) {
+      return false;
+    }
+    const network = cloneVectorNetwork(node.vectorNetwork);
+    const reversedSegments = [...runs[0].segments].reverse().map((segIndex) => {
+      const seg = network.segments[segIndex];
+      return {
+        start: seg.end,
+        end: seg.start,
+        tangentStart: { ...seg.tangentEnd },
+        tangentEnd: { ...seg.tangentStart },
+      };
+    });
+    network.segments = reversedSegments;
+    const changes = { vectorNetwork: network };
+    if (node.strokeGeometry.length) changes.strokeGeometry = [];
+    editor.updateNodeWithUndo(node.id, changes, "Reverse path");
+    return true;
+  }
+
+  function cancelNodeEditChange() {
+    const es = editor.getNodeEditState();
+    if (!es || !es.changeStart) return false;
+    const restored = cloneVectorNetwork(es.changeStart);
+    es.changeStart = null;
+    editor.setNodeEditNetwork(es, restored);
+    es.draggedHandleInfo = null;
+    return true;
+  }
+
+  function outlineStroke(nodeIds) {
+    const nodes = resolveNodes(editor.graph, nodeIds);
+    if (nodes.length === 0) return null;
+    const previousSelection = [...editor.state.selectedIds];
+    editor.select(nodes.map((n) => n.id));
+    const result = editor.outlineStrokeSelected();
+    if (!result) editor.select(previousSelection);
+    return result;
+  }
+
+  return {
+    // Pen state transitions
+    penState: () => {
+      const ps = editor.state.penState;
+      if (!ps) return null;
+      return {
+        vertexCount: ps.vertices.length,
+        segmentCount: ps.segments.length,
+        pendingClose: Boolean(ps.pendingClose),
+        closingToFirst: Boolean(ps.closingToFirst),
+        hasDragTangent: ps.dragTangent !== null,
+        resumed: Boolean(ps.resumingNodeId),
+      };
+    },
+    penAddVertex: (x, y, parentId) => editor.penAddVertex(x, y, parentId),
+    penSetDragTangent: (dx, dy, options) => editor.penSetDragTangent(dx, dy, options),
+    penSetPendingClose: (pending) => editor.penSetPendingClose(pending),
+    penSetClosingToFirst: (closing) => editor.penSetClosingToFirst(closing),
+    penResumeFromEndpoint: (nodeId, vertexIndex) => {
+      editor.penResumeFromEndpoint(nodeId, vertexIndex);
+      return Boolean(editor.state.penState?.resumingNodeId);
+    },
+    penResumeOnPath: (nodeId, x, y) => {
+      editor.penResumeOnPath(nodeId, x, y);
+      return Boolean(editor.state.penState?.resumingNodeId);
+    },
+    penCommit: (closed) => editor.penCommit(closed),
+    penCancel: () => editor.penCancel(),
+
+    // Pencil freehand drawing
+    pencilBegin: (x, y) => editor.pencilBegin(x, y),
+    pencilAddPoint: (x, y, straight = false) => editor.pencilAddPoint(x, y, straight),
+    pencilCommit: (parentId) => editor.pencilCommit(parentId),
+    pencilCancel: () => editor.pencilCancel(),
+
+    // Vector network node editing
+    enterNodeEdit: (nodeId, options) => editor.enterNodeEditMode(nodeId, options),
+    exitNodeEdit: (commit = true, options) => editor.exitNodeEditMode(commit, options),
+    nodeEditState: () => editor.getNodeEditState(),
+    selectVertex: (index, addToSelection = false) =>
+      editor.nodeEditSelectVertex(index, addToSelection),
+    splitSegmentAtPoint: (x, y) => editor.nodeEditAddVertex(x, y),
+    removeVertex: (index) => editor.nodeEditRemoveVertex(index),
+    connectEndpoints: (a, b) => editor.nodeEditConnectEndpoints(a, b),
+    breakAtVertex: () => editor.nodeEditBreakAtVertex(),
+    alignVertices: (axis, align) => editor.nodeEditAlignVertices(axis, align),
+    deleteSelected: () => editor.nodeEditDeleteSelected(),
+    pushNodeEditHistory: () => editor.nodeEditPushHistory(),
+    commitNodeEditChanges: () => editor.commitNodeEditChanges(),
+    cancelNodeEditChange,
+    setHandle: (segmentIndex, tangentField, tangent, options) =>
+      editor.nodeEditSetHandle(segmentIndex, tangentField, tangent, options),
+    bendHandle: (vertexIndex, dx, dy, independent, segIdx, tangentField) =>
+      editor.nodeEditBendHandle(vertexIndex, dx, dy, independent, segIdx, tangentField),
+    bendClick: (vertexIndex) => editor.nodeEditBendClick(vertexIndex),
+
+    // Per-vertex corners, regions/holes, and path direction
+    setVertexCornerRadius,
+    setRegionFills,
+    setRegions,
+    reverseOpenPath,
+
+    // Stroke endpoints & swapping
+    inspectStrokeEndpoints,
+    setStrokeEndpoint,
+    swapStrokeEndpoints,
+    setAllStrokeEndpoints,
+
+    // Line endpoint dragging
+    lineEndBegin: (nodeId, end, x, y) => editor.lineEndBegin(nodeId, end, x, y),
+    lineEndDrag: (x, y, modifiers) => editor.lineEndDrag(x, y, modifiers),
+    lineEndCommit: () => editor.lineEndCommit(),
+    lineEndCancel: () => editor.lineEndCancel(),
+
+    // Stroke expansion
+    outlineStroke,
+  };
+}
