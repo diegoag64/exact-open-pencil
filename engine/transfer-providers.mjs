@@ -106,7 +106,7 @@ function blobBytes(blob, maxBytes, signal) {
   });
 }
 
-function eventFiles(dataTransfer) {
+export function eventFiles(dataTransfer) {
   const files = Array.from(dataTransfer.files ?? []);
   return files.length ? files : Array.from(dataTransfer.items ?? [])
     .filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);

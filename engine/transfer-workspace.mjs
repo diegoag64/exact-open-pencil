@@ -1,7 +1,7 @@
 import { BinaryHandleStore, DEFAULT_MAX_PAYLOAD_BYTES, TransferError, TransferSession,
   shouldBypassCanvasTransfer } from "./transfer.mjs";
 import { malformed } from "./transfer-format.mjs";
-import { encodeTransferDocument } from "./transfer-providers.mjs";
+import { encodeTransferDocument, eventFiles } from "./transfer-providers.mjs";
 
 function selectedNodes(doc, pageId, selectionIds) {
   const nodes = doc.nodes.filter(node => node.id !== pageId && (node.pageId == null || node.pageId === pageId));
@@ -160,16 +160,18 @@ export class WorkspaceTransferController {
     if (shouldBypassCanvasTransfer(focusTarget)) return { bypassed: true, inserted: [], deferredDocuments: [] };
     const operation = this.#operation(doc, signal);
     ensureActive(operation.signal);
-    if (dataTransfer) files = await this.provider.extractDropFiles(dataTransfer, { signal: operation.signal });
-    ensureActive(operation.signal);
+    if (dataTransfer) files = eventFiles(dataTransfer);
     if (!Array.isArray(files)) throw malformed();
     const deferredDocuments = [], media = [];
     for (const file of files) {
       if (/\.(fig|pen)$/i.test(file?.name)) deferredDocuments.push(file);
       else media.push(file);
     }
+    const mediaFiles = dataTransfer && media.length
+      ? await this.provider.extractDropFiles({ files: media }, { signal: operation.signal }) : media;
+    ensureActive(operation.signal);
     const result = await operation.session.dropFiles({
-      targetDoc: doc, targetPageId: pageId, files: media, signal: operation.signal,
+      targetDoc: doc, targetPageId: pageId, files: mediaFiles, signal: operation.signal,
     });
     return { bypassed: false, ...result, deferredDocuments };
   }

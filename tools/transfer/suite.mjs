@@ -693,6 +693,25 @@ test("workspace drop defers .fig/.pen, deduplicates media and refuses unsafe bat
   controller.dispose();
 });
 
+test("workspace drop defers an oversized design file without spending the media byte budget", async () => {
+  const controller = new WorkspaceTransferController({
+    provider: new BrowserTransferProvider({ maxBytes: png.byteLength }), maxBytes: png.byteLength,
+  });
+  const doc = workspaceDocument("drop", [], controller);
+  const design = new File([new Uint8Array(png.byteLength + 1)], "design.fig");
+  design.arrayBuffer = () => assert.fail("Deferred design bytes must not be read");
+  const media = new File([png], "photo.png", { type: pngType });
+  for (const dataTransfer of [eventTransfer({}, [design, media]), {
+    files: [], items: [design, media].map(file => ({ kind: "file", getAsFile: () => file })),
+  }]) {
+    const dropped = await controller.drop({ doc, pageId: destination, dataTransfer });
+    assert.equal(dropped.deferredDocuments[0], design);
+    assert.deepEqual(dropped.inserted.map(node => node.name), ["photo.png"]);
+    doc.undo();
+  }
+  controller.dispose();
+});
+
 test("workspace close and caller abort cancel pending decode without a late batch", async () => {
   for (const close of [true, false]) {
     const caller = new AbortController();
