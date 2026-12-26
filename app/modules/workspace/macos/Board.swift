@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
+final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor NSTextInputClient {
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
   var themeChanged: ((String) -> Void)?
@@ -418,7 +418,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       }
     }
   }
-  private func clearSelectedText() {
+  private func clearSelectedText(keepMark: Bool = false) {
+    if !keepMark { discardPreview() }
     if !measuringLabel { typingGroup = nil }
     labelDrag = nil
     openingKeys = nil
@@ -835,7 +836,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     guard !clip.isEmpty, !clip.isInfinite, !clip.isNull else { return false }
     var sources: [(CGImage, CGRect, CGBlendMode)] = []
     for row in layers {
-      guard let box = target(row), let (image, _) = pictures[row.id] else { continue }
+      guard let box = target(row), let (image, _) = picture(row.id) else { continue }
       let rect = display.convertToDeviceSpace(box)
       if !clip.intersects(rect) { continue }
       guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
@@ -883,7 +884,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     (state.panePages?[index].pageColor ?? state.pageColor).background(state.colorSpace).setFill()
     let rows = state.visibleLayers(in: index)
     func position(_ row: Layer) -> CGRect? {
-      guard let (image, offset) = pictures[row.id] else { return nil }
+      guard let (image, offset) = picture(row.id) else { return nil }
       let raster = CGRect(origin: CGPoint(x: row.x + offset.x, y: row.y + offset.y), size: image.size)
       return map.project(raster)
     }
@@ -891,7 +892,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       edge.fill()
       for row in rows {
         guard let box = position(row) else { continue }
-        pictures[row.id]?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
+        picture(row.id)?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
                                 respectFlipped: true, hints: nil)
       }
     }
@@ -1654,7 +1655,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       let selection = Set(boxDrag?.ids ?? state.paneSelections?[index] ?? state.selection)
       let rows = state.visibleLayers(in: index)
       func position(_ row: Layer) -> CGRect? {
-        guard let (image, offset) = pictures[row.id] else { return nil }
+        guard let (image, offset) = picture(row.id) else { return nil }
         let box = displayedBox(row)
         let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
         return pane.visibleRaster(raster, delta: delta)
@@ -1663,14 +1664,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y).fill()
         for row in rows {
           guard let box = position(row) else { continue }
-          pictures[row.id]?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
+          picture(row.id)?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
                                   respectFlipped: true, hints: nil)
         }
       }
       if !state.tour && !hiddenGrids.contains(active) {
         drawGrid(in: pane, page: state.panePages?[index].pageColor ?? state.pageColor, delta: delta)
       }
-      if index == (state.activePane ?? 0), let row = state.selected, let selectedText,
+      if index == (state.activePane ?? 0), let row = state.selected, let selectedText = markedPreview?.selection ?? selectedText,
          selectedText.axes.count == 6, let context = NSGraphicsContext.current?.cgContext {
         let axes = selectedText.axes
         context.saveGState()
@@ -1934,7 +1935,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
   private func run(onSuccess: (() -> Void)? = nil, _ action: @escaping @MainActor () async throws -> Void) {
     guard !closed, !busy, start == nil else { return }
-    clearSelectedText()
+    clearSelectedText(keepMark: measuringLabel)
     busy = true
     if !editingInspector { inspect() }
     if !sendingWheel { showNotice(operationLabels["working"] ?? "Working…", key: "working") }
@@ -2585,13 +2586,107 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     super.keyUp(with: event)
   }
 
-  override func insertText(_ value: Any) {
-    guard canReplaceText, let id = state?.textTarget, let engine else { return super.insertText(value) }
-    let text = (value as? NSAttributedString)?.string ?? (value as? String)
-    guard let text, !text.isEmpty, !text.utf8.contains(0) else { return }
+  private struct MarkedInput {
+    let token = UUID()
+    let text: String
+    let selected: NSRange
+    var base: LabelSelection?
+  }
+  private var markedInput: MarkedInput?
+  private var markedPreview: LabelPreview?
+  private var markedPicture: (NSImage, CGPoint)?
+  private func picture(_ id: String) -> (NSImage, CGPoint)? {
+    markedPreview?.id == id ? markedPicture : pictures[id]
+  }
+  private func discardPreview() {
+    markedInput = nil
+    if markedPreview != nil {
+      markedPreview = nil
+      markedPicture = nil
+      needsDisplay = true
+    }
+  }
+  func hasMarkedText() -> Bool { markedInput != nil }
+  func markedRange() -> NSRange {
+    guard let mark = markedInput, let base = mark.base else { return NSRange(location: NSNotFound, length: 0) }
+    return NSRange(location: base.start, length: mark.text.utf16.count)
+  }
+  func selectedRange() -> NSRange {
+    if let mark = markedInput, let base = mark.base {
+      return NSRange(location: base.start + mark.selected.location, length: mark.selected.length)
+    }
+    guard let base = selectedText else { return NSRange(location: NSNotFound, length: 0) }
+    return NSRange(location: base.start, length: base.end - base.start)
+  }
+  func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+  func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+    let text: NSString
+    if let mark = markedInput, let base = mark.base {
+      text = (base.text as NSString).replacingCharacters(
+        in: NSRange(location: base.start, length: base.end - base.start), with: mark.text) as NSString
+    } else if let base = selectedText { text = base.text as NSString }
+    else { return nil }
+    guard range.location >= 0, range.location < text.length, range.length > 0 else { return nil }
+    let valid = NSRange(location: range.location, length: min(range.length, text.length - range.location))
+    let result = text.rangeOfComposedCharacterSequences(for: valid)
+    actualRange?.pointee = result
+    return NSAttributedString(string: text.substring(with: result))
+  }
+  func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    guard let window, let state, let row = state.selected,
+          let selection = markedPreview?.selection ?? markedInput?.base ?? selectedText else { return .zero }
+    let index = state.activePane ?? 0, surfaces = panes.isEmpty ? [singlePane] : panes
+    guard surfaces.indices.contains(index) else { return .zero }
+    let rect: CGRect
+    if let caret = selection.caret {
+      rect = CGRect(x: caret.x, y: caret.y0, width: 1 / surfaces[index].scale, height: caret.y1 - caret.y0)
+    } else if let box = selection.rects.first {
+      rect = CGRect(x: box.x, y: box.y, width: box.width, height: box.height)
+    } else { return .zero }
+    let delta = displayedPan(in: index)
+    let box = surfaces[index].project(rect.applying(row.transform(at: row.box.origin)))
+    actualRange?.pointee = selectedRange()
+    return window.convertToScreen(convert(box.offsetBy(dx: delta.x, dy: delta.y), to: nil))
+  }
+  func characterIndex(for point: NSPoint) -> Int { NSNotFound }
+  private func acceptsReplacement(_ range: NSRange) -> Bool {
+    range.location == NSNotFound || range == (hasMarkedText() ? markedRange() : selectedRange())
+  }
+  func setMarkedText(_ value: Any, selectedRange selected: NSRange, replacementRange: NSRange) {
+    guard canReplaceText, let id = state?.textTarget, let engine, acceptsReplacement(replacementRange),
+          let text = (value as? NSAttributedString)?.string ?? (value as? String) else { return }
+    guard !text.isEmpty else { discardPreview(); return }
+    guard !text.utf8.contains(0), selected.location >= 0, selected.location <= text.utf16.count,
+          selected.length >= 0, selected.length <= text.utf16.count - selected.location else { return }
+    let mark = MarkedInput(text: text, selected: selected, base: markedInput?.base ?? selectedText)
+    markedInput = mark
+    if case .mark = labelEdits.last { labelEdits.removeLast() }
+    requestLabelSelection(id, engine: engine, edit: .mark(mark.token))
+  }
+  func unmarkText() {
+    guard let mark = markedInput else { return }
+    insertText(mark.text, replacementRange: NSRange(location: NSNotFound, length: 0))
+  }
+  func insertText(_ value: Any, replacementRange: NSRange) {
+    guard canReplaceText, acceptsReplacement(replacementRange),
+          let text = (value as? NSAttributedString)?.string ?? (value as? String),
+          !text.utf8.contains(0) else { return }
+    discardPreview()
+    guard !text.isEmpty, let id = state?.textTarget, let engine else { return }
     requestLabelSelection(id, engine: engine, edit: .replace(text, typed: true))
   }
+  override func insertText(_ value: Any) {
+    guard canReplaceText else { return super.insertText(value) }
+    insertText(value, replacementRange: NSRange(location: NSNotFound, length: 0))
+  }
   override func keyDown(with event: NSEvent) {
+    if hasMarkedText() {
+      if event.keyCode == 53 {
+        discardPreview()
+        inputContext?.discardMarkedText()
+      } else { interpretKeyEvents([event]) }
+      return
+    }
     if editLabelKey(event) || moveLabel(event) { return }
     // Let AppKit interpret printable keys, including Space and the
     // canvas tool letters. Marked text has a separate input protocol.
@@ -2605,7 +2700,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       openingKeys?.append(event)
       return
     }
-    if canReplaceText, printable {
+    let deadKey = event.characters == "" && event.modifierFlags.isDisjoint(with: [.command, .control, .function]) &&
+      ![48, 53, 116, 121].contains(event.keyCode)
+    if canReplaceText, printable || deadKey {
       interpretKeyEvents([event])
       return
     }
@@ -2694,6 +2791,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   private var typingGroup: (key: String, origin: LabelSelection)?
   private var measuringLabel = false
   private enum LabelEdit {
+    case mark(UUID)
     case paste(() -> String?)
     case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
     case replace(String, typed: Bool = false)
@@ -2758,7 +2856,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // A middle-button pan can leave the selection visible during a drag.
     // Never create a queue unless run can actually start its consumer.
     guard !closed, measuringLabel || (!busy && start == nil) else { return }
-    if let edit { labelEdits.append(edit) }
+    if let edit {
+      if case .mark = edit {} else { discardPreview() }
+      labelEdits.append(edit)
+    }
     else {
       labelSession = UUID().uuidString
       typingGroup = nil
@@ -2777,7 +2878,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       defer {
         measuringLabel = false
         destinationLabel = nil
-        if selectedText == nil { typingGroup = nil }
+        if selectedText == nil { typingGroup = nil; discardPreview() }
         labelEdits.removeAll()
         requestingText = false
       }
@@ -2805,6 +2906,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           continue
         }
         guard state.textTarget == id else { return }
+        if let range = current, case .mark(let token) = labelEdits.first {
+          labelEdits.removeFirst()
+          guard markedInput?.token == token else { continue }
+          markedInput?.base = range
+          guard let mark = markedInput else { continue }
+          let preview = try await engine.preview(mark.text, in: range, selected: mark.selected, state: state)
+          guard !closed else { return }
+          if markedInput?.token == token, requestingText {
+            markedPicture = nil
+            if let image = preview.image {
+              guard let pixels = NSImage(data: image.data) else { throw Failure("Invalid marked text preview") }
+              markedPicture = (pixels, CGPoint(x: image.dx, y: image.dy))
+            }
+            markedPreview = preview
+            needsDisplay = true
+            inputContext?.invalidateCharacterCoordinates()
+          }
+          if !labelEdits.isEmpty { continue }
+          finishLabelMeasurement(range, state)
+          return
+        }
         if case .switchTo(let target, let point) = labelEdits.first {
           labelEdits.removeFirst()
           try await submit(["kind": "select", "ids": [target]])
@@ -2991,6 +3113,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if hasMarkedText(), modifiers.isDisjoint(with: [.command, .control]) { return false }
     if !modifiers.isEmpty, moveLabel(event) { return true }
     if modifiers == .command, canReplaceText {
       let key = event.charactersIgnoringModifiers?.lowercased()

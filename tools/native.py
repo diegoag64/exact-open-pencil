@@ -1201,6 +1201,15 @@ def verify_font_notice(product, work):
     assert "font notice after true 0.0 true 0" in result, result
 
 
+def verify_label_marked(product, work):
+    target = work / "marked-label"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs.fig", target / "gold-preview.fig")
+    result = launch(product, target, "marked-label", "wait:8500", "light")
+    assert "native label composition passed" in result, result
+
+
 def verify_label_preview(product, work):
     target = work / "preview-label"
     target.mkdir()
@@ -1334,6 +1343,7 @@ def verify_paint(product, work):
     verify_label_caret(product, work)
     verify_label_clipboard(product, work)
     verify_label_delete(product, work)
+    verify_label_marked(product, work)
     verify_label_preview(product, work)
     verify_label_point(product, work)
     verify_label_double_click(product, work)

@@ -525,6 +525,58 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "marked-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Marked focus") }
+          let automatic = NSRange(location: NSNotFound, length: 0)
+          @MainActor func key(_ code: UInt16) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+          }
+          @MainActor func mark(_ text: String) {
+            setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0), replacementRange: automatic)
+          }
+          @MainActor func crop() throws -> Data {
+            let area = project(CGRect(x: 10, y: 10, width: 250, height: 75))
+            guard let rep = bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Marked crop") }
+            cacheDisplay(in: area, to: rep)
+            guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure("Marked pixels") }
+            return data
+          }
+          key(36)
+          try await settle()
+          let original = try crop()
+          for syllable in ["ㅎ", "하", "한"] {
+            mark(syllable)
+            try await settle()
+            guard hasMarkedText(), markedRange() == NSRange(location: 0, length: 1),
+                  selectedRange() == NSRange(location: 1, length: 0), markedPreview?.selection.text == syllable,
+                  attributedSubstring(forProposedRange: NSRange(location: 0, length: 1), actualRange: nil)?.string == syllable,
+                  !firstRect(forCharacterRange: selectedRange(), actualRange: nil).isEmpty,
+                  selectedText?.text == "AB test", state?.revision == 0, state?.dirty == false,
+                  try crop() != original else { throw Failure("Marked step " + syllable) }
+          }
+          try crop().write(to: folder.appendingPathComponent("composing.png"))
+          key(53)
+          guard !hasMarkedText(), try crop() == original else { throw Failure("Composition cancel") }
+          mark("ㅎ")
+          mark("하")
+          mark("한")
+          insertText("한", replacementRange: automatic)
+          try await settle()
+          guard selectedText?.text == "한", state?.revision == 1, !hasMarkedText(), markedPreview == nil
+            else { throw Failure("Stale preedit after commit") }
+          mark("글")
+          try await settle()
+          unmarkText()
+          try await settle()
+          guard selectedText?.text == "한글", state?.revision == 2 else { throw Failure("Unmark commit") }
+          print("native label composition passed")
+          return
+        }
         if trial == "preview-label" {
           guard let engine, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("Runs") }
           apply(["kind": "select", "ids": [id]])
