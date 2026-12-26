@@ -303,7 +303,7 @@
 
 [Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks page preparation and the stored reply.
 
-[Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo and offline reopening, including saving the text fallback after a failed Undo reply.
+[Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo, bounded image counts on repeated failures, and reopening a saved text fallback with or without a working rasterizer.
 
 [Keep variables on the effects after a shader](../evidence/0205.md#keep-variables-on-the-effects-after-a-shader) checks Figma records and the restored Core graph after two web saves.
 

@@ -21,6 +21,7 @@ import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive } from "./archive.mjs";
 import { createDocumentGraph, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
@@ -773,6 +774,20 @@ function moveShaderFrame(node, shader, bytes, poster) {
   graph.updateNode(node.id, { fills, strokes, effects, pluginData });
 }
 
+function storeTextFallback(node, shader, bytes) {
+  const { image } = shader;
+  const fallback = { ...shader, frame: undefined };
+  if (!privateFrames.has(image) ||
+      [...graph.getAllNodes()].some(other =>
+        layerImageHashes(other).filter(hash => hash === image).length > (other.id === node.id ? 1 : 0))) {
+    moveShaderFrame(node, fallback, bytes);
+    return;
+  }
+  graph.images.set(image, bytes);
+  const pluginData = withShaderPaints(node, [...node.fills, ...node.strokes], [fallback], node.effects);
+  graph.updateNode(node.id, { pluginData });
+}
+
 // Core identifies shader fills and strokes by image key. Give a shared
 // poster's effect its own key so a normal paint is never drawn as a shader.
 function separateEffectPosters(page) {
@@ -947,7 +962,7 @@ async function drawPageFrames(page, rasterizer, changedTextIds = []) {
         // Core kept the old frame. Store the current input under a private
         // key without marking it drawn, so the next attempt can run the shader.
         const bytes = renderShaderEffectInput(renderer, graph, id, stillFramePixels(node));
-        if (bytes) moveShaderFrame(node, chain.shader, bytes);
+        if (bytes) storeTextFallback(node, chain.shader, bytes);
       }
     });
   } finally {

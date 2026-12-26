@@ -22182,13 +22182,44 @@ async function paintLiveWave(browser, engine) {
 
 async function paintLostWave(browser, engine) {
   const savedFixture = engine + "-lost-wave-saved";
+  function installRasterizer(failFirstUndo) {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.waveReplies = 0;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", async event => {
+          const input = event.data?.procedural?.input;
+          if (!input) return;
+          event.stopImmediatePropagation();
+          const port = event.ports[0];
+          window.waveReplies++;
+          if (window.dropWaveReplies || (failFirstUndo && window.waveReplies === 3)) port.postMessage(null);
+          else {
+            const bitmap = await createImageBitmap(new Blob([input]));
+            const surface = document.createElement("canvas");
+            surface.width = bitmap.width;
+            surface.height = bitmap.height;
+            const ctx = surface.getContext("2d");
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            ctx.globalCompositeOperation = "source-in";
+            ctx.fillStyle = "#004400";
+            ctx.fillRect(0, 0, surface.width, surface.height);
+            port.postMessage(Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
+          }
+          port.close();
+        });
+      }
+    };
+  }
   async function frame(tab) {
     return tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph(), children = graph.getChildren(graph.getPages()[0].id);
       const node = children.find(node => node.type === "TEXT");
       const shader = self.testShaderOfEffect(node, node.effects[0]);
       const shared = children.find(node => node.name === "Shared frame")?.fills[0].imageHash;
-      return { text: node.text, preset: shader.preset, image: shader.image,
+      return { text: node.text, preset: shader.preset, image: shader.image, frame: shader.frame, imageCount: graph.images.size,
         bytes: [...graph.images.get(shader.image)], shared: shared && [...graph.images.get(shared)] };
     });
   }
@@ -22232,8 +22263,23 @@ async function paintLostWave(browser, engine) {
     assert.ok(ink > editedInk + 100, engine + " Undo is missing restored glyphs");
     assert.notEqual(fallback.image, edited.image);
     assert.deepEqual(fallback.shared, edited.bytes);
+    await tab.evaluate(() => { window.dropWaveReplies = true; });
+    await tab.getByTestId("redo").click();
+    await idle(3);
+    const narrowFallback = await frame(tab);
+    assert.equal(narrowFallback.text, "I");
+    assert.notDeepEqual(narrowFallback.bytes, fallback.bytes);
+    await tab.getByTestId("undo").click();
+    await idle(4);
+    const repeated = await frame(tab);
+    assert.equal(repeated.text, "MMMM");
+    assert.deepEqual(repeated.bytes, fallback.bytes);
+    assert.deepEqual(repeated.shared, edited.bytes);
+    assert.equal(narrowFallback.imageCount, fallback.imageCount);
+    assert.equal(repeated.imageCount, fallback.imageCount, engine + " repeated failures added obsolete images");
+    console.log(engine, "lost wave image count after repeated failures", repeated.imageCount);
     await tab.getByTestId("save").click();
-    await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor();
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     await (await pending).saveAs(capture + "/overlap-" + savedFixture + ".fig");
@@ -22241,53 +22287,35 @@ async function paintLostWave(browser, engine) {
       const reopened = await frame(reopenedTab);
       assert.equal(reopened.text, "MMMM");
       assert.deepEqual(reopened.preset, fallback.preset);
+      assert.equal(reopened.frame, undefined);
       assert.deepEqual(reopened.bytes, fallback.bytes);
       assert.deepEqual(reopened.shared, edited.bytes);
       assert.ok(await rightInk(reopenedCanvas) > editedInk + 100);
       console.log(engine, "reopened lost wave with current text and shared frame intact");
     }, { disableGPU: true });
+    await withPaintFixture(browser, engine, savedFixture, async (_, reopenedTab) => {
+      assert.equal(await reopenedTab.evaluate(() => window.waveReplies), 1, engine + " saved fallback skipped Wave redraw");
+      const reopened = await frame(reopenedTab);
+      assert.equal(reopened.text, "MMMM");
+      assert.ok(reopened.frame);
+      assert.deepEqual(reopened.bytes, original.bytes);
+      assert.deepEqual(reopened.shared, edited.bytes);
+      console.log(engine, "reopened lost wave with working rasterizer and redrew Wave");
+    }, { install: installRasterizer, installArg: false });
+    await tab.evaluate(() => { window.dropWaveReplies = false; });
     await tab.getByTestId("redo").click();
-    await idle(3);
+    await idle(5);
     assert.deepEqual((await frame(tab)).bytes, edited.bytes);
     assert.equal((await frame(tab)).text, "I");
     await tab.getByTestId("undo").click();
-    await idle(4);
+    await idle(6);
     const recovered = await frame(tab);
     assert.equal(recovered.text, "MMMM");
     assert.deepEqual(recovered.bytes, original.bytes);
     assert.deepEqual(recovered.shared, edited.bytes);
-    assert.equal(await tab.evaluate(() => window.waveReplies), 5);
+    assert.equal(await tab.evaluate(() => window.waveReplies), 7);
     console.log(engine, "lost wave recovered after Redo and Undo");
-  }, { persistent: true, install: () => {
-    Object.defineProperty(navigator, "gpu", { value: {} });
-    window.waveReplies = 0;
-    window.Worker = class extends Worker {
-      constructor(...args) {
-        super(...args);
-        this.addEventListener("message", async event => {
-          const input = event.data?.procedural?.input;
-          if (!input) return;
-          event.stopImmediatePropagation();
-          const port = event.ports[0];
-          if (++window.waveReplies === 3) port.postMessage(null);
-          else {
-            const bitmap = await createImageBitmap(new Blob([input]));
-            const surface = document.createElement("canvas");
-            surface.width = bitmap.width;
-            surface.height = bitmap.height;
-            const ctx = surface.getContext("2d");
-            ctx.drawImage(bitmap, 0, 0);
-            bitmap.close();
-            ctx.globalCompositeOperation = "source-in";
-            ctx.fillStyle = "#004400";
-            ctx.fillRect(0, 0, surface.width, surface.height);
-            port.postMessage(Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
-          }
-          port.close();
-        });
-      }
-    };
-  } });
+  }, { persistent: true, install: installRasterizer, installArg: true });
 }
 
 async function paintPendingWave(browser, engine) {
