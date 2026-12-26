@@ -599,6 +599,21 @@ export const featureLabels = {
   "zh-CN": ["标准连字", "上下文替代字形", "字距调整"],
 };
 
+export const fontFamilyLabels = {
+  "en": "Font family",
+  "ar": "عائلة الخط",
+  "de": "Schriftfamilie",
+  "es": "Familia tipográfica",
+  "fr": "Famille de police",
+  "it": "Famiglia di caratteri",
+  "ja": "フォントファミリー",
+  "ko": "글꼴 패밀리",
+  "pl": "Rodzina czcionek",
+  "pt-BR": "Família da fonte",
+  "ru": "Гарнитура шрифта",
+  "zh-CN": "字体"
+};
+
 export const fontWeightLabels = {
   "en": "Font weight",
   "ar": "سماكة الخط",

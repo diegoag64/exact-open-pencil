@@ -548,11 +548,15 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
 }
 
 // The fonts a drawn page lacks, and what draws in their place.
-let fontIssues = [], fontsKey;
+let fontIssues = [], fontFamilies = [], fontsKey;
 function missingFonts({ page, revision }) {
   const key = [page, revision, fontManager.generation()].join(" ");
   if (fontsKey !== key) {
-    fontIssues = documentFontStatus(graph, page).issues;
+    const { issues, faces } = documentFontStatus(graph, page);
+    fontIssues = issues;
+    // Reuse the page scan without requesting local access or a provider catalog.
+    fontFamilies = [...new Set(["Inter", "Noto Naskh Arabic",
+      ...faces.filter(face => face.status === "available").map(face => face.family)])];
     fontsKey = key;
   }
   return fontIssues.map(({ family, name, status, substituteFamily, reason, nodeIds }) =>
@@ -640,6 +644,7 @@ async function projection(index = chapter, prepared) {
   const framed = container(graph.getChildren(state.page)[0]);
   chapter = index;
   state.fontIssues = chapters ? [] : missingFonts(state);
+  if (!chapters && state.textTarget) state.fontFamilies = fontFamilies;
   return { ...state, tour: !!chapters, framed: !!chapters || framed, images, clearedImages,
     pageColor: getPageColor(graph.getNode(state.page)), colorSpace: graph.documentColorSpace,
     pageName: state.pageName ?? graph.getNode(state.page).name, nodes: graph.nodes.size };

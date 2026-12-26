@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -904,6 +904,7 @@ class Workspace {
             </button>
           </div>
           <div class="font-face fields" hidden>
+            <label class="font-family"><span></span><select data-property="fontFamily"></select></label>
             <label><span></span><select data-property="fontFace"></select></label>
             <label class="font-size"><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="fontSize"></label>
           </div>
@@ -1146,7 +1147,8 @@ class Workspace {
     this.textLengths = this.find(".text-lengths");
     this.heightMode = this.textLengths.querySelector("select");
     this.textLengthInputs = [...this.textLengths.querySelectorAll("input")];
-    this.fontFace = this.find(".font-face select");
+    this.fontFamily = this.find(".font-family select");
+    this.fontFace = this.find('[data-property="fontFace"]');
     this.fontSize = this.find(".font-size input");
     this.truncation = this.find(".truncation");
     this.paragraphLengths = this.find(".paragraph-lengths");
@@ -1220,7 +1222,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, this.fontFace, this.heightMode, this.maxLines, this.fontSize, ...this.textLengthInputs, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, this.moreFeatures, ...this.figureMenus, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, this.fontFamily, this.fontFace, this.heightMode, this.maxLines, this.fontSize, ...this.textLengthInputs, ...this.spacingInputs, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, ...this.featureButtons, this.moreFeatures, ...this.figureMenus, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     const bindControl = control => {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1263,7 +1265,7 @@ class Workspace {
       // Another relative entry can start before the worker replies.
       if (toggle === "fontAxis" || toggle === "decorationColor" || toggle === "maxLines" || toggle === "fontSize" || [...this.textLengthInputs, ...this.spacingInputs].some(field => field.dataset.property === toggle) || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
-    for (const menu of [...this.boxMenus, this.fontFace, this.heightMode, ...this.figureMenus]) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
+    for (const menu of [...this.boxMenus, this.fontFamily, this.fontFace, this.heightMode, ...this.figureMenus]) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
     this.hangingList.onclick = () => {
       const on = this.hangingList.getAttribute("aria-pressed") !== "true";
       applyStyle("hangingList", on);
@@ -3113,6 +3115,7 @@ class Workspace {
     this.textLengthInputs.forEach((field, i) => {
       field.previousElementSibling.textContent = textLengthLabels[code][i];
     });
+    this.fontFamily.previousElementSibling.textContent = fontFamilyLabels[code];
     this.fontFace.previousElementSibling.textContent = fontWeightLabels[code];
     this.fontSize.previousElementSibling.textContent = sizeLabels[code];
     this.maxLines.previousElementSibling.textContent = lineLimit;
@@ -4378,14 +4381,20 @@ class Workspace {
       const last = this.pendingEdits.findLast(edit => matches(edit.format))?.format;
       return last ? last.input : matches(this.activeFormat) ? this.activeFormat.input : undefined;
     };
-    const faces = style.faceNames ?? [];
-    const faceSignature = JSON.stringify(faces);
-    if (this.fontFace.dataset.faces !== faceSignature) {
-      this.fontFace.replaceChildren(...faces.map(name => new Option(name, name)));
-      this.fontFace.dataset.faces = faceSignature;
+    const family = pending("fontFamily") ?? style.fontFamily;
+    const families = [...new Set([...(state.fontFamilies ?? []), family].filter(Boolean))];
+    for (const [menu, names, value] of [
+      [this.fontFamily, families, family],
+      [this.fontFace, style.faceNames ?? [], pending("fontFace") ?? style.faceName],
+    ]) {
+      const signature = JSON.stringify(names);
+      if (menu.dataset.faces !== signature) {
+        menu.replaceChildren(...names.map(name => new Option(name, name)));
+        menu.dataset.faces = signature;
+      }
+      menu.value = value;
+      menu.title = menu.value;
     }
-    this.fontFace.value = pending("fontFace") ?? style.faceName;
-    this.fontFace.title = this.fontFace.value;
     const axes = style.fontAxes ?? [];
     this.axisGroup.hidden = !axes.length;
     const signature = JSON.stringify(axes.map(({ tag, min, max }) => [tag, min, max]));
