@@ -2168,6 +2168,27 @@ extension Board {
           try await check(85, "TITLE", 3)
           guard state?.paragraphIndent == 0 else { throw Failure("Undo indent") }
           print("native paragraph spacing passed")
+          guard !featureMenu.isHidden, featureMenu.isEnabled, featureMenu.numberOfItems == 4,
+                featureMenu.item(at: 0)?.image != nil, !featureMenu.frame.intersects(strike.frame),
+                !featureMenu.frame.intersects(listButtons[4].frame),
+                let kern = featureMenu.item(at: 3), kern.state == .on,
+                let liga = featureMenu.item(at: 1), liga.state == .on else { throw Failure("Feature menu") }
+          featureMenu.menu?.performActionForItem(at: 3)
+          try await check(86, "TITLE", 3)
+          guard state?.commonFeatures?["KERN"] == false, kern.state == .off else { throw Failure("Kerning") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(86, 2, "TITLE")
+          featureMenu.menu?.performActionForItem(at: 1)
+          try await checkRange(87, 2, "TITLE")
+          guard selectedText?.caseStyle?.commonFeatures["LIGA"] == false, liga.state == .off,
+                state?.commonFeatures?["LIGA"] == true else { throw Failure("Range ligatures") }
+          clearSelectedText()
+          history("undo")
+          try await check(88, "TITLE", 3)
+          guard liga.state == .on, kern.state == .off else { throw Failure("Undo ligatures") }
+          print("native common features passed")
           return
         }
         if trial == "small-caps-menu" {

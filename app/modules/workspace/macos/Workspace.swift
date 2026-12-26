@@ -201,6 +201,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("decorationLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorations(labels)
     }
+    if let labels = module.forProperty("featureLabels")?.forProperty(code)?.toArray() as? [String],
+       let title = module.forProperty("openTypeLabels")?.forProperty(code)?.toString() {
+      board.configureFeatures(title, labels)
+    }
     if let labels = module.forProperty("spacingLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureSpacing(labels)
     }

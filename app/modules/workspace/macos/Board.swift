@@ -610,6 +610,30 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     applyTypography(boxKeys[i], .choice(boxChoices[i][choice]), id: id)
   }
   private let alignValues = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED", "TOP", "CENTER", "BOTTOM"]
+  private let featureMenu = CaseMenu(frame: .zero, pullsDown: true)
+  private let featureTags = ["LIGA", "CALT", "KERN"]
+  func configureFeatures(_ title: String, _ labels: [String]) {
+    guard labels.count == featureTags.count else { return }
+    featureMenu.setAccessibilityLabel(title)
+    featureMenu.toolTip = title
+    featureMenu.removeAllItems()
+    featureMenu.addItem(withTitle: "")
+    featureMenu.item(at: 0)?.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: title)
+    for (i, label) in labels.enumerated() {
+      let item = NSMenuItem(title: label, action: #selector(changeFeature(_:)), keyEquivalent: "")
+      item.target = self
+      item.tag = i
+      featureMenu.menu?.addItem(item)
+    }
+    inspectTypography()
+  }
+  @objc private func changeFeature(_ item: NSMenuItem) {
+    guard featureTags.indices.contains(item.tag), !featureMenu.isHidden, featureMenu.isEnabled,
+          !closed, !busy || editingInspector, start == nil, !measuringLabel, markedInput == nil,
+          let id = state?.textTarget else { inspectTypography(); return }
+    item.state = item.state == .on ? .off : .on
+    applyTypography(featureTags[item.tag], .flag(item.state == .on), id: id)
+  }
   private let listTypes = ["NONE", "UNORDERED", "ORDERED", "CHECKLIST"]
   private let listButtons = (0..<5).map { _ in DecorationButton() }
   func configureLists(_ labels: [String]) {
@@ -1247,7 +1271,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let value = i < 4 ? state?.textAlignHorizontal : state?.textAlignVertical
       button.state = value == alignValues[i] ? .on : .off
     }
-    // A nil range style means mixed paragraphs, even on a uniform layer.
+    featureMenu.keepsSelection = caseMenu.keepsSelection
+    featureMenu.isEnabled = caseMenu.isEnabled && !measuringLabel
+    if let features = style?.commonFeatures ?? state?.commonFeatures, featureMenu.numberOfItems == featureTags.count + 1 {
+      for (i, tag) in featureTags.enumerated() {
+        featureMenu.item(at: i + 1)?.state = features[tag] == true ? .on : .off
+      }
+    }
+    // A mixed selection can have no common list style.
     let listType = style == nil ? state?.listType : style?.listType
     for (i, button) in listButtons.enumerated() {
       button.keepsSelection = caseMenu.keepsSelection
@@ -1808,6 +1839,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.action = #selector(changeAlignment(_:))
       addSubview(button)
     }
+    addSubview(featureMenu)
     let listSymbols = ["minus", "list.bullet", "list.number", "checklist", "decrease.indent"]
     for (i, button) in listButtons.enumerated() {
       button.setButtonType(.pushOnPushOff)
@@ -2009,7 +2041,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     faceButtons[0].nextKeyView = faceButtons[1]
     faceButtons[1].nextKeyView = decorationButtons[0]
     decorationButtons[0].nextKeyView = decorationButtons[1]
-    decorationButtons[1].nextKeyView = listButtons[0]
+    decorationButtons[1].nextKeyView = featureMenu
+    featureMenu.nextKeyView = listButtons[0]
     for (i, button) in listButtons.enumerated() {
       button.nextKeyView = i + 1 < listButtons.count ? listButtons[i + 1] : lengthFields[spacingFields.lowerBound]
     }
@@ -2334,6 +2367,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for button in alignButtons + listButtons { button.isHidden = !showCase }
     for i in spacingFields { lengthFields[i].isHidden = !showCase }
     for icon in spacingIcons { icon.isHidden = !showCase }
+    featureMenu.isHidden = !showCase
     caseLabel.isHidden = !showCase
     caseMenu.isHidden = !showCase
     for button in faceButtons + decorationButtons { button.isHidden = !showCase }
@@ -2413,9 +2447,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                     width: limit.isHidden ? 176 : 121, height: 26)
       limit.frame = CGRect(x: left + (mirrored ? 0 : 122), y: 180 + shift, width: 50, height: 22)
       for (i, button) in (faceButtons + decorationButtons).enumerated() {
-        let x = title.alignment == .right ? left + 140 - CGFloat(i) * 36 : left + CGFloat(i) * 36
-        button.frame = CGRect(x: x, y: 208 + shift, width: 32, height: 28)
+        let x = left + (mirrored ? 144 - CGFloat(i) * 31 : CGFloat(i) * 31)
+        button.frame = CGRect(x: x, y: 208 + shift, width: 28, height: 28)
       }
+      featureMenu.frame = CGRect(x: left + (mirrored ? -3 : 124), y: 209 + shift, width: 51, height: 26)
       for (i, button) in listButtons.enumerated() {
         let x = left + CGFloat((mirrored ? 4 - i : i) * 35)
         button.frame = CGRect(x: x, y: 238 + shift, width: 32, height: 24)
