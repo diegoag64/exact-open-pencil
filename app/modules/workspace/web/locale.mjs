@@ -524,6 +524,21 @@ export const decorationLabels = {
   "zh-CN": ["下划线", "删除线"],
 };
 
+export const listLabels = {
+  "en": ["List style", "No list", "Bulleted list", "Numbered list", "Checklist", "Hanging lists"],
+  "ar": ["نمط القائمة", "بلا قائمة", "قائمة نقطية", "قائمة مرقّمة", "قائمة مهام", "قوائم معلّقة"],
+  "de": ["Listenstil", "Keine Liste", "Aufzählung", "Nummerierte Liste", "Checkliste", "Hängende Listen"],
+  "es": ["Estilo de lista", "Sin lista", "Lista con viñetas", "Lista numerada", "Lista de verificación", "Listas colgantes"],
+  "fr": ["Style de liste", "Aucune liste", "Liste à puces", "Liste numérotée", "Liste de cases à cocher", "Listes en retrait négatif"],
+  "it": ["Stile elenco", "Nessun elenco", "Elenco puntato", "Elenco numerato", "Elenco di controllo", "Elenchi sporgenti"],
+  "ja": ["リストスタイル", "リストなし", "箇条書きリスト", "番号付きリスト", "チェックリスト", "ぶら下げリスト"],
+  "ko": ["목록 스타일", "목록 없음", "글머리 기호 목록", "번호 매기기 목록", "체크리스트", "내어쓰기 목록"],
+  "pl": ["Styl listy", "Bez listy", "Lista punktowana", "Lista numerowana", "Lista kontrolna", "Wiszące listy"],
+  "pt-BR": ["Estilo da lista", "Sem lista", "Lista com marcadores", "Lista numerada", "Lista de verificação", "Listas suspensas"],
+  "ru": ["Стиль списка", "Без списка", "Маркированный список", "Нумерованный список", "Чек-лист", "Висячие списки"],
+  "zh-CN": ["列表样式", "无列表", "项目符号列表", "编号列表", "核对清单", "悬挂列表"],
+};
+
 export const truncationLabels = {
   "en": ["Truncation", "Disabled", "Ending ellipsis", "Maximum lines"],
   "ar": ["الاقتطاع", "معطّل", "علامة حذف في النهاية", "الحد الأقصى للأسطر"],

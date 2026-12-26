@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, listLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -911,9 +911,12 @@ class Workspace {
             <label><span></span><select data-property="textTruncation"></select></label>
             <label><span></span><input type="text" dir="ltr" autocomplete="off" spellcheck="false" data-property="maxLines"></label>
           </div>
-          <div class="text-alignment" hidden>
+          <div class="text-alignment text-buttons" hidden>
             <div role="group" data-property="textAlignHorizontal"></div>
             <div role="group" data-property="textAlignVertical"></div>
+          </div>
+          <div class="text-lists text-buttons" hidden>
+            <div role="group" data-property="listType"></div>
           </div>
           <label class="text-case" hidden><span></span><select data-property="text-case"></select></label>
           <div class="decorations" hidden>
@@ -1115,7 +1118,7 @@ class Workspace {
     this.boxMenus = [...this.boxOptions.querySelectorAll("select"), this.truncation.querySelector("select")];
     this.alignment = this.find(".text-alignment");
     const [horizontal, vertical] = this.alignment.children;
-    const alignButton = (group, value, path) => {
+    const styleButton = (group, value, path) => {
       const button = document.createElement("button");
       button.type = "button";
       button.value = value;
@@ -1125,14 +1128,23 @@ class Workspace {
       return button;
     };
     this.alignButtons = [
-      alignButton(horizontal, "LEFT", "M1 2h14M1 6h9M1 10h14M1 14h9"),
-      alignButton(horizontal, "CENTER", "M1 2h14M4 6h8M1 10h14M4 14h8"),
-      alignButton(horizontal, "RIGHT", "M1 2h14M6 6h9M1 10h14M6 14h9"),
-      alignButton(horizontal, "JUSTIFIED", "M1 2h14M1 6h14M1 10h14M1 14h14"),
-      alignButton(vertical, "TOP", "M1 2h14M8 15V5M4 9l4-4 4 4"),
-      alignButton(vertical, "CENTER", "M1 8h14M8 0v5M5 2l3 3 3-3M8 16v-5M5 14l3-3 3 3"),
-      alignButton(vertical, "BOTTOM", "M1 14h14M8 1v10M4 7l4 4 4-4"),
+      styleButton(horizontal, "LEFT", "M1 2h14M1 6h9M1 10h14M1 14h9"),
+      styleButton(horizontal, "CENTER", "M1 2h14M4 6h8M1 10h14M4 14h8"),
+      styleButton(horizontal, "RIGHT", "M1 2h14M6 6h9M1 10h14M6 14h9"),
+      styleButton(horizontal, "JUSTIFIED", "M1 2h14M1 6h14M1 10h14M1 14h14"),
+      styleButton(vertical, "TOP", "M1 2h14M8 15V5M4 9l4-4 4 4"),
+      styleButton(vertical, "CENTER", "M1 8h14M8 0v5M5 2l3 3 3-3M8 16v-5M5 14l3-3 3 3"),
+      styleButton(vertical, "BOTTOM", "M1 14h14M8 1v10M4 7l4 4 4-4"),
     ];
+    this.lists = this.find(".text-lists");
+    const group = this.lists.firstElementChild;
+    this.listButtons = [
+      styleButton(group, "NONE", "M2 8h12"),
+      styleButton(group, "UNORDERED", "M1 3h2m2 0h10M1 8h2m2 0h10M1 13h2m2 0h10"),
+      styleButton(group, "ORDERED", "M1 3l2-1v5M1 10q3-2 3 0l-3 4h4M6 4h9M6 12h9"),
+      styleButton(group, "CHECKLIST", "M1 4l2 2 3-4M7 4h8M1 10h4v4H1zM7 12h8"),
+    ];
+    this.hangingList = styleButton(this.lists, "hangingList", "M1 2h14M1 14h14M5 5L2 8l3 3M7 6h8M7 10h8");
     this.caseGroup = this.find(".text-case");
     this.caseSelect = this.caseGroup.querySelector("select");
     this.decorations = this.find(".decorations");
@@ -1162,7 +1174,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [...this.boxMenus, this.maxLines, ...this.alignButtons, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [...this.boxMenus, this.maxLines, ...this.alignButtons, ...this.listButtons, this.hangingList, this.caseSelect, ...this.faceButtons, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1205,7 +1217,12 @@ class Workspace {
       if (toggle === "decorationColor" || toggle === "maxLines" || this.lengthModes.some(mode => mode.dataset.property === toggle)) this.inspectTypography();
     };
     for (const menu of this.boxMenus) menu.onchange = () => applyStyle(menu.dataset.property, menu.value);
-    for (const button of this.alignButtons)
+    this.hangingList.onclick = () => {
+      const on = this.hangingList.getAttribute("aria-pressed") !== "true";
+      applyStyle("hangingList", on);
+      if (this.editing) this.hangingList.setAttribute("aria-pressed", String(on));
+    };
+    for (const button of [...this.alignButtons, ...this.listButtons])
       button.onclick = () => applyStyle(button.parentElement.dataset.property, button.value);
     this.caseSelect.onchange = () => this.caseSelect.selectedOptions[0]?.disabled
       ? this.inspectTypography() : applyStyle("case", this.caseSelect.value);
@@ -2101,7 +2118,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
-    this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
+    this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2691,7 +2708,7 @@ class Workspace {
     // Horizontal arrows can arrive as soon as the menu restores focus,
     // while the worker is still measuring the previous layout.
     if (toggle === "textDirection") label.pendingDirection = input;
-    if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
+    if (toggle === "numbers" || toggle === "bullets" || toggle === "listType") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
     label.formats = [action];
@@ -2976,6 +2993,12 @@ class Workspace {
     this.alignment.children[1].setAttribute("aria-label", yTitle);
     this.alignButtons.forEach((button, i) => {
       button.title = [left, center, right, xTitle, top, middle, bottom][i];
+      button.setAttribute("aria-label", button.title);
+    });
+    const [listTitle, ...listNames] = listLabels[code];
+    this.lists.firstElementChild.setAttribute("aria-label", listTitle);
+    [...this.listButtons, this.hangingList].forEach((button, i) => {
+      button.title = listNames[i];
       button.setAttribute("aria-label", button.title);
     });
     const [caseTitle, ...caseNames] = textCaseLabels[code];
@@ -4201,7 +4224,7 @@ class Workspace {
     const state = this.state;
     const label = this.textSelection;
     const style = label?.caseStyle ?? state;
-    this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
+    this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = !state?.textTarget || !!label?.linking;
     const disabled = (this.busy && !this.editing) || this.caseGroup.hidden || !!label &&
       (!this.canFormatLabel(label) || !!label.preedit || !!label.point);
     for (const control of this.typography)
@@ -4269,7 +4292,8 @@ class Workspace {
     this.maxLines.parentElement.hidden = this.boxMenus[2].value !== "ENDING";
     this.maxLines.lengthValue = pending("maxLines") ?? style.maxLines;
     if (this.styleDraft?.field !== this.maxLines) this.maxLines.value = String(this.maxLines.lengthValue ?? 1);
-    for (const button of this.alignButtons) {
+    this.hangingList.setAttribute("aria-pressed", String(pending("hangingList") ?? style.hangingList));
+    for (const button of [...this.alignButtons, ...this.listButtons]) {
       const key = button.parentElement.dataset.property;
       button.setAttribute("aria-pressed", String((pending(key) ?? style[key]) === button.value));
     }

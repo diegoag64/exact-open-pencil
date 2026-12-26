@@ -200,11 +200,11 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-box-options {margin-top:12px}
 .text-box-options label {min-width:0}
 .text-box-options select {display:block;margin-top:4px;color:var(--surface);text-overflow:ellipsis}
-.text-alignment {display:flex;gap:8px;margin-top:12px;direction:ltr}
-.text-alignment div {display:flex;flex:4;min-width:0}
-.text-alignment div+div {flex:3}
-.text-alignment button {display:grid;place-items:center;flex:1;min-width:0;padding:0;height:28px}
-.text-alignment button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
+.text-buttons {display:flex;gap:8px;margin-top:12px;direction:ltr}
+.text-buttons div {display:flex;flex:4;min-width:0}
+.text-buttons div+div {flex:3}
+.text-buttons button {display:grid;place-items:center;flex:1;min-width:0;padding:0;height:28px}
+.text-buttons button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 .text-case {display:block;margin-top:12px}
 .text-case select {display:block;margin-top:4px;color:var(--surface)}
 .text-link {display:flex;align-items:end;gap:6px;margin-top:12px}

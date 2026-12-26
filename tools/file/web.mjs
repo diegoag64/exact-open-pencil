@@ -19215,6 +19215,46 @@ async function labelUnderline(browser, engine) {
   }, { persistent: true });
 }
 
+async function labelLists(browser, engine) {
+  await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 98, y: f + 30 };
+    });
+    const choices = tab.getByRole("group", { name: "List style", exact: true });
+    const button = name => tab.getByRole("button", { name, exact: true });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const input = tab.locator("textarea.label-input:focus");
+    await canvas.click({ position });
+    await choices.waitFor();
+    assert.equal(await choices.locator('[aria-pressed="true"]').count(), 0);
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    await tab.keyboard.press("ArrowRight");
+    await choices.locator('[value="NONE"][aria-pressed="true"]').waitFor();
+    await button("Bulleted list").click();
+    await tab.keyboard.press("Tab");
+    await ready(2);
+    assert.equal(await input.evaluate(el => el.selectionStart), 14);
+    assert.equal(await button("Bulleted list").getAttribute("aria-pressed"), "true");
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await button("Numbered list").click();
+    await ready(3);
+    await button("Hanging lists").click();
+    await ready(4);
+    for (const name of ["Numbered list", "Hanging lists"])
+      assert.equal(await button(name).getAttribute("aria-pressed"), "true");
+    await tab.screenshot({ path: capture + "/" + engine + "-lists.png" });
+    await button("Checklist").click();
+    await ready(5);
+    await tab.getByTestId("undo").click();
+    await ready(6);
+    assert.equal(await button("Numbered list").getAttribute("aria-pressed"), "true");
+    console.log(engine, "mixed lists, caret, immediate Tab, layer numbering, hanging markers and Undo");
+  });
+}
+
 async function labelTruncation(browser, engine) {
   await withPaintFixture(browser, engine, "truncated", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21902,6 +21942,7 @@ async function paintOverlap(browser, engine) {
   await labelLengthFocus(browser, engine);
   await labelLengthScrub(browser, engine);
   await labelLengthPreview(browser, engine);
+  await labelLists(browser, engine);
   await labelTruncation(browser, engine);
   await labelFaceButtons(browser, engine);
   await labelBoxOptions(browser, engine);
