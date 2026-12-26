@@ -293,11 +293,13 @@ for (const name of ["opacity-scale", "chromium-opacity-scale-1", "chromium-opaci
 }
 
 // The extra shaping features belong only to the ink measurement.
-for (const name of ["small-caps", "chromium-small-caps", "webkit-small-caps"]) {
+for (const name of ["small-caps", "chromium-small-caps", "webkit-small-caps",
+  "chromium-edited-small-caps", "webkit-edited-small-caps"]) {
+  const edited = name.includes("-edited-");
   const graph = await parseFigFile(await Bun.file(process.env.CAPTURE + "/overlap-" + name + ".fig").arrayBuffer());
   const labels = graph.getChildren(graph.getPages()[0].id).filter(n => n.type === "TEXT");
   assert.deepEqual(labels.map(n => [n.text, n.textCase]), [
-    ["abc", "ORIGINAL"], ["abc", "SMALL_CAPS"], ["ABC", "SMALL_CAPS"], ["ABC", "SMALL_CAPS_FORCED"], ["abc", "ORIGINAL"],
+    ["abc", "ORIGINAL"], [edited ? "abcabc" : "abc", "SMALL_CAPS"], ["ABC", "SMALL_CAPS"], ["ABC", "SMALL_CAPS_FORCED"], ["abc", "ORIGINAL"],
   ]);
   assert.deepEqual(labels.flatMap(n => n.styleRuns.map(r => [n.y, r.start, r.length, r.style.textCase])), [[480, 0, 1, "SMALL_CAPS"]]);
   for (const label of labels) {

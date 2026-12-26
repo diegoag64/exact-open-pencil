@@ -17843,6 +17843,54 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+async function editSmallCaps(canvas, tab, engine) {
+  const position = await canvas.evaluate(c => {
+    const { e, f } = c.getContext("2d").getTransform();
+    return { x: e + 180, y: f + 170 };
+  });
+  const input = tab.locator("textarea.label-input:focus");
+  const state = () => tab.workers()[0].evaluate(() => {
+    const g = self.viewportTestGraph(), n = g.getChildren(g.getPages()[0].id)[1];
+    return [n.text, n.textCase];
+  });
+  // Only the longer draft reaches the fourth glyph. Sample inside its
+  // stem, away from the caret, box edges and selection outlines.
+  const ink = c => {
+    const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+    const data = ctx.getImageData(e + 160 + 180, f + 120, 1, 120).data;
+    let rows = 0;
+    for (let i = 0; i < data.length; i += 4)
+      if (data[i + 3] > 127 && Math.max(data[i], data[i + 1], data[i + 2]) < 32) rows++;
+    return rows;
+  };
+  const check = async (revision, dirty, text, rows) => {
+    await tab.locator(`[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    assert.deepEqual(await state(), [text, "SMALL_CAPS"]);
+    assert.equal(await canvas.evaluate(ink), rows);
+  };
+  await canvas.dblclick({ position });
+  await input.waitFor();
+  await tab.keyboard.insertText("abcabc");
+  assert.equal(await input.inputValue(), "abcabc");
+  await tab.waitForFunction(c => {
+    const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+    return ctx.getImageData(e + 340, f + 170, 1, 1).data[3] > 127;
+  }, await canvas.elementHandle());
+  await check(0, false, "abc", 60);
+  await tab.keyboard.press("Escape");
+  await check(1, true, "abcabc", 60);
+  await tab.getByTestId("undo").click();
+  await check(2, false, "abc", 0);
+  await tab.getByTestId("redo").click();
+  await check(3, true, "abcabc", 60);
+  await tab.getByTestId("save").click();
+  await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
+  const pending = tab.waitForEvent("download");
+  await tab.getByRole("link", { name: "Download FIG" }).click();
+  await (await pending).saveAs(capture + "/overlap-" + engine + "-edited-small-caps.fig");
+  console.log(engine, "small caps draft, commit, undo, redo and save");
+}
+
 async function paintSmallCaps(browser, engine) {
   const font = await readFile(source + "/tests/fixtures/fonts/SmallCapsTest.ttf");
   const install = encoded => {
@@ -17878,6 +17926,7 @@ async function paintSmallCaps(browser, engine) {
       console.log(engine, name, "small caps ink", heights);
       assert.deepEqual(heights, [50, 60, 70, 60, 60, 50]);
       if (name === "small-caps") await savePaintCopy(tab, engine + "-small-caps");
+      else await editSmallCaps(canvas, tab, engine);
     }, { persistent: true, install, installArg: font.toString("base64") });
   }
 }
