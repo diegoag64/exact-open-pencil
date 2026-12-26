@@ -1,4 +1,4 @@
-const queues = new WeakMap();
+const providerState = new WeakMap();
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const encode = value => encoder.encode(JSON.stringify(value));
@@ -62,8 +62,9 @@ export function memoryStorage() {
 
 export function localStorage(provider, { validate } = {}) {
   if (typeof validate !== "function") throw new StorageError("missing-validator");
-  if (!queues.has(provider)) queues.set(provider, new Map());
-  const pending = queues.get(provider), workspaces = new Map();
+  if (!providerState.has(provider))
+    providerState.set(provider, { pending: new Map(), workspaces: new Map() });
+  const { pending, workspaces } = providerState.get(provider);
   const destination = (id, run) => enqueue(pending, key("destination", id), run);
   const drafts = (id, run) => enqueue(pending, key("draft", id), run);
 

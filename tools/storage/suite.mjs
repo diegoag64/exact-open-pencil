@@ -288,6 +288,21 @@ sessionTest("destination queue is FIFO across workspaces and independent across 
   checkBytes(await backing.read("original"), newer);
 });
 
+sessionTest("reopening through another controller prevents an obsolete draft write", async open => {
+  const provider = memoryStorage();
+  await seed(provider);
+  const first = await storageFor(provider).open("workspace", "original");
+  const obsolete = editedSession(open);
+  await first.persistDraft(obsolete.session, obsolete.capture);
+  const reopened = await storageFor(provider).open("workspace", "original");
+  checkBytes(reopened.draft, edit);
+  const current = editedSession(open);
+  current.move(32);
+  await reopened.persistDraft(current.session, current.capture);
+  await assert.rejects(first.persistDraft(obsolete.session, obsolete.capture), { code: "stale-workspace" });
+  checkBytes(await provider.get(record("draft", "workspace")), newer);
+});
+
 sessionTest("external modification during validation refuses overwrite and keeps the draft", async open => {
   const backing = memoryStorage();
   await seed(backing);
