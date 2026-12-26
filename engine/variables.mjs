@@ -11,11 +11,14 @@ import * as v from "valibot";
 
 const channels = ["r", "g", "b", "a"];
 const number = value => typeof value === "number" && Number.isFinite(value) && Number.isFinite(Math.fround(value));
+// The FIG writer refuses a null character and would not keep a lone surrogate.
+const text = value => value.isWellFormed() && !value.includes("\0");
+const storable = node => typeof node === "string" ? text(node) : !node.operands || node.operands.every(storable);
 const color = value => !!value && typeof value === "object" && channels.every(key => number(value[key]));
 const literals = {
   FLOAT: value => number(value) ? { value } : null,
   BOOLEAN: value => typeof value === "boolean" ? { value } : null,
-  STRING: value => typeof value === "string" && value.isWellFormed() && !value.includes("\0") ? { value } : null,
+  STRING: value => typeof value === "string" && text(value) ? { value } : null,
   COLOR: value => color(value) ? { value: Object.fromEntries(channels.map(key => [key, value[key]])) } : null,
   EASING: value => {
     const parsed = v.safeParse(easingSchema, value);
@@ -100,7 +103,8 @@ export function variableDefinition(graph, { id, modeId, value }) {
   }
   if (value?.expression === "FORMULA") {
     const parsed = v.safeParse(variableFormulaSchema, value);
-    if (!parsed.success || !isFormulaOperation(parsed.output.value)) return { reason: "invalid" };
+    if (!parsed.success || !isFormulaOperation(parsed.output.value) || !storable(parsed.output.value))
+      return { reason: "invalid" };
     if (parsed.output.type !== variable.type) return { reason: "type" };
     const mixed = ["FLOAT", "BOOLEAN", "STRING", ...(variable.type === "COLOR" ? ["COLOR"] : [])];
     const result = stored(parsed.output,

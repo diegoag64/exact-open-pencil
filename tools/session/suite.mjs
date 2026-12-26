@@ -2064,6 +2064,8 @@ test("typed variable values are stored and malformed ones refused", () => {
     ["space", { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [1] } }],
     ["space", { expression: "COMPOSE_COLOR", color: { aliasId: "red" }, opacity: 1 }],
     ["space", undefined],
+    ...["a\0b", "\ud800"].map((text) => ["label", { expression: "FORMULA", type: "STRING",
+      value: { operator: "add", operands: ["x", { operator: "text", operands: [text] }] } }]),
   ]) reject(view, setValue(id, "base", value), "invalid");
   variable("locked", "FLOAT", "primitives", { base: 1 }, { key: "library-variable" });
   graph.variableCollections.get("primitives").key = "library";
