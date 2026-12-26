@@ -509,7 +509,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     const circle = coverage && n.type === "ELLIPSE";
     if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle) continue;
-    if (!world && (n.rotation || n.skew || (circle && (n.flipX || n.flipY)))) {
+    if (!world && (n.rotation || n.skew || ((circle || n.textPathData) && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       const [a, c, tx, b, d, ty] = getNodeLocalMatrix(n, { x: 0, y: 0 });

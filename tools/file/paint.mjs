@@ -1455,6 +1455,8 @@ async function caretPoints(graph, page, labels, name, positions) {
     textPathStart: { tValue: 0, forward: true },
   };
   await Bun.write(path + "-path-label.fig", (await figFormat.writeDocument(graph)).data);
+  graph.updateNode(label.id, { flipX: true });
+  await Bun.write(path + "-path-mirror.fig", (await figFormat.writeDocument(graph)).data);
 }
 
 // A page label that grows vertically or in both directions.

@@ -14827,23 +14827,23 @@ async function pathLabel(browser, engine) {
     console.log(engine, "path label", result);
     assert.deepEqual(result, { ends: [[0, 20], [60, 80]], samples: [255, 255, 0], moved: true, same: true });
   } finally { await tab.close(); }
-  await withPaintFixture(browser, engine, "path-label", async (canvas, tab) => {
+  for (const mirrored of [false, true]) await withPaintFixture(browser, engine, mirrored ? "path-mirror" : "path-label", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
       const { a, e, f } = c.getContext("2d").getTransform();
       return { x: e + 12 * a, y: f + 10 * a };
     });
     await canvas.click({ position });
     await tab.mouse.move(0, 0);
-    await tab.waitForFunction(c => {
+    await tab.waitForFunction(([c, mirror]) => {
       const ctx = c.getContext("2d");
       const { a, e, f } = ctx.getTransform();
       const blue = (x, y) => {
-        const pixels = ctx.getImageData(e + x * a - 1, f + y * a - 1, 3, 3).data;
+        const pixels = ctx.getImageData(e + (mirror ? 100 - x : x) * a - 1, f + y * a - 1, 3, 3).data;
         return pixels.some((b, i) => i % 4 === 2 && b - pixels[i - 2] > 60);
       };
-      return blue(30, 20) && blue(60, 60) && blue(50, 40) && blue(0, 17) && !blue(0, 20) && !blue(35, 35);
-    }, await canvas.elementHandle());
-    console.log(engine, "path selection curve, center and start");
+      return blue(30, 20) && blue(60, 60) && blue(50, 40) && blue(0, 17) && !blue(0, 20) && !blue(40, 60) && !blue(35, 35);
+    }, [await canvas.elementHandle(), mirrored]);
+    console.log(engine, mirrored, "path selection curve, center and start");
   });
 }
 

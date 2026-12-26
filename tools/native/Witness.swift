@@ -2478,7 +2478,7 @@ extension Board {
           print("native axis switch committed")
           return
         }
-        if trial == "path-label" {
+        if trial == "path-label" || trial == "path-mirror" {
           guard let row = state?.rows.first, row.editableText != true else { throw Failure("Path label") }
           apply(["kind": "select", "ids": [row.id]])
           try await settle()
@@ -2488,16 +2488,16 @@ extension Board {
           cacheDisplay(in: bounds, to: rep)
           let ratio = CGFloat(rep.pixelsWide) / bounds.width
           @MainActor func blue(_ x: CGFloat, _ y: CGFloat) -> Bool {
-            let at = project(CGRect(x: x, y: y, width: 0, height: 0)).origin
-            for i in -2...2 {
-              for j in -2...2 {
+            let at = project(CGRect(x: trial == "path-mirror" ? 100 - x : x, y: y, width: 0, height: 0)).origin
+            for i in -1...1 {
+              for j in -1...1 {
                 if let color = rep.colorAt(x: Int(at.x * ratio) + i, y: Int(at.y * ratio) + j)?.usingColorSpace(.sRGB),
                    color.blueComponent - color.redComponent > 0.23 { return true }
               }
             }
             return false
           }
-          guard blue(30, 20), blue(60, 60), blue(50, 40), blue(0, 17), !blue(0, 20), !blue(35, 35)
+          guard blue(30, 20), blue(60, 60), blue(50, 40), blue(0, 17), !blue(0, 20), !blue(40, 60), !blue(35, 35)
             else { throw Failure("Path selection pixels") }
           print("native path selection passed")
           return
