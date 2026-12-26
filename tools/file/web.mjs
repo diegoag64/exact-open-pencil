@@ -10414,6 +10414,11 @@ async function rulerTicks(browser, engine) {
   }
 }
 
+function typedCanvasKey(canvas, key, code, shiftKey = false) {
+  return canvas.evaluate((c, init) => !c.dispatchEvent(new KeyboardEvent("keydown",
+    { bubbles: true, cancelable: true, composed: true, ...init })), { key, code, shiftKey });
+}
+
 async function canvasAids(browser, engine) {
   const aids = [["view-rulers", "Shift+r", "Rulers"], ["view-guides", "Shift+g", "Layout guides"],
     ["view-pixel-grid", "Shift+Quote", "Pixel grid"]];
@@ -10480,6 +10485,21 @@ async function canvasAids(browser, engine) {
       await tab.mouse.move(x + 300, y + 400);
       assert.equal(await picture(), hidden, engine + " hide " + id);
       await tab.keyboard.press(key);
+    }
+    await canvas.focus();
+    assert.equal(await typedCanvasKey(canvas, "P", "KeyR", true), false, engine + " remapped physical R");
+    assert.equal(await typedCanvasKey(canvas, "I", "KeyG", true), false, engine + " remapped physical G");
+    assert.deepEqual(await checks(), [true, true, true]);
+    for (const [letter, code, fallback, physical, hidden] of [
+      ["R", "KeyO", "К", "KeyR", [false, true, true]],
+      ["G", "KeyU", "П", "KeyG", [true, false, true]],
+    ]) {
+      await canvas.focus();
+      assert(await typedCanvasKey(canvas, letter, code, true), engine + " remapped Shift+" + letter);
+      assert.deepEqual(await checks(), hidden, engine + " remapped Shift+" + letter);
+      await canvas.focus();
+      assert(await typedCanvasKey(canvas, fallback, physical, true), engine + " fallback Shift+" + letter);
+      assert.deepEqual(await checks(), [true, true, true]);
     }
     // Commands run them too, and each design keeps its own.
     await byId("commands").click();
@@ -10592,12 +10612,52 @@ async function frameZoom(browser, engine, scene = "frame-tour") {
       await tab.keyboard.press("n");
       await board.waitFor();
       assert.equal(await name(), "One");
+      const one = await camera(single);
+      await tab.keyboard.press("Tab");
+      await board.waitFor();
+      assert.equal(await name(), "Two", engine + " Tab in closed section");
+      assert.equal(await canvas.count(), 1, engine + " Tab keeps canvas focus");
+      assert.deepEqual(await camera(single), one, engine + " Tab keeps the camera");
+      await tab.keyboard.press("Shift+Tab");
+      await board.waitFor();
+      assert.equal(await name(), "One", engine + " Shift+Tab in closed section");
+      assert.equal(await canvas.count(), 1, engine + " Shift+Tab keeps canvas focus");
+      await tab.keyboard.press("Tab");
+      await board.waitFor();
+      assert.equal(await name(), "Two");
+      await tab.keyboard.press("Shift+2");
+      await board.waitFor();
+      await tab.screenshot({ path: capture + "/" + engine + "-closed-section-tab.png" });
       await tab.keyboard.press("Shift+Enter");
       await board.waitFor();
       assert.equal(await name(), "Screens");
       await tab.keyboard.press("Escape");
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
+      const two = await camera(single);
+      await single.click({ position: { x: two.panX + 660 * two.zoom, y: two.panY + 140 * two.zoom } });
+      await board.waitFor();
+      assert.equal(await name(), "Screens", engine + " pointer still hits the closed section");
+      await tab.keyboard.press("Escape");
+      await board.waitFor();
+      assert.equal(await board.getAttribute("data-selection"), "");
+      assert(await typedCanvasKey(canvas, "n", "KeyL"), engine + " remapped N");
+      await board.waitFor();
+      assert.equal(await name(), "Cover", engine + " remapped N selects the first frame");
+      assert.equal(await typedCanvasKey(canvas, "b", "KeyN"), false, engine + " remapped physical N");
+      assert.equal(await name(), "Cover", engine + " B leaves the selection alone");
+      assert(await typedCanvasKey(canvas, "т", "KeyN"), engine + " Cyrillic N fallback");
+      await board.waitFor();
+      assert.equal(await name(), "One", engine + " Cyrillic N selects the next frame");
+      assert(await typedCanvasKey(canvas, "N", "KeyL", true), engine + " remapped Shift+N");
+      await board.waitFor();
+      assert.equal(await name(), "Cover", engine + " remapped Shift+N selects the previous frame");
+      await tab.keyboard.press("Shift+N");
+      await board.waitFor();
+      assert.equal(await name(), "Deep");
+      await tab.keyboard.press("Tab");
+      assert.equal(await name(), "Deep", engine + " Tab with no sibling keeps the selection");
+      assert.equal(await canvas.count(), 0, engine + " Tab with no sibling allows focus traversal");
       return;
     }
     // A split keeps the other view where it was.
