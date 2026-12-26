@@ -883,6 +883,7 @@ class Workspace {
           </div>
           <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
             <strong></strong>
+            <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i></button>
             <input type="range" min="0" max="360" data-test-id="color-slider-hue">
             <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
             <div>${["r", "g", "b", "a"].map(key => `<label>${key === "a" ? "%" : key.toUpperCase()}<input data-channel="${key}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>
@@ -1057,6 +1058,7 @@ class Workspace {
     this.colorToggle = this.colorGroup.querySelector("button:last-child");
     this.paintTrigger = this.colorGroup.querySelector(".paint-trigger");
     this.picker = this.find(".paint-picker");
+    this.area = this.picker.querySelector(".paint-area");
     [this.hue, this.alpha] = this.picker.querySelectorAll('[type="range"]');
     this.channels = [...this.picker.querySelectorAll("[data-channel]")];
     this.underlineOptions = this.find(".underline-options");
@@ -1064,7 +1066,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.hue, this.alpha, ...this.channels];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.area, this.hue, this.alpha, ...this.channels];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1121,13 +1123,23 @@ class Workspace {
     trigger.onclick = () => {
       if (picker.matches(":popover-open")) return picker.hidePopover();
       const box = trigger.getBoundingClientRect();
+      if (!this.shownPaint) return;
+      this.areaPoint = null;
+      this.areaHue = paintHSB(this.shownPaint).h;
+      this.syncArea(this.shownPaint);
       picker.showPopover({ source: trigger });
       const x = getComputedStyle(trigger).direction === "rtl" ? box.right + 8 : box.left - picker.offsetWidth - 8;
       picker.style.left = Math.max(4, Math.min(innerWidth - picker.offsetWidth - 4, x)) + "px";
       picker.style.top = Math.max(4, Math.min(innerHeight - picker.offsetHeight - 4, box.top)) + "px";
       this.channels[0].focus({ preventScroll: true });
     };
-    for (const slider of [this.hue, this.alpha]) {
+    const areaPaint = (color, x, y) => {
+      const s = Math.max(0, Math.min(100, x)), b = Math.max(0, Math.min(100, y));
+      this.positionArea(s, b);
+      const rgb = convertToRgb({ space: "hsb", h: this.areaHue, s, b, alpha: color.a });
+      return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
+    };
+    for (const slider of [this.area, this.hue, this.alpha]) {
       const paintAt = color => slider === this.hue ? paintWithHue(color, slider.valueAsNumber)
         : { ...color, a: slider.valueAsNumber / 100 };
       // Keep a press out of history until release. Own the pointer so
@@ -1136,8 +1148,14 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== slider || draft.pointer !== event.pointerId) return;
         const box = slider.getBoundingClientRect();
-        slider.value = Number(slider.max) * (event.clientX - box.left) / box.width;
-        draft.paint = paintAt(draft.color);
+        const x = (event.clientX - box.left) / box.width;
+        if (slider === this.area) {
+          draft.paint = areaPaint(draft.color, 100 * x, 100 * (box.bottom - event.clientY) / box.height);
+        } else {
+          slider.value = Number(slider.max) * x;
+          draft.paint = paintAt(draft.color);
+          if (slider === this.hue) this.syncArea(draft.paint);
+        }
         this.channels.forEach((field, i) => {
           field.value = Math.round(draft.paint[field.dataset.channel] * (i === 3 ? 100 : 255));
         });
@@ -1148,6 +1166,7 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== slider) return;
         this.styleDraft = null;
+        if (!commit) this.areaHue = draft.areaHue;
         if (slider.hasPointerCapture(draft.pointer)) slider.releasePointerCapture(draft.pointer);
         draft.raster?.bitmap.close();
         if (draft.ready && !this.closed) this.paint();
@@ -1161,7 +1180,7 @@ class Workspace {
         if (event.button || !event.isPrimary || this.styleDraft?.pointer != null) return;
         slider.focus({ preventScroll: true });
         if (root.activeElement !== slider || !this.shownPaint) return;
-        this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint,
+        this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint, areaHue: this.areaHue,
           id: this.state.textTarget, tab: this.active, label: this.textSelection };
         slider.setPointerCapture(event.pointerId);
         moveSlider(event);
@@ -1182,6 +1201,17 @@ class Workspace {
           (this.textSelection?.input ?? trigger).focus({ preventScroll: true });
           picker.hidePopover();
         } else if (this.styleDraft?.field === slider) event.preventDefault();
+        else if (slider === this.area && this.shownPaint) {
+          const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
+            Home: [-10, 0], End: [10, 0], PageUp: [0, 10], PageDown: [0, -10] }[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const step = event.shiftKey ? 10 : 1;
+          const { s, b } = this.areaPoint;
+          const paint = areaPaint(this.shownPaint, s + delta[0] * step, b + delta[1] * step);
+          if (this.areaPoint.s !== s || this.areaPoint.b !== b) applyStyle("decorationColor", paint, slider);
+        }
       };
       slider.oninput = () => {
         if (this.shownPaint && this.styleDraft?.field !== slider)
@@ -3785,6 +3815,24 @@ class Workspace {
         .filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
       : row?.name ?? this.panelText.noSelection;
   }
+  positionArea(s, b) {
+    this.areaPoint = { s, b };
+    const thumb = this.area.firstElementChild;
+    thumb.style.left = s + "%";
+    thumb.style.top = (100 - b) + "%";
+    const [, , , , , , saturation, brightness] = pickerLabels[this.language];
+    this.area.setAttribute("aria-label", saturation + ", " + brightness);
+    this.area.setAttribute("aria-valuenow", Math.round(s));
+    this.area.setAttribute("aria-valuetext", saturation + " " + Math.round(s) + "%, " + brightness + " " + Math.round(b) + "%");
+  }
+  syncArea(color) {
+    const { h, s, b } = paintHSB(color);
+    if (s > 0 && b > 0) this.areaHue = h;
+    this.area.style.setProperty("--hue", String(this.areaHue ?? 0));
+    const point = this.areaPoint;
+    const keep = (old, value) => Math.round(old) === Math.round(value) ? old : Math.round(value);
+    this.positionArea(keep(point?.s, s), keep(point?.b, b));
+  }
   inspectTypography() {
     const state = this.state;
     const label = this.textSelection;
@@ -3813,6 +3861,7 @@ class Workspace {
     this.customPaint = queuedPaint === "TEXT" || !!color;
     if (!color && this.picker.matches(":popover-open")) this.picker.hidePopover();
     const [edit, ...names] = pickerLabels[this.language];
+    if (color && this.styleDraft?.field !== this.area) this.syncArea(color);
     this.hue.setAttribute("aria-label", names[4]);
     if (color && this.styleDraft?.field !== this.hue) {
       const hue = paintHSB(color).h;
@@ -4565,7 +4614,7 @@ class Workspace {
     const field = this.host.shadowRoot.activeElement;
     // A closed-label choice commits immediately. Only an open editor
     // needs its selection protected while the popup owns focus.
-    return field === this.hue || field === this.alpha || this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
+    return field === this.area || field === this.hue || field === this.alpha || this.channels.includes(field) || field === this.colorHex || this.lengthInputs.includes(field) || (this.typography.includes(field) ? !!this.textSelection : this.inspectorInputs.includes(field));
   }
   flushWheel() {
     this.wheelFrame = undefined;
