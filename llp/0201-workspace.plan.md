@@ -339,6 +339,8 @@
 
 [Dialog keyboard access](../evidence/0201.md#dialog-keyboard-access) covers Welcome, shortcut help, unsaved choices and failed demo focus.
 
+[Missing-font notice focus](../evidence/0201.md#missing-font-notice-focus) covers returning to the canvas when the notice disappears behind Settings.
+
 [Workspace menu availability](../evidence/0201.md#workspace-menu-availability) checks File and Edit through split, undo, cancel and discard.
 
 [Toolbar keyboard access](../evidence/0201.md#toolbar-keyboard-access) covers the tab strip, command buttons, history and tour controls.

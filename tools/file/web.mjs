@@ -18964,6 +18964,51 @@ async function forgetFonts(tab) {
   await tab.close();
 }
 
+async function fontNoticeParents(browser, engine) {
+  const profile = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  try {
+    const tab = await fontWindow(profile, [], () => "offline");
+    await tab.getByTestId("welcome-skip").click();
+    await openFile(tab, capture + "/overlap-font-parent.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const selected = tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]');
+    const expect = async name => {
+      await selected.waitFor();
+      assert.equal(await tab.locator("#name").textContent(), name, engine + " selected layer");
+      assert.equal(await selected.getAttribute("data-revision"), "0");
+      assert.equal(await selected.getAttribute("data-dirty"), "false");
+    };
+    const clickMono = async () => {
+      const point = await canvas.evaluate(c => {
+        const { a, e, f } = c.getContext("2d").getTransform(), rect = c.getBoundingClientRect();
+        return { x: rect.x + (e + 24 * a) * rect.width / c.width, y: rect.y + (f + 72 * a) * rect.height / c.height };
+      });
+      await tab.mouse.click(point.x, point.y);
+    };
+    await clickMono();
+    await expect("Board");
+    await tab.getByTestId("font-status-select").click();
+    await expect("Mono");
+    assert(await canvas.evaluate(c => c.matches(":focus")));
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    await tab.keyboard.press("Shift+Enter");
+    await expect("Card");
+    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    await tab.screenshot({ path: capture + "/" + engine + "-font-notice-parent.png" });
+    await tab.keyboard.press("Shift+Enter");
+    await expect("Board");
+    await tab.keyboard.press("Shift+Enter");
+    await expect("Board");
+    await tab.keyboard.press("Escape");
+    await selected.waitFor({ state: "hidden" });
+    await clickMono();
+    await expect("Board");
+    console.log(engine, "font notice selected Mono, Card, Board without changing the document or pointer hits");
+  } finally {
+    await profile.close();
+  }
+}
+
 // The list of missing fonts matches Core's for the same file.
 async function paintMissingFonts(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", colorScheme: "light", viewport: { width: 1400, height: 900 } });
@@ -21654,6 +21699,105 @@ async function onlineFaceMenu(browser, engine, retry = false) {
   }
 }
 
+async function settingsFontNoticeFocus(browser, engine) {
+  const profile = await browser.newContext({ locale: "en", colorScheme: "light", viewport: { width: 1200, height: 800 } });
+  try {
+    const tab = await fontWindow(profile, [], () => "files");
+    await tab.getByTestId("welcome-skip").click();
+    await openFile(tab, capture + "/overlap-font-menu.fig");
+    const notice = tab.getByTestId("font-status-banner");
+    const retry = tab.getByTestId("font-status-retry");
+    const settings = tab.getByTestId("settings");
+    await retry.focus();
+    await tab.keyboard.press("ControlOrMeta+,");
+    await settings.waitFor();
+    await tab.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
+    assert(await retry.evaluate(el => el.matches(":focus")), "Settings did not restore the visible notice opener");
+
+    await tab.keyboard.press("ControlOrMeta+,");
+    await settings.waitFor();
+    await tab.getByTestId("settings-online-fonts").click();
+    await notice.waitFor({ state: "hidden" });
+    await tab.getByTestId("app-settings-done").click();
+    await tab.locator("canvas[tabindex]:focus").waitFor({ timeout: 3000 });
+    await tab.keyboard.press("ControlOrMeta+a");
+    await tab.locator('[data-revision="0"][data-dirty="false"][data-selection]:not([data-selection=""])').waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-settings-font-notice-focus.png" });
+    console.log(engine, "Settings restored visible notice opener and focused canvas after notice disappeared");
+  } finally {
+    await profile.close();
+  }
+}
+
+async function clearDuringFontDownload(browser, engine) {
+  const profile = await browser.newContext();
+  const { promise: requested, resolve: started } = Promise.withResolvers();
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  const fixture = [...await readFile(capture + "/overlap-font-menu.fig")];
+  try {
+    const settings = await fontWindow(profile, [], () => "files");
+    await settings.getByTestId("welcome-skip").click();
+    const open = tab => tab.evaluate(bytes => new Promise((resolve, reject) => {
+      const worker = new Worker("/engine/worker.js", { type: "module" });
+      worker.onerror = event => reject(Error(event.message));
+      worker.onmessage = ({ data }) => {
+        if (data.error) reject(Error(data.error));
+        else resolve(data.result.fontIssues.map(issue => issue.family));
+      };
+      worker.postMessage({ op: "open", name: "Clear.fig", data: new Uint8Array(bytes).buffer, onlineFonts: true });
+    }), fixture);
+    assert.deepEqual(await open(settings), []);
+    await settings.keyboard.press("ControlOrMeta+,");
+    const clear = settings.getByTestId("settings-clear-fonts");
+    await settings.locator('[data-testid="settings-clear-fonts"][aria-disabled="false"]').waitFor();
+    // Keep provider metadata (and one countable file), but make another file miss.
+    await settings.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("open-pencil-fonts");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("items", "readwrite"), store = tx.objectStore("items");
+          const keys = store.getAllKeys(IDBKeyRange.bound("fonts:files:", "fonts:files:￿"));
+          keys.onsuccess = () => {
+            for (const key of keys.result) store.delete(key);
+            store.put(new Uint8Array(1), "fonts:files:seed");
+          };
+          tx.oncomplete = resolve;
+          tx.onabort = () => reject(tx.error);
+        });
+      } finally { db.close(); }
+    });
+    const tab = await fontWindow(profile, [], () => "files");
+    await tab.route("https://cdn.jsdelivr.net/**", async route => {
+      started();
+      await held;
+      const file = await fontsource(route.request().url(), source + "/tests/fixtures/fonts");
+      await route.fulfill({ contentType: file.type, body: file.body, headers: { "Access-Control-Allow-Origin": "*" } });
+    });
+    const opening = open(tab);
+    await Promise.race([requested, opening.then(() => { throw Error("Expected a pending font file"); })]);
+    await clear.click();
+    await settings.getByTestId("font-cache-cleared").waitFor();
+    release();
+    assert.deepEqual(await opening, [], engine + " should still draw the open file");
+    const offline = await fontWindow(profile, [], () => "offline");
+    assert.deepEqual(await open(offline), ["Roboto Mono"]);
+    const files = await settings.getByTestId("font-cache-count").textContent();
+    assert.equal(files, "0 fonts · 0 MB", engine + " kept an offline-unusable file after Clear cache");
+    await settings.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-clear-during-font-download.png" });
+    assert.deepEqual(await open(settings), []);
+    assert.deepEqual(await open(offline), []);
+    console.log(engine, "discarded the pending cache write and kept a fresh offline-readable font");
+  } finally {
+    release();
+    await profile.close();
+  }
+}
+
 // Online fonts stay off until asked for, then draw like Core with the same
 // files. The stand-in answers for Fontsource, so nothing leaves this machine.
 async function paintOnline(browser, engine) {
@@ -23679,7 +23823,10 @@ async function paintOverlap(browser, engine) {
   await labelCaseField(browser, engine);
   await paintSmallCaps(browser, engine);
   await paintSystemFonts(browser, engine);
+  await fontNoticeParents(browser, engine);
   await paintMissingFonts(browser, engine);
+  await settingsFontNoticeFocus(browser, engine);
+  await clearDuringFontDownload(browser, engine);
   await stopDuringFontList(browser, engine);
   await onlineFaceMenu(browser, engine);
   await onlineFaceMenu(browser, engine, true);

@@ -55,6 +55,7 @@ struct Layer: Decodable {
   let savedCircle: [[CGFloat]]?
   // Selected frames in a closed section have no part of their own.
   let parts, contents, coverage, picked: [Layer]?
+  let selectionParent: String?
   var opened: Bool { parts != nil || contents != nil || picked != nil }
   var selectionRows: [Layer] {
     guard opened else { return [self] }

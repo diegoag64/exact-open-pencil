@@ -45,8 +45,8 @@ def bundle_web_helpers(folder):
                           b'export { resolveTextDirection } from "./packages/scene-graph/src/text/direction.ts";'))
     # Settings counts and clears the fonts that the document workers keep.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
-                    "packages/core/src/text/web-font/indexeddb.ts",
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "font-store.mjs")],
+                   input=(ROOT / "engine/font-cache.mjs").read_bytes(),
                    cwd=SOURCE, check=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,

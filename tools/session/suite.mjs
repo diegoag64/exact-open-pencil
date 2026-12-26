@@ -3,6 +3,7 @@ import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
+import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
 
 const passed = [];
@@ -1182,6 +1183,63 @@ test("text formatting toggles selected graphemes or the label default", () => {
   passed.push("known missing faces skip formatting before measurement");
 }
 
+{
+  const family = "Noto Naskh Arabic";
+  const graph = new SceneGraph(ids());
+  const label = graph.createNode("TEXT", graph.getPages()[0].id, { text: "AB", textAutoResize: "NONE", fontFamily: family });
+  const doc = bindDocument("catalog reset", graph), writer = doc.attach("writer");
+  const edit = { kind: "formatText", id: label.id, start: 0, end: 2, toggle: "face", input: "ITALIC" };
+  const resolver = fontManager.webFonts;
+  const original = resolver.familyFaces;
+  const regular = { style: "Regular", weight: 400, italic: false };
+  const italic = { style: "Italic", weight: 400, italic: true };
+  const stop = () => self.dispatchEvent(new Event("stoponlinefonts"));
+  let held, lookups = 0, measured = 0;
+  resolver.familyFaces = name => {
+    equal(name, family);
+    lookups++;
+    return onlineFontsAllowed() ? held : Promise.resolve([]);
+  };
+  try {
+    const first = Promise.withResolvers();
+    held = first.promise;
+    allowOnlineFonts(true);
+    const pending = writer.applyText(writer.request(edit), async () => { measured++; return true; });
+    equal(lookups, 1);
+    stop();
+    equal(onlineFontsAllowed(), false);
+    first.resolve([regular]);
+    const result = await pending;
+    equal([result.revision, result.dirty, label.styleRuns, measured], [0, false, [], 0]);
+    equal(lookups, 2);
+    equal(fontManager.loadedFamilyFaces(family)?.map(({ style, weight, italic }) => ({ style, weight, italic })), [regular]);
+
+    held = Promise.resolve([regular, italic]);
+    allowOnlineFonts(true);
+    const duringMeasure = await writer.applyText(writer.request(edit), async () => { measured++; stop(); return true; });
+    equal([duringMeasure.revision, duringMeasure.dirty, label.styleRuns, measured, lookups], [0, false, [], 1, 4]);
+
+    const stale = Promise.withResolvers();
+    held = stale.promise;
+    allowOnlineFonts(true);
+    const outdated = writer.applyText(writer.request(edit), async () => { throw Error("Measured a stale request"); });
+    send(writer, { kind: "move", id: label.id, x: 20, y: 0 });
+    stop();
+    stale.resolve([regular]);
+    equal([(await outdated).reason, lookups, label.styleRuns], ["stale", 5, []]);
+
+    held = Promise.resolve([regular, italic]);
+    allowOnlineFonts(true);
+    const offered = await writer.applyText(writer.request(edit), async () => true);
+    equal([offered.revision, getStyleAt(label.styleRuns, 0).italic, lookups], [2, true, 6]);
+  } finally {
+    resolver.familyFaces = original;
+    allowOnlineFonts(false);
+    doc.close();
+  }
+  passed.push("a face lookup invalidated by Stop checks the offline catalog before editing");
+}
+
 test("card labels can be selected but cannot become top-level edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -1968,6 +2026,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 60) throw Error("incomplete session suite");
+if (passed.length !== 61) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
