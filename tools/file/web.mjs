@@ -19487,6 +19487,7 @@ async function labelSize(browser, engine) {
     await tab.keyboard.press("Enter");
     await ready(1);
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [11, 14]);
+    await tab.waitForFunction(el => el.value === "22.5", await size.elementHandle());
     assert.equal(await size.inputValue(), "22.5");
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
@@ -19511,7 +19512,17 @@ async function labelSize(browser, engine) {
     await tab.keyboard.press("Enter");
     await ready(4);
     assert.equal(await size.inputValue(), "25");
-    console.log(engine, "font size range, expression, step, cancel, Undo and percent of maximum");
+    await size.click();
+    await tab.keyboard.type("24*");
+    await tab.keyboard.press("ArrowUp");
+    assert.equal(await size.inputValue(), "25");
+    await tab.keyboard.press("Escape");
+    await size.click();
+    await tab.keyboard.type("-1e39");
+    await tab.keyboard.press("Enter");
+    await ready(5);
+    assert.equal(await size.inputValue(), "1");
+    console.log(engine, "font size range, expression, step, cancel, Undo, percent, incomplete and oversized draft");
   });
 }
 

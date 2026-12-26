@@ -1685,7 +1685,7 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== field) return;
         draft.changed = true;
-        if (/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i.test(field.value))
+        if (Number.isFinite(Number(field.value)) && /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i.test(field.value))
           this.previewStyle(draft, normalize(Number(field.value)));
       };
       field.onkeydown = event => {
@@ -1695,7 +1695,7 @@ class Workspace {
           event.preventDefault();
           event.stopPropagation();
           const parsed = evaluateNumberExpression(field.value, { current: draft.current, mixed: draft.mixed, max: size ? max : undefined });
-          field.value = String(normalize(stepNumberValue(parsed.ok ? parsed.value : draft.current,
+          field.value = String(normalize(stepNumberValue(parsed.ok ? parsed.value : draft.workingValue ?? draft.current,
             event.key === "ArrowUp" ? 1 : -1, step, event, min, max)));
           draft.changed = true;
           this.previewStyle(draft, Number(field.value));
@@ -1717,7 +1717,7 @@ class Workspace {
           draft.raster?.bitmap.close();
           if (draft.ready && !this.closed) this.paint();
           const parsed = evaluateNumberExpression(field.value, { current: draft.current, mixed: draft.mixed, max: size ? max : undefined });
-          if (draft.changed && parsed.ok && Number.isFinite(Math.fround(parsed.value)) &&
+          if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
             if (value !== draft.current || field.lengthValue == null)
@@ -2560,6 +2560,7 @@ class Workspace {
   }
   async previewStyle(draft, value) {
     if (draft.key !== "decorationColor" && !Number.isFinite(Math.fround(value))) return;
+    draft.workingValue = value;
     draft.next = value;
     if (draft.drawing || this.busy) return;
     const { label, id, tab, key } = draft;
