@@ -1935,6 +1935,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func run(onSuccess: (() -> Void)? = nil, _ action: @escaping @MainActor () async throws -> Void) {
     guard !closed, !busy, start == nil else { return }
+    if !measuringLabel, hasMarkedText() {
+      afterInspector { [weak self] in self?.run(onSuccess: onSuccess, action) }
+      return
+    }
     clearSelectedText(keepMark: measuringLabel)
     busy = true
     if !editingInspector { inspect() }
@@ -2003,6 +2007,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func activate(_ id: String, focusTab: Bool = false) {
+    if hasMarkedText() {
+      afterInspector { [weak self] in self?.activate(id, focusTab: focusTab) }
+      return
+    }
     guard !busy else { return }
     switchTab(id, focusTab: focusTab)
   }
@@ -2205,6 +2213,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   // A toolbar press can end field editing before its command reaches the module.
   func afterInspector(_ command: @escaping () -> Void) {
+    finishMarkedInput()
     if inspectorFocused {
       window?.makeFirstResponder(self)
     }
@@ -2328,6 +2337,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
   func queueLabelHistory(_ kind: String) -> Bool {
+    finishMarkedInput()
     guard measuringLabel, !closed else { return false }
     labelEdits.append(.history(kind))
     return true
@@ -2560,6 +2570,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func resignFirstResponder() -> Bool {
+    finishMarkedInput()
     clearSelectedText()
     hand = false
     zoomKey = nil
@@ -2682,9 +2693,31 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if case .mark = labelEdits.last { labelEdits.removeLast() }
     requestLabelSelection(id, engine: engine, edit: .mark(mark.token))
   }
-  func unmarkText() {
-    guard let mark = markedInput else { return }
-    insertText(mark.text, replacementRange: NSRange(location: NSNotFound, length: 0))
+  private func finishMarkedInput(notify: Bool = true) {
+    guard let mark = markedInput, let id = state?.textTarget, let engine else { return }
+    discardPreview()
+    requestLabelSelection(id, engine: engine, edit: .replace(mark.text, typed: true, expected: mark.expected))
+    if notify { inputContext?.discardMarkedText() }
+  }
+  func unmarkText() { finishMarkedInput(notify: false) }
+
+  // Only execute commands the input method passes back. Return may
+  // instead confirm a candidate without inserting a line break.
+  override func doCommand(by selector: Selector) {
+    guard canReplaceText, let id = state?.textTarget, let engine else { return super.doCommand(by: selector) }
+    let command = NSStringFromSelector(selector)
+    switch command {
+    case "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:":
+      requestLabelSelection(id, engine: engine, edit: .replace("\n"))
+    case "deleteBackward:", "deleteForward:":
+      requestLabelSelection(id, engine: engine, edit: .move(command == "deleteBackward:" ? "backward" : "forward", true))
+      requestLabelSelection(id, engine: engine, edit: .replace(""))
+    case "moveLeft:", "moveRight:", "moveUp:", "moveDown:":
+      requestLabelSelection(id, engine: engine, edit: .move(command.dropFirst(4).dropLast().lowercased(), false))
+    case "cancelOperation:":
+      discardPreview()
+    default: super.doCommand(by: selector)
+    }
   }
   func insertText(_ value: Any, replacementRange: NSRange) {
     guard canReplaceText, let expected = inputRange(replacementRange),
@@ -2880,7 +2913,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // Never create a queue unless run can actually start its consumer.
     guard !closed, measuringLabel || (!busy && start == nil) else { return }
     if let edit {
-      if !edit.isPreview { discardPreview() }
+      if !edit.isPreview { finishMarkedInput() }
       labelEdits.append(edit)
     }
     else {
@@ -3114,6 +3147,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   @objc func copy(_ sender: Any?) { transferLabel(cut: false, write: Self.writeText) }
   @objc func cut(_ sender: Any?) { transferLabel(cut: true, write: Self.writeText) }
   private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
+    finishMarkedInput()
     guard canReplaceText, let id = state?.textTarget, let engine else { return }
     if requestingText {
       labelEdits.append(.transfer(cut: cut, write: write))
@@ -3506,6 +3540,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
     labelDrag = nil
+    finishMarkedInput()
     if !secondary, placeLabelCaret(event) { return }
     let continuing = event.clickCount >= 3 ? openingKeys : nil
     clearSelectedText()

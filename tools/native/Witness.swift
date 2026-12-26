@@ -601,6 +601,34 @@ extension Board {
           try await settle()
           guard let committed = state?.images.first(where: { $0.id == id }), draft.data == committed.data,
                 draft.dx == committed.dx, draft.dy == committed.dy else { throw Failure("Empty style preview") }
+          mark("한")
+          try await settle()
+          let point = project(CGRect(x: 12, y: 30, width: 0, height: 0)).origin
+          let click = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          mouseDown(with: click)
+          release(click)
+          try await settle()
+          guard selectedText?.text == "A한", selectedText?.offset == 0 else { throw Failure("Click lost mark") }
+          mark("글")
+          insertText("글", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("moveRight:"))
+          try await settle()
+          guard selectedText?.text == "글A한", selectedText?.offset == 2 else { throw Failure("Forwarded arrow") }
+          mark("하")
+          insertText("하", replacementRange: automatic)
+          doCommand(by: NSSelectorFromString("insertNewline:"))
+          try await settle()
+          guard selectedText?.text == "글A하\n한" else { throw Failure("Forwarded Return") }
+          mark("나")
+          try await settle()
+          guard window.makeFirstResponder(xField) else { throw Failure("Focus transfer") }
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Focus return") }
+          key(36)
+          try await settle()
+          guard selectedText?.text == "글A하\n나한", !hasMarkedText() else { throw Failure("Blur lost mark") }
           print("native label composition passed")
           return
         }
