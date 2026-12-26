@@ -1455,6 +1455,14 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   await Bun.write(path + "-node-link.fig", (await figFormat.writeDocument(graph)).data);
 }
 
+// A fixed text box narrower than a single glyph must not clip sampled ink.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("TEXT", page, { name: "Narrow", text: "W", x: 0, y: 0, width: 10, height: 60,
+    textAutoResize: "NONE", fontFamily: "Inter", fontSize: 40, fontWeight: 700, fills: [ink(0, 0, 0)] });
+  await Bun.write(path + "-sample-ink.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // A replacement can keep the first letter while changing its neighbours.
 {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;

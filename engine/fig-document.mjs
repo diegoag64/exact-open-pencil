@@ -1270,7 +1270,8 @@ export async function dispatch(message, rasterizer) {
     // Projection has already prepared the active page. Ask Core for the
     // document pixel before the host adds selection outlines or converts it.
     return withHeadlessExport(async (renderer, kit) => ({
-      color: sampleSceneColor(kit, renderer, graph, page, x, y, scale)
+      color: withTextInkMeasurer(text => measureInk(renderer, text),
+        () => sampleSceneColor(kit, renderer, graph, page, x, y, scale))
     }));
   }
   if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {

@@ -17153,7 +17153,8 @@ async function replaceLabel(browser, engine, preview = false) {
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
     const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
     const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks }) => {
+    const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, narrow }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17341,6 +17342,15 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(boxes(done), boxes(reopenedTasks))) throw Error("Reopened checkbox changed");
         worker.terminate();
         start();
+        const overflow = await ask({ op: "open", name: "Narrow.fig", data: new Uint8Array(narrow).buffer });
+        let dark = false;
+        for (let x = 14; x <= 40 && !dark; x += 2) {
+          const { color } = await ask({ op: "sampleColor", page: overflow.page, x, y: 24, scale: 1 });
+          dark = color.r < 0.25 && color.g < 0.25 && color.b < 0.25;
+        }
+        if (!dark) throw Error("Missing ink outside the 10 px text box");
+        worker.terminate();
+        start();
         const initial = await ask({ op: "open", name: "Runs.fig", data: new Uint8Array(runs).buffer });
         const target = initial.rows.find(row => row.name === "Runs").id;
         const pixels = state => state.images.find(i => i.id === target);
@@ -17456,7 +17466,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks });
+    }, { data: [...bytes], preview, runs, tasks, narrow });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
