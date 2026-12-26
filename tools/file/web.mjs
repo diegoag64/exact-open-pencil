@@ -14346,6 +14346,34 @@ async function paintHiddenPhoto(browser, engine) {
   }, { persistent: true });
 }
 
+async function paintAuroraPhoto(browser, engine) {
+  const replacement = [...await readFile(capture + "/overlap-next.png")];
+  await withPaintFixture(browser, engine, "aurora-photo", async (canvas, tab) => {
+    const pixels = (await shaderSamples(canvas)).slice(0, 2);
+    const requests = await tab.evaluate(() => window.auroraPhotoDraws);
+    console.log(engine, "Aurora photo", requests, JSON.stringify(pixels));
+    assert.deepEqual(pixels, [[0, 255, 0, 255], [0, 0, 255, 255]], engine + " Aurora replaced the photo");
+    assert.equal(requests, 0, engine + " requested a fill frame for the photo");
+    await tab.getByTestId("insert").click();
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + engine + "-aurora-photo-saved.fig");
+  }, { persistent: true, installArg: replacement, install: bytes => {
+    // Return a different image if Core mistakes the photo for a shader fill.
+    Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => null } });
+    window.auroraPhotoDraws = 0;
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (data, ...args) {
+      if (data !== null) return send.call(this, data, ...args);
+      window.auroraPhotoDraws++;
+      return send.call(this, new Uint8Array(bytes));
+    };
+  } });
+}
+
 // A distorted shape keeps its own outline.
 async function paintOutlines(browser, engine) {
   let name = "outlines", first;
@@ -22152,6 +22180,116 @@ async function paintLiveWave(browser, engine) {
   }, { disableGPU: true });
 }
 
+async function paintLostWave(browser, engine) {
+  const savedFixture = engine + "-lost-wave-saved";
+  async function frame(tab) {
+    return tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), children = graph.getChildren(graph.getPages()[0].id);
+      const node = children.find(node => node.type === "TEXT");
+      const shader = self.testShaderOfEffect(node, node.effects[0]);
+      const shared = children.find(node => node.name === "Shared frame")?.fills[0].imageHash;
+      return { text: node.text, preset: shader.preset, image: shader.image,
+        bytes: [...graph.images.get(shader.image)], shared: shared && [...graph.images.get(shared)] };
+    });
+  }
+  function rightInk(canvas) {
+    return canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const pixels = ctx.getImageData(e + a * 40, f, a * 90, a * 50).data;
+      return pixels.filter((v, i) => !(i % 4) && v < 80 && pixels[i + 3] > 100).length;
+    });
+  }
+  await withPaintFixture(browser, engine, "live-wave", async (canvas, tab) => {
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const original = await frame(tab);
+    assert.equal(original.text, "MMMM");
+    await canvas.dblclick({ position: await canvas.evaluate(c => {
+      const { e, f, a } = c.getContext("2d").getTransform();
+      return { x: e + a * 10, y: f + a * 20 };
+    }) });
+    await tab.locator("textarea.label-input:focus").waitFor();
+    await tab.keyboard.type("I");
+    await tab.keyboard.press("Escape");
+    await idle(1);
+    const edited = await frame(tab);
+    assert.equal(edited.text, "I");
+    assert.notDeepEqual(edited.bytes, original.bytes);
+    const editedInk = await rightInk(canvas);
+    await tab.workers()[0].evaluate(imageHash => {
+      const graph = self.viewportTestGraph();
+      graph.createNode("RECTANGLE", graph.getPages()[0].id, { name: "Shared frame", y: 100, width: 160, height: 50,
+        fills: [{ type: "IMAGE", imageHash, imageScaleMode: "FILL",
+          color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }] });
+    }, edited.image);
+    await tab.getByTestId("undo").click();
+    await idle(2);
+    const fallback = await frame(tab);
+    const ink = await rightInk(canvas);
+    console.log(engine, "lost wave Undo", fallback.text, "stale", String(fallback.bytes) === String(edited.bytes), "right ink", ink);
+    assert.equal(fallback.text, "MMMM");
+    assert.deepEqual(fallback.preset, original.preset);
+    assert.notDeepEqual(fallback.bytes, edited.bytes, engine + " Undo shows stale I");
+    assert.ok(ink > editedInk + 100, engine + " Undo is missing restored glyphs");
+    assert.notEqual(fallback.image, edited.image);
+    assert.deepEqual(fallback.shared, edited.bytes);
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+    const pending = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    await (await pending).saveAs(capture + "/overlap-" + savedFixture + ".fig");
+    await withPaintFixture(browser, engine, savedFixture, async (reopenedCanvas, reopenedTab) => {
+      const reopened = await frame(reopenedTab);
+      assert.equal(reopened.text, "MMMM");
+      assert.deepEqual(reopened.preset, fallback.preset);
+      assert.deepEqual(reopened.bytes, fallback.bytes);
+      assert.deepEqual(reopened.shared, edited.bytes);
+      assert.ok(await rightInk(reopenedCanvas) > editedInk + 100);
+      console.log(engine, "reopened lost wave with current text and shared frame intact");
+    }, { disableGPU: true });
+    await tab.getByTestId("redo").click();
+    await idle(3);
+    assert.deepEqual((await frame(tab)).bytes, edited.bytes);
+    assert.equal((await frame(tab)).text, "I");
+    await tab.getByTestId("undo").click();
+    await idle(4);
+    const recovered = await frame(tab);
+    assert.equal(recovered.text, "MMMM");
+    assert.deepEqual(recovered.bytes, original.bytes);
+    assert.deepEqual(recovered.shared, edited.bytes);
+    assert.equal(await tab.evaluate(() => window.waveReplies), 5);
+    console.log(engine, "lost wave recovered after Redo and Undo");
+  }, { persistent: true, install: () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.waveReplies = 0;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", async event => {
+          const input = event.data?.procedural?.input;
+          if (!input) return;
+          event.stopImmediatePropagation();
+          const port = event.ports[0];
+          if (++window.waveReplies === 3) port.postMessage(null);
+          else {
+            const bitmap = await createImageBitmap(new Blob([input]));
+            const surface = document.createElement("canvas");
+            surface.width = bitmap.width;
+            surface.height = bitmap.height;
+            const ctx = surface.getContext("2d");
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            ctx.globalCompositeOperation = "source-in";
+            ctx.fillStyle = "#004400";
+            ctx.fillRect(0, 0, surface.width, surface.height);
+            port.postMessage(Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
+          }
+          port.close();
+        });
+      }
+    };
+  } });
+}
+
 async function paintPendingWave(browser, engine) {
   await withPaintFixture(browser, engine, "wave-pages", async (canvas, tab) => {
     if (!await tab.evaluate(() => !!navigator.gpu)) return console.log(engine, "skipped pending wave without GPU interface");
@@ -23578,6 +23716,7 @@ async function paintGpuCycles(browser, engine) {
 }
 
 async function paintOverlap(browser, engine) {
+  await paintAuroraPhoto(browser, engine);
   await paintGpuCycles(browser, engine);
   await paintProcedural(browser, engine);
   await paintLateFrame(browser, engine);
@@ -23693,6 +23832,7 @@ async function paintOverlap(browser, engine) {
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
   await paintLiveWave(browser, engine);
+  await paintLostWave(browser, engine);
   await paintStyledWave(browser, engine);
   await paintShader(browser, engine);
   const noteBlue = [[168, 218, 255, 255], [168, 218, 255, 255]];

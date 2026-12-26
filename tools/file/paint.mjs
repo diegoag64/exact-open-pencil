@@ -1150,6 +1150,15 @@ const veiledCard = veiled.createNode("RECTANGLE", veiled.getPages()[0].id, { nam
 veiled.updateNode(veiledCard.id, { pluginData: withShaderPaints(veiledCard, veiledCard.fills, [veil.shader], [veil.effect]) });
 await Bun.write(path + "-veiled.fig", (await figFormat.writeDocument(veiled)).data);
 
+const auroraPhoto = new SceneGraph(), auroraEffect = createShaderEffect(glow.shader.preset);
+for (const image of [posterHash, auroraEffect.shader.image]) auroraPhoto.images.set(image, posterBytes);
+const photoCard = auroraPhoto.createNode("RECTANGLE", auroraPhoto.getPages()[0].id, { name: "Aurora photo",
+  width: 40, height: 20, fills: [imageFill(posterHash)], effects: [auroraEffect.effect] });
+auroraPhoto.updateNode(photoCard.id, {
+  pluginData: withShaderPaints(photoCard, photoCard.fills, [auroraEffect.shader], photoCard.effects),
+});
+await Bun.write(path + "-aurora-photo.fig", (await figFormat.writeDocument(auroraPhoto)).data);
+
 // Each distorted shape sits above a plain copy. The photo's edge shows the wave.
 const outlines = new SceneGraph();
 outlines.images.set(posterHash, posterBytes);

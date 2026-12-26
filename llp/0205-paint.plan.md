@@ -257,6 +257,8 @@
 
 [Preserve ordinary image fills sharing a shader poster](../evidence/0205.md#preserve-ordinary-image-fills-sharing-a-shader-poster) checks an Aurora fill and an ordinary image on separate pages.
 
+[Keep a photo that shares its layer's Aurora effect poster](../evidence/0205.md#keep-a-photo-that-shares-its-layers-aurora-effect-poster) checks a same-layer image collision on the first page through an edit and save.
+
 [Read shared posters in a fresh Bun process](../evidence/0205.md#read-shared-posters-in-a-fresh-bun-process) checks pre-edit images against downloaded FIGs.
 
 [Map shader checks to pinned tests](../evidence/0205.md#map-shader-checks-to-pinned-tests) records four narrow web results and 36 open selectors.
@@ -301,7 +303,7 @@
 
 [Wait for a wave already drawing](../evidence/0205.md#wait-for-a-wave-already-drawing) checks page preparation and the stored reply.
 
-[Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo and the image saved for offline reopening.
+[Redraw an edited web label with a Wave effect](../evidence/0205.md#redraw-an-edited-web-label-with-a-wave-effect) checks commit, Undo, Redo and offline reopening, including saving the text fallback after a failed Undo reply.
 
 [Keep variables on the effects after a shader](../evidence/0205.md#keep-variables-on-the-effects-after-a-shader) checks Figma records and the restored Core graph after two web saves.
 
