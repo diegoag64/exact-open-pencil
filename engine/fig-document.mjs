@@ -1,4 +1,5 @@
 import { alignedInk, measureInk } from "./text-ink.mjs";
+import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { createSceneGeometry, panelNumber, panelPosition } from "@open-pencil/core/geometry";
@@ -20,7 +21,7 @@ import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
-import { TextEditor, getStyleAt, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
+import { TextEditor, getStyleAt, fontFeaturesSync, shownTextStyle, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -159,7 +160,7 @@ const compositeModes = new Set([
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const rasterFields = new Set([
-  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "derivedTextGlyphs", "derivedTextHeight",
+  "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase", "derivedTextGlyphs", "derivedTextHeight",
   "width", "height", "rotation", "skew", "flipX", "flipY",
   "layoutMode", "itemReverseZIndex", "clipsContent", "cornerRadius", "cornerSmoothing", "independentCorners",
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
@@ -606,6 +607,12 @@ async function projection(index = chapter, prepared) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
       state.textLink = textLinkAt(node, 0);
+      // The inspector reflects the first character, including its face.
+      const shown = { ...node, ...shownTextStyle(node) };
+      const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
+      state.textCase = shown.textCase;
+      state.smallCaps = !!tags?.includes("SMCP");
+      state.forcedSmallCaps = state.smallCaps && tags.includes("C2SC");
       // A keyboard commit can beat the draft's first layout reply.
       for (const { start, length, style } of node.styleRuns) {
         if (style.hyperlink?.type === "NODE") (state.layerLinks ??= []).push({ start, end: start + length });
@@ -1386,7 +1393,7 @@ export async function dispatch(message, rasterizer) {
   const release = rasterizer?.effectInput && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
     if (node?.type === "TEXT" && shaderEffectChain(node) &&
-        ["text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration"].some(key => key in changes))
+        ["text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase"].some(key => key in changes))
       redraw.add(node.parentId);
   });
   try {

@@ -434,6 +434,21 @@ const revisionLabels = {
   "zh-CN": ["版本", { other: "个节点" }],
 };
 
+export const textCaseLabels = {
+  "en": ["Text case", "Original", "Uppercase", "Lowercase", "Title case", "Small caps", "Forced small caps"],
+  "ar": ["حالة الأحرف", "الأصلية", "أحرف كبيرة", "أحرف صغيرة", "أحرف أولى كبيرة", "أحرف كبيرة صغيرة", "أحرف كبيرة صغيرة إجبارية"],
+  "de": ["Groß-/Kleinschreibung", "Original", "Großbuchstaben", "Kleinbuchstaben", "Titelschreibweise", "Kapitälchen", "Erzwungene Kapitälchen"],
+  "es": ["Mayúsculas y minúsculas", "Original", "Mayúsculas", "Minúsculas", "Tipo título", "Versalitas", "Versalitas forzadas"],
+  "fr": ["Casse du texte", "Originale", "Majuscules", "Minuscules", "Casse de titre", "Petites capitales", "Petites capitales forcées"],
+  "it": ["Maiuscole/minuscole", "Originale", "Maiuscolo", "Minuscolo", "Iniziali maiuscole", "Maiuscoletto", "Maiuscoletto forzato"],
+  "ja": ["大文字・小文字", "元のまま", "大文字", "小文字", "タイトルケース", "スモールキャップス", "強制スモールキャップス"],
+  "ko": ["대소문자", "원본", "대문자", "소문자", "첫 글자 대문자", "작은 대문자", "강제 작은 대문자"],
+  "pl": ["Wielkość liter", "Oryginalna", "Wielkie litery", "Małe litery", "Jak w tytule", "Kapitaliki", "Wymuszone kapitaliki"],
+  "pt-BR": ["Maiúsculas e minúsculas", "Original", "Maiúsculas", "Minúsculas", "Título", "Versaletes", "Versaletes forçados"],
+  "ru": ["Регистр текста", "Исходный", "Верхний регистр", "Нижний регистр", "Как в заголовке", "Капитель", "Принудительная капитель"],
+  "zh-CN": ["文本大小写", "原始", "大写", "小写", "标题式大小写", "小型大写字母", "强制小型大写字母"],
+};
+
 export const textLinkLabels = {
   "en": ["Link", "Paste a link", "Remove link"],
   "ar": ["رابط", "الصق رابطًا", "إزالة الرابط"],

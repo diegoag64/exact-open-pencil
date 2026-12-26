@@ -17843,6 +17843,70 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+async function labelCaseField(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const field = tab.getByRole("combobox", { name: "Text case", exact: true });
+    assert.equal(await field.count(), 0);
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    await canvas.click({ position });
+    await field.waitFor();
+    assert.deepEqual(await field.evaluate(el => [...el.options].map(o => [o.text, o.disabled])), [
+      ["Original", false], ["Uppercase", false], ["Lowercase", false], ["Title case", false],
+      ["Small caps", true], ["Forced small caps", true],
+    ]);
+    const check = async (revision, value) => {
+      await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+      assert.equal(await field.inputValue(), value);
+      assert.deepEqual(await tab.workers()[0].evaluate(() => {
+        const g = self.viewportTestGraph(), n = g.getChildren(g.getPages()[0].id)[1];
+        return [n.text, n.textCase];
+      }), ["AB test", value]);
+    };
+    await field.selectOption("UPPER");
+    await check(1, "UPPER");
+    await tab.getByTestId("undo").click();
+    await check(2, "ORIGINAL");
+    await tab.getByTestId("redo").click();
+    await check(3, "UPPER");
+    console.log(engine, "whole label case and unsupported features");
+  });
+}
+
+async function setSmallCaps(canvas, tab, engine) {
+  const field = tab.getByRole("combobox", { name: "Text case", exact: true });
+  const position = await canvas.evaluate(c => {
+    const { e, f } = c.getContext("2d").getTransform();
+    return { x: e + 180, y: f + 530 };
+  });
+  await canvas.click({ position });
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "SMALL_CAPS");
+  assert.equal(await field.evaluate(el => [...el.options].some(o => o.disabled)), false);
+  await field.selectOption("SMALL_CAPS_FORCED");
+  await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+  assert.equal(await field.inputValue(), "SMALL_CAPS_FORCED");
+  const heights = await canvas.evaluate(c => {
+    const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+    return [180, 235, 290].map(x => {
+      const { data } = ctx.getImageData(e + x, f + 490, 1, 90);
+      let rows = 0;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i + 3] > 127 && Math.max(data[i], data[i + 1], data[i + 2]) < 32) rows++;
+      return rows;
+    });
+  });
+  assert.deepEqual(heights, [60, 60, 60]);
+  await tab.getByTestId("save").click();
+  await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+  const pending = tab.waitForEvent("download");
+  await tab.getByRole("link", { name: "Download FIG" }).click();
+  await (await pending).saveAs(capture + "/overlap-" + engine + "-case-field.fig");
+  console.log(engine, "case field replaced range", heights);
+}
+
 async function editSmallCaps(canvas, tab, engine) {
   const position = await canvas.evaluate(c => {
     const { e, f } = c.getContext("2d").getTransform();
@@ -17906,6 +17970,8 @@ async function paintSmallCaps(browser, engine) {
       },
     }];
   };
+  await withPaintFixture(browser, engine, "small-caps", (canvas, tab) => setSmallCaps(canvas, tab, engine),
+    { persistent: true, install, installArg: font.toString("base64") });
   for (const name of ["small-caps", engine + "-small-caps"]) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       await tab.waitForFunction(() => window.capReads > 0);
@@ -18506,7 +18572,17 @@ async function paintStyledWave(browser, engine) {
     await tab.getByTestId("undo").click();
     assert.deepEqual(await check(2, false), plain);
     await tab.getByTestId("redo").click();
-    assert.notDeepEqual(await check(3, true), plain, engine + " stale frame on retry");
+    const bold = await check(3, true);
+    assert.notDeepEqual(bold, plain, engine + " stale frame on retry");
+    // A layer case change can leave both the text and style runs intact.
+    const field = tab.getByRole("combobox", { name: "Text case", exact: true });
+    await field.selectOption("LOWER");
+    const lower = await check(4, true);
+    assert.notDeepEqual(lower, bold, engine + " stale frame after lowercase");
+    await tab.getByTestId("undo").click();
+    assert.deepEqual(await check(5, true), bold);
+    await tab.getByTestId("redo").click();
+    assert.deepEqual(await check(6, true), lower);
   }, { install: () => {
     window.styleRequests = 0;
     window.Worker = class extends Worker {
@@ -20068,6 +20144,7 @@ async function paintOverlap(browser, engine) {
   await labelClipboard(browser, engine);
   await mirroredLabel(browser, engine);
   await paintEmoji(browser, engine);
+  await labelCaseField(browser, engine);
   await paintSmallCaps(browser, engine);
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);

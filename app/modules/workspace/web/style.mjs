@@ -156,6 +156,8 @@ button:disabled {cursor:default;color:var(--muted)}
 .layers button[aria-pressed=true]{background:var(--selected);color:var(--surface)}
 .layers button::before {content:"□";margin-right:8px}
 .layers button.frame::before {content:"#"}
+.text-case {display:block;margin-top:12px}
+.text-case select {display:block;margin-top:4px;color:var(--surface)}
 .text-link {display:flex;align-items:end;gap:6px;margin-top:12px}
 .text-link label {min-width:0;flex:1}
 .text-link input[aria-invalid] {outline:2px solid var(--error)}

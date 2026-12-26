@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
+import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
@@ -854,6 +854,7 @@ class Workspace {
               </svg>
             </button>
           </div>
+          <label class="text-case" hidden><span></span><select data-property="text-case"></select></label>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
@@ -1015,6 +1016,14 @@ class Workspace {
       }
     };
     this.file = this.find('[type="file"]');
+    this.caseGroup = this.find(".text-case");
+    this.caseSelect = this.caseGroup.querySelector("select");
+    this.caseSelect.onchange = () => {
+      const id = this.state?.textTarget, input = this.caseSelect.value;
+      if (!id || this.busy || this.textSelection || this.caseSelect.selectedOptions[0]?.disabled)
+        return this.inspectCase();
+      this.apply({ kind: "formatText", id, toggle: "case", layer: true, start: 0, end: 0, input });
+    };
     this.linkGroup = this.find(".text-link");
     this.linkInput = this.linkGroup.querySelector("input");
     this.unlink = this.linkGroup.querySelector("button");
@@ -1435,6 +1444,7 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
+    this.caseGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
       input.value = rejected;
@@ -2087,6 +2097,7 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.caseSelect.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const field of this.fields) field.disabled = true;
@@ -2207,6 +2218,11 @@ class Workspace {
     this.updateTextDirection();
     if (this.showingWorking) this.find("output").textContent = operationLabels[code].working;
     this.panelText = panelLabels[code];
+    const [caseTitle, ...caseNames] = textCaseLabels[code];
+    this.caseGroup.querySelector("span").textContent = caseTitle;
+    this.caseSelect.replaceChildren(...["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]
+      .map((value, i) => new Option(caseNames[i], value)));
+    this.inspectCase();
     const [link, placeholder, removeLink] = textLinkLabels[code];
     this.linkGroup.querySelector("span").textContent = link;
     this.linkInput.placeholder = placeholder;
@@ -3321,7 +3337,19 @@ class Workspace {
         .filter(item => this.state.selection.includes(item.id)).map(item => item.name).join(", ")
       : row?.name ?? this.panelText.noSelection;
   }
+  inspectCase() {
+    const state = this.state;
+    this.caseGroup.hidden = !state?.textTarget || !!this.textSelection;
+    this.caseSelect.disabled = this.busy || this.caseGroup.hidden;
+    if (this.caseGroup.hidden) return;
+    this.caseSelect.value = state.textCase;
+    for (const option of this.caseSelect.options) {
+      option.disabled = (option.value === "SMALL_CAPS" && !state.smallCaps) ||
+        (option.value === "SMALL_CAPS_FORCED" && !state.forcedSmallCaps);
+    }
+  }
   inspectLink() {
+    this.inspectCase();
     const editing = this.textSelection?.linking;
     const link = this.textSelection ? editing?.current : this.state?.textLink;
     if (editing?.typed && link?.type !== "NODE") return;

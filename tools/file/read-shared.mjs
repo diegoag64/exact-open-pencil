@@ -308,3 +308,11 @@ for (const name of ["small-caps", "chromium-small-caps", "webkit-small-caps",
   }
   console.log(name, "small caps styles preserved");
 }
+
+for (const engine of ["chromium", "webkit"]) {
+  const file = Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-case-field.fig");
+  const graph = await parseFigFile(await file.arrayBuffer());
+  const label = graph.getChildren(graph.getPages()[0].id)[4];
+  assert.deepEqual([label.text, label.textCase, label.styleRuns], ["abc", "SMALL_CAPS_FORCED", []]);
+  console.log(engine, "saved case replaced range");
+}
