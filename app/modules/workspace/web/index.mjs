@@ -1321,6 +1321,10 @@ class Workspace {
     // A press on this transparent part of the popover samples the canvas
     // without light-dismiss, caret movement or selecting the sampled layer.
     let sampling;
+    const surface = picker.querySelector(".paint-picker-surface");
+    surface.onpointerdown = event => {
+      if (sampling && event.target === surface) event.preventDefault();
+    };
     const loupe = picker.querySelector(".sample-loupe");
     const hideLoupe = () => {
       if (sampling) sampling.hover = null;

@@ -19575,6 +19575,12 @@ async function labelPaintSample(browser, engine) {
       const box = await canvas.boundingBox();
       const x = Math.floor(box.x + position.x + 40), y = Math.floor(box.y + position.y + 60);
       const loupe = tab.locator('[data-test-id="eyedropper-loupe"]');
+      const padding = await picker.evaluate(dialog => {
+        const { left, top, height } = dialog.getBoundingClientRect();
+        return { x: Math.ceil(left + 4), y: Math.floor(top + height / 2) };
+      });
+      assert.ok(padding.x > box.x && padding.x < box.x + box.width &&
+        padding.y > box.y && padding.y < box.y + box.height, "picker padding overlaps the canvas");
       if (waitForEdit) {
         // Leave synchronously before the first scheduled frame can run.
         await tab.locator(".sample-target").evaluate((target, [clientX, clientY]) => {
@@ -19596,17 +19602,23 @@ async function labelPaintSample(browser, engine) {
         assert.ok(rgb.every((value, i) => Math.abs(grid[i + 4] - value) <= 2), JSON.stringify(grid));
         assert.equal(grid[7], 255);
         await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + "-loupe.png" });
-        const padding = await picker.evaluate(dialog => {
-          const { left, top, height } = dialog.getBoundingClientRect();
-          return { x: Math.ceil(left + 4), y: Math.floor(top + height / 2) };
-        });
-        assert.ok(padding.x > box.x && padding.x < box.x + box.width &&
-          padding.y > box.y && padding.y < box.y + box.height, "picker padding overlaps the canvas");
         await tab.mouse.move(padding.x, padding.y);
         await loupe.waitFor({ state: "hidden" });
         assert.equal(await pick.getAttribute("aria-pressed"), "true");
         await tab.mouse.move(0, 0);
         await loupe.waitFor({ state: "hidden" });
+      } else {
+        const input = tab.locator("textarea.label-input");
+        assert.equal(await picker.evaluate((dialog, { x, y }) =>
+          dialog.getRootNode().elementFromPoint(x, y)?.matches(".paint-picker-surface"), padding), true);
+        assert.equal(await pick.evaluate(button => button.matches(":focus")), true);
+        await tab.mouse.click(padding.x, padding.y);
+        assert.deepEqual([
+          await pick.evaluate(button => button.matches(":focus")),
+          await pick.getAttribute("aria-pressed"),
+          await input.evaluateAll(inputs => inputs.map(el => [el.selectionStart, el.selectionEnd])),
+        ], [true, "true", [[1, 2]]], "padding keeps eyedropper focus, sampling and the text range");
+        await ready(6);
       }
       await tab.mouse.click(x, y);
       await loupe.waitFor({ state: "hidden" });
