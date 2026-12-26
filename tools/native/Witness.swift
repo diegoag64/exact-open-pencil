@@ -1750,7 +1750,7 @@ extension Board {
           try await check(28, "TITLE", 3)
           guard state?.textDecorationThickness == nil, lengthFields[0].currentEditor() == nil,
                 lengthModes[0].indexOfSelectedItem == 0 else { throw Failure("Auto after draft") }
-          let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+          let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
           print("native layer length mode after abort: firstResponder=\(responder)")
           guard window.firstResponder === self else { throw Failure("Length mode did not return focus to the board") }
           guard let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
@@ -8076,7 +8076,7 @@ extension Board {
       guard let editor = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range thickness editor") }
       editor.insertText(String(12 + i), replacementRange: editor.selectedRange())
       let accepted = window.makeFirstResponder(field)
-      let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+      let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil"
       let focused = field.currentEditor().map { window.firstResponder === $0 } == true
       let axis = i == 0 ? "X" : "Y"
       print("native range length to \(axis): busy=\(busy) enabled=\(field.isEnabled) accepted=\(accepted) firstResponder=\(responder) focused=\(focused)")
