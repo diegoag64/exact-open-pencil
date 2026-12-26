@@ -20746,11 +20746,12 @@ async function paintSystemFonts(browser, engine) {
   }
 }
 
-async function onlineFaceMenu(browser, engine) {
+async function onlineFaceMenu(browser, engine, retry = false) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", viewport: { width: 2000, height: 1200 } });
   const asked = [];
   try {
-    const tab = await fontWindow(profile, asked, () => "faces");
+    let answer = retry ? "offline" : "faces";
+    const tab = await fontWindow(profile, asked, () => answer);
     await tab.getByTestId("welcome-skip").click();
     await openFile(tab, capture + "/overlap-font-menu.fig");
     await tab.locator(".layers button").getByText("Quick Mono", { exact: true }).click();
@@ -20761,12 +20762,20 @@ async function onlineFaceMenu(browser, engine) {
     assert.deepEqual(asked, []);
     await tab.keyboard.press("ControlOrMeta+,");
     await tab.getByTestId("settings-online-fonts").click();
-    await tab.locator('[data-testid="settings-clear-fonts"][aria-disabled="false"]').waitFor();
+    const idle = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]');
+    if (!retry) await tab.locator('[data-testid="settings-clear-fonts"][aria-disabled="false"]').waitFor();
     await tab.getByTestId("app-settings-done").click();
-    await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await idle.waitFor();
+    if (retry) {
+      assert.ok(asked.length && (await options()).includes("Black"));
+      answer = "faces";
+      await tab.getByTestId("font-status-retry").click();
+      await tab.getByTestId("font-status-banner").waitFor({ state: "hidden" });
+      await idle.waitFor();
+    }
     await menu.locator("option").filter({ hasText: "Black" }).waitFor({ state: "detached" });
     const weights = await options();
-    console.log(engine, "online weights before first edit", weights);
+    console.log(engine, retry ? "weights after Retry" : "online weights before first edit", weights);
     assert.deepEqual(weights, ["Regular"]);
     assert.ok(asked.length);
   } finally {
@@ -22799,6 +22808,7 @@ async function paintOverlap(browser, engine) {
   await paintSystemFonts(browser, engine);
   await paintMissingFonts(browser, engine);
   await onlineFaceMenu(browser, engine);
+  await onlineFaceMenu(browser, engine, true);
   await paintOnline(browser, engine);
   await paintEvery(browser, engine);
   await paintFillKinds(browser, engine);

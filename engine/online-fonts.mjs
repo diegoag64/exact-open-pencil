@@ -45,9 +45,13 @@ async function download(url, init) {
   }
 }
 
+function configureProviders() {
+  fontManager.setOnlineFontProviders({ google: false, fontsource: allowed, bunny: false, fontshare: false });
+}
+
 export function startOnlineFonts() {
   fontManager.setWebFontFetch(download);
-  fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: false, fontshare: false });
+  configureProviders();
 }
 
 export const onlineFontsAllowed = () => allowed;
@@ -61,13 +65,16 @@ export function allowOnlineFonts(value) {
   // Core keeps a provider whose list it could not read. Setting the download
   // again makes it start over.
   else fontManager.setWebFontFetch(download);
-  fontManager.setOnlineFontProviders({ google: false, fontsource: value, bunny: false, fontshare: false });
+  configureProviders();
   return true;
 }
 
 // Forget what failed, including a provider's list.
 export function retryOnlineFonts() {
-  if (allowed) fontManager.setWebFontFetch(download);
+  if (!allowed) return;
+  fontManager.setWebFontFetch(download);
+  // Core also caches a negative family lookup separately from the provider.
+  configureProviders();
 }
 
 // Turning the setting off also ends the downloads of a request under way.
