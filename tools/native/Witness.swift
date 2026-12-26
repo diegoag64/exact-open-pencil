@@ -551,6 +551,30 @@ extension Board {
           click(85, 3)
           try await settle()
           guard selectedText?.selectedString == "AB test", state?.revision == 0 else { throw Failure("Triple click") }
+          @MainActor func drag(_ type: NSEvent.EventType, _ x: CGFloat) {
+            let p = project(CGRect(x: x, y: 30, width: 0, height: 0)).origin
+            let event = NSEvent.mouseEvent(with: type, location: convert(p, to: nil),
+              modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { mouseDown(with: event) }
+            else if type == .leftMouseDragged { mouseDragged(with: event) }
+            else { mouseUp(with: event) }
+          }
+          drag(.leftMouseDown, 220)
+          drag(.leftMouseDragged, 100)
+          drag(.leftMouseDragged, 65)
+          drag(.leftMouseUp, 1)
+          try await settle()
+          guard selectedText?.anchor == 7, selectedText?.offset == 0, labelDrag == nil, start == nil
+            else { throw Failure("Backward drag released before reply") }
+          drag(.leftMouseDown, 12)
+          try await settle()
+          drag(.leftMouseDragged, 70)
+          try await settle()
+          drag(.leftMouseUp, 220)
+          try await settle()
+          guard selectedText?.anchor == 0, selectedText?.offset == 7, state?.revision == 0, labelDrag == nil
+            else { throw Failure("Forward drag release") }
           click(12)
           insertText("X")
           try await settle()

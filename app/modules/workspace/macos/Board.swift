@@ -420,6 +420,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   private func clearSelectedText() {
     if !measuringLabel { typingGroup = nil }
+    labelDrag = nil
     openingLabel = false
     requestingText = false
     if selectedText != nil { selectedText = nil; needsDisplay = true }
@@ -2680,7 +2681,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     case paste(() -> String?)
     case transfer(cut: Bool, write: (NSPasteboardItem) -> Bool)
     case replace(String, typed: Bool = false)
-    case point(CGPoint, word: Bool, extend: Bool)
+    case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
     case format(String, NSEvent?)
     case history(String)
@@ -2853,7 +2854,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           continue
         }
         var request: [String: Any] = ["op": "selectText", "id": id, "revision": state.revision, "visit": state.visit]
-        if let current, case .point(let world, let word, let extend) = labelEdits.first {
+        if let current, case .point(let world, let word, let extend, _) = labelEdits.first {
           labelEdits.removeFirst()
           var point: [String: Any] = ["x": world.x, "y": world.y, "word": word]
           if extend && !word { point["anchor"] = current.anchor }
@@ -3281,10 +3282,33 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let edit: LabelEdit = event.clickCount >= 3 ? .move("all", false)
       : .point(world, word: event.clickCount == 2, extend: event.modifierFlags.contains(.shift))
     requestLabelSelection(id, engine: engine, edit: edit)
+    if event.clickCount == 1 { labelDrag = (id, index, world) }
     return true
   }
 
+  private var labelDrag: (id: String, index: Int, world: CGPoint)?
+  private func extendLabelDrag(_ event: NSEvent) {
+    guard let drag = labelDrag, canReplaceText, let state, let engine,
+          state.textTarget == drag.id, (state.activePane ?? 0) == drag.index else {
+      labelDrag = nil
+      return
+    }
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard surfaces.indices.contains(drag.index) else { labelDrag = nil; return }
+    let pane = surfaces[drag.index], p = convert(event.locationInWindow, from: nil)
+    let delta = displayedPan(in: drag.index)
+    let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    guard world != drag.world else { return }
+    // Keep the initial press and intervening edits in order. A newer
+    // drag replaces only the last unmeasured move of this gesture.
+    if case .point(_, _, _, true) = labelEdits.last { labelEdits.removeLast() }
+    requestLabelSelection(drag.id, engine: engine, edit: .point(world, word: false, extend: true, dragging: true))
+    labelDrag = (drag.id, drag.index, world)
+  }
+
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    labelDrag = nil
     if !secondary, placeLabelCaret(event) { return }
     clearSelectedText()
     guard panDrag == nil else { return }
@@ -3597,6 +3621,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    if labelDrag != nil { extendLabelDrag(event); return }
     if hoverLocation != nil {
       clearHover()
       hoverLocation = event.locationInWindow
@@ -3726,6 +3751,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
+    if labelDrag != nil {
+      extendLabelDrag(event)
+      labelDrag = nil
+      return
+    }
     if let tool = toolZoom, let start {
       let pane = panes.isEmpty ? singlePane : panes[tool.index]
       var step = WheelStep(index: tool.index)
@@ -3843,6 +3873,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    labelDrag = nil
     let endingZoom = toolZoom != nil
     if endingZoom {
       toolZoom = nil
