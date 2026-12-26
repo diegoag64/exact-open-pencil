@@ -2328,7 +2328,7 @@ class Workspace {
     const reverse = selectionDirection === "backward";
     const cursor = reverse ? start : end;
     const direction = this.state?.textTarget === selection.id ? this.state.textDirection : selection.direction;
-    const forward = left === (resolveTextDirection(direction ?? "AUTO", value) === "RTL");
+    const forward = left === (resolveTextDirection(selection.pendingDirection ?? direction ?? "AUTO", value) === "RTL");
     const next = !extend && start !== end ? (left ? start : end)
       : forward ? nextGraphemeBoundary(value, cursor) : previousGraphemeBoundary(value, cursor);
     const anchor = extend ? (reverse ? end : start) : next;
@@ -2673,6 +2673,9 @@ class Workspace {
       label.pendingPaint = { start: action.start, end: action.end, value, input };
       this.inspectTypography();
     }
+    // Horizontal arrows can arrive as soon as the menu restores focus,
+    // while the worker is still measuring the previous layout.
+    if (toggle === "textDirection") label.pendingDirection = input;
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
@@ -2740,6 +2743,7 @@ class Workspace {
         }
       }
     } finally {
+      delete label.pendingDirection;
       delete label.pendingList;
       delete label.formatTail;
       delete label.formats;

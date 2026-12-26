@@ -19168,8 +19168,21 @@ async function labelBoxOptions(browser, engine) {
     await input.waitFor();
     await check(0, "AUTO", "NONE");
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message.intent?.toggle !== "textDirection") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.resumeDirection = () => post.call(this, message, ...args);
+      };
+    });
     await direction.selectOption("RTL");
+    await tab.waitForFunction(() => !!window.resumeDirection);
+    await tab.keyboard.press("Shift+ArrowLeft");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    await tab.evaluate(() => window.resumeDirection());
     await check(1, "RTL", "NONE");
+    await tab.keyboard.press("Shift+ArrowRight");
     await trim.selectOption("CAP_HEIGHT");
     await check(2, "RTL", "CAP_HEIGHT");
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
