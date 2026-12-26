@@ -38,14 +38,14 @@ export function decorationColor(fills) {
   return fill ? { ...fill.color, a: fill.opacity } : null;
 }
 
-// DecorationSettings.vue starts a custom paint from the layer's text
+// DecorationSettings.vue starts a custom paint from the shown text
 // colour. Clearing it restores inheritance, including across styled runs.
 function decorationFills(node, offset, input) {
   if (input === null) return [];
   const [style] = characterStyles(node, offset, offset + 1);
   const base = style.textDecorationFills.find(visibleSolid);
   const { r, g, b, a } = input === "TEXT"
-    ? decorationColor(node.fills) ?? { r: 0, g: 0, b: 0, a: 1 } : input;
+    ? decorationColor(style.fills) ?? { r: 0, g: 0, b: 0, a: 1 } : input;
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);

@@ -398,6 +398,14 @@ test("decoration solids keep opacity separate and clear independently on a range
     text: "A", textAutoResize: "NONE", fills: [], textDecoration: "UNDERLINE",
     textDecorationFills: [{ ...paint, blendMode: "MULTIPLY" }],
   });
+  const styled = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "AB", textAutoResize: "NONE", fills: [paint], textDecoration: "UNDERLINE",
+    styleRuns: [{ start: 0, length: 1, style: { fills: [
+      { ...paint, color: { r: 0, g: 1, b: 0, a: 1 }, opacity: 0.5 },
+    ] } }, { start: 1, length: 1, style: { fills: [
+      { ...paint, color: { r: 0, g: 0, b: 1, a: 1 }, opacity: 0.75 },
+    ] } }],
+  });
   const doc = bindDocument("colors", graph), writer = doc.attach("writer");
   const set = (input, start = 1, end = 3, layer) =>
     ({ kind: "formatText", id: node.id, toggle: "decorationColor", input, start, end, layer });
@@ -427,6 +435,15 @@ test("decoration solids keep opacity separate and clear independently on a range
   send(writer, { ...set("TEXT", 0, 0, true), id: plain.id });
   equal(decorationColor(plain.textDecorationFills), { r: 0, g: 0, b: 0, a: 1 });
   equal(plain.textDecorationFills[0].blendMode, "MULTIPLY");
+  send(writer, { ...set("TEXT", 1, 2), id: styled.id });
+  equal(decorationColor(getStyleAt(styled.styleRuns, 1).textDecorationFills), { r: 0, g: 0, b: 1, a: 0.75 });
+  equal(styled.textDecorationFills, []);
+  send(writer, { ...set("TEXT", 1, 1), id: styled.id });
+  equal(decorationColor(styled.textDecorationFills), { r: 0, g: 1, b: 0, a: 0.5 });
+  equal(decorationColor(getStyleAt(styled.styleRuns, 1).textDecorationFills).b, 1);
+  send(writer, { ...set("TEXT", 0, 0, true), id: styled.id });
+  equal(decorationColor(styled.textDecorationFills), { r: 0, g: 1, b: 0, a: 0.5 });
+  equal(getStyleAt(styled.styleRuns, 1).textDecorationFills, undefined);
   doc.close();
 });
 
