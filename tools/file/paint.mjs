@@ -1438,6 +1438,10 @@ fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: fa
   for (const [i, node] of doc.getChildren(doc.getPages()[0].id).entries())
     doc.updateNode(node.id, { x: 20 + (i % 3) * 260, y: 30 + Math.floor(i / 3) * 150, width: 240 });
   await Bun.write(path + "-mac-small-caps.fig", (await figFormat.writeDocument(doc)).data);
+  const [, lowercase, uppercase] = doc.getChildren(doc.getPages()[0].id);
+  doc.updateNode(lowercase.id, { width: 340 });
+  doc.updateNode(uppercase.id, { x: 640 });
+  await Bun.write(path + "-mac-small-caps-edit.fig", (await figFormat.writeDocument(doc)).data);
 }
 async function facesPage(upright) {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;
