@@ -103,23 +103,24 @@ export function planPastePlacement({
   const samePage = sourcePageId === targetPageId;
   const occupied = new Set(existingNodes.filter(node => node.pageId == null || node.pageId === targetPageId)
     .map(({ x, y }) => JSON.stringify([x, y])));
-  let move = false;
   const ids = new Map();
   const reserved = new Set(existingNodes.map(node => node.id));
   for (const node of nodes) {
     checkNode(node);
     if (ids.has(node.id)) throw malformed();
-    if (!pasteInPlace && samePage && occupied.has(JSON.stringify([node.x, node.y]))) move = true;
     const id = nextId();
     if (typeof id !== "string" || !id || reserved.has(id)) throw malformed();
     ids.set(node.id, id);
     reserved.add(id);
   }
+  const move = !pasteInPlace && samePage && nodes.some(node =>
+    !ids.has(node.parentId) && occupied.has(JSON.stringify([node.x, node.y])));
   const remap = id => ids.get(id) ?? id;
   return nodes.map(node => {
+    const moveRoot = move && !ids.has(node.parentId);
     const placed = {
       ...node, id: remap(node.id), pageId: targetPageId,
-      x: move ? node.x + offset.x : node.x, y: move ? node.y + offset.y : node.y,
+      x: moveRoot ? node.x + offset.x : node.x, y: moveRoot ? node.y + offset.y : node.y,
     };
     if (!Number.isFinite(placed.x) || !Number.isFinite(placed.y)) throw malformed();
     if ("parentId" in node) {

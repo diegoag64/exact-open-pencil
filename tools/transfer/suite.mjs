@@ -235,7 +235,7 @@ test("one-pass ID remap, paste-in-place, same-page collision, cross-page paste a
     assert.deepEqual([parent.childIds, child.parentId, child.dependencyIds], [[child.id], parent.id, [parent.id, "external"]]);
     assert.deepEqual([parent.pageId, child.pageId], [destination, destination]);
     assert.equal(parent.parentId, destination);
-    assert.deepEqual([parent.x, parent.y, child.x, child.y], [12 + offset, 30 + offset, 5 + offset, 8 + offset]);
+    assert.deepEqual([parent.x, parent.y, child.x, child.y], [12 + offset, 30 + offset, 5, 8]);
     assert.equal(parent.assets[0].handleId, child.assets[0].handleId);
     assert.deepEqual(handleStore.read(parent.assets[0].handleId), bytes("abc"));
     target.undo();
@@ -248,6 +248,14 @@ test("one-pass ID remap, paste-in-place, same-page collision, cross-page paste a
   });
   assert.deepEqual(placed, { id: "new", x: 11, y: 32, pageId: destination });
   assert.equal(selection[1].parentId, "parent");
+});
+
+test("a child-local coordinate match does not offset a same-page paste", () => {
+  const nodes = [node("parent"), node("child", 5, 8, { parentId: "parent" })];
+  let id = 0;
+  const placed = planPastePlacement({ nodes, sourcePageId: destination, targetPageId: destination,
+    existingNodes: [node("existing", 5, 8)], nextId: () => "new:" + ++id });
+  assert.deepEqual(placed.map(({ x, y }) => [x, y]), [[12, 30], [5, 8]]);
 });
 
 test("a tab closing during pending clipboard decode does not publish a batch", async () => {
