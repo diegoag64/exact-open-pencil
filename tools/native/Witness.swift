@@ -1805,6 +1805,16 @@ extension Board {
           layoutSubtreeIfNeeded()
           guard channels.map({ $0.stringValue }) == ["255", "0", "0", "100"],
                 channels[2].toolTip == "Blue" else { throw Failure("Channel values") }
+          let savedSize = inspectorScroll.frame.size
+          for height: CGFloat in [582, 740, 768] {
+            inspectorScroll.setFrameSize(NSSize(width: savedSize.width, height: height - inspectorScroll.frame.minY))
+            channels[3].scrollToVisible(channels[3].bounds)
+            guard inspectorContent.visibleRect.contains(channels[3].frame) else { throw Failure("Channel scroll reach") }
+            fontFamilyMenu.scrollToVisible(fontFamilyMenu.bounds)
+            guard inspectorContent.visibleRect.contains(fontFamilyMenu.frame) else { throw Failure("Family scroll reach") }
+          }
+          inspectorScroll.setFrameSize(savedSize)
+          print("native inspector scroll passed")
           try enterChannel(3, "25*2")
           try await check(49, "TITLE", 3)
           guard state?.decorationColor?.a == 0.5, colorHex.stringValue == "FF0000" else { throw Failure("Layer opacity") }

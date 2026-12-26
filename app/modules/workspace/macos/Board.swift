@@ -2,6 +2,11 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor NSTextInputClient {
+  private final class InspectorContent: NSView {
+    override var isFlipped: Bool { true }
+  }
+  private let inspectorContent = InspectorContent()
+  private let inspectorScroll = NSScrollView()
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
   var themeChanged: ((String) -> Void)?
@@ -2187,10 +2192,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     unlink.bezelStyle = .accessoryBarAction
     unlink.target = self
     unlink.action = #selector(editLink(_:))
+    inspectorScroll.drawsBackground = false
+    inspectorScroll.hasVerticalScroller = true
+    inspectorScroll.autohidesScrollers = true
+    inspectorScroll.documentView = inspectorContent
+    addSubview(inspectorScroll)
     for menu in boxMenus {
       menu.target = self
       menu.action = #selector(changeBoxOption(_:))
-      addSubview(menu)
+      inspectorContent.addSubview(menu)
     }
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
@@ -2201,9 +2211,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.imagePosition = .imageOnly
       button.target = self
       button.action = #selector(changeAlignment(_:))
-      addSubview(button)
+      inspectorContent.addSubview(button)
     }
-    addSubview(featureMenu)
+    inspectorContent.addSubview(featureMenu)
     let listSymbols = ["minus", "list.bullet", "list.number", "checklist", "decrease.indent"]
     for (i, button) in listButtons.enumerated() {
       button.setButtonType(.pushOnPushOff)
@@ -2212,7 +2222,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.imagePosition = .imageOnly
       button.target = self
       button.action = #selector(changeList(_:))
-      addSubview(button)
+      inspectorContent.addSubview(button)
     }
     let formattingSymbols = ["bold", "italic", "underline", "strikethrough"]
     for (i, button) in (faceButtons + decorationButtons).enumerated() {
@@ -2222,42 +2232,42 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       button.imagePosition = .imageOnly
       button.target = self
       button.action = #selector(changeDecoration(_:))
-      addSubview(button)
+      inspectorContent.addSubview(button)
     }
     for (i, menu) in lengthModes.enumerated() {
       menu.target = self
       menu.action = #selector(changeUnderline(_:))
-      addSubview(menu)
-      addSubview(lengthLabels[i])
+      inspectorContent.addSubview(menu)
+      inspectorContent.addSubview(lengthLabels[i])
     }
     fontFamilyMenu.target = self
     fontFamilyMenu.action = #selector(changeFontFace(_:))
-    addSubview(fontFamilyMenu)
+    inspectorContent.addSubview(fontFamilyMenu)
     fontFaceMenu.target = self
     fontFaceMenu.action = #selector(changeFontFace(_:))
-    addSubview(fontFaceMenu)
-    addSubview(fontFaceLabel)
+    inspectorContent.addSubview(fontFaceMenu)
+    inspectorContent.addSubview(fontFaceLabel)
     axisMenu.target = self
     axisMenu.action = #selector(changeAxis(_:))
-    addSubview(axisMenu)
+    inspectorContent.addSubview(axisMenu)
     opticalToggle.setButtonType(.toggle)
     opticalToggle.bezelStyle = .rounded
     opticalToggle.title = "A"
     opticalToggle.target = self
     opticalToggle.action = #selector(changeOpticalSize(_:))
-    addSubview(opticalToggle)
+    inspectorContent.addSubview(opticalToggle)
     heightMenu.target = self
     heightMenu.action = #selector(changeHeightMode(_:))
-    addSubview(heightLabel)
-    addSubview(heightMenu)
+    inspectorContent.addSubview(heightLabel)
+    inspectorContent.addSubview(heightMenu)
     truncationMenu.target = self
     truncationMenu.action = #selector(changeTruncation(_:))
-    addSubview(truncationMenu)
-    addSubview(sizeIcon)
-    for icon in textLengthIcons { addSubview(icon) }
+    inspectorContent.addSubview(truncationMenu)
+    inspectorContent.addSubview(sizeIcon)
+    for icon in textLengthIcons { inspectorContent.addSubview(icon) }
     for (i, symbol) in ["list.bullet", "arrow.up.and.down", "increase.indent"].enumerated() {
       spacingIcons[i].image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-      addSubview(spacingIcons[i])
+      inspectorContent.addSubview(spacingIcons[i])
     }
     for i in lengthFields.indices {
       if i == axisField || textLengths.contains(i) {
@@ -2297,7 +2307,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].delegate = self
       lengthFields[i].lineBreakMode = .byClipping
       lengthFields[i].baseWritingDirection = .leftToRight
-      addSubview(lengthFields[i])
+      inspectorContent.addSubview(lengthFields[i])
     }
     sampleButton.setButtonType(.toggle)
     sampleButton.bezelStyle = .regularSquare
@@ -2305,12 +2315,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     sampleButton.image = NSImage(systemSymbolName: "eyedropper", accessibilityDescription: nil)
     sampleButton.target = self
     sampleButton.action = #selector(togglePaintSample(_:))
-    addSubview(sampleButton)
+    inspectorContent.addSubview(sampleButton)
     channelMenu.addItems(withTitles: ["RGB", "HSL", "HSB"])
     channelMenu.setAccessibilityLabel("RGB / HSL / HSB")
     channelMenu.target = self
     channelMenu.action = #selector(changeChannelFormat(_:))
-    addSubview(channelMenu)
+    inspectorContent.addSubview(channelMenu)
     for (i, channel) in channels.enumerated() {
       channel.scrub = { [weak self, weak channel] delta in
         guard let self, let channel, let editor = channel.currentEditor(), let color = self.shownColor else { return }
@@ -2347,12 +2357,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       field.delegate = self
       field.baseWritingDirection = .leftToRight
       field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-      addSubview(field)
+      inspectorContent.addSubview(field)
     }
     for label in channelLabels {
       label.font = .systemFont(ofSize: 11)
       label.alignment = .center
-      addSubview(label)
+      inspectorContent.addSubview(label)
     }
     colorSwatch.isBordered = false
     colorSwatch.title = ""
@@ -2365,17 +2375,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorSwatch.layer?.borderColor = NSColor.systemGray.cgColor
     colorToggle.target = self
     colorToggle.action = #selector(changeDecorationColor(_:))
-    for view in [colorLabel, colorValue, colorSwatch, colorToggle] as [NSView] { addSubview(view) }
+    for view in [colorLabel, colorValue, colorSwatch, colorToggle] as [NSView] { inspectorContent.addSubview(view) }
     skipInk.setButtonType(.switch)
     for control in [skipInk, underlineMenu] as [NSControl] {
       control.target = self
       control.action = #selector(changeUnderline(_:))
-      addSubview(control)
+      inspectorContent.addSubview(control)
     }
-    addSubview(underlineLabel)
+    inspectorContent.addSubview(underlineLabel)
     caseMenu.target = self
     caseMenu.action = #selector(changeCase(_:))
-    for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { addSubview(view) }
+    for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { inspectorContent.addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
@@ -2811,6 +2821,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       restorePanels.sizeToFit()
       restorePanels.setFrameOrigin(CGPoint(x: 12, y: 10))
     }
+    inspectorScroll.isHidden = panelsHidden || state == nil || state?.tour == true
+    let noticeParent: NSView = inspectorScroll.isHidden ? self : inspectorContent
+    if notice.superview !== noticeParent { noticeParent.addSubview(notice) }
     if state == nil {
       notice.frame = CGRect(x: 20, y: 12, width: max(0, bounds.width - 40), height: 34)
       return
@@ -2833,7 +2846,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       zoomMenus[0].setAccessibilityLabel(paneLabels[""]?["zoom"] ?? "Canvas zoom")
       zoomMenus[0].frame = CGRect(x: left, y: 94, width: 168, height: 28)
     }
-    let paneShift: CGFloat = count == 0 ? 34 : 0
+    let inspectorTop: CGFloat = count == 0 ? 124 : 90
     if panelsHidden {
       let space = CGRect(x: 0, y: 0, width: max(0, bounds.width - 32), height: 160)
       let size = notice.cell?.cellSize(forBounds: space) ?? space.size
@@ -2843,6 +2856,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       notice.frame = CGRect(x: x, y: max(0, bounds.height - height - 12), width: width, height: height)
     } else {
       let mirrored = title.alignment == .right
+      inspectorScroll.frame = CGRect(x: bounds.width - 198, y: inspectorTop, width: 198,
+                                     height: max(0, bounds.height - inspectorTop))
+      let left: CGFloat = 4
+      let paneShift: CGFloat = -90
       fontFamilyMenu.frame = CGRect(x: left - 3, y: 94 + paneShift, width: 176, height: 26)
       fontFaceLabel.frame = CGRect(x: left + (mirrored ? 100 : 0), y: 126 + paneShift, width: 72, height: 18)
       fontFaceMenu.frame = CGRect(x: left + (mirrored ? -3 : 73), y: 122 + paneShift, width: 102, height: 26)
@@ -2927,6 +2944,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 118) : (showCase ? 268 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
+      let bottom = notice.stringValue.isEmpty ? notice.frame.minY : notice.frame.maxY
+      inspectorContent.setFrameSize(NSSize(width: 180, height: max(bottom, inspectorScroll.contentSize.height)))
+      let clip = inspectorScroll.contentView
+      clip.scroll(to: clip.constrainBoundsRect(clip.bounds).origin)
+      inspectorScroll.reflectScrolledClipView(clip)
     }
     defer {
       if panes.isEmpty {
