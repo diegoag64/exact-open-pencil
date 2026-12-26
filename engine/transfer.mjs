@@ -173,16 +173,22 @@ export function decodeFigmaHtmlPayload(html, { maxBytes = DEFAULT_MAX_PAYLOAD_BY
   return { meta, binary: Uint8Array.from(binary) };
 }
 
+const svgMarkup = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+
 export function validateSafeSvg(svgText, { maxBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
   if (typeof svgText !== "string") throw malformed();
   checkSize(Buffer.byteLength(svgText), maxBytes);
-  const unsafe = /<(?:script|foreignObject)\b|<!DOCTYPE\b|<!ENTITY\b|\bjavascript\s*:|\s(?:[\w.-]+:)?on[a-z]+\s*=/i;
-  const expanded = svgText.replace(/&#(x[\da-f]+|\d+);/gi, (_, body) => {
-    const code = body[0].toLowerCase() === "x" ? parseInt(body.slice(1), 16) : Number(body);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
-  });
-  if (unsafe.test(expanded) || /javascript:/i.test(expanded.replace(/[\t\r\n]/g, ""))) {
-    throw new TransferError("UNSAFE_MARKUP");
+  for (const [tag] of svgText.matchAll(svgMarkup)) {
+    if (tag.startsWith("<!--") || tag.startsWith("<![CDATA[")) continue;
+    const expanded = tag.replace(/&#(x[\da-f]+|\d+);|&colon;/gi, (_, body) => {
+      if (!body) return ":";
+      const code = body[0].toLowerCase() === "x" ? parseInt(body.slice(1), 16) : Number(body);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    });
+    if (/<(?:[\w.-]+:)?(?:script|foreignObject)\b|<!DOCTYPE\b|<!ENTITY\b|\s(?:[\w.-]+:)?on[a-z]+\s*=/i.test(expanded) ||
+        /javascript\s*:/i.test(expanded.replace(/[\t\r\n]/g, ""))) {
+      throw new TransferError("UNSAFE_MARKUP");
+    }
   }
   if (!/^\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?=[\s/>])[^>]*>/i.test(svgText)) {
     throw malformed();

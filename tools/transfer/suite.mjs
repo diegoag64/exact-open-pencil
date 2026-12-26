@@ -172,6 +172,9 @@ test("unsafe SVG is refused without inserting content", async () => {
   assert.throws(() => validateSafeSvg("<div><svg/></div>"), error("MALFORMED_PAYLOAD"));
   assert.throws(() => validateSafeSvg("<svg>é</svg>", { maxBytes: 12 }), error("PAYLOAD_TOO_LARGE"));
   const svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>';
+  const svgWithText = "<svg><text>JavaScript: guide</text></svg>";
+  assert.equal(validateSafeSvg(svgWithText), svgWithText);
+  assert.throws(() => validateSafeSvg('<svg><a href="javascript:alert(1)">x</a></svg>'), error("UNSAFE_MARKUP"));
   const pasted = await pasteInto(new TransferSession({ provider: provider("svg", svg) }), target);
   assert.equal(pasted.inserted[0].svg, svg);
 });
