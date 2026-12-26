@@ -344,3 +344,16 @@ for (const engine of ["chromium", "webkit"]) {
     console.log(engine, "saved decoration", name);
   }
 }
+
+for (const engine of ["chromium", "webkit"]) {
+  const file = Bun.file(process.env.CAPTURE + "/overlap-" + engine + "-underline-settings.fig");
+  const graph = await parseFigFile(await file.arrayBuffer());
+  const label = graph.getChildren(graph.getPages()[0].id)[1];
+  assert.deepEqual([label.text, label.textDecoration, label.textDecorationStyle, label.textDecorationSkipInk],
+    ["AB test", "UNDERLINE", "WAVY", false]);
+  assert.deepEqual(label.styleRuns.map(({ start, length, style }) =>
+    [start, length, style.fontStyle, style.textDecorationStyle, style.textDecorationSkipInk]), [
+    [0, 1, "Bold", undefined, undefined], [1, 1, "Regular", "DOTTED", true], [3, 4, "Italic", undefined, undefined],
+  ]);
+  console.log(engine, "saved underline settings");
+}

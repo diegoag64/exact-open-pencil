@@ -17843,6 +17843,46 @@ async function paintMissingFonts(browser, engine) {
   }
 }
 
+async function saveDecoration(tab, engine, revision, name) {
+  await tab.getByTestId("save").click();
+  await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
+  const pending = tab.waitForEvent("download");
+  await tab.getByRole("link", { name: "Download FIG" }).click();
+  await (await pending).saveAs(capture + "/overlap-" + engine + "-" + name + ".fig");
+}
+
+async function labelSkipInk(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    await canvas.dblclick({ position });
+    await tab.locator("textarea.label-input:focus").waitFor();
+    await tab.keyboard.insertText("gypqg");
+    await tab.keyboard.press("Escape");
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    await ready(1);
+    const ink = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
+      const data = ctx.getImageData(e + 14, f + 48, 80, 2).data;
+      return [...data].filter((v, i) => i % 4 === 0 && v < 128).length;
+    });
+    const plain = await ink();
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(2);
+    const gaps = await ink();
+    await tab.getByRole("switch", { name: "Skip ink" }).click();
+    await ready(3);
+    const continuous = await ink();
+    console.log(engine, "skip ink coverage", plain, gaps, continuous);
+    assert.deepEqual([plain, gaps, continuous], [0, 82, 160]);
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    assert.equal(await ink(), gaps);
+  });
+}
+
 async function labelUnderline(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const line = tab.getByRole("button", { name: "Underline", exact: true });
@@ -17900,8 +17940,11 @@ async function labelUnderline(browser, engine) {
       const run = n.styleRuns.find(r => r.start === 1);
       return [n.textDecorationStyle, n.textDecorationSkipInk, run.length, run.style.textDecorationStyle, run.style.textDecorationSkipInk];
     }), ["WAVY", false, 1, "DOTTED", true]);
+    await tab.locator("textarea.label-input").waitFor({ state: "detached" });
+    await ready(9);
+    await saveDecoration(tab, engine, 9, "underline-settings");
     console.log(engine, "underline style pixels, skip ink queue, undo and range");
-  });
+  }, { persistent: true });
 }
 
 async function labelDecorations(browser, engine) {
@@ -17924,13 +17967,6 @@ async function labelDecorations(browser, engine) {
         a.getAttribute("aria-pressed") === String(pressed === "U") &&
         b.getAttribute("aria-pressed") === String(pressed === "S"),
         [await line.elementHandle(), await strike.elementHandle(), pressed]);
-    };
-    const save = async (revision, name) => {
-      await tab.getByTestId("save").click();
-      await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
-      const pending = tab.waitForEvent("download");
-      await tab.getByRole("link", { name: "Download FIG" }).click();
-      await (await pending).saveAs(capture + "/overlap-" + engine + "-" + name + ".fig");
     };
     const ink = () => canvas.evaluate(c => {
       const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
@@ -17969,7 +18005,7 @@ async function labelDecorations(browser, engine) {
     await check(3, "SSSSSSS", "S");
     await tab.screenshot({ path: capture + "/" + engine + "-strikethrough.png" });
     const struck = await ink();
-    await save(3, "strike");
+    await saveDecoration(tab, engine, 3, "strike");
     await strike.press("Space");
     await check(4, "NNNNNNN", "N");
     const plain = await ink();
@@ -17984,7 +18020,7 @@ async function labelDecorations(browser, engine) {
     await check(5, "SSSSSSS", "S");
     await tab.getByTestId("undo").click();
     await check(6, "NUUNNNN", "N");
-    await save(6, "underline");
+    await saveDecoration(tab, engine, 6, "underline");
     await tab.getByTestId("view-menu").click();
     await tab.getByTestId("split-right").click();
     const other = tab.locator("section:not(.current) canvas[tabindex]:visible");
@@ -20392,6 +20428,7 @@ async function paintOverlap(browser, engine) {
   await mirroredLabel(browser, engine);
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
+  await labelSkipInk(browser, engine);
   await labelDecorations(browser, engine);
   await labelCaseRange(browser, engine);
   await labelCaseField(browser, engine);
