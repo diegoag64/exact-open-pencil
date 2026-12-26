@@ -145,6 +145,10 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if trial == "small-caps-save" {
+      completion(folder.appendingPathComponent("saved.fig"))
+      return
+    }
     if trial == "shortcuts" {
       completion(folder.appendingPathComponent("shortcut-copy-\(requests.count).fig"))
       return
@@ -195,7 +199,9 @@ extension Board {
     }
     let name = trial.hasPrefix("rtl-close-") ? "Design-تصميم-42.fig" :
       (["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig")
-    open(folder.appendingPathComponent(name))
+    let source = trial == "small-caps-reopen"
+      ? folder.deletingLastPathComponent().appendingPathComponent("saved.fig") : folder.appendingPathComponent(name)
+    open(source)
     if trial == "close-real-panel" { return }
     Task { @MainActor in
       do {
@@ -3428,7 +3434,8 @@ extension Board {
           print("checklist clicks passed")
           return
         }
-        if trial == "paint-roots" || trial == "paint-modes" || trial.hasPrefix("online-fonts") {
+        if ["paint-roots", "paint-modes", "small-caps-save", "small-caps-reopen"].contains(trial)
+            || trial.hasPrefix("online-fonts") {
           let modes = trial != "paint-roots"
           let patch = project(CGRect(x: 0, y: 0, width: modes ? 850 : 150, height: modes ? 340 : 100))
           guard scale == 1, bounds.contains(patch), let rep = bitmapImageRepForCachingDisplay(in: bounds)
@@ -3457,6 +3464,14 @@ extension Board {
             else { throw Failure("Direct blend pixels") }
           try data.write(to: folder.appendingPathComponent("direct.png"))
           print("paint roots passed")
+          if trial == "small-caps-save" {
+            apply(["kind": "create", "name": "Small caps save check", "x": 20, "y": 400, "width": 80, "height": 60])
+            try await settle()
+            guard state?.revision == 1, state?.dirty == true else { throw Failure("Small caps edit") }
+          } else if trial == "small-caps-reopen" {
+            guard state?.revision == 0, state?.dirty == false else { throw Failure("Small caps reopen") }
+            print("small caps copy reopened")
+          }
           return
         }
         if trial.hasPrefix("font-notice") {
@@ -8234,6 +8249,14 @@ extension Board {
     }
     Task { @MainActor in
       do {
+        if trial == "small-caps-save" {
+          guard state?.revision == 1, state?.dirty == true else { throw Failure("Small caps edit before Save Copy") }
+          saveCopy()
+          try await settle()
+          guard state?.revision == 1, state?.dirty == false else { throw Failure("Small caps Save Copy") }
+          print("small caps copy saved")
+          return
+        }
         if trial == "palette-save" {
           let id = active
           let retry = FileManager.default.fileExists(atPath: folder.appendingPathComponent("retry").path)
