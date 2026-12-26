@@ -17,6 +17,8 @@ export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTA
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const panelChoices = new Map([
+  ["textAlignHorizontal", ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]],
+  ["textAlignVertical", ["TOP", "CENTER", "BOTTOM"]],
   ["case", ["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]],
   ["decoration", ["UNDERLINE", "STRIKETHROUGH"]],
   ["decorationStyle", ["SOLID", "DOTTED", "WAVY"]],
@@ -65,6 +67,9 @@ export function textRange(value, start, end) {
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
   if (panelChoices.has(toggle) || underlineLengths.has(toggle) || toggle === "decorationColor") {
+    // Alignment belongs to the box even when text is selected.
+    if (toggle === "textAlignHorizontal" || toggle === "textAlignVertical")
+      return node[toggle] === input ? null : { [toggle]: input };
     // The panel toggles based on the first displayed character. The
     // underline shortcut below instead tests the entire selected range.
     let patch;
@@ -528,6 +533,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (intent.toggle === "decorationStyle") title = "Change underline style";
         if (intent.toggle === "decorationSkipInk") title = "Change underline skip ink";
         if (underlineLengths.has(intent.toggle)) title = "Change " + intent.toggle;
+        if (intent.toggle === "textAlignHorizontal") title = "Change text alignment";
+        if (intent.toggle === "textAlignVertical") title = "Change vertical text alignment";
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";
         editor.updateNodeWithUndo(id, content, title);

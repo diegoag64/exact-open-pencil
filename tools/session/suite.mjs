@@ -512,6 +512,36 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("alignment changes the text box and preserves selected character runs", () => {
+  const graph = new SceneGraph(ids());
+  const runs = [{ start: 1, length: 2, style: { italic: true } }];
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A😀g", textAutoResize: "NONE", styleRuns: structuredClone(runs),
+  });
+  const doc = bindDocument("alignment", graph), writer = doc.attach("writer");
+  const h = "textAlignHorizontal", v = "textAlignVertical";
+  const command = (toggle, input, start = 1, end = 3, layer) =>
+    ({ kind: "formatText", id: node.id, toggle, input, start, end, layer });
+  const check = (x, y) => equal([node[h], node[v], node.styleRuns], [x, y, runs]);
+  for (const bad of [command(h, "TOP"), command(v, "LEFT"), command(h, "CENTER", 2, 3),
+    command(v, "BOTTOM", 1, 3, true)]) reject(writer, bad, "invalid");
+  check("LEFT", "TOP");
+  send(writer, command(h, "RIGHT"));
+  equal(send(writer, command(h, "RIGHT")).revision, 1);
+  send(writer, command(v, "BOTTOM", 0, 0, true));
+  check("RIGHT", "BOTTOM");
+  send(writer, undo);
+  check("RIGHT", "TOP");
+  equal(send(writer, undo).dirty, false);
+  check("LEFT", "TOP");
+  send(writer, redo);
+  check("RIGHT", "TOP");
+  send(writer, command(h, "JUSTIFIED", 3, 3));
+  send(writer, command(v, "CENTER"));
+  check("JUSTIFIED", "CENTER");
+  doc.close();
+});
+
 test("decoration controls follow the first shown character across mixed runs", () => {
   const graph = new SceneGraph(ids());
   const node = graph.createNode("TEXT", graph.getPages()[0].id, {
@@ -1466,6 +1496,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 41) throw Error("incomplete session suite");
+if (passed.length !== 42) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

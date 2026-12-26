@@ -17421,6 +17421,22 @@ async function replaceLabel(browser, engine, preview = false) {
               !same(pixels(loaded), pixels(await ask({ intent: { kind: "undo" } }))))
             throw Error("Color draft mismatch or extra history");
         }
+        const align = (toggle, input) => ask({ intent: { kind: "formatText", id: target, toggle, input, start: 1, end: 5 } });
+        const right = await align("textAlignHorizontal", "RIGHT");
+        const bottom = await align("textAlignVertical", "BOTTOM");
+        if (right.textAlignHorizontal !== "RIGHT" || bottom.textAlignVertical !== "BOTTOM" ||
+            same(pixels(loaded), pixels(right)) || same(pixels(right), pixels(bottom)) ||
+            !same(pixels(right), pixels(await ask({ intent: { kind: "undo" } }))) ||
+            !same(pixels(bottom), pixels(await ask({ intent: { kind: "redo" } }))))
+          throw Error("Text alignment repaint or history mismatch");
+        const aligned = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const reopenedBox = await ask({ op: "open", name: "Aligned.fig", data: aligned.data });
+        const selectedBox = await ask({ intent: { kind: "select", ids: [target] } });
+        if (!same(pixels(bottom), pixels(reopenedBox)) || selectedBox.textAlignHorizontal !== "RIGHT" ||
+            selectedBox.textAlignVertical !== "BOTTOM") throw Error("Reopened alignment changed");
         // Imported names such as Bold and Italic must follow a range's
         // new weight and slant through both the renderer and FIG writer.
         for (const [toggle, startAt, endAt] of [["bold", 0, 1], ["italic", 3, 7], ["bold", 3, 7]]) {

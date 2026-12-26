@@ -161,6 +161,7 @@ const compositeModes = new Set([
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const textRasterFields = [
+  "textAlignHorizontal", "textAlignVertical",
   "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
 ];
@@ -939,7 +940,8 @@ function caseAt(node, offset) {
   const [shown] = characterStyles(node, offset, offset + 1);
   const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
   const smallCaps = !!tags?.includes("SMCP");
-  return { textCase: shown.textCase, textDecoration: shown.textDecoration,
+  return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
+    textCase: shown.textCase, textDecoration: shown.textDecoration,
     textDecorationThickness: shown.textDecorationThickness, textUnderlineOffset: shown.textUnderlineOffset,
     automaticUnderline: automaticUnderline(shown),
     decorationColor: decorationColor(shown.textDecorationFills),
