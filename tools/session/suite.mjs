@@ -2,7 +2,7 @@ import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-ch
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { bindDocument, decorationColor, figureProperties, openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, figureProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { receive } from "../../engine/projection.mjs";
 
 const passed = [];
@@ -509,6 +509,33 @@ test("underline style and skip ink edit independent fields", () => {
   equal([node.textDecorationStyle, node.textDecorationSkipInk, selected()], ["SOLID", true, { italic: true }]);
   send(writer, redo);
   equal(selected().textDecorationStyle, "WAVY");
+  doc.close();
+});
+
+test("size variables detach only on the edited target and return on Undo", () => {
+  const graph = new SceneGraph(ids());
+  graph.addCollection({ id: "c", name: "Sizes", modes: [{ modeId: "m", name: "Default" }], defaultModeId: "m", variableIds: [] });
+  graph.addVariable({ id: "size", name: "Caption", type: "FLOAT", collectionId: "c", valuesByMode: { m: 16 } });
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, { text: "abc", fontSize: 32, textAutoResize: "NONE",
+    boundVariables: { fontSize: "size" }, variableBindingScales: { fontSize: 2 },
+    styleRuns: [{ start: 1, length: 1, style: { boundVariables: { fontSize: "missing" }, italic: true } }] });
+  const doc = bindDocument("bound", graph), writer = doc.attach("writer");
+  const binding = (start, end) => sizeBinding(graph, node, start, end);
+  const edit = (start, end) => send(writer, { kind: "formatText", id: node.id, toggle: "fontSize", input: 24, start, end });
+  equal(binding(0, 0), { sizeBinding: "bound", fontSize: 16 });
+  equal(binding(1, 2).sizeBinding, "unresolved");
+  equal(edit(1, 2).revision, 0);
+  equal(binding(0, 2).sizeBinding, "mixed");
+  edit(0, 2);
+  equal(binding(0, 2).sizeBinding, "unbound");
+  equal(binding(2, 3).sizeBinding, "bound");
+  equal(getStyleAt(node.styleRuns, 1).italic, true);
+  equal(send(writer, undo).dirty, false);
+  equal(binding(0, 2).sizeBinding, "mixed");
+  edit(0, 0);
+  equal([node.fontSize, node.boundVariables, node.variableBindingScales], [24, {}, {}]);
+  equal(send(writer, undo).dirty, false);
+  equal([node.fontSize, node.boundVariables, node.variableBindingScales], [32, { fontSize: "size" }, { fontSize: 2 }]);
   doc.close();
 });
 
@@ -1728,6 +1755,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 51) throw Error("incomplete session suite");
+if (passed.length !== 52) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

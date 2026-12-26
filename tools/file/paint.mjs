@@ -1423,6 +1423,20 @@ async function caretPoints(graph, page, labels, name, positions) {
   }
 }
 
+// A size binding on an editable text layer.
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  const collectionId = "VariableCollectionId:71:1", id = "VariableID:71:2", modeId = "71:3";
+  graph.addCollection({ id: collectionId, name: "Sizes", modes: [{ modeId, name: "Default" }],
+    defaultModeId: modeId, variableIds: [] });
+  graph.addVariable({ id, name: "Display", type: "FLOAT", collectionId, valuesByMode: { [modeId]: 32 },
+    description: "", hiddenFromPublishing: false });
+  graph.createNode("TEXT", page, { name: "Bound", text: "Sample", x: 20, y: 10, width: 460, height: 140,
+    textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32, fontWeight: 400, fills: [ink(0, 0, 0)],
+    boundVariables: { fontSize: id } });
+  await Bun.write(path + "-bound-size.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // A checklist with both box states and a plain line.
 for (const [hangingList, covered] of [[false, false], [true, false], [false, true]]) {
   const graph = new SceneGraph(), page = graph.getPages()[0].id;

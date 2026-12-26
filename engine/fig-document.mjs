@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, featureStates, figureProperties, sizeBinding, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -892,11 +892,11 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   const original = preview.getNode(id);
   const ordered = kind === "editText";
   if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
-  const changed = kind === "formatText" ? formattedContent(original, intent)
+  const changed = kind === "formatText" ? formattedContent(original, intent, graph)
     : editedContent(original, ordered ? changes : [{ start, end, text }], insertionStyle);
   if (changed) preview.updateNode(id, changed);
   if (decoration) {
-    const patch = formattedContent(preview.getNode(id), decoration);
+    const patch = formattedContent(preview.getNode(id), decoration, graph);
     if (patch) preview.updateNode(id, patch);
   }
   const label = preview.getNode(id);
@@ -946,17 +946,18 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
 
 // The panel follows the first selected character. A collapsed range
 // shows the first character of the layer, as in selection-style.ts.
-function caseAt(node, offset, start = 0, end = node.text.length) {
+function caseAt(node, offset, start = 0, end) {
   const [shown] = characterStyles(node, offset, offset + 1);
   const available = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown));
   const tags = available?.map(feature => feature.tag.toUpperCase());
   const smallCaps = !!tags?.includes("SMCP");
   return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
-    ...paragraphProperties(node, start, end), hangingList: node.hangingList,
+    ...paragraphProperties(node, start, end ?? node.text.length), hangingList: node.hangingList,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
     textTruncation: node.textTruncation, maxLines: node.maxLines,
     commonFeatures: featureStates(shown), ...figureProperties(shown.fontFeatures, available),
-    fontSize: shown.fontSize, bold: shown.fontWeight >= 700, italic: shown.italic,
+    fontSize: shown.fontSize, ...sizeBinding(graph, node, start, end ?? start),
+    bold: shown.fontWeight >= 700, italic: shown.italic,
     textCase: shown.textCase, textDecoration: shown.textDecoration,
     textDecorationThickness: shown.textDecorationThickness, textUnderlineOffset: shown.textUnderlineOffset,
     automaticUnderline: automaticUnderline(shown),

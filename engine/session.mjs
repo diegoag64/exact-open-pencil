@@ -5,6 +5,8 @@ import { createEditor } from "@open-pencil/core";
 import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
+import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
+import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import {
   featureEnabled, fontFeatureSections, NUMBER_STYLE_FEATURES, numberPositionChanges, numberPositionOf,
@@ -147,9 +149,35 @@ function sharedListType(textParagraphs, first, last) {
   return type;
 }
 
+// BindableValueRoot checks identity before resolution. A mixed selection
+// can detach its bindings even when one of the variables is unavailable.
+export function sizeBinding(graph, node, start, end) {
+  const variable = node.boundVariables.fontSize;
+  const ids = new Set();
+  if (start === end) ids.add(variable);
+  else {
+    let cursor = start;
+    for (const run of node.styleRuns) {
+      if (run.start >= end) break;
+      if (run.start + run.length <= start) continue;
+      if (cursor < run.start) ids.add(variable);
+      ids.add((run.style.boundVariables ?? node.boundVariables).fontSize);
+      cursor = run.start + run.length;
+    }
+    if (cursor < end) ids.add(variable);
+  }
+  if (ids.size > 1) return { sizeBinding: "mixed" };
+  const [id] = ids;
+  if (id === undefined) return { sizeBinding: "unbound" };
+  const value = resolveEffectiveBindingValue({
+    graph, getVariable: key => graph.variables.get(key), getCollection: key => graph.variableCollections.get(key),
+  }, id, { nodeId: node.id, path: "fontSize" });
+  return Number.isFinite(value) ? { sizeBinding: "bound", fontSize: value } : { sizeBinding: "unresolved" };
+}
+
 // Match Vue text-edit/formatting.ts. A caret changes the base style.
 // A selection needs every face that Core would assign within the range.
-export function formattedContent(node, { start, end, toggle, input, layer }) {
+export function formattedContent(node, { start, end, toggle, input, layer }, graph) {
   if (panelProperty(toggle)) {
     if (isParagraphLength(toggle)) {
       // A layer edit clears only this field's paragraph overrides.
@@ -196,6 +224,21 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
       patch = { textDecorationFills: decorationFills(node, start === end ? 0 : start, input) };
     else if (toggle === "fontSize" || underlineLengths.has(toggle)) patch = { [toggle]: input };
     else patch = { textCase: input };
+    if (toggle === "fontSize") {
+      const { sizeBinding: binding } = sizeBinding(graph, node, start, end);
+      if (binding === "unresolved") return null;
+      if (binding !== "unbound") {
+        if (start !== end) {
+          const { styleRuns } = rangeBindingChanges(graph, node, start, end, toggle, null);
+          return { styleRuns: styleRunsWithPatch({ ...node, styleRuns }, start, end, patch) };
+        }
+        const boundVariables = { ...node.boundVariables };
+        const variableBindingScales = { ...node.variableBindingScales };
+        delete boundVariables.fontSize;
+        delete variableBindingScales.fontSize;
+        patch = { ...patch, boundVariables, variableBindingScales };
+      }
+    }
     // An inspector change on a closed layer clears overrides for that field.
     // During editing a caret changes the base, leaving ranges intact.
     const changes = start === end
@@ -559,7 +602,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
     const style = insertionStyle(view, intent);
     const content = style ? editedContent(graph.getNode(id), [intent], style)
-      : kind === "formatText" ? formattedContent(graph.getNode(id), intent)
+      : kind === "formatText" ? formattedContent(graph.getNode(id), intent, graph)
       : kind === "editText" && editedContent(graph.getNode(id), intent.changes);
     if (content === null) return metadata(view);
     if (textEdits.has(kind)) {
@@ -648,7 +691,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (boxTitles.has(intent.toggle)) title = boxTitles.get(intent.toggle);
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";
-        editor.updateNodeWithUndo(id, content, title);
+        if (intent.toggle === "fontSize" && content.boundVariables) {
+          // Let Core also record instance claims and refresh bound layouts.
+          const { boundVariables, variableBindingScales, ...changes } = content;
+          history.runBatch(title, () => {
+            editor.unbindVariable(id, "fontSize");
+            editor.updateNodeWithUndo(id, changes, title);
+          });
+        } else editor.updateNodeWithUndo(id, content, title);
         break;
       }
       case "editText":

@@ -17151,12 +17151,13 @@ async function replaceLabel(browser, engine, preview = false) {
     await tab.route("**/*", localOnly);
     await tab.goto(origin);
     const bytes = await readFile(capture + (preview ? "/overlap-draft.fig" : "/overlap-loose.fig"));
+    const boundSize = preview ? [] : [...await readFile(capture + "/overlap-bound-size.fig")];
     const tasks = preview ? [] : [...await readFile(capture + "/overlap-tasks.fig")];
     const runs = preview ? [] : [...await readFile(capture + "/overlap-runs.fig")];
     const narrow = preview ? [] : [...await readFile(capture + "/overlap-sample-ink.fig")];
     const mixed = preview ? [] : [...await readFile(capture + "/overlap-mixed-text.fig")];
     const truncated = preview ? [] : [...await readFile(capture + "/overlap-truncated.fig")];
-    const result = await tab.evaluate(async ({ data, preview, runs, tasks, narrow, mixed: samples, truncated }) => {
+    const result = await tab.evaluate(async ({ data, preview, runs, tasks, boundSize, narrow, mixed: samples, truncated }) => {
       let worker, revision = 0;
       function start() {
         worker = new Worker("/engine/worker.js", { type: "module" });
@@ -17327,6 +17328,32 @@ async function replaceLabel(browser, engine, preview = false) {
         if (!same(listed, listAgain.images.find(i => i.id === mixed))) throw Error("Reopened bullets changed");
         worker.terminate();
         start();
+        {
+          const bound = await ask({ op: "open", name: "Bound.fig", data: new Uint8Array(boundSize).buffer });
+          const boundId = bound.rows.find(row => row.name === "Bound").id;
+          const selectBound = () => ask({ intent: { kind: "select", ids: [boundId] } });
+          const binding = await selectBound();
+          if (binding.sizeBinding !== "bound" || binding.fontSize !== 32)
+            throw Error("Expected bound size " + JSON.stringify([binding.sizeBinding, binding.fontSize]));
+          const detached = await ask({ intent: { kind: "formatText", id: boundId, toggle: "fontSize",
+            layer: true, start: 0, end: 0, input: 24 } });
+          const boundInk = state => state.images.find(i => i.id === boundId);
+          if (detached.sizeBinding !== "unbound" || detached.fontSize !== 24 || same(boundInk(bound), boundInk(detached)))
+            throw Error("Bound size detach");
+          const restored = await ask({ intent: { kind: "undo" } });
+          if (restored.sizeBinding !== "bound" || !same(boundInk(bound), boundInk(restored))) throw Error("Undo size detach");
+          await ask({ intent: { kind: "redo" } });
+          const detachedFile = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const reopenedBound = await ask({ op: "open", name: "Detached.fig", data: detachedFile.data });
+          const fixed = await selectBound();
+          if (fixed.sizeBinding !== "unbound" || fixed.fontSize !== 24 || !same(boundInk(detached), boundInk(reopenedBound)))
+            throw Error("Detached size reopen");
+          worker.terminate();
+          start();
+        }
         const todo = await ask({ op: "open", name: "Tasks.fig", data: new Uint8Array(tasks).buffer });
         const tasksId = todo.rows.find(row => row.name === "Tasks").id;
         const boxes = state => state.images.find(i => i.id === tasksId);
@@ -17670,7 +17697,7 @@ async function replaceLabel(browser, engine, preview = false) {
             same(image(edited), image(redone)), same(image(edited), image(reopened))],
         };
       } finally { worker.terminate(); }
-    }, { data: [...bytes], preview, runs, tasks, narrow, mixed, truncated });
+    }, { data: [...bytes], preview, runs, tasks, boundSize, narrow, mixed, truncated });
     if (preview) {
       console.log(engine, "draft text", result);
       assert.deepEqual(result, {
