@@ -421,7 +421,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   private func clearSelectedText() {
     if !measuringLabel { typingGroup = nil }
     labelDrag = nil
-    openingLabel = false
+    openingKeys = nil
     requestingText = false
     if selectedText != nil { selectedText = nil; needsDisplay = true }
   }
@@ -709,7 +709,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   private var queuedDrill: DrillTarget?
   private var labelPress: (index: Int, id: String)?
-  private var openingLabel = false
+  private var openingKeys: [NSEvent]?
   private var nestedPress: (index: Int, id: String)?
   private var activatingMap: Int?
   private var mapGrab: (view: Overview, ratio: CGFloat, offset: CGPoint)?
@@ -1940,8 +1940,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       do {
         try await action()
         followUp = onSuccess ?? afterEdit
-        if followUp == nil, openingLabel, let press = labelPress {
-          followUp = { [weak self] in self?.openLabel(press.id, in: press.index) }
+        if followUp == nil, let keys = openingKeys, let press = labelPress {
+          followUp = { [weak self] in
+            guard let self else { return }
+            self.openLabel(press.id, in: press.index)
+            for key in keys where self.canReplaceText { self.keyDown(with: key) }
+          }
         }
       } catch is UnsupportedPage {
         failure = operationLabels["page"] ?? "This page has unsupported layers."
@@ -1954,7 +1958,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       steppingSibling = false
       activatingMap = nil
       labelPress = nil
-      openingLabel = false
+      openingKeys = nil
       nestedPress = nil
       queuedDrill = nil
       inspectorEdits.removeAll()
@@ -2587,13 +2591,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     if editLabelKey(event) || moveLabel(event) { return }
     // Let AppKit interpret printable keys, including Space and the
     // canvas tool letters. Marked text has a separate input protocol.
-    if canReplaceText, event.modifierFlags.isDisjoint(with: [.command, .control]),
-       let scalar = event.characters?.unicodeScalars.first, scalar.value >= 32,
-       scalar.value != 127, !(0xF700...0xF8FF).contains(scalar.value) {
+    let printable = event.modifierFlags.isDisjoint(with: [.command, .control]) &&
+      event.characters?.unicodeScalars.first.map { $0.value >= 32 && $0.value != 127 &&
+        !(0xF700...0xF8FF).contains($0.value) } == true
+    // A matching second press may still be waiting on layer selection.
+    // Replay only editing keys, and only after the label is confirmed.
+    if openingKeys != nil, window?.firstResponder === self, window?.attachedSheet == nil,
+       printable || [36, 76, 51, 117, 123, 124, 125, 126, 115, 119].contains(event.keyCode) {
+      openingKeys?.append(event)
+      return
+    }
+    if canReplaceText, printable {
       interpretKeyEvents([event])
       return
     }
-    if event.keyCode == 53, openingLabel || requestingText || selectedText != nil {
+    if event.keyCode == 53, openingKeys != nil || requestingText || selectedText != nil {
       clearSelectedText()
       if let state { showRevision(state) }
       return
@@ -3295,6 +3307,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let pane = surfaces[index], p = convert(event.locationInWindow, from: nil)
     guard pane.bounds.contains(p), pane.scale >= minZoom,
           overview(pane, index, state)?.map.bounds.contains(p) != true,
+          hiddenGuides.contains(active) || guideHit(p, in: pane, state: state) == nil,
           !rulersVisible || (p.x >= pane.bounds.minX + 20 && p.y >= pane.bounds.minY + 20) else { return false }
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
@@ -3302,8 +3315,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     if !row.localBox.contains(world.applying(row.transform(at: row.box.origin).inverted())) {
       guard let target = state.layerHit(in: index, at: world, scale: pane.scale),
             target.id != id, target.editableText == true, target.nested != true,
-            event.modifierFlags.contains(.shift) || checklistHit(world, target: target, rows: state.rows) == nil,
-            hiddenGuides.contains(active) || guideHit(p, in: pane, state: state) == nil else { return false }
+            event.modifierFlags.contains(.shift) || checklistHit(world, target: target, rows: state.rows) == nil else { return false }
       clearHover()
       destinationLabel = target.id
       requestLabelSelection(id, engine: engine, edit: .switchTo(target.id, world))
@@ -3343,6 +3355,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
     labelDrag = nil
     if !secondary, placeLabelCaret(event) { return }
+    let continuing = event.clickCount >= 3 ? openingKeys : nil
     clearSelectedText()
     guard panDrag == nil else { return }
     clearHover()
@@ -3351,7 +3364,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     let doubleClick = !secondary && event.clickCount == 2 && start == nil && !hand && zoomKey == nil &&
       event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
     if busy && !editingInspector && !sendingWheel && ticks == nil {
-      if let press = labelPress, doubleClick, afterEdit == nil {
+      if let press = labelPress, afterEdit == nil, doubleClick ||
+          (continuing != nil && !secondary && start == nil && !hand && zoomKey == nil &&
+            event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])) {
         let surfaces = panes.isEmpty ? [singlePane] : panes
         guard surfaces.indices.contains(press.index) else { return }
         let pane = surfaces[press.index]
@@ -3362,7 +3377,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         guard pane.bounds.contains(p),
               let hit = state.layerHit(in: press.index, at: world, scale: pane.scale),
               hit.id == press.id, checklistHit(world, target: hit, rows: state.rows) == nil else { return }
-        openingLabel = true
+        openingKeys = continuing ?? []
         return
       }
       // Queue only a selection. Replaying a full press after mouse-up
@@ -3630,7 +3645,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
       } else if moveSelection != selected {
         apply(["kind": "select", "ids": moveSelection])
       }
-      if busy, hit.textBox == true, event.clickCount == 1, moveSelection == [hit.id],
+      if busy, hit.textBox == true, hit.locked != true, event.clickCount == 1, moveSelection == [hit.id],
          event.modifierFlags.isDisjoint(with: [.shift, .command, .option, .control]) {
         labelPress = (index, hit.id)
       }

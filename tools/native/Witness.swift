@@ -618,6 +618,7 @@ extension Board {
           click(30, 1)
           guard busy else { throw Failure("First press did not select") }
           click(30, 2)
+          click(30, 3)
           try await settle()
           guard selectedText?.selectedString == "AB test", start == nil else { throw Failure("Fast double click") }
           click(120, 1)
@@ -636,6 +637,35 @@ extension Board {
           try await settle()
           guard selectedText?.selectedString == "1️⃣ Step", state?.revision == 0, start == nil
             else { throw Failure("Settled double click") }
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!)
+          click(30, 1)
+          click(30, 2)
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!)
+          try await settle()
+          guard selectedText?.text == "z", zoomKey == nil, state?.revision == 1
+            else { throw Failure("Typing during double click") }
+          guard let id = state?.textTarget else { throw Failure("Guide target") }
+          apply(["kind": "addPageGuide", "axis": "x", "position": 40])
+          try await settle()
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+          try await settle()
+          guard selectedText != nil else { throw Failure("Guide label not editing") }
+          let cross = project(CGRect(x: 40, y: 30, width: 0, height: 0)).origin
+          let down = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(cross, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          mouseDown(with: down)
+          guard guideDrag != nil, selectedText == nil else { throw Failure("Guide press placed caret") }
+          release(down)
+          try await settle()
           print("native label double click passed")
           return
         }
