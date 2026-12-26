@@ -4445,7 +4445,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var ids = [String]()
     for id in state.selection {
       if flags.contains(.shift) {
-        let parent = state.rows.parentOf(id)?.id ?? id
+        let parent = state.rows.layer(id)?.selectionParent ?? state.rows.parentOf(id)?.id ?? id
         if !ids.contains(parent) { ids.append(parent) }
       } else if let layer = state.rows.layer(id), let children = layer.parts ?? layer.contents {
         ids.append(contentsOf: children.map(\.id))

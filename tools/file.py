@@ -45,8 +45,8 @@ def bundle_web_helpers(folder):
                           b'export { resolveTextDirection } from "./packages/scene-graph/src/text/direction.ts";'))
     # Settings counts and clears the fonts that the document workers keep.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
-                    "packages/core/src/text/web-font/indexeddb.ts",
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "font-store.mjs")],
+                   input=(ROOT / "engine/font-cache.mjs").read_bytes(),
                    cwd=SOURCE, check=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
@@ -353,6 +353,18 @@ def verify_photo_archive(capture):
             assert archive.read(key) == png, name
 
 
+def verify_aurora_photo(capture):
+    png = (capture / "overlap-photos.png").read_bytes()
+    key = "images/" + hashlib.sha1(png).hexdigest()
+    for name in ["aurora-photo", "chromium-aurora-photo-saved", "webkit-aurora-photo-saved"]:
+        with zipfile.ZipFile(capture / f"overlap-{name}.fig") as archive:
+            images = [item.filename for item in archive.infolist()
+                      if item.filename.startswith("images/") and not item.is_dir()]
+            assert images == [key], (name, images)
+            assert archive.read(key) == png, name
+            print(name, "Aurora photo bytes preserved:", len(png))
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False):
     if (viewport or paint) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
@@ -379,6 +391,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False):
                    check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     if not viewport and native is None:
+        verify_aurora_photo(capture)
         verify_photo_archive(capture)
         subprocess.run([bun, "-e", (ROOT / "tools/file/read-shared.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "CAPTURE": str(capture)})
