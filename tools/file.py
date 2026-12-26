@@ -103,8 +103,16 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed):
+def build(work, dist, fixed, *, effect_undo=False):
     app = shutil.copytree(ROOT / "app", work / "app")
+    if effect_undo:
+        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+            module.write('\nroster["drawing-view"].view = class extends Workspace {\n'
+                         '  constructor(...args) {\n'
+                         '    super(...args);\n'
+                         '    window.testSetShaderEffect = intent => this.apply(intent);\n'
+                         '  }\n'
+                         '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
     if dist.exists():
         sys.exit("Choose a new output directory")
@@ -369,8 +377,8 @@ def verify_aurora_photo(capture):
 
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
-           cancellation=False, authoring=False):
-    focused = prepare_page or cancellation or authoring
+           cancellation=False, effect_undo=False, authoring=False):
+    focused = prepare_page or cancellation or effect_undo or authoring
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
@@ -392,7 +400,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-cancellation" if cancellation else "--paint-prepare-page" if prepare_page else "--paint" if paint
+    mode = ("--paint-effect-undo" if effect_undo else "--paint-cancellation" if cancellation
+            else "--paint-prepare-page" if prepare_page else "--paint" if paint
             else "--viewport" if viewport else "--authoring" if authoring else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
@@ -420,6 +429,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
+    mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -431,10 +441,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
-        build(work, dist, not out)
+        build(work, dist, not out, effect_undo=options.paint_effect_undo)
         if out:
             print(dist)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
-                   authoring=options.authoring)
+                   effect_undo=options.paint_effect_undo, authoring=options.authoring)

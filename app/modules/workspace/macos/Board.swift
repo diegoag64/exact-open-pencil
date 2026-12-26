@@ -588,13 +588,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let tab, page: String
     let index, visit, revision: Int
     let pane: Pane
+    let snapToPixels: Bool
+    var point: CGPoint?
     var box: CGRect = .zero
 
-    func bounds(from start: CGPoint, to point: CGPoint) -> CGRect {
-      CGRect(x: (min(start.x, point.x) - pane.origin.x) / pane.scale,
-             y: (min(start.y, point.y) - pane.origin.y) / pane.scale,
-             width: abs(point.x - start.x) / pane.scale,
-             height: abs(point.y - start.y) / pane.scale)
+    func bounds(from start: CGPoint, to point: CGPoint, constrain: Bool) -> CGRect {
+      func coordinate(_ position: CGFloat, _ origin: CGFloat) -> CGFloat {
+        let value = (position - origin) / pane.scale
+        return snapToPixels ? floor(value + 0.5) : value
+      }
+      let x = coordinate(start.x, pane.origin.x), y = coordinate(start.y, pane.origin.y)
+      var dx = coordinate(point.x, pane.origin.x) - x, dy = coordinate(point.y, pane.origin.y) - y
+      if constrain {
+        let size = max(abs(dx), abs(dy))
+        dx = dx == 0 ? 0 : dx < 0 ? -size : size
+        dy = dy == 0 ? 0 : dy < 0 ? -size : size
+      }
+      return CGRect(x: x + min(0, dx), y: y + min(0, dy), width: abs(dx), height: abs(dy))
     }
   }
   private var rectangleDraw: RectangleDraw?
@@ -4750,6 +4760,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func flagsChanged(with event: NSEvent) {
+    if let start, let draw = rectangleDraw, let point = draw.point {
+      rectangleDraw?.box = draw.bounds(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
+      needsDisplay = true
+    }
     if zoomKey != nil || toolZoom != nil {
       zoomOutCursor = event.modifierFlags.contains(.option)
       toolZoom?.out = zoomOutCursor
@@ -6065,7 +6079,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       selectedGuide = nil
       start = p
       rectangleDraw = RectangleDraw(tab: active, page: state.page, index: index,
-                                    visit: state.visit, revision: state.revision, pane: pane)
+                                    visit: state.visit, revision: state.revision, pane: pane, snapToPixels: snapToPixels)
       return
     }
     selectedGuide = nil
@@ -6266,7 +6280,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
     if let draw = rectangleDraw {
-      rectangleDraw?.box = draw.bounds(from: start, to: p)
+      rectangleDraw?.point = p
+      rectangleDraw?.box = draw.bounds(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
       return
     }
@@ -6390,7 +6405,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if let draw = rectangleDraw, let start {
-      let box = draw.bounds(from: start, to: convert(event.locationInWindow, from: nil))
+      let box = draw.bounds(from: start, to: convert(event.locationInWindow, from: nil),
+                            constrain: event.modifierFlags.contains(.shift))
       let surfaces = panes.isEmpty ? [singlePane] : panes
       cancelOperation(nil)
       guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,

@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -36,7 +36,13 @@ image bytes across two document doubles; host probes exercise real headless
 Chromium clipboard and named AppKit pasteboard reads and writes. External Figma
 and Sketch readers and the shipped workspace remain unverified.
 
-Next open step: wire copy, paste and drag-and-drop into the shipped workspaces
-using these providers, then connect image/icon acquisition and crop/replacement.
-Run Step 3 on the shipped hosts with the real editor graph and a compatible
-external reader.
+[Step 3 workspace transfer adapter](../evidence/0209.md#step-3): stage copy,
+cut, paste and file drop through a per-document controller and web event
+binding. The transfer suite and a background Chromium probe verify the
+boundary with synthetic documents, not the shipped workspace.
+
+Next open step: adapt the shipped web document session to the transfer
+controller's graph, undo and tab lifecycle, and route deferred design-file
+drops to the existing file-open path. Then verify the shipped web and native
+workspaces and a compatible external reader. Image/icon acquisition and
+crop/replacement are still open.

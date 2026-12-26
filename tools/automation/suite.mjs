@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { promisify } from "node:util";
 import {
   AUTOMATION_INVENTORY, createAutomationHost, createBrowserBridgeAdapter, createCliAdapter,
   createMcpAdapter, createSdkAdapter, listAdapters, listTools,
 } from "../../engine/automation.mjs";
+import { startMcpHttpServer } from "../../engine/automation-transport.mjs";
 
 const control = process.argv[2] === "--negative-control";
 let engine;
+let realSession = false;
 try {
   engine = await import("../../engine/session.mjs");
+  realSession = true;
   console.log("Session: real engine/session.mjs");
 } catch (error) {
   if (!["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"].includes(error.code) ||
@@ -20,6 +25,9 @@ try {
 const origin = "http://localhost:1234", foreignOrigin = "http://localhost:5678";
 const shape = { name: "Witness", x: 16, y: 20, width: 80, height: 60 };
 const denied = code => ({ ok: false, error: { code } });
+const discoveryHash = "58ac3afc9e9c204a426358c731ca45c5879821aabd49745d570ffad4708e15b5";
+const hashDiscovery = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const exec = promisify(execFile);
 const cases = [];
 const test = (name, run) => cases.push({ name, run });
 let guid = 0;
@@ -77,6 +85,52 @@ async function success(reply) {
   const { ok, result } = await reply;
   assert.equal(ok, true);
   return result;
+}
+
+async function withHttp(f, run) {
+  const server = await startMcpHttpServer({ host: f.host, target: f.doc });
+  try {
+    await run(server.url);
+  } finally {
+    await server.close();
+  }
+}
+
+const rpc = (method, params, id = "witness") => ({ jsonrpc: "2.0", id, method, params });
+const create = rpc("tools/call", { name: "create", arguments: shape });
+
+async function http(url, body, { from = origin, auth = "Bearer edit", method = "POST" } = {}) {
+  const response = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json", Origin: from, ...(auth && { Authorization: auth }) },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  });
+  return { status: response.status, message: await response.json() };
+}
+
+function rpcRefusal(reply, status, id, data, code) {
+  assert.deepEqual(reply, { status, message: { jsonrpc: "2.0", id,
+    error: { code, message: data, data: { code: data } } } });
+}
+
+async function subprocess(credential, ...args) {
+  let result, exitCode = 0;
+  try {
+    result = await exec("node", ["engine/automation-cli.mjs", ...args], {
+      timeout: 15000, env: { ...process.env, OPENPENCIL_AUTOMATION_CREDENTIAL: credential },
+    });
+  } catch (error) {
+    if (typeof error.code !== "number" || error.killed) throw error;
+    exitCode = error.code;
+    result = error;
+  }
+  assert.equal(result.stderr, "");
+  return { exitCode, json: JSON.parse(result.stdout) };
+}
+
+function matchSession(reply, snapshot) {
+  for (const key of ["docId", "incarnation", "revision", "rows"]) assert.deepEqual(reply[key], snapshot[key], key);
 }
 
 test("inventory and deterministic MCP discovery", () => using({}, async f => {
@@ -174,6 +228,104 @@ test("wrong origin cannot change document or tab state", () => using({}, async f
   assert.deepEqual(await f.state(), before);
 }));
 
+test("wrong origin cannot mutate through the live HTTP transport", () => using({}, f => withHttp(f, async url => {
+  const before = await f.state();
+  const reply = await http(url, create, { from: foreignOrigin });
+  const after = await f.state();
+  assert.equal(after.views[0].result.rows.length, before.views[0].result.rows.length,
+    "unauthorized HTTP origin changed node count");
+  assert.deepEqual(after, before);
+  rpcRefusal(reply, 403, create.id, "wrong_origin", -32000);
+  rpcRefusal(await http(url, rpc("tools/list", {}), { from: foreignOrigin }), 403, "witness", "wrong_origin", -32000);
+  assert.deepEqual(await f.state(), before);
+})));
+
+test("live HTTP discovery and edits share the Step 1 contract with SDK", () => using({}, f => withHttp(f, async url => {
+  const before = await f.state();
+  const discovery = await http(url, rpc("tools/list", undefined, 7), { auth: "Bearer   edit" });
+  assert.deepEqual(discovery, { status: 200, message: { jsonrpc: "2.0", id: 7, result: { tools: listTools() } } });
+  assert.equal(hashDiscovery(discovery.message.result), discoveryHash);
+  assert.deepEqual(await f.state(), before);
+  const reply = await http(url, create);
+  assert.equal(reply.status, 200);
+  assert.equal(reply.message.jsonrpc, "2.0");
+  assert.equal(reply.message.id, create.id);
+  const current = await success(f.writer.call(f.doc, "inspect"));
+  matchSession(reply.message.result, current);
+  assert.equal(current.revision, before.views[0].result.revision + 1);
+  assert.equal(current.rows.length, 1);
+  assert.equal(current.rows[0].name, shape.name);
+})));
+
+test("live HTTP rejects bad framing and credentials without side effects", () => using({}, f => withHttp(f, async url => {
+  const before = await f.state();
+  rpcRefusal(await http(url, create, { from: "" }), 403, create.id, "wrong_origin", -32000);
+  for (const auth of [null, "Basic edit", "Bearer edit extra", "Bearer unknown"]) {
+    rpcRefusal(await http(url, create, { auth }), 403, create.id, "invalid_credential", -32000);
+  }
+  rpcRefusal(await http(url, create, { auth: "Bearer read" }), 403, create.id, "forbidden", -32000);
+  rpcRefusal(await http(url, { ...create, method: "tools/unknown" }), 200, create.id, "invalid_usage", -32601);
+  rpcRefusal(await http(url, rpc("tools/call", {})), 200, "witness", "invalid_usage", -32602);
+  rpcRefusal(await http(url, "{"), 400, null, "invalid_json", -32700);
+  for (const [body, id] of [[{ ...create, jsonrpc: "1.0" }, create.id], [{ ...create, id: undefined }, null],
+    [{ ...create, id: {} }, null], [{ ...create, params: "bad" }, create.id]]) {
+    rpcRefusal(await http(url, body), 400, id, "invalid_request", -32600);
+  }
+  rpcRefusal(await http(url, undefined, { method: "GET" }), 405, null, "method_not_allowed", -32600);
+  rpcRefusal(await http(url + "/missing", create), 404, null, "not_found", -32600);
+  rpcRefusal(await http(url, " ".repeat(1024 * 1024 + 1)), 413, null, "request_too_large", -32600);
+  assert.deepEqual(await f.state(), before);
+})));
+
+test("headless CLI subprocess uses the local adapter or the same live HTTP document", () => using({}, f => withHttp(f, async url => {
+  const live = ["--url", url, "--origin", origin];
+  const before = await f.state();
+  for (const args of [[...live, "tools", "extra"], [...live, "call", "create", "{"],
+    [...live, "call", "create", "{}"], ["--local", "--unrecognized", "tools"],
+    [...live, "--credential", "edit", "call", "create", JSON.stringify(shape)]]) {
+    assert.deepEqual(await subprocess("edit", ...args), { exitCode: 2, json: denied("invalid_usage") });
+    assert.deepEqual(await f.state(), before);
+  }
+  assert.deepEqual(await subprocess("", ...live, "tools"), { exitCode: 2, json: denied("invalid_usage") });
+  assert.deepEqual(await subprocess("edit", ...live, "call", "undo"),
+    { exitCode: 1, json: denied("empty-history") });
+  assert.deepEqual(await subprocess("bad", ...live, "call", "create", JSON.stringify(shape)),
+    { exitCode: 1, json: denied("invalid_credential") });
+  const discovered = await subprocess("edit", ...live, "tools");
+  assert.equal(discovered.exitCode, 0);
+  assert.equal(hashDiscovery(await success(discovered.json)), discoveryHash);
+  assert.deepEqual(await f.state(), before);
+
+  const edited = await subprocess("edit", ...live, "call", "create", JSON.stringify(shape));
+  assert.equal(edited.exitCode, 0);
+  const current = await success(f.writer.call(f.doc, "inspect"));
+  matchSession(await success(edited.json), current);
+  assert.equal(current.revision, before.views[0].result.revision + 1);
+  assert.equal(current.rows[0].name, shape.name);
+})));
+
+if (realSession) {
+  test("headless CLI subprocess creates in a deterministic blank local document", async () => {
+    const listed = await subprocess("", "--local", "tools");
+    assert.equal(listed.exitCode, 0);
+    assert.equal(hashDiscovery(await success(listed.json)), discoveryHash);
+    const args = ["--local", "call", "create", JSON.stringify(shape)];
+    const created = await subprocess("", ...args);
+    assert.equal(created.exitCode, 0);
+    const result = await success(created.json);
+    assert.equal(result.docId, "local");
+    assert.equal(result.revision, 1);
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.rows[0].name, shape.name);
+    assert.deepEqual(await subprocess("", ...args), created);
+    const empty = await subprocess("", "--local", "call", "inspect");
+    assert.equal(empty.exitCode, 0);
+    assert.deepEqual((await success(empty.json)).rows, []);
+    assert.deepEqual(await subprocess("", "--local", "call", "undo"),
+      { exitCode: 1, json: denied("empty-history") });
+  });
+} else console.log("SKIP local CLI subprocess: pinned OpenPencil packages unavailable");
+
 test("denials leave revision, nodes, selection and history untouched", () => using({}, async f => {
   const { created: id } = await success(f.writer.call(f.doc, "create", shape));
   const before = await f.state();
@@ -222,13 +374,17 @@ test("revoked and closed attachments cannot be reused", () => using({}, async f 
 }));
 
 const selected = cases.filter(({ name }) => !control || name.startsWith("wrong origin"));
+let failures = 0;
 for (const { name, run } of selected) {
   try {
     await run();
     console.log("PASS", name);
   } catch (error) {
     console.error("FAIL", name);
-    throw error;
+    if (!control) throw error;
+    console.error(error);
+    failures++;
   }
 }
-console.log("Automation:", selected.length, "passed,", cases.length - selected.length, "not selected");
+if (failures) process.exitCode = 1;
+console.log("Automation:", selected.length - failures, "passed,", cases.length - selected.length, "not selected");

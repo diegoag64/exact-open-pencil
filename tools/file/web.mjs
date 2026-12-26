@@ -24238,6 +24238,103 @@ async function paintShaderCancellation(browser, engine) {
   }, { disableGPU: true });
 }
 
+async function paintEffectUndo(browser, engine) {
+  const wave = [0, 0, 255, 255], twirl = [0, 255, 0, 255];
+  const red = [255, 0, 0, 255], shadow = [0, 0, 0, 255];
+  await withPaintFixture(browser, engine, "effect-undo", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      const [effect] = card.effects;
+      return { id: card.id, effect, preset: self.testShaderOfEffect(card, effect)?.preset };
+    });
+    const initial = await read();
+    assert.equal(initial.effect.type, "DROP_SHADOW");
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[140, 120], [140, 168]].map(([x, y]) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+    const ready = (revision, dirty = true) => tab.locator(
+      `[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    const set = async (type, revision) => {
+      const intent = { kind: "setShaderEffect", id: initial.id, index: 0, preset: { components: [{ type }] } };
+      await tab.evaluate(intent => window.testSetShaderEffect(intent), intent);
+      await tab.waitForFunction(() => window.effectUndoReply !== undefined);
+      const error = await tab.evaluate(() => window.effectUndoReply);
+      console.log(engine, type, error ?? "committed");
+      assert.equal(error, null, engine + " shader effect edit");
+      await ready(revision);
+      const state = await read();
+      assert.equal(state.effect.type, "SHADER");
+      assert.deepEqual(state.preset, intent.preset);
+      return state.effect.shader;
+    };
+    const undo = tab.getByTestId("undo");
+    const captureState = name => tab.screenshot({ path: `${capture}/${engine}-effect-undo-${name}.png` });
+    assert.deepEqual(await pixels(), [red, shadow], engine + " original drop shadow pixels");
+    const reference = await set("WaveDistortion", 1);
+    assert.deepEqual((await pixels())[0], wave, engine + " Wave pixel");
+    assert.deepEqual(await set("Twirl", 2), reference);
+    assert.deepEqual((await pixels())[0], twirl, engine + " Twirl pixel");
+    await captureState("twirl");
+    await undo.click();
+    await ready(3);
+    assert.deepEqual((await read()).preset, { components: [{ type: "WaveDistortion" }] });
+    const restoredWave = (await pixels())[0];
+    console.log(engine, "restored Wave pixel", JSON.stringify(restoredWave));
+    assert.deepEqual(restoredWave, wave, engine + " restored Wave pixel");
+    await captureState("wave");
+    await undo.click();
+    await ready(4, false);
+    assert.deepEqual(await read(), initial);
+    const restoredShadow = await pixels();
+    console.log(engine, "restored shadow pixels", JSON.stringify(restoredShadow));
+    assert.deepEqual(restoredShadow, [red, shadow], engine + " restored drop shadow pixels");
+    assert.deepEqual(await tab.evaluate(() => window.effectUndoDraws), ["WaveDistortion", "Twirl", "WaveDistortion"]);
+    assert(await undo.isDisabled());
+    await captureState("shadow");
+    await tab.getByTestId("redo").click();
+    await ready(5);
+    assert.deepEqual((await pixels())[0], wave, engine + " redone Wave pixel");
+  }, { install: () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.effectUndoDraws = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const { data } = event;
+          if (this.effectUndo && (data.error || data.result)) {
+            this.effectUndo = false;
+            window.effectUndoReply = data.error ?? null;
+          }
+          const request = data.procedural;
+          if (!request?.input) return;
+          event.stopImmediatePropagation();
+          const type = request.components[0].type;
+          window.effectUndoDraws.push(type);
+          const surface = document.createElement("canvas");
+          surface.width = request.width;
+          surface.height = request.height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = type === "WaveDistortion" ? "#0000ff" : "#00ff00";
+          ctx.fillRect(0, 0, request.width, request.height);
+          event.ports[0].postMessage(Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0)));
+          event.ports[0].close();
+        });
+      }
+      postMessage(message, ...rest) {
+        if (message.op === "apply" && message.intent?.kind === "setShaderEffect") {
+          this.effectUndo = true;
+          window.effectUndoReply = undefined;
+        }
+        return super.postMessage(message, ...rest);
+      }
+    };
+  } });
+}
+
 async function paintPendingWave(browser, engine) {
   const install = () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
@@ -26159,12 +26256,13 @@ async function drawRectangle(browser, engine) {
     const rightActive = tab.getByRole("button", { name: "Activate right view", exact: true });
     await rightActive.and(tab.locator('[aria-pressed="true"]')).waitFor();
     const split = await snapshot(11);
+    const project = (pane, x, y) => pane.evaluate((c, [x, y]) => {
+      const rect = c.getBoundingClientRect(), transform = c.getContext("2d").getTransform();
+      return { x: rect.x + (transform.a * x + transform.e) * rect.width / c.width,
+        y: rect.y + (transform.d * y + transform.f) * rect.height / c.height };
+    }, [x, y]);
     const dragIn = async (pane, x, y, dx) => {
-      const point = await pane.evaluate((c, [x, y]) => {
-        const rect = c.getBoundingClientRect(), transform = c.getContext("2d").getTransform();
-        return { x: rect.x + (transform.a * x + transform.e) * rect.width / c.width,
-          y: rect.y + (transform.d * y + transform.f) * rect.height / c.height };
-      }, [x, y]);
+      const point = await project(pane, x, y);
       await tab.mouse.move(point.x, point.y);
       await tab.mouse.down();
       await tab.mouse.move(point.x + dx, point.y);
@@ -26186,6 +26284,67 @@ async function drawRectangle(browser, engine) {
     assert.equal(afterCancel.children, split.children);
     assert.equal(afterCancel.undo, "Move");
     console.log("Inactive pane drag cancels rectangle mode without editing", engine);
+
+    const pointInRight = async (x, y) => {
+      const point = await project(right, x, y);
+      await tab.mouse.move(point.x, point.y);
+    };
+    const checkNewRectangle = async (before, revision) => {
+      const next = await snapshot(revision);
+      assert.equal(next.children, before.children + "," + next.selection);
+      assert.equal(next.undo, "Create rectangle");
+      const row = await tab.evaluate(id => window.rectangleProjection?.find(row => row.id === id), next.selection);
+      assert.ok(row, "New rectangle missing from the page projection");
+      return [row.x, row.y, row.width, row.height];
+    };
+    await right.press("r");
+    await pointInRight(245, 166);
+    await tab.mouse.down();
+    await pointInRight(180, 212);
+    const image = () => right.evaluate(c => c.toDataURL());
+    const unconstrained = await image();
+    await tab.keyboard.down("Shift");
+    const constrained = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), unconstrained, "Releasing Shift restores the stationary draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(12), afterCancel);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const square = await checkNewRectangle(afterCancel, 13);
+    assert.deepEqual(square, [180, 166, 65, 65]);
+    assert.throws(() => assert.deepEqual(square, [180, 166, 65, 46]), assert.AssertionError);
+    assert.notEqual(constrained, unconstrained, "Pressing Shift updates the stationary draft");
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-square.png" });
+    await actions("undo");
+    assert.equal((await snapshot(14)).children, afterCancel.children);
+
+    await actions("view-menu");
+    await tab.getByRole("menuitem", { name: "Zoom in", exact: true }).click();
+    await tab.waitForFunction(c => c.getContext("2d").getTransform().a / devicePixelRatio === 1.25,
+      await right.elementHandle());
+    const zoomed = await snapshot(14);
+    await right.evaluate(c => {
+      window.rectangleCorners = [];
+      const matrix = c.getContext("2d").getTransform().inverse();
+      const record = e => {
+        const point = matrix.transformPoint({ x: e.offsetX * devicePixelRatio, y: e.offsetY * devicePixelRatio });
+        window.rectangleCorners.push([point.x, point.y]);
+      };
+      c.addEventListener("pointerdown", record, { capture: true, once: true });
+      c.addEventListener("pointerup", record, { capture: true, once: true });
+    });
+    await right.press("r");
+    await pointInRight(180.4, 120.4);
+    await tab.mouse.down();
+    await pointInRight(245.2, 166);
+    await tab.mouse.up();
+    const [start, end] = await tab.evaluate(() => window.rectangleCorners);
+    const [x, y] = start.map(Math.round), [rightX, bottomY] = end.map(Math.round);
+    const snapped = await checkNewRectangle(zoomed, 15);
+    assert.deepEqual(snapped, [x, y, rightX - x, bottomY - y]);
+    assert.notDeepEqual(snapped, [...start, end[0] - start[0], end[1] - start[1]]);
+    console.log("Passed Shift constraint, stationary preview, undo, and pixel snapping", engine);
     console.log("Passed rectangle authoring", engine, browser.version());
   } finally {
     await tab.close();
@@ -27482,20 +27641,23 @@ const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
+const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const viewportOnly = process.argv[6] === "--viewport";
-if (paintOnly || preparePageOnly || cancellationOnly || authoringOnly || viewportOnly) {
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
         if (cancellationOnly) await paintShaderCancellation(client, engine);
+        else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine);
         else if (authoringOnly) await drawRectangle(client, engine);
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly) console.log(cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
+        if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+          cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
       if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");

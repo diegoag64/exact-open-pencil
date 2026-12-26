@@ -13,6 +13,7 @@ import {
   BrowserTransferProvider, MacOSTransferProvider, decodeTransferDocument, encodeTransferDocument,
 } from "../../engine/transfer-providers.mjs";
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
+import { WorkspaceTransferController, bindWebWorkspace } from "../../engine/transfer-workspace.mjs";
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
@@ -104,30 +105,30 @@ test("native fields bypass canvas transfer without reading permission or changin
   assert.deepEqual(doc.snapshot(), { nodes: [], batches: [] });
 });
 
-test("binary ownership, SHA-256 deduplication, bounds and stale handles", () => {
+test("binary ownership, SHA-256 deduplication, bounds and stale handles", async () => {
   assert.equal(DEFAULT_MAX_PAYLOAD_BYTES, 50 * 1024 * 1024);
   const store = new BinaryHandleStore({ maxBytes: 3 });
   const input = Buffer.from("abc");
-  const first = store.acquire(input, { mimeType: "image/png", name: "photo.png" });
+  const first = await store.acquire(input, { mimeType: "image/png", name: "photo.png" });
   assert.deepEqual(first, {
     handleId: "handle:1", digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     byteLength: 3, mimeType: "image/png", deduplicated: false,
   });
   input.fill(0);
-  assert.deepEqual(store.acquire(bytes("abc")), {
+  assert.deepEqual(await store.acquire(bytes("abc")), {
     ...first, mimeType: "application/octet-stream", deduplicated: true,
   });
   store.read(first.handleId).fill(0);
   assert.deepEqual(store.read(first.handleId), bytes("abc"));
   assert.deepEqual(store.stats(), { liveCount: 1, releasedCount: 0, totalBytes: 3 });
-  assert.throws(() => store.acquire(bytes("abcd")), error("PAYLOAD_TOO_LARGE"));
-  assert.throws(() => store.acquire([1]), error("MALFORMED_PAYLOAD"));
+  await assert.rejects(() => store.acquire(bytes("abcd")), error("PAYLOAD_TOO_LARGE"));
+  await assert.rejects(() => store.acquire([1]), error("MALFORMED_PAYLOAD"));
   assert.throws(() => store.read("handle:999"), error("UNKNOWN_HANDLE"));
   store.release(first.handleId);
   assert.deepEqual(store.read(first.handleId), bytes("abc"));
   store.release(first.handleId);
   assert.throws(() => store.read(first.handleId), error("HANDLE_RELEASED"));
-  const replacement = store.acquire(bytes("abc"));
+  const replacement = await store.acquire(bytes("abc"));
   assert.notEqual(replacement.handleId, first.handleId);
   store.dispose();
   assert.throws(() => store.read(replacement.handleId), error("HANDLE_RELEASED"));
@@ -234,7 +235,7 @@ test("one-pass ID remap, paste-in-place, same-page collision, cross-page paste a
     assert.deepEqual([parent.childIds, child.parentId, child.dependencyIds], [[child.id], parent.id, [parent.id, "external"]]);
     assert.deepEqual([parent.pageId, child.pageId], [destination, destination]);
     assert.equal(parent.parentId, destination);
-    assert.deepEqual([parent.x, parent.y, child.x, child.y], [12 + offset, 30 + offset, 5 + offset, 8 + offset]);
+    assert.deepEqual([parent.x, parent.y, child.x, child.y], [12 + offset, 30 + offset, 5, 8]);
     assert.equal(parent.assets[0].handleId, child.assets[0].handleId);
     assert.deepEqual(handleStore.read(parent.assets[0].handleId), bytes("abc"));
     target.undo();
@@ -249,10 +250,18 @@ test("one-pass ID remap, paste-in-place, same-page collision, cross-page paste a
   assert.equal(selection[1].parentId, "parent");
 });
 
+test("a child-local coordinate match does not offset a same-page paste", () => {
+  const nodes = [node("parent"), node("child", 5, 8, { parentId: "parent" })];
+  let id = 0;
+  const placed = planPastePlacement({ nodes, sourcePageId: destination, targetPageId: destination,
+    existingNodes: [node("existing", 5, 8)], nextId: () => "new:" + ++id });
+  assert.deepEqual(placed.map(({ x, y }) => [x, y]), [[12, 30], [5, 8]]);
+});
+
 test("a tab closing during pending clipboard decode does not publish a batch", async () => {
   const target = document();
   const handleStore = new BinaryHandleStore();
-  const existing = handleStore.acquire(bytes("abc"));
+  const existing = await handleStore.acquire(bytes("abc"));
   const { promise: started, resolve: start } = Promise.withResolvers();
   const { promise: decode, resolve: finish } = Promise.withResolvers();
   const session = new TransferSession({
@@ -273,12 +282,12 @@ test("drop digests deduplicate content and an oversized file rolls back the batc
   const files = [file("abc"), file("abc", "renamed.png"), file("xyz")];
   const session = new TransferSession({ handleStore, maxBytes: 3, provider: provider("files", files) });
   const drop = files => session.dropFiles({ targetDoc, targetPageId: destination, files });
-  assert.throws(() => drop([files[0], files[1], file("oversized")]), error("PAYLOAD_TOO_LARGE"));
+  await assert.rejects(() => drop([files[0], files[1], file("oversized")]), error("PAYLOAD_TOO_LARGE"));
   assert.deepEqual(targetDoc.snapshot(), before);
   assert.deepEqual(handleStore.stats(), { liveCount: 0, releasedCount: 1, totalBytes: 0 });
-  assert.deepEqual(drop([]), { inserted: [], undoGroupId: null, deduplicatedAssets: 0 });
+  assert.deepEqual(await drop([]), { inserted: [], undoGroupId: null, deduplicatedAssets: 0 });
   for (const fromClipboard of [false, true]) {
-    const result = fromClipboard ? await pasteInto(session, targetDoc) : drop(files);
+    const result = fromClipboard ? await pasteInto(session, targetDoc) : await drop(files);
     assert.equal(result.undoGroupId, "undo:1");
     assert.equal(result.deduplicatedAssets, 1);
     assert.deepEqual(result.inserted.map(node => node.name), ["photo.png", "photo.png"]);
@@ -323,10 +332,10 @@ const eventTransfer = (strings = {}, files = []) => ({
   files, getData: type => strings[type],
 });
 
-function sourceSelection() {
+async function sourceSelection() {
   const sourcePageId = "source-page";
   const handleStore = new BinaryHandleStore();
-  const image = handleStore.acquire(png, { mimeType: pngType, name: "one.png" });
+  const image = await handleStore.acquire(png, { mimeType: pngType, name: "one.png" });
   const source = document([
     node("instance", 12, 30, { parentId: sourcePageId, childIds: ["nested"], kind: "instance" }),
     node("nested", 5, 8, { parentId: "instance", childIds: ["photo"], dependencyIds: ["instance"], kind: "instance" }),
@@ -361,7 +370,7 @@ async function verifyDocumentPaste(provider) {
 }
 
 test("browser ClipboardItem negotiation, owned document copy and plain text fallback", async () => {
-  const { source, figmaHtml } = sourceSelection();
+  const { source, figmaHtml } = await sourceSelection();
   const before = source.snapshot();
   let items;
   const originalClipboardItem = globalThis.ClipboardItem;
@@ -420,7 +429,7 @@ test("browser event clipboard image paste and drag-file extraction preserve byte
   assert.deepEqual(handleStore.read(pasted.inserted[0].assets[0].handleId), png);
   target.undo();
   const files = await provider.extractDropFiles(dropped);
-  const result = session.dropFiles({ targetDoc: target, targetPageId: destination, files });
+  const result = await session.dropFiles({ targetDoc: target, targetPageId: destination, files });
   assert.equal(result.deduplicatedAssets, 1);
   assert.deepEqual(result.inserted.map(node => node.name), ["one.png", "notes.txt"]);
   const batchProvider = new BrowserTransferProvider({ clipboardData: dropped });
@@ -484,7 +493,7 @@ test("versioned transfer document codec bounds and validates decoded assets", ()
 });
 
 test("macOS UTI mapping, Sketch decode and permission use the injected pasteboard", async () => {
-  const { figmaHtml } = sourceSelection();
+  const { figmaHtml } = await sourceSelection();
   const representations = {
     "public.html": figmaHtml,
     "public.svg-image": "<svg/>",
@@ -544,11 +553,298 @@ test("macOS paste skips Sketch when no decoder is available", async () => {
   }
 });
 
+function workspaceDocument(id, nodes, controller) {
+  const doc = document(nodes, controller.getHandleStore(id));
+  const undo = doc.undo;
+  let restore;
+  return Object.assign(doc, {
+    id,
+    removeBatch(label, ids) {
+      assert.equal(label, "Cut");
+      restore = this.nodes;
+      this.nodes = this.nodes.filter(node => !ids.includes(node.id));
+      return "undo:cut";
+    },
+    undo() {
+      if (!restore) return undo.call(this);
+      this.nodes = restore;
+      restore = undefined;
+    },
+  });
+}
+
+test("workspace copy/paste preserves nested instance order, local coordinates, dependencies and image ownership", async () => {
+  let written;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer(payload) {
+      written = payload;
+      this.eventEntries = this.withClipboardData(eventTransfer({
+        [htmlType]: payload.figmaHtml, [textType]: payload.plainText,
+      })).eventEntries;
+    }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "source-page";
+  const sourceStore = controller.getHandleStore("source");
+  const image = await sourceStore.acquire(png, { mimeType: pngType });
+  const src = workspaceDocument("source", [
+    node("photo", 2, 3, { parentId: "nested", kind: "image", assets: [image] }),
+    node("outer", 12, 30, { parentId: pageId, childIds: ["nested"], kind: "instance", name: "Card" }),
+    node("nested", 5, 8, { parentId: "outer", dependencyIds: ["outer"], kind: "instance", text: "日本語" }),
+    node("other-page", 0, 0, { pageId: "other" }),
+  ], controller);
+  const target = workspaceDocument("target", [node("existing")], controller);
+  const sourceBefore = src.snapshot(), targetBefore = target.snapshot();
+  assert.deepEqual((await controller.copy({ doc: src, pageId, selectionIds: ["photo", "outer", "other-page"] })).copied,
+    ["outer", "nested", "photo"]);
+  assert.equal(written.plainText, "Card\n日本語");
+  const { flavor, inserted: [outer, nested, photo], undoGroupId } =
+    await controller.paste({ doc: target, pageId: destination, pasteInPlace: true });
+  assert.equal(flavor, "figma-html");
+  assert.equal(undoGroupId, "undo:1");
+  assert.deepEqual([outer, nested, photo].map(({ x, y }) => [x, y]), [[12, 30], [5, 8], [2, 3]]);
+  assert.deepEqual([outer.parentId, nested.parentId, photo.parentId], [destination, outer.id, nested.id]);
+  assert.deepEqual(outer.childIds, [nested.id]);
+  assert.deepEqual(nested.dependencyIds, [outer.id]);
+  const targetStore = controller.getHandleStore(target.id);
+  const [asset] = photo.assets;
+  assert.equal(asset.digest, createHash("sha256").update(png).digest("hex"));
+  assert.deepEqual(targetStore.read(asset.handleId), png);
+  target.undo();
+  assert.deepEqual(target.snapshot(), targetBefore);
+  assert.throws(() => targetStore.read(asset.handleId), error("HANDLE_RELEASED"));
+  assert.deepEqual(src.snapshot(), sourceBefore);
+  const fallback = await controller.paste({ doc: target, pageId: destination,
+    clipboardData: eventTransfer({ [textType]: written.plainText }) });
+  assert.equal(fallback.inserted[0].text, written.plainText);
+  controller.dispose();
+  assert.equal(sourceStore.disposed, true);
+  assert.equal(targetStore.disposed, true);
+});
+
+test("workspace paste in place preserves page coordinates of a detached nested selection", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "source-page";
+  const source = workspaceDocument("source", [
+    node(pageId, 100, 200),
+    node("outer", 12, 30, { parentId: pageId }),
+    node("middle", 5, -8, { parentId: "outer" }),
+    node("selected", 2, 3, { parentId: "middle" }),
+    node("child", 4, 6, { parentId: "selected" }),
+  ], controller);
+  const target = workspaceDocument("target", [], controller);
+  await controller.copy({ doc: source, pageId, selectionIds: ["selected"] });
+  const { inserted: [root, child] } = await controller.paste({
+    doc: target, pageId: destination, pasteInPlace: true, clipboardData: clipboard,
+  });
+  assert.deepEqual([root.parentId, root.x, root.y], [destination, 19, 25]);
+  assert.deepEqual([child.parentId, child.x, child.y], [root.id, 4, 6]);
+  controller.dispose();
+});
+
+test("regular same-page paste offsets a detached child from its original page coordinates", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "page-1";
+  const doc = workspaceDocument("source", [
+    node(pageId, 100, 200),
+    node("frame", 40, 60, { parentId: pageId }),
+    node("nested-frame", 10, -6, { parentId: "frame" }),
+    node("original", 3, 5, { parentId: "nested-frame" }),
+    node("cycle", 0, 0, { parentId: "cycle" }),
+  ], controller);
+  await controller.copy({ doc, pageId, selectionIds: ["original"] });
+  const { inserted: [pasted] } = await controller.paste({ doc, pageId, clipboardData: clipboard });
+  assert.deepEqual([pasted.parentId, pasted.x, pasted.y], [pageId, 69, 75]);
+  doc.undo();
+  [doc.nodes[1].x, doc.nodes[2].x, doc.nodes[3].x] = [0.1, 0.2, 0.3];
+  await controller.copy({ doc, pageId, selectionIds: ["original"] });
+  const fractional = await controller.paste({ doc, pageId, clipboardData: clipboard });
+  assert.deepEqual([fractional.inserted[0].x, fractional.inserted[0].y], [16.6, 75]);
+  controller.dispose();
+});
+
+test("cut and paste back ignores coincident nested layers on other pages", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "page-1";
+  const cases = [
+    [node("other-frame", 0, 0, { pageId: "page-2", parentId: "page-2" }), 3, 5],
+    [node("other-frame", 40, 60, { parentId: "page-2" }), -37, -55],
+  ];
+  for (const [frame, x, y] of cases) {
+    const doc = workspaceDocument("source", [
+      node("original", x, y, { pageId, parentId: pageId }),
+      frame,
+      node("other-child", x, y, { parentId: frame.id }),
+    ], controller);
+    await controller.cut({ doc, pageId, selectionIds: ["original"] });
+    const { inserted: [pasted] } = await controller.paste({ doc, pageId, clipboardData: clipboard });
+    assert.deepEqual([pasted.parentId, pasted.x, pasted.y], [pageId, x, y]);
+  }
+  controller.dispose();
+});
+
+test("workspace paste distinguishes two documents with the same page ID", async () => {
+  let clipboard;
+  class Clipboard extends BrowserTransferProvider {
+    async writeTransfer({ figmaHtml }) { clipboard = eventTransfer({ [htmlType]: figmaHtml }); }
+  }
+  const controller = new WorkspaceTransferController({ provider: new Clipboard() });
+  const pageId = "page-1";
+  const source = workspaceDocument("source", [node("original", 12, 30, { parentId: pageId })], controller);
+  const target = workspaceDocument("target", [node("existing", 12, 30, { parentId: pageId })], controller);
+  await controller.copy({ doc: source, pageId, selectionIds: ["original"] });
+  for (const [doc, coordinates] of [[target, [12, 30]], [source, [28, 46]]]) {
+    const { inserted: [pasted] } = await controller.paste({ doc, pageId, clipboardData: clipboard });
+    assert.deepEqual([pasted.x, pasted.y], coordinates);
+    assert.equal(pasted.parentId, pageId);
+  }
+  controller.dispose();
+});
+
+test("workspace cut publishes one undoable batch only after a successful, current clipboard write", async () => {
+  let writes = 0, write = () => { throw new TransferError("PERMISSION_DENIED"); };
+  const controller = new WorkspaceTransferController({ provider: { writeTransfer: async () => { writes++; return write(); } } });
+  const doc = workspaceDocument("cut", [node("parent"), node("child", 0, 0, { parentId: "parent" }), node("keep")], controller);
+  const options = { doc, pageId: destination, selectionIds: ["parent"] };
+  const before = doc.snapshot();
+  await assert.rejects(controller.cut(options), error("PERMISSION_DENIED"));
+  assert.deepEqual(doc.snapshot(), before);
+  assert.deepEqual(await controller.cut({ ...options, selectionIds: [] }), { bypassed: false, copied: [], undoGroupId: null });
+  assert.equal(writes, 1);
+  write = () => { doc.nodes[0].name = "Changed while writing"; };
+  await assert.rejects(controller.cut(options), error("CANCELLED"));
+  assert.equal(doc.nodes[0].name, "Changed while writing");
+  assert.equal(doc.nodes.length, 3);
+  delete doc.nodes[0].name;
+  write = () => {};
+  assert.equal((await controller.cut(options)).undoGroupId, "undo:cut");
+  assert.deepEqual(doc.nodes.map(node => node.id), ["keep"]);
+  doc.undo();
+  assert.deepEqual(doc.snapshot(), before);
+  controller.dispose();
+});
+
+test("workspace drop defers .fig/.pen, deduplicates media and refuses unsafe batches atomically", async () => {
+  const controller = new WorkspaceTransferController({ provider: new BrowserTransferProvider() });
+  const doc = workspaceDocument("drop", [], controller);
+  const options = { doc, pageId: destination };
+  const dt = eventTransfer({}, [
+    new File([png], "one.png", { type: pngType }), new File([png], "two.png", { type: pngType }),
+    new File(["one"], "board.FIG"), new File(["two"], "board.pen"),
+  ]);
+  const dropped = await controller.drop({ ...options, dataTransfer: dt });
+  assert.deepEqual(dropped.deferredDocuments.map(file => file.name), ["board.FIG", "board.pen"]);
+  assert.deepEqual(dropped.inserted.map(node => node.name), ["one.png"]);
+  assert.equal(dropped.deduplicatedAssets, 1);
+  assert.equal(dropped.undoGroupId, "undo:1");
+  doc.undo();
+  const before = doc.snapshot();
+  const onlyDocs = await controller.drop({ ...options, files: dropped.deferredDocuments });
+  assert.equal(onlyDocs.undoGroupId, null);
+  assert.deepEqual(onlyDocs.inserted, []);
+  await assert.rejects(controller.drop({ ...options, files: [file("valid"), file(unsafeSvg, "bad.svg")] }), error("UNSAFE_MARKUP"));
+  assert.deepEqual(doc.snapshot(), before);
+  assert.equal(controller.getHandleStore(doc.id).stats().liveCount, 0);
+  controller.dispose();
+});
+
+test("workspace drop defers an oversized design file without spending the media byte budget", async () => {
+  const controller = new WorkspaceTransferController({
+    provider: new BrowserTransferProvider({ maxBytes: png.byteLength }), maxBytes: png.byteLength,
+  });
+  const doc = workspaceDocument("drop", [], controller);
+  const design = new File([new Uint8Array(png.byteLength + 1)], "design.fig");
+  design.arrayBuffer = () => assert.fail("Deferred design bytes must not be read");
+  const media = new File([png], "photo.png", { type: pngType });
+  for (const dataTransfer of [eventTransfer({}, [design, media]), {
+    files: [], items: [design, media].map(file => ({ kind: "file", getAsFile: () => file })),
+  }]) {
+    const dropped = await controller.drop({ doc, pageId: destination, dataTransfer });
+    assert.equal(dropped.deferredDocuments[0], design);
+    assert.deepEqual(dropped.inserted.map(node => node.name), ["photo.png"]);
+    doc.undo();
+  }
+  controller.dispose();
+});
+
+test("workspace close and caller abort cancel pending decode without a late batch", async () => {
+  for (const close of [true, false]) {
+    const caller = new AbortController();
+    const { promise: started, resolve: start } = Promise.withResolvers();
+    const { promise: decoded, resolve: finish } = Promise.withResolvers();
+    const controller = new WorkspaceTransferController({ provider: provider("figma-html", figma, {
+      decodeFigma(_, { signal }) { start(signal); return decoded; },
+    }) });
+    const doc = workspaceDocument("closing", [], controller);
+    const store = controller.getHandleStore(doc.id);
+    const pending = controller.paste({ doc, pageId: destination, signal: caller.signal });
+    const signal = await started;
+    if (close) controller.closeTab(doc.id);
+    else caller.abort();
+    assert.equal(signal.aborted, true);
+    assert.equal(store.disposed, close);
+    finish({ nodes: [node("late")] });
+    await assert.rejects(pending, error("CANCELLED"));
+    assert.deepEqual(doc.snapshot(), { nodes: [], batches: [] });
+    controller.dispose();
+  }
+});
+
+test("web workspace routes canvas transfers, bypasses native fields and removes listeners", async () => {
+  const target = new EventTarget();
+  const state = { doc: {}, pageId: destination, selectionIds: ["one"] };
+  const routed = [], results = [], errors = [];
+  const controller = {
+    copy: options => routed.push(["copy", options]),
+    cut: options => routed.push(["cut", options]),
+    paste: options => routed.push(["paste", options]),
+    drop: options => { routed.push(["drop", options]); throw new TransferError("UNSAFE_MARKUP"); },
+  };
+  const binding = bindWebWorkspace({ target, getActiveState: () => state, controller,
+    onResult: (_, action) => results.push(action), onError: (cause, action) => errors.push([cause.code, action]) });
+  const dispatch = (type, tagName, { dataTransfer = { types: ["Files"] }, clipboardData, shadow } = {}) => {
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, "target", { value: { tagName } });
+    Object.assign(event, { dataTransfer, clipboardData });
+    if (shadow) event.composedPath = () => [{ tagName: shadow }, event.target];
+    target.dispatchEvent(event);
+    return event;
+  };
+  for (const action of ["copy", "cut", "paste", "dragover", "drop"]) {
+    for (const tagName of ["INPUT", "TEXTAREA"]) assert.equal(dispatch(action, tagName).defaultPrevented, false);
+    assert.equal(dispatch(action, "WORKSPACE", { shadow: "INPUT" }).defaultPrevented, false);
+  }
+  const clipboardData = eventTransfer({ [textType]: "clipboard text" });
+  for (const action of ["copy", "cut", "paste"]) assert.equal(dispatch(action, "CANVAS", { clipboardData }).defaultPrevented, true);
+  assert.equal(dispatch("dragover", "CANVAS").dataTransfer.dropEffect, "copy");
+  assert.equal(dispatch("drop", "CANVAS").defaultPrevented, true);
+  assert.equal(dispatch("drop", "CANVAS", { dataTransfer: { types: ["text/plain"] } }).defaultPrevented, false);
+  await Promise.resolve();
+  assert.deepEqual(results, ["copy", "cut", "paste"]);
+  assert.deepEqual(errors, [["UNSAFE_MARKUP", "drop"]]);
+  assert.equal(routed[2][1].clipboardData, clipboardData);
+  assert.equal(routed[3][1].doc, state.doc);
+  binding.dispose();
+  assert.equal(dispatch("paste", "CANVAS").defaultPrevented, false);
+});
+
 if (process.platform === "darwin") {
   test("background named NSPasteboard round-trip, fallback, size bound and cleanup", async () => {
     const pasteboard = createNamedMacOSPasteboard();
     const provider = new MacOSTransferProvider({ pasteboard });
-    const { figmaHtml } = sourceSelection();
+    const { figmaHtml } = await sourceSelection();
     const plainText = "Instance with photo 日本語";
     const types = ["public.html", "public.png", "public.utf8-plain-text"];
     const folder = await mkdtemp(".transfer-files-");

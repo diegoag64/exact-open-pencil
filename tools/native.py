@@ -972,7 +972,34 @@ def verify_small_caps(product, work):
     target = work / "small-caps"
     target.mkdir()
     (target / "welcome.done").touch()
-    shutil.copy(work / "overlap-mac-small-caps.fig", target / "gold-preview.fig")
+    original = target / "gold-preview.fig"
+    shutil.copy(work / "overlap-mac-small-caps.fig", original)
+    initial = original.read_bytes()
+    saved = target / "saved.fig"
+    reopened = target / "reopened"
+    reopened.mkdir()
+    (reopened / "welcome.done").touch()
+
+    def ink(folder, stage):
+        bounds = {}
+        for picture in ("direct", "roots"):
+            shown = page_reader(folder, picture)
+            # Through the interior of the first glyph in each label, then
+            # the second glyph of the mixed-case label.
+            heights = [sum(shown(x, y + row) < 128 for row in range(120))
+                       for x, y in [(40, 30), (300, 30), (560, 30), (40, 180), (300, 180), (355, 180)]]
+            print(stage, picture, "small caps", heights, flush=True)
+            assert heights == [50, 60, 70, 60, 60, 50], (stage, picture, heights)
+            boxes = []
+            for left, top in [(20, 30), (280, 30), (540, 30), (20, 180), (280, 180)]:
+                pixels = [(x, y) for y in range(top, top + 120) for x in range(left, left + 240)
+                          if shown(x, y) < 128]
+                xs, ys = zip(*pixels)
+                boxes.append((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+            bounds[picture] = boxes
+            print(stage, picture, "small caps bounds", boxes, flush=True)
+        return bounds
+
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         clone = shutil.copytree(product, Path(tmp) / "Pencil.app", symlinks=True)
         with (clone / "Contents/Resources/Engine.bundle/engine.js").open("a") as js:
@@ -997,8 +1024,16 @@ def verify_small_caps(product, work):
 """ % base64.b64encode((SOURCE / font).read_bytes()).decode())
         subprocess.run(["codesign", "--force", "--sign", "-", clone], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", clone], check=True)
-        result = launch(clone, target, "paint-modes", "wait:6000", "light")
-        assert "paint roots passed" in result, result
+        result = launch(clone, target, "small-caps-save", "wait:6000;press:save;wait:4000", "light")
+        assert "paint roots passed" in result and "small caps copy saved" in result, result
+        assert original.read_bytes() == initial, "Save Copy changed the original FIG"
+        before = ink(target, "before Save Copy")
+        result = launch(clone, reopened, "small-caps-reopen", "wait:6000", "light")
+        assert "paint roots passed" in result and "small caps copy reopened" in result, result
+        after = ink(reopened, "after reopen")
+        assert after == before, (before, after)
+        subprocess.run([runtime(), "-e", (ROOT / "tools/file/read-small-caps.mjs").read_text()], cwd=SOURCE,
+                       check=True, env={**os.environ, "ORIGINAL_FIG": str(original), "SAVED_FIG": str(saved)})
         menu = work / "small-caps-menu"
         menu.mkdir()
         (menu / "welcome.done").touch()
@@ -1006,14 +1041,6 @@ def verify_small_caps(product, work):
         result = launch(clone, menu, "small-caps-menu", "wait:4000", "light")
         assert "installed font names passed" in result, result
         assert "small caps menu passed" in result, result
-    for picture in ("direct", "roots"):
-        shown = page_reader(target, picture)
-        # Through the interior of the first glyph in each label, then
-        # the second glyph of the mixed-case label.
-        heights = [sum(shown(x, y + row) < 128 for row in range(120))
-                   for x, y in [(40, 30), (300, 30), (560, 30), (40, 180), (300, 180), (355, 180)]]
-        print(picture, "small caps", heights, flush=True)
-        assert heights == [50, 60, 70, 60, 60, 50], heights
 
 
 def verify_installed(product, work):

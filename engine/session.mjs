@@ -19,6 +19,7 @@ import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt,
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
+import { drawableEffects } from "./layer-effects.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -139,7 +140,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -702,6 +703,14 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "opacity":
         if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+      case "setShaderEffect": {
+        const node = graph.getNode(id);
+        if (!node || id === page || graph.pageOf(id) !== page ||
+            graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
+        const { index, preset } = intent;
+        return Number.isInteger(index) && index >= 0 && node.effects[index] && drawableEffects(preset)
+          ? null : "invalid";
+      }
       case "delete":
         return live(page, id) ? null : "unknown-layer";
       case "layout": {
@@ -958,6 +967,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         );
         break;
       }
+      case "setShaderEffect":
+        editor.setShaderEffect([id], intent.index, intent.preset);
+        break;
       case "undo":
         history.undo();
         break;
@@ -1221,7 +1233,7 @@ export function replay(doc, log, generateId) {
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "layout", "setShaderEffect"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
