@@ -355,13 +355,13 @@
 
 [Foreground Mac checks](../evidence/0201.md#foreground-mac-checks) covers sheet priority, focus return and real file panels, plus the rest of the Mac suite.
 
-The user ran the VoiceOver, Shift+Tab and held Space checks by hand and reported that they looked good. See [Manual Mac checks](../evidence/0201.md#manual-mac-checks). This plan is no longer blocked. Step 2 still has remaining chrome, direction and punctuation checks. [Web launch history](../evidence/0201.md#web-launch-history) covers back navigation and stale tab links. Room and Cloud links stay with their own plans. Step 3 still needs a physical touch pass. Keep the property unmeasured until then. LLP 0205 and LLP 0206 can continue independently.
+The user ran the VoiceOver, Shift+Tab and held Space checks by hand and reported that they looked good. See [Manual Mac checks](../evidence/0201.md#manual-mac-checks). This plan is no longer blocked. Step 2 still has remaining chrome checks. [Web launch history](../evidence/0201.md#web-launch-history) covers back navigation and stale tab links. Room and Cloud links stay with their own plans. Step 3 still needs a physical touch pass. Keep the property unmeasured until then. LLP 0205 and LLP 0206 can continue independently.
 
 [Mac background dialog resize](../evidence/0201.md#mac-background-dialog-resize) isolates capture clipping without the workspace module. Recheck on upstream and in a manual foreground trial before drawing conclusions about interactive use.
 
 On macOS arm64 with Exact 157af20c, applying dynamic direction to the Settings column passed `exact check web` but `exact test` stopped before the launch test with `style-binding.control-inheritance`. Explicit row order and text alignment passed. For host triage isolate a column with one select and compare static and dynamic direction under the same checks before proposing an upstream issue.
 
-Review the Russian download wording with a fluent speaker. Revisit the tight bottom spacing after a German tour failure on Mac and the German and Polish tour terminology. Include the range validation period in Arabic punctuation checks. During RTL work, recheck Arabic word order around Mac in the recent file detail, FIG and the final period in the instructions, and the ellipsis placement in Open and the search prompt. Continue with the remaining command surfaces, localization, accessibility and the complete step 3 matrix.
+Wording, punctuation and unusual right-to-left cases moved to [the localization audit](0502-release.plan.md#localization-audit). Continue with the remaining command surfaces, accessibility and the complete step 3 matrix.
 
 On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@local/workspace/drawing-view.resolveClose` (previously `drawing-view.setRecentLimit`). The hostless walk lacks a provider. Exercise the built hosts and retry the walk when a local command provider is available.
 
