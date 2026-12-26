@@ -525,6 +525,50 @@ extension Board {
           return
         }
         if trial.hasPrefix("online-fonts") { try await testOnlineFonts() }
+        if trial == "clipboard-label" {
+          guard let window, let id = state?.rows.first(where: { $0.name == "Runs" })?.id else { throw Failure("No label") }
+          apply(["kind": "select", "ids": [id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Paste focus") }
+          @MainActor func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+          }
+          let cutItem = NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+          let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+          guard !validateMenuItem(cutItem), !validateMenuItem(pasteItem) else { throw Failure("Paste without label") }
+          key(36)
+          key(123)
+          key(124, .shift)
+          key(124, .shift)
+          try await settle()
+          guard validateMenuItem(cutItem), validateMenuItem(pasteItem) else { throw Failure("Missing Cut or Paste") }
+          cutLabel { _ in false }
+          pasteLabel(nil)
+          pasteLabel("")
+          pasteLabel("bad\0text")
+          guard !busy, state?.revision == 0 else { throw Failure("Failed clipboard changed text") }
+          var copied: String?
+          cutLabel { item in copied = item.string(forType: .string); return copied != nil }
+          try await settle()
+          guard copied == "AB", selectedText?.text == " test", !validateMenuItem(cutItem), state?.revision == 1
+            else { throw Failure("Partial cut") }
+          let pasted = "A\u{301} 😀\nNext"
+          pasteLabel(pasted)
+          try await settle()
+          guard selectedText?.text == pasted + " test", selectedText?.offset == pasted.utf16.count,
+                selectedText?.anchor == pasted.utf16.count, state?.revision == 2 else { throw Failure("Paste caret") }
+          history("undo")
+          try await settle()
+          history("undo")
+          try await settle()
+          key(36)
+          try await settle()
+          guard selectedText?.text == "AB test", state?.revision == 4, state?.dirty == false else { throw Failure("Paste Undo") }
+          print("native label clipboard passed")
+          return
+        }
         if trial == "caret-label" {
           guard let window, let engine, let rows = state?.rows, let runs = rows.first(where: { $0.name == "Runs" }),
                 let keycap = rows.first(where: { $0.name == "Keycap" }) else { throw Failure("Missing range labels") }

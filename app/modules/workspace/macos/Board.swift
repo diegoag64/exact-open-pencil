@@ -2611,6 +2611,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   private var measuringLabel = false
   private enum LabelEdit {
+    case replace(String)
     case move(String, Bool)
     case format(String, NSEvent?)
     case history(String)
@@ -2666,6 +2667,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
           continue
         }
         guard state.textTarget == id else { return }
+        if let range = current, case .replace(let replacement) = labelEdits.first {
+          labelEdits.removeFirst()
+          try await submit(["kind": "replaceText", "id": id, "start": range.start,
+                            "end": range.end, "text": replacement])
+          guard !closed, let updated = self.state, updated.textTarget == id else { return }
+          let offset = range.start + replacement.utf16.count
+          let result: LabelSelection = try await engine.request(["op": "selectText", "id": id,
+            "revision": updated.revision, "visit": updated.visit,
+            "position": ["motion": "retain", "extend": false, "offset": offset, "anchor": offset] as [String: Any]])
+          guard !closed else { return }
+          current = result
+          if !labelEdits.isEmpty { continue }
+          finishLabelMeasurement(result, updated)
+          return
+        }
         if let current, case .format(let toggle, let tab) = labelEdits.first {
           labelEdits.removeFirst()
           if let tab {
@@ -2711,14 +2727,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         }
         current = selection
         if !labelEdits.isEmpty { continue }
-        showRevision(state)
-        guard requestingText, window?.firstResponder === self else { return }
-        selectedText = selection
-        needsDisplay = true
+        finishLabelMeasurement(selection, state)
         return
       }
     }
     requestingText = true
+  }
+  private func finishLabelMeasurement(_ selection: LabelSelection, _ state: Snapshot) {
+    showRevision(state)
+    guard requestingText, window?.firstResponder === self else { return }
+    selectedText = selection
+    needsDisplay = true
   }
   private func textCopy() -> NSPasteboardItem? {
     guard !closed, window?.firstResponder === self, let text = selectedText?.selectedString else { return nil }
@@ -2728,20 +2747,54 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   private func copyKey(_ event: NSEvent) -> Bool {
     event.charactersIgnoringModifiers?.lowercased() == "c" || (event.keyCode == 8 && typesOther(event, comma: false))
   }
+  private var canReplaceText: Bool {
+    !closed && start == nil && window?.firstResponder === self && window?.attachedSheet == nil &&
+      (requestingText || selectedText != nil) && state?.textTarget != nil && engine != nil
+  }
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    if item.action == #selector(NSText.copy(_:)) {
-      return window?.attachedSheet == nil && textCopy() != nil
+    switch item.action {
+    case #selector(NSText.copy(_:)): return window?.attachedSheet == nil && textCopy() != nil
+    case #selector(NSText.cut(_:)): return canReplaceText && textCopy() != nil
+    case #selector(NSText.paste(_:)): return canReplaceText
+    default: return true
     }
-    return true
+  }
+  private func writeText(_ item: NSPasteboardItem) -> Bool {
+    NSPasteboard.general.clearContents()
+    return NSPasteboard.general.writeObjects([item])
   }
   @objc func copy(_ sender: Any?) {
     guard window?.attachedSheet == nil, let item = textCopy() else { return }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.writeObjects([item])
+    _ = writeText(item)
+  }
+  @objc func cut(_ sender: Any?) { cutLabel(writeText) }
+  private func cutLabel(_ write: (NSPasteboardItem) -> Bool) {
+    guard canReplaceText, let id = state?.textTarget, let engine, let item = textCopy(), write(item) else { return }
+    requestLabelSelection(id, engine: engine, edit: .replace(""))
+  }
+  @objc func paste(_ sender: Any?) {
+    guard canReplaceText else { return }
+    pasteLabel(NSPasteboard.general.string(forType: .string))
+  }
+  private func pasteLabel(_ text: String?) {
+    guard canReplaceText, let id = state?.textTarget, let engine, let text, !text.isEmpty, !text.utf8.contains(0) else { return }
+    requestLabelSelection(id, engine: engine, edit: .replace(text))
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if !modifiers.isEmpty, moveLabel(event) { return true }
+    if modifiers == .command, canReplaceText {
+      let key = event.charactersIgnoringModifiers?.lowercased()
+      let physical = typesOther(event, comma: false)
+      if physical ? event.keyCode == 7 : key == "x" {
+        if !event.isARepeat { cut(nil) }
+        return true
+      }
+      if physical ? event.keyCode == 9 : key == "v" {
+        if !event.isARepeat { paste(nil) }
+        return true
+      }
+    }
     // A character shortcut such as Dvorak C can share a physical key
     // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
