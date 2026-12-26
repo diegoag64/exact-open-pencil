@@ -19495,6 +19495,33 @@ async function labelFeatures(browser, engine) {
   });
 }
 
+async function labelBoundSize(browser, engine) {
+  await withPaintFixture(browser, engine, "bound-size", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const size = tab.getByRole("textbox", { name: "Font size", exact: true });
+    await canvas.click({ position });
+    await tab.locator('[data-property="fontSize"][data-binding="bound"]').waitFor();
+    assert.equal(await size.inputValue(), "32");
+    await size.click();
+    await tab.keyboard.type("24");
+    await tab.keyboard.press("Escape");
+    assert.equal(await size.getAttribute("data-binding"), "bound");
+    await size.click();
+    await tab.keyboard.type("32");
+    await tab.keyboard.press("Enter");
+    await ready(1);
+    assert.equal(await size.getAttribute("data-binding"), "unbound");
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    assert.equal(await size.getAttribute("data-binding"), "bound");
+    console.log(engine, "bound size cancel, same-value detach and Undo");
+  });
+}
+
 async function labelSize(browser, engine) {
   await withPaintFixture(browser, engine, "tasks", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -22360,6 +22387,7 @@ async function paintOverlap(browser, engine) {
   await labelSets(browser, engine);
   await labelFigures(browser, engine);
   await labelFeatures(browser, engine);
+  await labelBoundSize(browser, engine);
   await labelSize(browser, engine);
   await labelSpacing(browser, engine);
   await labelLists(browser, engine);
