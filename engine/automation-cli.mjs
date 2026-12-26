@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createAutomationHost, createCliAdapter } from "./automation.mjs";
 
 const refuse = code => ({ ok: false, error: { code } });
@@ -92,4 +94,5 @@ export async function runCli(argv, { stdout, env } = process) {
   return json.ok ? 0 : json.error.code === "invalid_usage" ? 2 : 1;
 }
 
-if (import.meta.main) process.exitCode = await runCli(process.argv.slice(2));
+if (import.meta.main || (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url))
+  process.exitCode = await runCli(process.argv.slice(2));
