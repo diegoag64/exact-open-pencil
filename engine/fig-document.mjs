@@ -28,7 +28,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, listTypeInRange, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, editableLabel, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -161,6 +161,7 @@ const compositeModes = new Set([
   "COLOR_BURN", "SOFT_LIGHT",
 ]);
 const textRasterFields = [
+  "listSpacing", "paragraphSpacing", "paragraphIndent",
   "textAlignHorizontal", "textAlignVertical", "textDirection", "leadingTrim", "textTruncation", "maxLines", "hangingList",
   "text", "styleRuns", "textParagraphs", "fontWeight", "italic", "fontVariations", "textDecoration", "textCase",
   "textDecorationStyle", "textDecorationSkipInk", "textDecorationFills", "textDecorationThickness", "textUnderlineOffset",
@@ -926,7 +927,10 @@ function prepareDraft(renderer, node, { text, changes, textSession, lengthPrevie
   }
   if (lengthPreview) {
     const { toggle, input, layer } = lengthPreview;
-    if (toggle === "maxLines") {
+    if (isParagraphLength(toggle)) {
+      if (!validParagraphLength(input) || typeof layer !== "boolean" || !Number.isInteger(start) ||
+          !Number.isInteger(end) || (layer && (start !== 0 || end !== 0))) throw Error("Invalid paragraph preview");
+    } else if (toggle === "maxLines") {
       if (!validMaxLines(input) || typeof layer !== "boolean" || !textRange(text, start, end) ||
           (layer && (start !== 0 || end !== 0))) throw Error("Invalid line limit preview");
     } else if (!validUnderlineLength(toggle, input) || (layer && (start !== 0 || end !== 0)))
@@ -944,7 +948,7 @@ function caseAt(node, offset, start = 0, end = node.text.length) {
   const tags = fontFeaturesSync(shown.fontFamily, faceStyleKey(shown))?.map(feature => feature.tag.toUpperCase());
   const smallCaps = !!tags?.includes("SMCP");
   return { textAlignHorizontal: node.textAlignHorizontal, textAlignVertical: node.textAlignVertical,
-    listType: listTypeInRange(node, start, end), hangingList: node.hangingList,
+    ...paragraphProperties(node, start, end), hangingList: node.hangingList,
     leadingTrim: node.leadingTrim, textDirection: node.textDirection,
     textTruncation: node.textTruncation, maxLines: node.maxLines,
     bold: shown.fontWeight >= 700, italic: shown.italic,

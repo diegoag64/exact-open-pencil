@@ -6,7 +6,7 @@ import { fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, li
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
 import { isEqual } from "es-toolkit/predicate";
-import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, withIndentation, withListType } from "@open-pencil/scene-graph/text";
+import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 
 const uuid = () => crypto.randomUUID();
@@ -40,7 +40,9 @@ const panelChoices = new Map([
   ["decorationSkipInk", [true, false]],
 ]);
 const underlineLengths = new Map([["textDecorationThickness", 0], ["textUnderlineOffset", -1000]]);
-const panelProperty = toggle => panelChoices.has(toggle) || underlineLengths.has(toggle) ||
+export const isParagraphLength = toggle => TEXT_PARAGRAPH_SPACING_FIELDS.includes(toggle);
+export const validParagraphLength = value => Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value));
+const panelProperty = toggle => isParagraphLength(toggle) || panelChoices.has(toggle) || underlineLengths.has(toggle) ||
   toggle === "decorationColor" || toggle === "maxLines";
 // The FIG schema stores the line limit as a signed int.
 export const validMaxLines = value => Number.isInteger(value) && value >= 1 && value <= 0x7fffffff;
@@ -84,9 +86,21 @@ export function textRange(value, start, end) {
 
 // A selected newline belongs to the preceding paragraph. A caret
 // just after it belongs to the next (Vue text-edit/paragraphs.ts).
-export function listTypeInRange({ text, textParagraphs }, start, end) {
+function paragraphRange(text, start, end) {
   const first = paragraphIndexAt(text, start);
   const last = end > start ? paragraphIndexAt(text, end - 1) : first;
+  return [first, last];
+}
+
+export function paragraphProperties(node, start, end) {
+  const [first, last] = paragraphRange(node.text, start, end);
+  const properties = { listType: sharedListType(node.textParagraphs, first, last) };
+  for (const field of TEXT_PARAGRAPH_SPACING_FIELDS)
+    properties[field] = sharedParagraphSpacing(node, field, first, last);
+  return properties;
+}
+
+function sharedListType(textParagraphs, first, last) {
   const type = paragraphStyleAt(textParagraphs, first).listType;
   for (let i = first + 1; i <= last; i++)
     if (paragraphStyleAt(textParagraphs, i).listType !== type) return null;
@@ -97,6 +111,14 @@ export function listTypeInRange({ text, textParagraphs }, start, end) {
 // A selection needs every face that Core would assign within the range.
 export function formattedContent(node, { start, end, toggle, input, layer }) {
   if (panelProperty(toggle)) {
+    if (isParagraphLength(toggle)) {
+      // A layer edit clears only this field's paragraph overrides.
+      const changes = layer
+        ? { [toggle]: input, textParagraphs: paragraphStylesWithoutSpacing(node.textParagraphs, toggle) }
+        : { textParagraphs: paragraphStylesInRange(node.textParagraphs, node.text, start, end,
+            style => withParagraphSpacing(style, toggle, input)) };
+      return Object.keys(changes).some(key => !isEqual(node[key], changes[key])) ? changes : null;
+    }
     if (toggle === "listType") {
       const textParagraphs = paragraphStylesInRange(node.textParagraphs, node.text,
         layer ? 0 : start, layer ? node.text.length : end, style => withListType(style, input));
@@ -157,7 +179,7 @@ export function formattedContent(node, { start, end, toggle, input, layer }) {
   if (toggle === "numbers" || toggle === "bullets") {
     const { text, textParagraphs } = node;
     const type = toggle === "numbers" ? "ORDERED" : "UNORDERED";
-    const target = listTypeInRange(node, start, end) === type ? "NONE" : type;
+    const target = sharedListType(textParagraphs, ...paragraphRange(text, start, end)) === type ? "NONE" : type;
     return { textParagraphs: paragraphStylesInRange(textParagraphs, text, start, end, style => withListType(style, target)) };
   }
   const offers = (weight, italic) => fontManager.offersFace(node.fontFamily, weight, italic);
@@ -383,11 +405,12 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
           if (panelProperty(toggle)) {
             const value = intent.input;
             const valid = panelChoices.has(toggle) ? panelChoices.get(toggle).includes(value)
+              : isParagraphLength(toggle) ? validParagraphLength(value)
               : toggle === "maxLines" ? validMaxLines(value)
               : toggle === "decorationColor" ? validDecorationColor(value) : validUnderlineLength(toggle, value);
             return valid &&
               (intent.layer === undefined || (intent.layer === true && start === 0 && end === 0)) &&
-              (toggle === "listType" ? validOffsets : textRange)(node.text, start, end) ? null : "invalid";
+              (toggle === "listType" || isParagraphLength(toggle) ? validOffsets : textRange)(node.text, start, end) ? null : "invalid";
           }
           if (toggle === "link")
             // The FIG writer cannot encode embedded NULs. Check that the
@@ -570,7 +593,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         if (intent.toggle === "decorationColor") title = "Change decoration color";
         if (intent.toggle === "decorationStyle") title = "Change underline style";
         if (intent.toggle === "decorationSkipInk") title = "Change underline skip ink";
-        if (underlineLengths.has(intent.toggle)) title = "Change " + intent.toggle;
+        if (underlineLengths.has(intent.toggle) || isParagraphLength(intent.toggle)) title = "Change " + intent.toggle;
         if (boxTitles.has(intent.toggle)) title = boxTitles.get(intent.toggle);
         if (intent.toggle === "case") title = "Change text case";
         if (intent.toggle === "link") title = intent.input.trim() ? "Add link" : "Remove link";

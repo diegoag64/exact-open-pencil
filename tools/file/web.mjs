@@ -17361,6 +17361,29 @@ async function replaceLabel(browser, engine, preview = false) {
         const listState = await selectTasks();
         if (!listState.hangingList || listState.listType !== "ORDERED" || !same(boxes(hanging), boxes(reopenedList)))
           throw Error("Reopened list mismatch " + JSON.stringify([listState.listType, listState.hangingList]));
+        const space = { ...tick, toggle: "listSpacing", input: 6.5, end: 4 };
+        const draftSpacing = input => ask({ op: "draftText", id: tasksId, text: "Pay\nShip\nNotes",
+          start: 0, end: 4, lengthPreview: { toggle: "listSpacing", input, layer: false } });
+        if (await draftSpacing(-1) !== "Invalid paragraph preview") throw Error("Negative spacing preview");
+        const proposedSpacing = await draftSpacing(6.5);
+        if (proposedSpacing.caseStyle.listSpacing !== 6.5 || revision !== 0) throw Error("Spacing preview");
+        const spaced = await ask({ intent: space });
+        if (spaced.listSpacing !== null || !same(boxes(spaced), boxes(proposedSpacing)) ||
+            same(boxes(spaced), boxes(reopenedList))) throw Error("Spacing preview or mixed projection");
+        const indented = await ask({ intent: { ...tick, toggle: "paragraphIndent", input: 8, layer: true } });
+        const spacedFile = await ask({ op: "save" });
+        await ask({ op: "ack", written: true });
+        worker.terminate();
+        start();
+        const spacedAgain = await ask({ op: "open", name: "Spaced.fig", data: spacedFile.data });
+        const spacing = await selectTasks();
+        const firstItem = await ask({ op: "selectText", id: tasksId,
+          position: { motion: "retain", anchor: 4, offset: 0, extend: true } });
+        if (spacing.listSpacing !== null || firstItem.caseStyle.listSpacing !== 6.5 ||
+            spacing.paragraphIndent !== 8 || !same(boxes(spacedAgain), boxes(indented))) throw Error("Spacing reopen");
+        const reset = await ask({ intent: { ...tick, toggle: "listSpacing", layer: true, input: 0 } });
+        if (reset.listSpacing !== 0 || (await ask({ intent: { kind: "undo" } })).listSpacing !== null)
+          throw Error("Spacing override reset or Undo");
         worker.terminate();
         start();
         const short = await ask({ op: "open", name: "Short.fig", data: new Uint8Array(truncated).buffer });

@@ -512,6 +512,33 @@ test("underline style and skip ink edit independent fields", () => {
   doc.close();
 });
 
+test("paragraph lengths inherit independently and preserve list metadata", () => {
+  const graph = new SceneGraph(ids());
+  const item = { listType: "CHECKLIST", indentation: 2, checked: true, listSpacing: 4 };
+  const node = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "A\nB", textAutoResize: "NONE", textParagraphs: [structuredClone(item)],
+  });
+  const doc = bindDocument("spacing", graph), writer = doc.attach("writer");
+  const range = (toggle, input, start = 0, end = 2) => ({ kind: "formatText", id: node.id, toggle, input, start, end });
+  const layer = (toggle, input) => ({ ...range(toggle, input, 0, 0), layer: true });
+  for (const input of [-1, null, "2", 1e40, Infinity]) reject(writer, range("listSpacing", input), "invalid");
+  send(writer, range("paragraphSpacing", 6.5));
+  equal(node.textParagraphs, [{ ...item, paragraphSpacing: 6.5 }]);
+  send(writer, range("paragraphIndent", 8, 2, 2));
+  equal(node.textParagraphs[1].paragraphIndent, 8);
+  send(writer, layer("paragraphSpacing", 0));
+  equal(node.textParagraphs[0], item);
+  equal(send(writer, layer("paragraphSpacing", 0)).revision, 3);
+  send(writer, layer("listSpacing", 7));
+  equal([node.listSpacing, node.textParagraphs[0].listSpacing, node.textParagraphs[0].checked], [7, undefined, true]);
+  send(writer, layer("paragraphIndent", 3));
+  equal([node.paragraphIndent, node.textParagraphs.length], [3, 1]);
+  for (let i = 0; i < 4; i++) send(writer, undo);
+  equal(send(writer, undo).dirty, false);
+  equal(node.textParagraphs, [item]);
+  doc.close();
+});
+
 test("list inspector sets paragraph styles without toggling existing items", () => {
   const graph = new SceneGraph(ids());
   const item = { listType: "CHECKLIST", indentation: 2, checked: true };
@@ -1585,6 +1612,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("text measurement cannot overwrite a concurrent edit or repeat on retry");
 }
 
-if (passed.length !== 45) throw Error("incomplete session suite");
+if (passed.length !== 46) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
