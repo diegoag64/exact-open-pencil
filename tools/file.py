@@ -406,11 +406,6 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
-    if effect_undo:
-        proofs = Path("/tmp/llp-0205-captures")
-        proofs.mkdir(exist_ok=True)
-        for proof in sorted(capture.glob("*-effect-undo-*.png")):
-            print("Visual proof", shutil.copyfile(proof, proofs / proof.name), flush=True)
     if focused:
         return capture
     if not viewport and native is None:
