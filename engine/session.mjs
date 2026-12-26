@@ -459,12 +459,16 @@ export function canResizeLabel(node) {
 
 // Keep range formatting and host editing gated until their overlays
 // can follow the path. Core needs local outlines to replace lettering.
-function replaceablePath(node, page) {
+export function replaceablePath(node, page) {
   return node?.type === "TEXT" && node.parentId === page && node.visible && !node.locked &&
     !node.internalOnly && !node.isMask && node.textPathData && node.textPathBox &&
     node.derivedTextGlyphs?.length && !node.styleRuns.length && !node.textParagraphs.length &&
     !node.strokes.length && !node.strokeGeometry.length && !node.fillGeometry.length &&
     !node.rotation && !node.skew && !node.flipX && !node.flipY && isPathTextEditable(node);
+}
+
+export function validPathText(text) {
+  return typeof text === "string" && !!text.trim() && !/[\r\n]/.test(text);
 }
 
 export function editableLabel(node, page) {
@@ -653,7 +657,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         }
         const result = changedText(node.text, kind === "editText" ? intent.changes : [intent]);
         if (result === null || (kind === "editText" && result !== intent.text)) return "invalid";
-        if (node.textPathData && (!result.trim() || /[\r\n]/.test(result))) return "invalid";
+        if (node.textPathData && !validPathText(result)) return "invalid";
         return null;
       }
       case "move":

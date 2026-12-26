@@ -14815,6 +14815,22 @@ async function pathLabel(browser, engine) {
         if (editableText || selected.textTarget ||
             await ask({ intent: { kind: "replaceText", id, start: 0, end: 2, text: "" } }) !== "invalid" ||
             revision !== 0) throw Error("Path label editable");
+        const range = await ask({ op: "selectText", id });
+        if (range.text !== "II" || range.pathQuads?.length !== 2 || range.rects.length || range.caret ||
+            range.pathQuads.some(q => q.length !== 4)) throw Error("Bent range " + JSON.stringify(range));
+        const point = await ask({ op: "selectText", id, point: { x: 70, y: 50, word: false } });
+        if (point.offset !== 1 || point.caret || point.pathCaret?.to.x <= 60 - x ||
+            point.pathCaret?.from.x >= 60 - x || !point.pathCaret || Math.abs(point.pathCaret.to.y - (50 - y)) > 0.01)
+          throw Error("Bent caret " + JSON.stringify(point));
+        const draft = await ask({ op: "draftText", id, text: "ABC", start: 0, end: 3 });
+        if (draft.pathQuads?.length !== 3 || !draft.images?.length || draft.rects.length || draft.caret)
+          throw Error("Bent draft " + String(draft));
+        const hit = await ask({ op: "draftPoint", id, text: "ABC", x: 70, y: 140 });
+        const left = await ask({ op: "draftMove", id, text: "ABC", motion: "left", anchor: 3, offset: 3, extend: true });
+        if (hit.offset !== 3 || left.offset !== 2 || left.anchor !== 3 || revision !== 0 ||
+            await ask({ op: "draftText", id, text: " " }) !== "Invalid text draft" ||
+            await ask({ op: "draftText", id, text: "ABC", lengthPreview: { toggle: "fontSize", input: 32, layer: true } }) !== "Invalid text draft" ||
+            (await ask({ op: "selectText", id })).text !== "II") throw Error("Bent preview changed source or accepted unsupported draft");
         const move = { kind: "move", id, x: x + 20, y: y + 10 };
         await ask({ intent: move });
         const back = await ask({ intent: { kind: "undo" } });

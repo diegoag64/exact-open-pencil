@@ -32,7 +32,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -1063,6 +1063,16 @@ function moveText(editor, text, position, allowRange = false) {
   }
 }
 
+function selectionInk(editor, label) {
+  const range = editor.hasSelection();
+  if (!label.textPathData) return { caret: range ? null : editor.getCaretRect(), rects: editor.getSelectionRects() };
+  // Path quads and caret endpoints are local to the same label as the raster.
+  const pathCaret = range ? null : editor.getPathCaret();
+  const pathQuads = range ? editor.getPathSelectionQuads() : [];
+  if (range ? !pathQuads.length : !pathCaret) throw Error("Invalid text selection");
+  return { caret: null, rects: [], pathCaret, pathQuads };
+}
+
 // A draft owns no revision, undo entry,
 // saved glyph cache or page bitmap. The host discards it on cancellation.
 async function draftLabel(node, request) {
@@ -1084,18 +1094,17 @@ async function draftLabel(node, request) {
       }
       editor.state.selectionAnchor = start;
       editor.state.cursor = end;
-      const caret = start === end ? editor.getCaretRect() : null;
-      const rects = editor.getSelectionRects();
+      const ink = selectionInk(editor, label);
       const offset = start === end ? 0 : start;
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
       const box = { width: label.width, height: label.height };
       if (isTransformed(label)) Object.assign(box, projectedBox(label, preview, label));
-      if (!bounds) return { box, caret, rects, textLink, caseStyle, images: [] };
+      if (!bounds) return { box, ...ink, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
-      return { box, caret, rects, textLink, caseStyle, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+      return { box, ...ink, textLink, caseStyle, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
     } finally {
       editor.stop();
     }
@@ -1373,7 +1382,10 @@ export async function dispatch(message, rasterizer) {
   if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
-        !editableLabel(node, current.page)) throw Error("Invalid text selection");
+        !(editableLabel(node, current.page) || replaceablePath(node, current.page))) throw Error("Invalid text selection");
+    if (node.textPathData && message.op !== "selectText" &&
+        (!validPathText(message.text) || message.changes !== undefined ||
+          message.lengthPreview !== undefined || message.colorPreview !== undefined)) throw Error("Invalid text draft");
     if (message.op === "draftText" && (message.lengthPreview?.layer || message.colorPreview?.layer))
       return draftLabel(node, { ...message, text: node.text, changes: undefined });
     if (message.op === "draftPoint") return textPoint(message, current.page);
@@ -1408,8 +1420,7 @@ export async function dispatch(message, rasterizer) {
         return { text: node.text, plain, direction: node.textDirection,
           textLink: textLinkAt(node, offset), caseStyle: await caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
           offset: editor.caretIndex, anchor: anchorIndex,
-          caret: editor.hasSelection() ? null : editor.getCaretRect(),
-          rects: editor.getSelectionRects(), axes: [a, b, c, d, tx, ty] };
+          ...selectionInk(editor, node), axes: [a, b, c, d, tx, ty] };
       } finally {
         editor.stop();
       }
