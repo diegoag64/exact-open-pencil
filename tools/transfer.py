@@ -1,4 +1,4 @@
-"""Exercise the host-independent clipboard boundary in a disposable checkout."""
+"""Exercise transfer negotiation and available host adapters in a disposable checkout."""
 from pathlib import Path
 import shutil
 import subprocess

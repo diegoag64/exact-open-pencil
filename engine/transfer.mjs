@@ -1,56 +1,17 @@
-import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import {
+  DEFAULT_MAX_PAYLOAD_BYTES, TransferError, checkSize, decodeFigmaHtmlPayload, isObject,
+  malformed, negotiateClipboardFlavor, validateSafeSvg,
+} from "./transfer-format.mjs";
 
-export const TRANSFER_FLAVORS = Object.freeze([
-  "figma-html", "sketch-macos", "svg", "image", "files", "styles", "text",
-]);
-export const DEFAULT_MAX_PAYLOAD_BYTES = 50 * 1024 * 1024;
-
-export class TransferError extends Error {
-  constructor(code, message = code) {
-    super(message);
-    this.name = "TransferError";
-    this.code = code;
-  }
-}
+export {
+  DEFAULT_MAX_PAYLOAD_BYTES, TRANSFER_FLAVORS, TransferError, decodeFigmaHtmlPayload,
+  encodeFigmaHtmlPayload, negotiateClipboardFlavor, validateSafeSvg,
+} from "./transfer-format.mjs";
 
 export function shouldBypassCanvasTransfer(target) {
   return Boolean(target && (target.isNativeField || target.isContentEditable ||
     ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName?.toUpperCase())));
-}
-
-const mimeFlavors = new Map([
-  ["com.bohemiancoding.sketch.v3", "sketch-macos"],
-  ["com.bohemiancoding.sketch.v2", "sketch-macos"],
-  ["image/svg+xml", "svg"],
-  ...["png", "jpeg", "webp", "gif", "avif"].map(type => ["image/" + type, "image"]),
-  ["application/x-openpencil-style", "styles"],
-  ["text/plain", "text"],
-]);
-const metaMarker = /<!--\(figmeta\)(.*?)\(\/figmeta\)-->/s;
-const binaryMarker = /<!--\(figma\)(.*?)\(\/figma\)-->/s;
-
-export function negotiateClipboardFlavor(availableFlavors, { platform = "macos" } = {}) {
-  const available = new Set();
-  for (const entry of availableFlavors) {
-    const type = typeof entry === "string" ? entry : entry?.type;
-    if (typeof type !== "string") continue;
-    const normalized = type.trim().toLowerCase();
-    if (normalized === "text/html") {
-      if (typeof entry.data === "string" && metaMarker.test(entry.data) && binaryMarker.test(entry.data)) {
-        available.add("figma-html");
-      }
-    } else {
-      available.add(mimeFlavors.get(normalized) ?? normalized);
-    }
-  }
-  return TRANSFER_FLAVORS.find(flavor =>
-    available.has(flavor) && (flavor !== "sketch-macos" || platform === "macos")) ?? null;
-}
-
-function checkSize(byteLength, maxBytes) {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError("Invalid transfer size limit");
-  if (byteLength > maxBytes) throw new TransferError("PAYLOAD_TOO_LARGE");
 }
 
 function checkBytes(bytes, maxBytes) {
@@ -122,104 +83,6 @@ export class BinaryHandleStore {
     for (const record of this.#handles.values()) totalBytes += record?.bytes.byteLength ?? 0;
     return { liveCount: this.#byDigest.size, releasedCount: this.#handles.size - this.#byDigest.size, totalBytes };
   }
-}
-
-function isObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function malformed() {
-  return new TransferError("MALFORMED_PAYLOAD");
-}
-
-export function encodeFigmaHtmlPayload({ meta, binary }) {
-  if (!isObject(meta) || !(binary instanceof Uint8Array) || !binary.byteLength) throw malformed();
-  let metadata;
-  try {
-    metadata = Buffer.from(JSON.stringify(meta)).toString("base64");
-  } catch {
-    throw malformed();
-  }
-  return "<!--(figmeta)" + metadata + "(/figmeta)--><!--(figma)" +
-    Buffer.from(binary).toString("base64") + "(/figma)-->";
-}
-
-function decodeBase64(value, maxBytes) {
-  if (!value || value.length % 4 || /[^A-Za-z0-9+/=]/.test(value)) throw malformed();
-  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
-  const firstPad = value.indexOf("=");
-  if (firstPad !== -1 && firstPad !== value.length - padding) throw malformed();
-  checkSize(value.length / 4 * 3 - padding, maxBytes);
-  const decoded = Buffer.from(value, "base64");
-  if (decoded.toString("base64") !== value) throw malformed();
-  return decoded;
-}
-
-export function decodeFigmaHtmlPayload(html, { maxBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
-  if (typeof html !== "string") throw malformed();
-  checkSize(Buffer.byteLength(html), maxBytes);
-  const meta64 = metaMarker.exec(html)?.[1];
-  const binary64 = binaryMarker.exec(html)?.[1];
-  if (!meta64 || !binary64) throw malformed();
-  const binary = decodeBase64(binary64, maxBytes);
-  const metadata = decodeBase64(meta64, maxBytes - binary.byteLength);
-  let meta;
-  try {
-    meta = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(metadata));
-  } catch {
-    throw malformed();
-  }
-  if (!isObject(meta)) throw malformed();
-  return { meta, binary: Uint8Array.from(binary) };
-}
-
-const svgMarkup = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
-const svgTag = /^<(\/?)([:_\p{L}][:_\p{L}\p{N}.\p{M}-]*)([\s\S]*?)>$/u;
-
-export function validateSafeSvg(svgText, { maxBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
-  if (typeof svgText !== "string") throw malformed();
-  checkSize(Buffer.byteLength(svgText), maxBytes);
-  const open = [];
-  let cursor = 0;
-  let hasRoot = false;
-  const checkText = text => {
-    if (text.includes("<") || (!open.length && text.trim())) throw malformed();
-  };
-  for (const match of svgText.matchAll(svgMarkup)) {
-    const [tag] = match;
-    checkText(svgText.slice(cursor, match.index));
-    cursor = match.index + tag.length;
-    if (tag.startsWith("<!--") && tag.endsWith("-->")) continue;
-    if (tag.startsWith("<![CDATA[") && tag.endsWith("]]>")) {
-      if (!open.length) throw malformed();
-      continue;
-    }
-    const expanded = tag.replace(/&#(x[\da-f]+|\d+);|&colon;/gi, (_, body) => {
-      if (!body) return ":";
-      const code = body[0].toLowerCase() === "x" ? parseInt(body.slice(1), 16) : Number(body);
-      return code <= 0x10ffff ? String.fromCodePoint(code) : "";
-    });
-    if (/<(?:[\w.-]+:)?(?:script|foreignObject)\b|<!DOCTYPE\b|<!ENTITY\b|\s(?:[\w.-]+:)?on[a-z]+\s*=/i.test(expanded) ||
-        /javascript\s*:/i.test(expanded.replace(/[\t\r\n]/g, ""))) {
-      throw new TransferError("UNSAFE_MARKUP");
-    }
-    if (tag.startsWith("<?") && tag.endsWith("?>")) continue;
-    const element = svgTag.exec(tag);
-    if (!element) throw malformed();
-    const [, closing, name, rest] = element;
-    if (closing) {
-      if (rest.trim() || open.pop() !== name) throw malformed();
-    } else {
-      if (!open.length) {
-        if (hasRoot || name !== "svg") throw malformed();
-        hasRoot = true;
-      }
-      if (!tag.endsWith("/>")) open.push(name);
-    }
-  }
-  checkText(svgText.slice(cursor));
-  if (!hasRoot || open.length) throw malformed();
-  return svgText;
 }
 
 function checkNode(node) {
@@ -296,21 +159,21 @@ export class TransferSession {
     });
   }
 
-  async #payload(flavor) {
+  async #payload(flavor, offers, signal) {
     // The host returns raw HTML/SVG/text, image {bytes, mimeType, name}, file arrays,
     // or a normalized {sourcePageId, nodes} batch (binary assets live on each node).
-    const data = await this.provider.readFlavor(flavor);
+    const data = await this.provider.readFlavor(flavor, { offers, signal });
     this.#ensureLive();
     switch (flavor) {
       case "figma-html": {
         const envelope = decodeFigmaHtmlPayload(data, this);
         if (typeof this.provider.decodeFigma !== "function") throw new TransferError("UNSUPPORTED_FLAVOR");
-        return this.provider.decodeFigma(envelope);
+        return this.provider.decodeFigma(envelope, { signal });
       }
       case "svg": return { nodes: [{ id: "svg", x: 0, y: 0, kind: "svg", svg: validateSafeSvg(data, this) }] };
       case "text":
         if (typeof data !== "string") throw malformed();
-        checkSize(Buffer.byteLength(data), this.maxBytes);
+        checkSize(new TextEncoder().encode(data).byteLength, this.maxBytes);
         return { nodes: data ? [{ id: "text", x: 0, y: 0, kind: "text", text: data }] : [] };
       case "image": return { nodes: [{ id: "image", x: 0, y: 0, kind: "image", assets: [data] }] };
       default: return data;
@@ -323,17 +186,32 @@ export class TransferSession {
     }
   }
 
-  async paste({ targetDoc, targetPageId, pasteInPlace = false, focusTarget = null }) {
+  async paste({ targetDoc, targetPageId, pasteInPlace = false, focusTarget = null, signal }) {
     if (shouldBypassCanvasTransfer(focusTarget)) return { bypassed: true, inserted: [] };
-    this.#ensureLive();
-    if (!await this.provider.requestPermission("read")) throw new TransferError("PERMISSION_DENIED");
-    this.#ensureLive();
-    const offers = await this.provider.readFlavors();
-    this.#ensureLive();
-    const flavor = negotiateClipboardFlavor(offers, { platform: this.provider.platform });
+    const ensureActive = () => {
+      if (signal?.aborted) throw new TransferError("CANCELLED");
+      this.#ensureLive();
+    };
+    ensureActive();
+    if (!await this.provider.requestPermission("read", { signal })) throw new TransferError("PERMISSION_DENIED");
+    ensureActive();
+    const offers = await this.provider.readFlavors({ signal });
+    ensureActive();
+    const platform = { platform: this.provider.platform };
+    let flavor = negotiateClipboardFlavor(offers, platform);
     if (!flavor) throw new TransferError("UNSUPPORTED_FLAVOR");
-    const payload = await this.#payload(flavor);
-    this.#ensureLive();
+    let payload;
+    try {
+      payload = await this.#payload(flavor, offers, signal);
+    } catch (error) {
+      if (flavor !== "figma-html" || !(error instanceof TransferError) || error.code !== "UNSUPPORTED_FLAVOR") throw error;
+      ensureActive();
+      const otherOffers = offers.filter(offer => negotiateClipboardFlavor([offer], platform) !== "figma-html");
+      flavor = negotiateClipboardFlavor(otherOffers, platform);
+      if (!flavor) throw error;
+      payload = await this.#payload(flavor, otherOffers, signal);
+    }
+    ensureActive();
     if (flavor === "files") {
       return { bypassed: false, flavor, ...this.dropFiles({ targetDoc, targetPageId, files: payload }) };
     }
