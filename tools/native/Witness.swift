@@ -632,10 +632,25 @@ extension Board {
           key(36)
           key(123)
           try await range(0, 0, nil)
+          // Supply the focus and motion inputs without bringing the window
+          // forward or changing the user's accessibility settings.
+          updateCaretBlink(active: true, reduceMotion: false)
+          for _ in 0..<100 {
+            if caretHidden { break }
+            try await Task.sleep(for: .milliseconds(15))
+          }
+          guard caretHidden, state?.revision == 0 else { throw Failure("Caret did not blink") }
+          updateCaretBlink(active: true, reduceMotion: true)
+          guard !caretHidden, caretBlink == nil else { throw Failure("Reduced motion caret") }
+          updateCaretBlink(active: false, reduceMotion: false)
+          guard !caretHidden, caretBlink == nil else { throw Failure("Inactive caret") }
+          updateCaretBlink(active: true, reduceMotion: false)
           key(124, .shift)
           key(124, .shift)
           guard shortcut("u", code: 32) else { throw Failure("Underline range") }
           try await range(0, 2, "AB")
+          guard !caretHidden, caretBlink == nil else { throw Failure("Range kept blinking") }
+          print("native caret blink passed")
           let styles: [Int] = try await engine.request(["op": "testLabelStyles", "id": runs.id])
           guard styles == [5,1,0,2,2,2,2], state?.revision == 1 else { throw Failure("Wrong partial style") }
           guard shortcut("b", code: 11) else { throw Failure("Bold range") }

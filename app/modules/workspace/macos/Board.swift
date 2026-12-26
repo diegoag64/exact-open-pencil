@@ -40,6 +40,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     themedContent?.appearance = scheme
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
+    resetCaretBlink()
     clearHover()
     hand = false
     zoomKey = nil
@@ -51,13 +52,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     hand = false
     zoomKey = nil
     let center = NotificationCenter.default
+    removeCaretObservers()
     center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     if start != nil { cancelOperation(nil) }
     if let window, !closed {
+      center.addObserver(self, selector: #selector(caretEnvironmentChanged(_:)),
+                         name: NSWindow.didBecomeKeyNotification, object: window)
+      NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(caretEnvironmentChanged(_:)),
+        name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
       center.addObserver(self, selector: #selector(lostMoveWindow(_:)),
                          name: NSWindow.didResignKeyNotification, object: window)
     }
+    resetCaretBlink()
     applyAppearance()
+  }
+  private func removeCaretObservers() {
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+    NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+  @objc private func caretEnvironmentChanged(_ notification: Notification) {
+    resetCaretBlink()
   }
   func setTheme(_ value: String) {
     guard ["auto", "light", "dark"].contains(value) else { return }
@@ -87,6 +101,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   func setMotion(_ value: String) {
     guard value == "system" || value == "off" else { return }
     recentStore.set(value, forKey: motionKey)
+    resetCaretBlink()
     motionChanged?(value)
   }
   // Off until asked for. The engine reads the choice with every request.
@@ -379,7 +394,30 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   private(set) var busy = false
   private(set) var closed = false
   private var requestingText = false
-  private var selectedText: LabelSelection?
+  private var selectedText: LabelSelection? {
+    didSet { resetCaretBlink() }
+  }
+  private var caretHidden = false
+  private var caretBlink: Task<Void, Never>?
+  // Match Vue's createCaretBlink. Only the overlay changes on a tick.
+  private func resetCaretBlink() {
+    updateCaretBlink(active: window?.isKeyWindow == true,
+      reduceMotion: recentStore.string(forKey: motionKey) == "off" || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+  }
+  private func updateCaretBlink(active: Bool, reduceMotion: Bool) {
+    caretBlink?.cancel()
+    caretBlink = nil
+    if caretHidden { caretHidden = false; needsDisplay = true }
+    guard !closed, selectedText?.caret != nil, active, !reduceMotion else { return }
+    caretBlink = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(530)) } catch { return }
+        guard !Task.isCancelled, let self else { return }
+        self.caretHidden.toggle()
+        self.needsDisplay = true
+      }
+    }
+  }
   private func clearSelectedText() {
     requestingText = false
     if selectedText != nil { selectedText = nil; needsDisplay = true }
@@ -1632,7 +1670,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         context.concatenate(CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3],
                                               tx: row.x + axes[4], ty: row.y + axes[5]))
         context.setFillColor(Self.selectionColor.withAlphaComponent(0.3).cgColor)
-        if let caret = selectedText.caret, pane.scale > 0 {
+        if !caretHidden, let caret = selectedText.caret, pane.scale > 0 {
           let width = 1 / pane.scale
           context.setFillColor(Self.selectionColor.cgColor)
           context.fill(CGRect(x: caret.x - width / 2, y: caret.y0, width: width, height: caret.y1 - caret.y0))
@@ -3667,6 +3705,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation {
   }
   func dispose() {
     clearSelectedText()
+    removeCaretObservers()
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
     closed = true
