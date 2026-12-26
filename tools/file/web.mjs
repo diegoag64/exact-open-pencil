@@ -21023,6 +21023,37 @@ async function labelBoxOptions(browser, engine) {
     await check(4, "LTR", "NONE");
     await tab.getByTestId("undo").click();
     await check(5, "LTR", "CAP_HEIGHT");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        const key = message.intent?.toggle === "textDirection" ? "direction" :
+          message.intent?.kind === "undo" ? "undo" : "";
+        if (key) {
+          const reply = this.onmessage;
+          this.onmessage = event => {
+            if (event.data.procedural || event.data.installedFonts) return reply.call(this, event);
+            window[key + "Reply"] = () => reply.call(this, event);
+          };
+        }
+        post.call(this, message, ...args);
+      };
+    });
+    await direction.selectOption("RTL");
+    await tab.waitForFunction(() => !!window.directionReply);
+    await tab.keyboard.press("ControlOrMeta+z");
+    await tab.keyboard.press("Shift+ArrowRight");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3],
+      "queued Undo must reverse the pending RTL direction before the direction reply");
+    await tab.evaluate(() => window.directionReply());
+    await tab.waitForFunction(() => !!window.undoReply);
+    await tab.keyboard.press("Shift+ArrowLeft");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2],
+      "queued Undo must still determine the direction while the Undo reply is held");
+    await tab.evaluate(() => window.undoReply());
+    await check(7, "LTR", "CAP_HEIGHT");
     console.log(engine, "direction, RTL range movement, cap height and Undo");
   });
 }
@@ -21034,6 +21065,9 @@ async function labelAlignment(browser, engine) {
       return { x: e + 40, y: f + 30 };
     });
     const button = name => tab.getByRole("button", { name, exact: true });
+    const horizontal = tab.locator('.text-alignment [data-property="textAlignHorizontal"]');
+    const vertical = tab.locator('.text-alignment [data-property="textAlignVertical"]');
+    const editor = tab.locator("textarea.label-input");
     const input = tab.locator("textarea.label-input:focus");
     const check = async (revision, x, y) => {
       await tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
@@ -21046,7 +21080,18 @@ async function labelAlignment(browser, engine) {
     await input.waitFor();
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
       await tab.keyboard.press(key);
+    assert.equal(await tab.locator(".text-alignment").getByRole("group").count(), 2);
     await check(0, "Align left", "Align top");
+    const stops = group => group.locator('[tabindex="0"]').evaluateAll(els => els.map(el => el.value));
+    assert.deepEqual(await stops(horizontal), ["LEFT"]);
+    assert.deepEqual(await stops(vertical), ["TOP"]);
+    await button("Align left").focus();
+    await tab.keyboard.press("ArrowLeft");
+    assert(await button("Text alignment").evaluate(el => el.matches(":focus")));
+    await check(0, "Align left", "Align top");
+    await tab.keyboard.press("Tab");
+    assert(await button("Align top").evaluate(el => el.matches(":focus")));
+    await tab.keyboard.press("Escape");
     await button("Align right").click();
     await check(1, "Align right", "Align top");
     await button("Align bottom").click();
@@ -21063,6 +21108,33 @@ async function labelAlignment(browser, engine) {
     await check(5, "Text alignment", "Align center vertically");
     await tab.getByTestId("undo").click();
     await check(6, "Align center horizontally", "Align center vertically");
+    await canvas.dblclick({ position });
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight"])
+      await tab.keyboard.press(key);
+    await button("Align center horizontally").focus();
+    await tab.keyboard.press("ArrowLeft");
+    await tab.keyboard.press("Space");
+    await check(7, "Align left", "Align center vertically");
+    assert(await button("Align left").evaluate(el => el.matches(":focus")));
+    assert.deepEqual(await editor.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    await button("Align top").click();
+    await check(8, "Align left", "Align top");
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 3]);
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("commands").click();
+    await tab.getByTestId("palette-settings").click();
+    await tab.getByTestId("settings-language").selectOption("ar");
+    await tab.getByTestId("app-settings-done").click();
+    await tab.waitForFunction(() => document.documentElement.dir === "rtl");
+    const order = group => group.locator("button").evaluateAll(els => els
+      .map(el => [el.getBoundingClientRect().left, el.value]).sort(([a], [b]) => a - b).map(([, value]) => value));
+    assert.deepEqual(await order(horizontal), ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]);
+    assert.deepEqual(await order(vertical), ["BOTTOM", "CENTER", "TOP"]);
+    await vertical.locator('[value="TOP"]').focus();
+    await tab.keyboard.press("ArrowLeft");
+    assert(await vertical.locator('[value="CENTER"]').evaluate(el => el.matches(":focus")));
+    await tab.screenshot({ path: capture + "/" + engine + "-alignment-ar.png" });
     console.log(engine, "box alignment, retained range, closed layer and Undo");
   });
 }
