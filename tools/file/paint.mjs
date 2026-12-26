@@ -1371,6 +1371,33 @@ retry.createNode("TEXT", retry.createNode("FRAME", retry.addPage("Bold").id, { n
   name: "Bold", text: "Bold", fontFamily: "Inter", fontWeight: 700, fontSize: 20, width: 60, height: 24, fills: [ink(0, 0, 0)] });
 await Bun.write(path + "-retry.fig", (await figFormat.writeDocument(retry)).data);
 
+{
+  const graph = new SceneGraph();
+  const board = graph.createNode("FRAME", graph.getPages()[0].id, { name: "Board", width: 250, height: 130, fills: [ink(1, 1, 1)] });
+  const left = Math.fround(4.207), right = Math.fround(4.751), width = Math.fround(176.09);
+  const column = graph.createNode("FRAME", board.id, { width, height: 74, paddingLeft: left, paddingRight: right,
+    layoutMode: "VERTICAL", counterAxisAlign: "STRETCH", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
+  const outline = new Uint8Array(37), coordinates = new DataView(outline.buffer);
+  for (const [i, [x, y]] of [[0, 0], [.28, 0], [.28, 1], [0, 1]].entries()) {
+    coordinates.setUint8(i * 9, i ? 2 : 1);
+    coordinates.setFloat32(i * 9 + 1, x, true);
+    coordinates.setFloat32(i * 9 + 5, y, true);
+  }
+  graph.createNode("TEXT", column.id, { name: "Outlined price", text: "5 ₰", fontFamily: "Inter", fontSize: 16,
+    x: left, width: Math.fround(width - left - right), height: 57, textAutoResize: "HEIGHT", fills: [ink(0, 0, 0)],
+    derivedTextGlyphs: [0, 2].map((firstCharacter, i) => ({ commandsBlob: outline, x: i * 14, y: 19, fontSize: 16,
+      firstCharacter, advance: 9, rotation: 0 })),
+  });
+  graph.images.set(posterHash, posterBytes);
+  const { effect, shader } = waveOf();
+  const wave = graph.createNode("RECTANGLE", board.id, { name: "Wave", x: 190, width: 40, height: 40,
+    fills: [imageFill(posterHash)], effects: [effect] });
+  graph.updateNode(wave.id, { pluginData: withShaderPaints(wave, wave.fills, [shader], wave.effects) });
+  graph.createNode("TEXT", graph.addPage("Bold").id, { name: "Bold", text: "Bold", fontFamily: "Inter",
+    fontWeight: 700, fontSize: 20, width: 60, height: 24, textAutoResize: "NONE", fills: [ink(0, 0, 0)] });
+  await Bun.write(path + "-retry-outlined.fig", (await figFormat.writeDocument(graph)).data);
+}
+
 // Text in the other bundled faces: Inter's italics, also in place of a missing
 // font, and the stand-in for Figma Hand. Core's own render is the reference.
 fontManager.setOnlineFontProviders({ google: false, fontsource: false, bunny: false, fontshare: false });
@@ -1587,6 +1614,14 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   }
   const suffix = covered ? "-covered-tasks" : hangingList ? "-other-hanging-tasks" : "-other-tasks";
   await Bun.write(path + suffix + ".fig", (await figFormat.writeDocument(graph)).data);
+  if (!covered) {
+    const other = graph.addPage("Other page");
+    graph.createNode("RECTANGLE", other.id, { width: 500, height: 160, fills: [ink(0.9, 0.9, 0.9)] });
+    graph.createNode("TEXT", other.id, { name: "Draft", text: "Draft", x: 20, y: 10, width: 200, height: 60,
+      textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32, fontWeight: 400, fills: [ink(0, 0, 0)] });
+    await Bun.write(path + (hangingList ? "-split-hanging-tasks.fig" : "-split-tasks.fig"),
+      (await figFormat.writeDocument(graph)).data);
+  }
 }
 
 // A layer destination is read-only in the Link field, even before layout.
@@ -1638,6 +1673,15 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
     sliderTrackBackground(muted, "saturation", "hsl", spaces), sliderTrackBackground(muted, "lightness", "hsl", spaces),
     sliderTrackBackground({ ...muted, r: 255, g: 255, b: 255 }, "lightness", "hsl", spaces),
   ]));
+}
+
+{
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  graph.createNode("TEXT", page, { name: "Fixed underline", text: "AB test", x: 10, y: 10,
+    width: 460, height: 80, textAutoResize: "NONE", fontFamily: "Inter", fontSize: 32,
+    fills: [ink(0, 0, 0)], textDecoration: "UNDERLINE", textDecorationThickness: 2.19,
+    styleRuns: [{ start: 3, length: 4, style: { textDecorationThickness: 8 } }] });
+  await Bun.write(path + "-fixed-underline.fig", (await figFormat.writeDocument(graph)).data);
 }
 
 // The ellipsis can resolve to a text boundary without a visible caret.

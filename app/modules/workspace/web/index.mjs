@@ -99,12 +99,17 @@ function undoQueued(point, redo) {
     point.edits.push(...point.redo.pop());
     return true;
   }
-  if (redo) return point.edits.some(edit => edit.inputType || edit.toggle);
-  const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.undoPress);
-  if (point.edits[last]?.undoPress) return false;
-  if (point.edits[last]?.click?.check || (last < 0 && point.check)) {
-    // Defer native Undo until we know whether the press was a tick.
-    point.edits.push({ undoPress: true });
+  if (redo) {
+    if (point.edits.some(edit => edit.history)) {
+      point.edits.push({ history: "redo" });
+      return true;
+    }
+    return point.edits.some(edit => edit.inputType || edit.toggle);
+  }
+  const last = point.edits.findLastIndex(edit => edit.inputType || edit.toggle || edit.click?.check || edit.history);
+  if (point.edits[last]?.history || point.edits[last]?.click?.check || (last < 0 && point.check)) {
+    // Defer history until we know whether the press was a tick.
+    point.edits.push({ history: "undo" });
     return true;
   }
   if (last < 0) return false;
@@ -113,6 +118,15 @@ function undoQueued(point, redo) {
   while (type && first && point.edits[first - 1].inputType === type) first--;
   (point.redo ??= []).push(point.edits.splice(first, last - first + 1));
   return true;
+}
+
+function replayLabelCommand(selection, command, text) {
+  selection.replaying = true;
+  try {
+    return document.execCommand(command, false, text);
+  } finally {
+    delete selection.replaying;
+  }
 }
 
 function labelMovement(e, deleting) {
@@ -231,6 +245,26 @@ function labelIntent(label, text) {
   const changes = labelChanges(label, text);
   if (changes) return { kind: "editText", id: label.id, text, changes };
   if (text !== label.text) return { kind: "replaceText", id: label.id, start: 0, end: label.text.length, text };
+}
+
+function rebaseChecklistPresses(label, intent) {
+  const ticks = label.ticks?.map(press => press.tick).filter(tick => tick?.id === label.id);
+  if (!ticks?.length) return;
+  let value = label.text;
+  for (const { start, end, text } of intent.changes ?? [intent]) {
+    if (value.slice(start, end) === text) continue;
+    value = value.slice(0, start) + text + value.slice(end);
+    for (const tick of ticks) {
+      const offset = tick.start;
+      if (offset === null) continue;
+      // Follow the displayed item across an insertion at its start. If
+      // the preceding newline was deleted, its checkbox no longer exists.
+      if (offset === start && start === end) tick.start += text.lastIndexOf("\n") + 1;
+      else if (offset > end) tick.start += text.length - (end - start);
+      else if (offset > start) tick.start = null;
+      tick.end = tick.start;
+    }
+  }
 }
 
 function resetMinimap(pane) {
@@ -1318,7 +1352,7 @@ class Workspace {
       };
     };
     this.typography.forEach(bindControl);
-    const applyStyle = (toggle, input, destination) => {
+    const applyStyle = (toggle, input, destination, preview) => {
       const id = this.state?.textTarget;
       if (!id || (this.busy && !this.editing && !this.retainingLabel)) return this.inspectTypography();
       const label = this.textSelection;
@@ -1326,10 +1360,14 @@ class Workspace {
         if (this.typography.includes(destination)) this.formatDestination = destination;
         else label.input.focus({ preventScroll: true });
         if (label === this.textSelection && !label.preedit && !label.linking)
-          return this.formatLabel(label, toggle, undefined, input);
+          return this.formatLabel(label, toggle, undefined, input, preview);
         return;
       }
       const format = { kind: "formatText", id, toggle, layer: true, start: 0, end: 0, input };
+      if (preview?.ready) {
+        this.holdStylePreview(preview);
+        preview.intent = format;
+      }
       if (this.editing) this.pendingEdits.push({ format });
       else this.apply(format);
       // Another relative entry can start before the worker replies.
@@ -1658,7 +1696,10 @@ class Workspace {
         drag.distance += dx;
         const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + Math.round(drag.distance) * step)));
         field.value = String(value);
-        draft.changed = draft.mixed || value !== draft.current;
+        const underline = this.lengthInputs.includes(field);
+        draft.changed = draft.mixed || (underline
+          ? field.lengthValue == null || value !== normalizeNumberValue(draft.current)
+          : value !== draft.current);
         if (!draft.color) return this.previewStyle(draft, value);
         draft.previewOrigin ??= { areaHue: this.areaHue, areaPoint: this.areaPoint, hue: this.hue.value };
         const model = channelModel(draft, value), paint = channelPaint(draft, value, model);
@@ -1802,6 +1843,7 @@ class Workspace {
       else hexField.blur();
     };
     const wireNumber = (field, i, axis) => {
+      const underline = this.lengthInputs.includes(field);
       const length = this.textLengthInputs.includes(field);
       const size = field === this.fontSize;
       const lines = field === this.maxLines;
@@ -1816,6 +1858,7 @@ class Workspace {
         const text = field.value.trim();
         const suffix = length ? (text.match(/(?:px|%)$/i)?.[0].toLowerCase() ?? "") : "";
         const source = text.slice(0, text.length - suffix.length);
+        // Relative expressions use the focus-time value, even after a step changes the unit.
         return { ...evaluateNumberExpression(source, { current: draft.current, mixed: draft.mixed, max: size || axis ? max : undefined }), suffix };
       };
       wireScrub(field, min, step);
@@ -1861,14 +1904,23 @@ class Workspace {
         if (draft?.field === field) {
           this.styleDraft = null;
           stopScrub(field, draft);
-          draft.raster?.bitmap.close();
-          if (draft.ready && !this.closed) this.paint();
           const parsed = parse(draft);
           if (draft.changed && parsed.ok && Number.isFinite(Math.fround(size ? normalize(parsed.value) : parsed.value)) &&
               draft.tab === this.active && draft.id === this.state?.textTarget && draft.label === this.textSelection) {
             const value = normalize(parsed.value);
-            if (axis || length || size || draft.mixed || value !== draft.current || field.lengthValue == null)
-              draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget);
+            const label = draft.label;
+            const nonEmptyRange = label && (label.changed
+              ? label.input.selectionStart !== label.input.selectionEnd
+              : label.text.length > 0);
+            const shouldApply = underline && label
+              ? nonEmptyRange || field.lengthValue == null || value !== normalize(draft.current)
+              : axis || length || size || draft.label || draft.mixed || value !== draft.current || field.lengthValue == null;
+            if (shouldApply)
+              draft.commit = applyStyle(key, this.lengthInput(draft, value, parsed.suffix), event.relatedTarget, draft);
+          }
+          if (this.styleCommitPreview !== draft) {
+            draft.raster?.bitmap.close();
+            if (draft.ready && !this.closed) this.paint();
           }
           this.inspectTypography();
         }
@@ -2414,6 +2466,7 @@ class Workspace {
     // The worker may still be shaping the paragraph when typing starts.
     // Keep that input with its click instead of overwriting the old range.
     input.onbeforeinput = event => {
+      if (selection.dismissed && !selection.replaying) return event.preventDefault();
       if (!event.cancelable || event.isComposing || selection.preedit) return;
       const { inputType, data } = event;
       if (inputType === "historyUndo") {
@@ -2457,6 +2510,7 @@ class Workspace {
       this.previewLabel(selection);
     };
     input.addEventListener("compositionstart", () => {
+      if (selection.dismissed) return;
       for (const control of this.typography) control.disabled = true;
       selection.preedit = { value: input.value, changed: selection.changed, invalid: input.hasAttribute("aria-invalid"),
         start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
@@ -2499,6 +2553,7 @@ class Workspace {
       if (e.key === "Enter") delete selection.decorationEnter;
     };
     input.onkeydown = e => {
+      if (selection.dismissed) return e.preventDefault();
       if (e.key === "Escape" && e.repeat) return e.preventDefault();
       if (e.key === "Enter" && selection.decorationEnter) {
         if (e.repeat) return e.preventDefault();
@@ -2569,11 +2624,12 @@ class Workspace {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        selection.dismissed = true;
         if (input.hasAttribute("aria-invalid")) this.clearTextSelection();
         else this.finishLabelInput(true);
         // A missed box needs the textarea's native history. Let dismissal
         // move focus to the canvas after replaying the requested Undo.
-        if (!selection.point?.edits.some(edit => edit.undoPress)) canvas.focus({ preventScroll: true });
+        if (!selection.point?.edits.some(edit => edit.history)) canvas.focus({ preventScroll: true });
       } else if (!selection.changed && ["Backspace", "Delete"].includes(e.key)) {
         e.preventDefault();
         input.oninput();
@@ -2593,20 +2649,26 @@ class Workspace {
   queuedLabelDirection(label) {
     let direction = this.labelDirection(label);
     if (!label.formats) return direction;
-    const history = label.formatHistory.slice();
+    const { undo, redo } = label.formatHistory;
+    const history = { undo: undo.slice(), redo: redo.slice() };
     const pending = new Set(label.rich?.steps);
     // The caret can move before either a format or its Undo is acknowledged.
     for (const action of [label.formatAction, ...label.formats]) {
       if (!action) continue;
       if (action.history) {
-        direction = history.pop() ?? direction;
+        const stack = history[action.history];
+        if (stack.length) {
+          history[action.history === "undo" ? "redo" : "undo"].push(direction);
+          direction = stack.pop();
+        }
         continue;
       }
       for (const step of action.steps) {
-        if (pending.delete(step)) history.length = 0;
+        if (pending.delete(step)) history.undo.length = history.redo.length = 0;
       }
       if (action.toggle !== "textDirection" || action.input !== direction) {
-        history.push(direction);
+        history.undo.push(direction);
+        history.redo.length = 0;
         if (action.toggle === "textDirection") direction = action.input;
       }
     }
@@ -2623,7 +2685,7 @@ class Workspace {
     const anchor = extend ? (reverse ? end : start) : next;
     input.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
   }
-  canvasCheckbox(pane, event, target) {
+  canvasCheckbox(pane, event, target, index) {
     const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
     const hit = (row, hanging) => {
       const checks = this.images.get(row.id)?.checks;
@@ -2642,7 +2704,9 @@ class Workspace {
     };
     const direct = target && hit(target, false);
     if (direct) return direct;
-    for (const row of this.hangingChecklists) {
+    const page = this.state.panePages?.[index];
+    const hanging = page && page.page !== this.state.page ? page.rows : this.hangingChecklists;
+    for (const row of hanging) {
       if (row === target) continue;
       const outside = hit(row, true);
       if (outside) return outside;
@@ -2650,7 +2714,7 @@ class Workspace {
   }
   placeLabelCaret(canvas, pane, event, word = false) {
     const selection = this.textSelection;
-    if (selection?.canvas !== canvas || selection.preedit || (!selection.changed && selection.text.includes("\r")) ||
+    if (selection?.canvas !== canvas || selection.dismissed || selection.preedit || (!selection.changed && selection.text.includes("\r")) ||
         selection.input.hasAttribute("aria-invalid") || event.button || this.hand || this.zoomKey ||
         (!word && !event.isPrimary) || (this.busy && !selection.formats) || pane.scale < minZoom) return false;
     const row = this.selected();
@@ -2714,11 +2778,14 @@ class Workspace {
   replayLabelEdits(selection, point) {
     delete selection.point;
     const { input } = selection;
-    for (const [i, { inputType, data, left, extend, click, motion, toggle, input: linkInput, checkAt, undoPress }] of point.edits.entries()) {
-      if (undoPress) {
-        if (selection.formats) selection.formats.push({ history: "undo" });
-        else if (selection.rich?.saved && !selection.rich.steps.length) this.command("undo");
-        else if (selection.rich?.steps.length && this.host.shadowRoot.activeElement === input) document.execCommand("undo");
+    for (const [i, { inputType, data, left, extend, click, motion, toggle, input: linkInput, checkAt, history }] of point.edits.entries()) {
+      if (history) {
+        const rich = selection.rich;
+        if (selection.formats) selection.formats.push({ history });
+        else if ((history === "undo" ? rich?.steps.length : rich?.redo.length) &&
+            this.host.shadowRoot.activeElement === input) replayLabelCommand(selection, history);
+        else if (selection.formatHistory) this.queueLabelFormat(selection, { history });
+        else if (rich?.saved && !rich.steps.length) this.command(history);
         continue;
       }
       if (toggle) {
@@ -2751,12 +2818,13 @@ class Workspace {
       // may already have moved focus while the worker was answering.
       if (selection.rich) selection.rich.range = { start, end };
       if (this.host.shadowRoot.activeElement === input &&
-          document.execCommand(remove ? "delete" : "insertText", false, text)) continue;
+          replayLabelCommand(selection, remove ? "delete" : "insertText", text)) continue;
       input.setRangeText(text, start, end, "end");
       recordLabelChange(selection, inputType);
     }
     // Let the reply handler finish any blur first. Commands then see the
     // replayed buffer or join the ordinary committed-edit queue.
+    if (!selection.formats) delete selection.formatHistory;
     if (point.command?.[0] === "undo" && selection.formats && this.active === point.tab) {
       selection.formats.push({ history: "undo" });
       return;
@@ -2777,6 +2845,17 @@ class Workspace {
     if (draft.unit) draft.unit = draft.next.unit;
     return this.drawStylePreview(draft);
   }
+  holdStylePreview(draft) {
+    this.releaseStylePreview(false);
+    this.styleCommitPreview = draft;
+  }
+  releaseStylePreview(repaint = true) {
+    const draft = this.styleCommitPreview;
+    if (!draft) return;
+    this.styleCommitPreview = null;
+    draft.raster?.bitmap.close();
+    if (repaint && !this.closed) this.paint();
+  }
   async drawStylePreview(draft) {
     if (draft.drawing || this.busy) return;
     const { label, id, tab, key } = draft;
@@ -2788,25 +2867,27 @@ class Workspace {
       while (current() && draft.next !== undefined) {
         const input = draft.next;
         delete draft.next;
-        // Before the first keystroke the textarea is empty while
-        // the full original text is selected on the canvas.
-        const original = label && !label.changed;
-        const text = original ? label.text : label?.input.value;
-        const result = await this.ask(worker, { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
-          text, changes: original ? undefined : label && labelChanges(label, text), start: original ? 0 : label?.input.selectionStart ?? 0,
-          end: original ? text.length : label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
-        if (!current() || draft.next !== undefined) continue;
-        const raster = (await this.decode(result, true)).get(id);
-        if (!current() || draft.next !== undefined) {
-          raster?.bitmap.close();
-          continue;
+        try {
+          // Before the first keystroke the textarea is empty while
+          // the full original text is selected on the canvas.
+          const original = label && !label.changed;
+          const text = original ? label.text : label?.input.value;
+          const result = await this.ask(worker, { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
+            text, changes: original ? undefined : label && labelChanges(label, text), start: original ? 0 : label?.input.selectionStart ?? 0,
+            end: original ? text.length : label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
+          if (!current() || draft.next !== undefined) continue;
+          const raster = (await this.decode(result, true)).get(id);
+          if (!current() || draft.next !== undefined) {
+            raster?.bitmap.close();
+            continue;
+          }
+          draft.raster?.bitmap.close();
+          Object.assign(draft, { ready: true, raster, box: result.box, caret: result.caret, rects: result.rects });
+          this.paint();
+        } catch (error) {
+          if (current() && draft.next === undefined) this.notice(error.message, true);
         }
-        draft.raster?.bitmap.close();
-        Object.assign(draft, { ready: true, raster, box: result.box, caret: result.caret, rects: result.rects });
-        this.paint();
       }
-    } catch (error) {
-      if (current()) this.notice(error.message, true);
     } finally {
       draft.drawing = false;
     }
@@ -2935,6 +3016,7 @@ class Workspace {
       }
       // Decoding can fail after the worker has committed the replacement.
       if (this.state !== before) {
+        rebaseChecklistPresses(label, intent);
         label.text = text;
         if (label.rich) {
           const draft = label.rich;
@@ -2954,7 +3036,7 @@ class Workspace {
     return !label.pathQuads && (!this.busy || this.retainingLabel) && !label.input.hasAttribute("aria-invalid") &&
       (label.changed || !label.text.includes("\r"));
   }
-  formatLabel(label, toggle, checkAt, input) {
+  formatLabel(label, toggle, checkAt, input, preview) {
     if (label.point) {
       delete label.point.redo;
       label.point.edits.push({ toggle, input });
@@ -2976,6 +3058,10 @@ class Workspace {
     splitLabelTyping(label, !!this.formatDestination);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
     if (input !== undefined) action.input = input;
+    if (preview?.ready) {
+      this.holdStylePreview(preview);
+      action.preview = preview;
+    }
     // Focus can move to the next picker channel before this range
     // edit reaches the worker or its refreshed measurement arrives.
     if (toggle === "decorationColor" && input && input !== "TEXT") {
@@ -2984,22 +3070,32 @@ class Workspace {
     }
     if (toggle === "numbers" || toggle === "bullets" || toggle === "listType") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
+    return this.queueLabelFormat(label, action);
+  }
+  queueLabelFormat(label, action) {
     if (label.formats) return void label.formats.push(action);
     label.formats = [action];
-    label.formatHistory = [];
+    label.formatHistory ??= { undo: [], redo: [] };
     // A retained Save drains shortcuts after writing its own snapshot.
     if (!this.busy) return this.run(() => this.drainFormats(label), false, false, true);
   }
   async drainFormats(label) {
+    const history = label.formatHistory;
     try {
       while (label.formats.length && !this.closed) {
         label.formatAction = label.formats.shift();
-        const { toggle, start, end, value, steps, history, input } = label.formatAction;
-        if (history) {
+        const { toggle, start, end, value, steps, history: command, input, preview } = label.formatAction;
+        if (command) {
           // Never undo a different document action for a no-op toggle.
-          if (!label.formatHistory.length) continue;
-          await this.applyOnce({ kind: history });
-          label.formatHistory.pop();
+          const stack = history[command];
+          if (!stack.length) {
+            delete label.formatAction;
+            continue;
+          }
+          const direction = this.labelDirection(label);
+          await this.applyOnce({ kind: command });
+          stack.pop();
+          history[command === "undo" ? "redo" : "undo"].push(direction);
           delete label.formatAction;
           this.previewLabel(label);
           if (!label.formats.length && !label.rich.steps.length && !label.point && !label.preedit) label.finish = true;
@@ -3010,7 +3106,7 @@ class Workspace {
         const pending = new Set(label.rich.steps);
         const changes = steps.filter(step => pending.has(step)).map(step => step.change);
         if (changes.length) {
-          label.formatHistory.length = 0;
+          history.undo.length = history.redo.length = 0;
           await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
         }
         if (this.closed || value !== label.text) break;
@@ -3041,11 +3137,14 @@ class Workspace {
         const revision = this.state.revision;
         const direction = this.labelDirection(label);
         try {
-          await this.applyOnce({ kind: "formatText", id: label.id, toggle, start, end, input });
+          const intent = { kind: "formatText", id: label.id, toggle, start, end, input };
+          if (preview) preview.intent = intent;
+          await this.applyOnce(intent);
         } finally {
           delete label.formatAction;
           if (!this.closed && this.state.revision !== revision) {
-            label.formatHistory.push(direction);
+            history.undo.push(direction);
+            history.redo.length = 0;
             label.rich.saved = label.startedFromText = true;
             label.rich.redo.length = 0;
             this.previewLabel(label);
@@ -3054,7 +3153,7 @@ class Workspace {
       }
     } finally {
       delete label.formatAction;
-      delete label.formatHistory;
+      if (!label.point || this.closed) delete label.formatHistory;
       delete label.pendingList;
       delete label.formatTail;
       delete label.formats;
@@ -3078,6 +3177,7 @@ class Workspace {
     if (selection?.ticks?.length) {
       // A format command may still have owned the worker on mouse-down.
       // Drain any later typing first and keep each tick as a separate edit.
+      if (intent) rebaseChecklistPresses(selection, intent);
       this.tickingCanvas = selection.canvas;
       const first = intent || selection.ticks.shift();
       for (const tick of selection.ticks) this.pendingEdits.push({ tick });
@@ -3149,6 +3249,7 @@ class Workspace {
       this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
+      this.releaseStylePreview();
       const finishSample = this.finishSampleEdit;
       this.finishSampleEdit = null;
       finishSample?.(failure);
@@ -4164,6 +4265,21 @@ class Workspace {
     }, !request || (request.op === "fonts" && !request.retry));
   }
   async applyOnce(intent, request, { keepGuide = false, visibility = this.tabs.get(this.active)?.guideVisibility ?? 0 } = {}) {
+    if (intent?.kind === "paneCheck") {
+      const { index, page, tab, tick } = intent;
+      const current = () => !this.closed && this.active === tab &&
+        (this.state.panePages?.[index] ?? this.state).page === page;
+      if (!current()) return;
+      if (index !== (this.state.activePane ?? 0)) {
+        if (!this.state.paneSelections?.[index]) return;
+        await this.applyOnce(null, { op: "focusPane", index, revision: this.state.revision });
+      }
+      if (!current() || index !== (this.state.activePane ?? 0) || this.state.page !== page ||
+          !this.state.rows.some(row => row.id === tick.id)) return;
+      this.activeCanvas().focus({ preventScroll: true });
+      if (tick.start !== null) return this.applyOnce(tick);
+      return;
+    }
     const guideVisibility = visibility;
     if (this.state.selection.length && ["addPageGuide", "addFrameGuide"].includes(intent?.kind)) {
       await this.applyOnce({ kind: "select", ids: [] });
@@ -4180,6 +4296,7 @@ class Workspace {
     if (tab.missingImages) message.missingImages = tab.missingImages;
     if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
     const state = await this.ask(this.worker, message);
+    const preview = this.styleCommitPreview?.intent === intent ? this.styleCommitPreview : null;
     delete tab.missingImages;
     let images, decodeError;
     try {
@@ -4197,6 +4314,7 @@ class Workspace {
       return;
     }
     for (const id of state.clearedImages) {
+      if (decodeError && id === preview?.id) continue;
       this.images.get(id)?.bitmap.close();
       this.images.delete(id);
     }
@@ -4225,6 +4343,14 @@ class Workspace {
       tab.selectedGuide = { from, index, revision: state.revision };
     } else if (!keepGuide && (intent || !["zoomPane", "zoomSelection"].includes(request?.op) || state.activePane !== this.state.activePane)) {
       delete tab.selectedGuide;
+    }
+    if (preview && preview === this.styleCommitPreview) {
+      const label = preview.label;
+      if (label?.ready && images.has(preview.id)) {
+        label.raster?.bitmap.close();
+        Object.assign(label, { ready: false, raster: null });
+      }
+      this.releaseStylePreview(false);
     }
     this.update(state);
     if (decodeError) throw decodeError;
@@ -5083,8 +5209,10 @@ class Workspace {
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
-    const draft = this.styleDraft?.ready && this.styleDraft.tab === this.active && this.styleDraft.id === this.state.textTarget &&
-      canvas === this.activeCanvas() ? this.styleDraft : this.textSelection?.canvas === canvas ? this.textSelection : null;
+    const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
+    const draft = style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+      style.label === this.textSelection && canvas === this.activeCanvas()
+      ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
     let outlines = [];
     if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
@@ -6010,8 +6138,14 @@ class Workspace {
         });
       }
     };
-    const pressCheckbox = tick => {
-      // Focusing the canvas may have just submitted an inspector move.
+    const pressCheckbox = (tick, tab, page) => {
+      if (this.closed || this.active !== tab || (this.state.panePages?.[index] ?? this.state).page !== page) return;
+      if (index === (this.state.activePane ?? 0)) c.focus({ preventScroll: true });
+      else {
+        this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
+        tick = { kind: "paneCheck", index, tab, page, tick };
+      }
+      // Focusing or blurring may have just submitted an inspector move.
       if (this.busy && !this.editing) return;
       this.tickingCanvas = c;
       if (this.editing) this.pendingEdits.push({ tick });
@@ -6048,20 +6182,25 @@ class Workspace {
       }
       // When editing, a single press in a different fixed label starts
       // there at the measured caret. Commit the outgoing draft first.
-      if (label?.canvas === c && e.pointerType === "mouse" && !e.button && (!this.busy || label.formats) &&
-          !label.preedit && !label.point && !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
+      const samePane = label?.canvas === c;
+      const inactivePane = label && !samePane && this.state.paneSelections &&
+        index !== this.state.activePane && !this.state.tour && !this.drag && !this.resizing;
+      if ((inactivePane || (samePane && !label.preedit && !label.point)) &&
+          e.pointerType === "mouse" && !e.button && (!this.busy || label.formats) &&
+          !this.hand && !this.zoomKey && !guideTarget(e) && pane.scale >= minZoom) {
         // Look through transparent frames just as for an idle canvas press.
-        const tick = !e.shiftKey && this.canvasCheckbox(pane, e, this.canvasHit(index, e, false, true));
-        if (tick && tick.id !== label.id && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const tick = !e.shiftKey && this.canvasCheckbox(pane, e, this.canvasHit(index, e, false, true), index);
+        if (tick && (inactivePane || tick.id !== label.id) && !e.altKey && !e.ctrlKey && !e.metaKey) {
           pressedBox = true;
           e.preventDefault();
           this.clearHover();
-          (label.ticks ??= []).push(tick);
+          const page = (this.state.panePages?.[index] ?? this.state).page;
+          (label.ticks ??= []).push(inactivePane ? { kind: "paneCheck", index, tab: this.active, page, tick } : tick);
           this.finishLabelInput();
-          c.focus({ preventScroll: true });
+          if (samePane) c.focus({ preventScroll: true });
           return;
         }
-        const hit = this.canvasHit(index, e, false, true, true);
+        const hit = samePane && this.canvasHit(index, e, false, true, true);
         if (!this.busy && hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();
@@ -6151,22 +6290,22 @@ class Workspace {
       }
       const target = this.canvasHit(index, e, false, true);
       if ((!this.busy || this.tickingCanvas === c) && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
-          e.button === 0 && !this.textSelection &&
-          index === (this.state.activePane ?? 0) && !this.state.tour) {
-        const tick = this.canvasCheckbox(pane, e, target);
+          e.button === 0 && !this.textSelection) {
+        const tick = this.canvasCheckbox(pane, e, target, index);
         if (tick) {
           pressedBox = true;
           e.preventDefault();
-          c.focus({ preventScroll: true });
+          const tab = this.active, page = (this.state.panePages?.[index] ?? this.state).page;
           // Keep the worker free until a touch is known to be a tap.
           // Pinch and pointer cancellation both discard this capture.
           if (e.pointerType === "touch") {
+            if (index === (this.state.activePane ?? 0)) c.focus({ preventScroll: true });
             c.setPointerCapture(e.pointerId);
             this.drag = { canvas: c, pointer: e.pointerId, touch: true, tick,
-              startX: e.clientX, startY: e.clientY, tab: this.active, page: this.state.page };
+              startX: e.clientX, startY: e.clientY, tab, page };
             return;
           }
-          return pressCheckbox(tick);
+          return pressCheckbox(tick, tab, page);
         }
       }
       const scope = target?.parts;
@@ -6393,8 +6532,7 @@ class Workspace {
         c.onpointermove(e);
         const { dragStarted, tick, page, tab } = this.drag;
         this.drag = null;
-        if (!dragStarted && this.active === tab && this.state.page === page && index === (this.state.activePane ?? 0))
-          return pressCheckbox(tick);
+        if (!dragStarted) return pressCheckbox(tick, tab, page);
         return;
       }
       if (this.drag.guideAxis) {
@@ -6696,6 +6834,7 @@ class Workspace {
   destroy() {
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
+    this.releaseStylePreview(false);
     this.clearTextSelection(false);
     this.cancelWheel();
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
