@@ -604,6 +604,36 @@ for (const choice of ["save-as", "reload", "overwrite"]) {
   });
 }
 
+sessionTest("explicit overwrite of a conflicted Save As targets the copy, not the original", async open => {
+  const provider = memoryStorage();
+  await seed(provider);
+  await seed(provider, "copy", external);
+  const a = await autosave(open, provider);
+  assert.equal((await a.controller.resolveConflict("save-as", { target: "copy" })).status, "conflict");
+  assert.equal((await a.controller.resolveConflict("overwrite", { target: "copy" })).ok, true);
+  checkBytes(await provider.read("original"), old);
+  checkBytes(await provider.read("copy"), edit);
+  a.move(32);
+  assert.equal((await a.controller.save()).ok, true);
+  checkBytes(await provider.read("copy"), newer);
+});
+
+sessionTest("explicit overwrite recreates a deleted bound file", open =>
+  withFiles(async directory => {
+    const provider = filesystem(directory);
+    await seed(provider);
+    const a = await autosave(open, provider);
+    await rm(join(directory, "original.fig"));
+    assert.equal((await a.controller.save()).status, "conflict");
+    checkBytes(await provider.get(record("draft", "workspace")), edit);
+    assert.equal((await a.controller.resolveConflict("overwrite")).ok, true);
+    assert.equal(a.dirty(), false);
+    checkBytes(await provider.read("original"), edit);
+    a.move(32);
+    assert.equal((await a.controller.save()).ok, true);
+    checkBytes(await provider.read("original"), newer);
+  }));
+
 sessionTest("reload refuses to abandon the latest edit when its draft cannot be written", async open => {
   const backing = memoryStorage(), draftKey = record("draft", "workspace");
   await seed(backing);

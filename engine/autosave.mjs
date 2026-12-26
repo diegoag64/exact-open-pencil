@@ -128,7 +128,16 @@ export function createAutosaveController({
         if (closed) return;
       }
       const { revision } = session.ready();
-      const reopened = await storage.open(doc.docId, doc.handleId);
+      const target = choice === "overwrite" ? options.target ?? doc.handleId : doc.handleId;
+      let reopened;
+      try {
+        reopened = await storage.open(doc.docId, target);
+      } catch (error) {
+        if (choice !== "overwrite" || !(error instanceof StorageError) || error.code !== "missing-file")
+          throw error;
+        if (closed) return;
+        reopened = await storage.new(doc.docId);
+      }
       if (closed) {
         reopened.close();
         return;
@@ -143,7 +152,9 @@ export function createAutosaveController({
         // The host must attach a new session before editing the reloaded bytes.
         return { doc, bytes: doc.bytes, draft: doc.draft, recovery: doc.recovery };
       }
-      const result = acknowledge(await doc.save(session, capture));
+      const result = acknowledge(await (doc.handleId === null
+        ? doc.saveAs(session, target, capture, null)
+        : doc.save(session, capture)));
       reloadInterrupted = false;
       return result;
     }, choice === "reload");
