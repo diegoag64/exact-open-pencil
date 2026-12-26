@@ -950,7 +950,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           String(format: "%02X", Int((max(0, min(1, $0)) * 255).rounded()))
         }.joined()
         if colorHex.currentEditor() == nil { colorHex.stringValue = hex }
-        colorSwatch.layer?.backgroundColor = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a).cgColor
+        let swatch = state?.colorSpace == "display-p3"
+          ? NSColor(displayP3Red: color.r, green: color.g, blue: color.b, alpha: color.a)
+          : NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a)
+        colorSwatch.layer?.backgroundColor = swatch.cgColor
       } else {
         colorValue.stringValue = custom ? "…" : colorLabels[1]
         colorSwatch.layer?.backgroundColor = nil

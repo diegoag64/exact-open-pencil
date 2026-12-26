@@ -1385,7 +1385,7 @@ extension Board {
           print("native label selection passed")
           return
         }
-        if trial == "case-inspector" {
+        if trial == "case-inspector" || trial == "p3-swatch" {
           guard let rows = state?.rows, rows.count == 3, caseMenu.isHidden else { throw Failure("Case layers") }
           let id = rows[1].id
           @MainActor func check(_ revision: Int, _ value: String, _ index: Int) async throws {
@@ -1399,6 +1399,20 @@ extension Board {
           }
           apply(["kind": "select", "ids": [id]])
           try await check(0, "ORIGINAL", 0)
+          if trial == "p3-swatch" {
+            applyTypography("decoration", .choice("UNDERLINE"), id: id)
+            try await check(1, "ORIGINAL", 0)
+            let paint = DecorationColor(r: 128.0 / 255, g: 64.0 / 255, b: 64.0 / 255, a: 0.5)
+            applyTypography("decorationColor", .color(paint), id: id)
+            try await check(2, "ORIGINAL", 0)
+            guard state?.colorSpace == "display-p3", colorHex.stringValue == "804040",
+                  !colorSwatch.isHidden, let swatch = colorSwatch.layer?.backgroundColor,
+                  swatch.colorSpace?.name == CGColorSpace.displayP3, swatch.alpha == 0.5,
+                  let rgba = swatch.components, rgba.map({ Int(($0 * 255).rounded()) }) == [128, 64, 64, 128]
+              else { throw Failure("P3 decoration swatch") }
+            print("native P3 decoration swatch passed")
+            return
+          }
           guard caseMenu.itemTitles == ["Original", "Uppercase", "Lowercase", "Title case", "Small caps", "Forced small caps"]
             else { throw Failure("Case labels") }
           caseMenu.selectItem(at: 1)
@@ -1751,7 +1765,8 @@ extension Board {
           try await check(45, "TITLE", 3)
           try enterHex("ff0000")
           try await check(46, "TITLE", 3)
-          guard colorHex.stringValue == "FF0000", state?.decorationColor?.r == 1 else { throw Failure("Layer red") }
+          guard colorHex.stringValue == "FF0000", state?.decorationColor?.r == 1,
+                colorSwatch.layer?.backgroundColor?.colorSpace?.name == CGColorSpace.sRGB else { throw Failure("Layer red") }
           openLabel(id, in: state?.activePane ?? 0)
           requestLabelSelection(id, engine: engine, edit: .move("right", false))
           for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }

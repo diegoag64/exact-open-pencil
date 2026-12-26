@@ -1391,6 +1391,13 @@ def verify_case_inspector(product, work):
     assert "native decoration colors passed" in result, result
     assert "native decoration hex passed" in result, result
 
+    target = work / "p3-swatch"
+    target.mkdir()
+    (target / "welcome.done").touch()
+    shutil.copy(work / "overlap-runs-p3.fig", target / "gold-preview.fig")
+    result = launch(product, target, "p3-swatch", "wait:5500", "light")
+    assert "native P3 decoration swatch passed" in result, result
+
 
 def verify_link_inspector(product, work):
     target = work / "link-inspector"
