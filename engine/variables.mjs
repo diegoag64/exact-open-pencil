@@ -17,6 +17,7 @@ const storable = node => typeof node === "string" ? text(node) : !node.operands 
 const color = value => !!value && typeof value === "object" && channels.every(key => number(value[key]));
 const literals = {
   FLOAT: value => number(value) ? { value } : null,
+  TIMING: value => number(value) ? { value } : null,
   BOOLEAN: value => typeof value === "boolean" ? { value } : null,
   STRING: value => typeof value === "string" && text(value) ? { value } : null,
   COLOR: value => color(value) ? { value: Object.fromEntries(channels.map(key => [key, value[key]])) } : null,

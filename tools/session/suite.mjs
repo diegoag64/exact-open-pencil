@@ -2057,8 +2057,12 @@ test("typed variable values are stored and malformed ones refused", () => {
   stored("space", -2.5);
   stored("curve", { easing: "CUSTOM_CUBIC", bezier: { x1: 0, y1: 0, x2: 1, y2: 1 } });
   stored("label", { expression: "FORMULA", type: "STRING", value: { operator: "text", operands: [{ aliasId: "space" }] } });
+  variable("delay", "TIMING", "primitives", { base: 0 });
+  stored("delay", 0.25);
   const before = view.snapshot();
   for (const [id, value] of [
+    ["delay", "250ms"], ["delay", NaN],
+    ["delay", { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [1, 2] } }],
     ["flag", "yes"], ["label", 1], ["label", "a\0b"], ["label", "\ud800"], ["space", NaN], ["space", 1e39],
     ["red", { r: 1, g: 0, b: 0 }], ["curve", { easing: "BOUNCY" }],
     ["space", { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [1] } }],
@@ -2066,7 +2070,8 @@ test("typed variable values are stored and malformed ones refused", () => {
     ["space", undefined],
     ...["a\0b", "\ud800"].map((text) => ["label", { expression: "FORMULA", type: "STRING",
       value: { operator: "add", operands: ["x", { operator: "text", operands: [text] }] } }]),
-  ]) reject(view, setValue(id, "base", value), "invalid");
+  ]) reject(view, setValue(id, "base", value),
+    id === "delay" && value?.expression ? "type" : "invalid");
   variable("locked", "FLOAT", "primitives", { base: 1 }, { key: "library-variable" });
   graph.variableCollections.get("primitives").key = "library";
   reject(view, setValue("locked", "base", 2), "read-only");
