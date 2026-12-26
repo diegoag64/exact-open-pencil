@@ -1903,6 +1903,36 @@ extension Board {
           guard colorHex.stringValue == "FF1000", state?.decorationColor?.g == 0,
                 selectedText?.caseStyle?.decorationColor?.a == 0.5 else { throw Failure("Range green drag") }
           print("native decoration channel drags passed")
+          clearSelectedText()
+          history("undo")
+          try await check(58, "TITLE", 3)
+          @MainActor func chooseFormat(_ index: Int, _ expected: [String], _ label: String) throws {
+            if channelMenu.isHidden { colorSwatch.performClick(nil); layoutSubtreeIfNeeded() }
+            channelMenu.selectItem(at: index)
+            guard channelMenu.isEnabled, !channelMenu.isHidden,
+                  channelMenu.sendAction(channelMenu.action, to: channelMenu.target),
+                  channels.map({ $0.stringValue }) == expected, channels[2].toolTip == label,
+                  !channelMenu.frame.intersects(channelLabels[0].frame) else { throw Failure("Format \(index)") }
+          }
+          try chooseFormat(1, ["0", "100", "50", "50"], "Lightness")
+          try enterChannel(0, "180")
+          try await check(59, "TITLE", 3)
+          guard colorHex.stringValue == "00FFFF" else { throw Failure("HSL cyan") }
+          openLabel(id, in: state?.activePane ?? 0)
+          requestLabelSelection(id, engine: engine, edit: .move("right", false))
+          for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
+          try await checkRange(59, 2, "TITLE")
+          try chooseFormat(2, ["180", "100", "100", "50"], "Brightness")
+          try enterChannel(2, "50", cancel: true)
+          try await checkRange(59, 2, "TITLE")
+          try enterChannel(2, "50")
+          try await checkRange(60, 2, "TITLE")
+          try chooseFormat(0, ["0", "128", "128", "50"], "Blue")
+          guard colorHex.stringValue == "008080" else { throw Failure("HSB hex " + colorHex.stringValue) }
+          guard let layerPaint = state?.decorationColor, abs(layerPaint.g - 1) < 0.000001,
+                abs(layerPaint.b - 1) < 0.000001 else { throw Failure("HSB changed layer \(String(describing: state?.decorationColor))") }
+          guard selectedText?.caseStyle?.decorationColor?.a == 0.5 else { throw Failure("HSB opacity") }
+          print("native decoration formats passed")
           return
         }
         if trial == "small-caps-menu" {

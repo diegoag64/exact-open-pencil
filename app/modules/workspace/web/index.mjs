@@ -12,28 +12,14 @@ import { tabPreviews } from "./previews.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, decorationLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToHsb, convertToHsl, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { paintChannels, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
-function paintChannels({ r, g, b, a }, format) {
-  const rgb = { space: "rgb", r: r * 255, g: g * 255, b: b * 255, alpha: a };
-  return format === "hsl" ? convertToHsl(rgb) : format === "hsb" ? convertToHsb(rgb) : rgb;
-}
 function paintHSB(color) {
   return paintChannels(color, "hsb");
-}
-function channelPaint({ color, format, channel }, value) {
-  if (channel === "a") return { ...color, a: value / 100 };
-  if (format === "rgb") return { ...color, [channel]: value / 255 };
-  const model = paintChannels(color, format);
-  // OpenPencil starts HSL saturation at mid-lightness on black or white.
-  if (format === "hsl" && channel === "s" && !model.s && value > 0 && (model.l <= 0 || model.l >= 100))
-    model.l = 50;
-  model[channel] = channel === "h" ? value % 360 : value;
-  const rgb = convertToRgb(model);
-  return rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
 }
 function paintWithHue(color, hue) {
   const hsb = paintHSB(color);

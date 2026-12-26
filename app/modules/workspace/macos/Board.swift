@@ -611,16 +611,35 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let colorSwatch = DecorationButton()
   private let channels = (0..<4).map { _ in StyleField() }
   private let channelLabels = ["R", "G", "B", "%"].map { NSTextField(labelWithString: $0) }
+  private let channelMenu = CaseMenu(frame: .zero, pullsDown: false)
+  private var channelFormat = "rgb"
+  private var pickerNames: [String] = []
+  var readChannels: ((DecorationColor, String) -> [Double]?)?
+  var editChannel: ((DecorationColor, String, String, Double) -> DecorationColor?)?
   private var channelTarget: String?
   private weak var rangeColorField: StyleField?
   func configurePicker(_ names: [String]) {
-    guard names.count >= 5 else { return }
+    guard names.count >= 9 else { return }
+    pickerNames = names
     colorSwatch.setAccessibilityLabel(names[0])
     colorSwatch.toolTip = names[0]
+    updateChannelLabels()
+  }
+  private func updateChannelLabels() {
+    guard pickerNames.count >= 9 else { return }
+    let indices = channelFormat == "rgb" ? [1, 2, 3, 4] : [5, 6, channelFormat == "hsl" ? 8 : 7, 4]
+    let labels = Array(channelFormat.uppercased() + "%")
     for (i, field) in channels.enumerated() {
-      field.setAccessibilityLabel(names[i + 1])
-      field.toolTip = names[i + 1]
+      channelLabels[i].stringValue = String(labels[i])
+      field.setAccessibilityLabel(pickerNames[indices[i]])
+      field.toolTip = pickerNames[indices[i]]
     }
+  }
+  @objc private func changeChannelFormat(_ sender: NSPopUpButton) {
+    guard !sender.isHidden, sender.isEnabled, let name = sender.titleOfSelectedItem else { return }
+    channelFormat = name.lowercased()
+    updateChannelLabels()
+    inspectTypography()
   }
   @objc private func showChannels(_ sender: NSButton) {
     guard sender.isEnabled, !sender.isHidden, let id = state?.textTarget, shownColor != nil else { return }
@@ -637,19 +656,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if let style = (styleRange ?? selectedText)?.caseStyle { return style.decorationColor }
     return queuedPaint ?? state?.decorationColor
   }
+  private func channelMaximum(_ i: Int) -> Double {
+    if i == 3 { return 100 }
+    return channelFormat == "rgb" ? 255 : (i == 0 ? 360 : 100)
+  }
   private func channelValue(_ color: DecorationColor, _ i: Int) -> Double {
-    let component = [color.r, color.g, color.b, color.a][i]
-    return Double((max(0, min(1, component)) * (i == 3 ? 100 : 255)).rounded())
+    readChannels?(color, channelFormat)?[i] ?? 0
   }
   private func editedPaint(_ field: StyleField, _ text: String, _ color: DecorationColor) -> DecorationColor? {
     if field === colorHex { return parseDecorationHex?(text, color.a) }
     guard let i = channels.firstIndex(where: { $0 === field }) else { return nil }
     let current = channelValue(color, i)
-    let maximum: Double = i == 3 ? 100 : 255
+    let maximum = channelMaximum(i)
     guard let value = evaluateNumber?(text, current, 0, maximum, 0, []), value != current else { return nil }
-    var components = [color.r, color.g, color.b, color.a]
-    components[i] = CGFloat(value / maximum)
-    return DecorationColor(r: components[0], g: components[1], b: components[2], a: components[3])
+    let key = String(Array(channelFormat + "a")[i])
+    return editChannel?(color, channelFormat, key, value)
   }
   private func finishPaint(_ field: StyleField, _ text: String, resume: Bool) {
     let range = styleRange
@@ -981,6 +1002,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       field.keepsSelection = selectedText != nil || measuringLabel
       field.isEnabled = editable && !measuringLabel && (styleRange == nil || rangeColorField === field) && pendingColor == nil
     }
+    channelMenu.keepsSelection = caseMenu.keepsSelection
+    channelMenu.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil
     colorSwatch.keepsSelection = caseMenu.keepsSelection
     colorSwatch.isEnabled = caseMenu.isEnabled && !measuringLabel && pendingColor == nil
     colorToggle.keepsSelection = caseMenu.keepsSelection
@@ -1000,8 +1023,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           String(format: "%02X", Int((max(0, min(1, $0)) * 255).rounded()))
         }.joined()
         if colorHex.currentEditor() == nil { colorHex.stringValue = hex }
+        let values = readChannels?(color, channelFormat) ?? []
         for (i, field) in channels.enumerated() where field.currentEditor() == nil {
-          field.stringValue = String(Int(channelValue(color, i)))
+          field.stringValue = values.indices.contains(i) ? String(Int(values[i])) : ""
         }
         let swatch = state?.colorSpace == "display-p3"
           ? NSColor(displayP3Red: color.r, green: color.g, blue: color.b, alpha: color.a)
@@ -1504,10 +1528,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       lengthFields[i].baseWritingDirection = .leftToRight
       addSubview(lengthFields[i])
     }
+    channelMenu.addItems(withTitles: ["RGB", "HSL", "HSB"])
+    channelMenu.setAccessibilityLabel("RGB / HSL / HSB")
+    channelMenu.target = self
+    channelMenu.action = #selector(changeChannelFormat(_:))
+    addSubview(channelMenu)
     for (i, channel) in channels.enumerated() {
       channel.scrub = { [weak self, weak channel] delta in
         guard let self, let channel, let editor = channel.currentEditor(), let color = self.shownColor else { return }
-        let value = min(i == 3 ? 100 : 255, max(0, self.channelValue(color, i) + delta))
+        let value = min(self.channelMaximum(i), max(0, self.channelValue(color, i) + delta))
         editor.string = String(Int(value))
         self.changedColor = channel
         self.previewPaint(channel, editor.string)
@@ -1521,7 +1550,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       cell.isScrollable = true
       cell.editor.step = { [weak self, weak editor = cell.editor] direction, modifiers in
         guard let self, let editor, let color = self.shownColor,
-              let value = self.evaluateNumber?(editor.string, self.channelValue(color, i), 0, i == 3 ? 100 : 255,
+              let value = self.evaluateNumber?(editor.string, self.channelValue(color, i), 0, self.channelMaximum(i),
                                                direction, modifiers) else { return }
         editor.string = String(value)
         editor.selectAll(nil)
@@ -1625,7 +1654,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     lengthModes[1].nextKeyView = skipInk
     skipInk.nextKeyView = colorSwatch
     colorSwatch.nextKeyView = colorHex
-    colorHex.nextKeyView = channels[0]
+    colorHex.nextKeyView = channelMenu
+    channelMenu.nextKeyView = channels[0]
     for (i, field) in channels.enumerated() {
       field.nextKeyView = i < 3 ? channels[i + 1] : colorToggle
     }
@@ -1933,6 +1963,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorSwatch.isHidden = !showColor || colorSwatch.layer?.backgroundColor == nil
     colorHex.isHidden = colorSwatch.isHidden
     if colorSwatch.isHidden || channelTarget != state?.textTarget { channelTarget = nil }
+    channelMenu.isHidden = channelTarget == nil
     for i in channels.indices {
       channels[i].isHidden = channelTarget == nil
       channelLabels[i].isHidden = channelTarget == nil
@@ -2009,12 +2040,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                 width: colorSwatch.isHidden ? 136 : 112, height: 22)
       colorHex.frame = colorValue.frame
       colorToggle.frame = CGRect(x: left + (rtl ? 0 : 142), y: colorTop + shift + 19, width: 28, height: 28)
+      channelMenu.frame = CGRect(x: left - 3, y: colorTop + shift + 47, width: 176, height: 26)
       for i in channels.indices {
         let x = left + CGFloat(i * 44)
-        channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 48, width: 40, height: 16)
-        channels[i].frame = CGRect(x: x, y: colorTop + shift + 65, width: 40, height: 22)
+        channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 74, width: 40, height: 16)
+        channels[i].frame = CGRect(x: x, y: colorTop + shift + 91, width: 40, height: 22)
       }
-      let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 92) : (showCase ? 244 : (showLink ? 156 : 98))
+      let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 118) : (showCase ? 244 : (showLink ? 156 : 98))
       notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
     }
     defer {

@@ -170,6 +170,18 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     if let names = module.forProperty("pickerLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configurePicker(names)
+      board.readChannels = { color, format in
+        let paint = ["r": color.r, "g": color.g, "b": color.b, "a": color.a]
+        return module.forProperty("channelValues")?.call(withArguments: [paint, format])?.toArray() as? [Double]
+      }
+      board.editChannel = { color, format, key, value in
+        let paint = ["r": color.r, "g": color.g, "b": color.b, "a": color.a]
+        let draft: [String: Any] = ["color": paint, "format": format, "channel": key]
+        guard let result = module.forProperty("channelPaint")?.call(withArguments: [draft, value]),
+              let channels = result.toDictionary() as? [String: Double],
+              let r = channels["r"], let g = channels["g"], let b = channels["b"], let a = channels["a"] else { return nil }
+        return DecorationColor(r: r, g: g, b: b, a: a)
+      }
     }
     if let labels = module.forProperty("decorationColorLabels")?.forProperty(code)?.toArray() as? [String] {
       board.configureDecorationColor(labels)

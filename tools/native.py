@@ -25,7 +25,7 @@ def package(work, out, test):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",
                     "--outfile=" + str(assets / "locale.js")], check=True, cwd=module.parent / "web",
-                   input=b'export * from "./locale.mjs"; export { parseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
+                   input=b'export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs"; export { parseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
     web.palette_notices(assets)
     if test:
         # Mutate the fixture through the test engine only. A subsequent
@@ -1394,6 +1394,7 @@ def verify_case_inspector(product, work):
     assert "native decoration draft pixels passed" in result, result
     assert "native transparent swatch passed" in result, result
     assert "native decoration channel drags passed" in result, result
+    assert "native decoration formats passed" in result, result
     assert "native single line alpha passed" in result, result
 
     target = work / "p3-swatch"
