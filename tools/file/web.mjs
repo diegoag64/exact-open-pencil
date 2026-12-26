@@ -16145,7 +16145,7 @@ async function labelRangeLink(browser, engine) {
   }, { persistent: true });
 }
 
-async function labelRangeLinkClick(browser, engine, other) {
+async function labelRangeLinkClick(browser, engine, other, savePending) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const { x, y } = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
@@ -16157,7 +16157,43 @@ async function labelRangeLinkClick(browser, engine, other) {
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "ControlOrMeta+k"])
       await tab.keyboard.press(key);
     await tab.locator('[data-property="text-link"]:focus').fill("click.invalid");
-    await canvas.click({ position: other ? { x: x + 1, y: y + 90 } : { x: x + 260, y } });
+    const position = other ? { x: x + 1, y: y + 90 } : { x: x + 260, y };
+    if (savePending) {
+      await tab.evaluate(() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+          if (message.intent?.toggle !== "link") return post.call(this, message, ...args);
+          Worker.prototype.postMessage = post;
+          window.releaseLink = () => post.call(this, message, ...args);
+        };
+      });
+      await canvas.click({ position });
+      await tab.waitForFunction(() => !!window.releaseLink);
+      await tab.keyboard.type("G");
+      if (savePending === "toolbar") await tab.getByTestId("save").click();
+      else await tab.keyboard.press("ControlOrMeta+s");
+      await tab.evaluate(() => window.releaseLink());
+      await tab.locator('[data-saved][data-dirty="false"][aria-busy="false"]').waitFor();
+      const readLabels = worker => worker.evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [first, second] = graph.getChildren(graph.getPages()[0].id).slice(1);
+        return [first.styleRuns.find(r => r.style.hyperlink)?.style.hyperlink.value, second.text];
+      });
+      const expected = ["https://click.invalid", "G1️⃣ Step"];
+      assert.deepEqual(await readLabels(tab.workers()[0]), expected);
+      const downloading = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const path = capture + "/" + engine + "-link-switch-save.fig";
+      await (await downloading).saveAs(path);
+      const reopening = tab.waitForEvent("filechooser");
+      await tab.getByTestId("open").click();
+      await (await reopening).setFiles(path);
+      await tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await readLabels(tab.workers().at(-1)), expected);
+      console.log(engine, "Save includes the link and pending destination typing");
+      return;
+    }
+    await canvas.click({ position });
     const before = other ? "1️⃣ Step" : "AB test";
     const caret = other ? 0 : before.length;
     await input.waitFor();
@@ -16187,7 +16223,7 @@ async function labelRangeLinkClick(browser, engine, other) {
     await idle(4);
     assert.deepEqual(await content(), ["AB test", "1️⃣ Step", []]);
     console.log(engine, "range link click places caret in", other ? "another label" : "the same label", "with separate Undo");
-  });
+  }, { persistent: !!savePending });
 }
 
 async function labelLinkField(browser, engine) {
@@ -23876,6 +23912,7 @@ async function paintOverlap(browser, engine) {
   await labelRangeLink(browser, engine);
   await labelNodeLink(browser, engine);
   for (const other of [false, true]) await labelRangeLinkClick(browser, engine, other);
+  for (const save of ["shortcut", "toolbar"]) await labelRangeLinkClick(browser, engine, true, save);
   for (const op of ["draftMove", "draftPoint"])
     for (const command of ["Save", "New Tab"]) await labelNodeLink(browser, engine, op, command);
   await labelFormatKeys(browser, engine);

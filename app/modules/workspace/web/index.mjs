@@ -3506,20 +3506,22 @@ class Workspace {
         return;
       }
     }
+    const destination = this.switchingLabel;
+    if (destination?.edits.length && !destination.attached && (name === "saveCopy" || name === "focusPane")) {
+      if (name === "saveCopy") {
+        destination.tab = this.active;
+        destination.command ??= [name, args];
+      } else {
+        destination.pane ??= args;
+        this.selectingText = null;
+      }
+      return;
+    }
     if ((name === "saveCopy" || name === "openSelected") && this.textSelection?.formats) {
       this.afterEdit ??= [name, args];
       return;
     }
-    const destination = this.switchingLabel;
-    if (name === "focusPane" && destination?.edits.length && !destination.attached) {
-      destination.pane ??= args;
-      this.selectingText = null;
-      return;
-    }
-    // A Save can arrive while the outgoing replacement still owns the
-    // worker. Replay it after typing at the destination, as for a click.
-    const point = this.textSelection?.point ?? (name === "saveCopy" && this.switchingLabel?.canvas === this.selectingText
-      ? this.switchingLabel : null);
+    const point = this.textSelection?.point;
     if ((point?.check || point?.edits.length) && name !== "choose") {
       point.tab = this.active;
       point.command ??= [name, args];
