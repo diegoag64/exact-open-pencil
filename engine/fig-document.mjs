@@ -519,7 +519,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       independentStrokeWeights: n.independentStrokeWeights, strokeWeight: n.strokeWeight,
       borderTopWeight: n.borderTopWeight, borderRightWeight: n.borderRightWeight,
       borderBottomWeight: n.borderBottomWeight, borderLeftWeight: n.borderLeftWeight,
-      fills: n.fills.some(paintShows) ? [visible] : [],
+      // A sticky still owns the box around its text without a background.
+      fills: n.type === "STICKY" || n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
     // A generated note has a rectangular surface. Give the hit tester

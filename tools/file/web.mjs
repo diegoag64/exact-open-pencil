@@ -19978,6 +19978,7 @@ async function paintOverlap(browser, engine) {
   const noteBlue = [[168, 218, 255, 255], [168, 218, 255, 255]];
   await moveSticky(browser, engine, "plain-sticky", noteBlue);
   await moveSticky(browser, engine, "hidden-sticky", [[255, 0, 0, 255], [255, 0, 0, 255]]);
+  await moveSticky(browser, engine, "unfilled-sticky", [[0, 0, 0, 0], [0, 0, 0, 0]]);
   await moveSticky(browser, engine, "tall-sticky", noteBlue, [150, 400]);
   await moveSticky(browser, engine, "rotated-sticky", noteBlue, [265, 120]);
   await moveSticky(browser, engine, "standin-sticky", [[0, 255, 0, 255], [0, 0, 255, 255]]);
