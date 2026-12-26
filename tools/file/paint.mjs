@@ -1444,8 +1444,8 @@ async function caretPoints(graph, page, labels, name, positions) {
     fontFamily: "Inter", fontSize: 20, textAutoResize: "NONE", width: 100, height: 80,
     textPathData: { network, normalizedSize: { x: 100, y: 80 }, tValue: 0, forward: true },
     derivedTextGlyphs: [
-      { commandsBlob, x: 10, y: 20, fontSize: 20, firstCharacter: 0, advance: 0.5, rotation: 0 },
-      { commandsBlob, x: 60, y: 50, fontSize: 20, firstCharacter: 1, advance: 0.5, rotation: -Math.PI / 2 },
+      { commandsBlob, x: 10, y: 20, fontSize: 20, firstCharacter: 0, advance: 10, rotation: 0 },
+      { commandsBlob, x: 60, y: 50, fontSize: 20, firstCharacter: 1, advance: 10, rotation: -Math.PI / 2 },
     ], fills: [ink(0, 0, 0)] });
   // The FIG writer preserves the original path payload independently
   // of the measured glyph positions.

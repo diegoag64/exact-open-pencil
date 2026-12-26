@@ -14907,6 +14907,45 @@ async function pathLabel(browser, engine) {
       return blue(30, 20) && blue(60, 60) && blue(50, 40) && blue(0, 17) && !blue(0, 20) && !blue(40, 60) && !blue(35, 35);
     }, [await canvas.elementHandle(), mirrored]);
     console.log(engine, mirrored, "path selection curve, center and start");
+    await canvas.press("Enter");
+    const input = tab.locator("textarea.label-input:focus");
+    if (mirrored) {
+      assert.equal(await input.count(), 0);
+      return;
+    }
+    await input.waitFor({ timeout: 4000 });
+    const cHandle = await canvas.elementHandle();
+    const selectedGlyph = () => tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const { a, e, f } = ctx.getTransform();
+      const [r, , b] = ctx.getImageData(e + a * 70, f + a * 52, 1, 1).data;
+      return b - r > 30;
+    }, cHandle, { timeout: 4000 });
+    await selectedGlyph();
+    await tab.keyboard.type("ABC");
+    await tab.keyboard.press("Escape");
+    await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+    await canvas.press("Enter");
+    await input.waitFor({ timeout: 4000 });
+    await tab.keyboard.press("ArrowRight");
+    assert.equal(await input.inputValue(), "ABC");
+    await tab.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await tab.getByTestId("undo").click();
+    await tab.locator('[data-revision="2"][data-dirty="false"][aria-busy="false"]').waitFor();
+    await canvas.dblclick({ position });
+    await input.waitFor({ timeout: 4000 });
+    await selectedGlyph();
+    await canvas.click({ position: { x: position.x + 58, y: position.y + 42 } });
+    await tab.waitForFunction(el => el.selectionStart === 1 && el.selectionEnd === 1, await input.elementHandle());
+    assert.equal(await input.inputValue(), "II");
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const { a, e, f } = ctx.getTransform();
+      const [r, , b] = ctx.getImageData(e + a * 73, f + a * 50, 1, 1).data;
+      return b - r > 90;
+    }, cHandle);
+    console.log(engine, "path text selection, replacement and undo");
   });
 }
 

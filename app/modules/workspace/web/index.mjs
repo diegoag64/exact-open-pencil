@@ -831,7 +831,7 @@ class Workspace {
     this.motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
     this.updateMotion = () => {
       html.dataset.motion = this.motionOff || this.motionQuery.matches ? "off" : "full";
-      if (this.textSelection?.caret) {
+      if (this.textSelection?.caret || this.textSelection?.pathCaret) {
         this.resetCaretBlink(this.textSelection);
         this.paint();
       }
@@ -2237,7 +2237,7 @@ class Workspace {
   resetCaretBlink(selection) {
     clearInterval(selection.blink);
     selection.caretHidden = false;
-    if (!selection.caret || this.motionOff || this.motionQuery.matches) return;
+    if ((!selection.caret && !selection.pathCaret) || this.motionOff || this.motionQuery.matches) return;
     // Match Vue createCaretBlink. Repaint the overlay without requesting
     // another paragraph measurement or replacing the draft bitmap.
     selection.blink = setInterval(() => {
@@ -2269,7 +2269,7 @@ class Workspace {
       delete selection.caseStyle;
       this.inspectTypography();
       selection.raster?.bitmap.close();
-      Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects });
+      Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects, pathCaret: null, pathQuads: result.pathQuads });
       this.resetCaretBlink(selection);
       this.paint();
     };
@@ -2430,7 +2430,7 @@ class Workspace {
         : { KeyB: "bold", KeyI: "italic", KeyU: "underline" })[e.code];
       if (toggle) {
         e.preventDefault();
-        if (!e.repeat) this.formatLabel(selection, toggle);
+        if (!e.repeat && !selection.pathQuads) this.formatLabel(selection, toggle);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyZ" && undoQueued(selection.point, e.shiftKey)) {
@@ -2756,7 +2756,8 @@ class Workspace {
             continue;
           }
           selection.raster?.bitmap.close();
-          Object.assign(selection, { raster, ready: true, box: result.box, caret: result.caret, rects: result.rects });
+          Object.assign(selection, { raster, ready: true, box: result.box, caret: result.caret, rects: result.rects,
+            pathCaret: result.pathCaret, pathQuads: result.pathQuads });
           selection.caseStyle = result.caseStyle;
           if (!selection.formats) delete selection.pendingPaint;
           this.inspectTypography();
@@ -2825,7 +2826,7 @@ class Workspace {
     }
   }
   canFormatLabel(label) {
-    return (!this.busy || this.retainingLabel) && !label.input.hasAttribute("aria-invalid") &&
+    return !label.pathQuads && (!this.busy || this.retainingLabel) && !label.input.hasAttribute("aria-invalid") &&
       (label.changed || !label.text.includes("\r"));
   }
   formatLabel(label, toggle, checkAt, input) {
@@ -3986,9 +3987,9 @@ class Workspace {
       } catch (error) {
         // A decode failure follows a committed edit. Only restore the
         // draft if the worker refused it before the projection changed.
-        if (draft && !this.closed && this.state === before && this.state.textTarget === draft.id)
+        if (draft && !this.closed && this.state === before && this.labelTarget() === draft.id)
           this.startLabelInput(draft.canvas, draft.id, { text: draft.text, axes: draft.axes, rects: [],
-            direction: draft.direction, plain: draft.plain, rich: draft.rich, startedFromText: draft.startedFromText }, intent.text);
+            direction: draft.direction, pathQuads: draft.pathQuads, plain: draft.plain, rich: draft.rich, startedFromText: draft.startedFromText }, intent.text);
         throw error;
       } finally {
         if (clearingGuide) this.clearingGuide = null;
@@ -4282,6 +4283,12 @@ class Workspace {
     if (!this.navigating) this.showRevision();
     this.inspect();
     this.paint();
+  }
+  // Path lettering has a separate input target without a typography inspector.
+  labelTarget() {
+    if (this.state?.textTarget) return this.state.textTarget;
+    const row = this.selected();
+    return row?.pathInput ? row.id : undefined;
   }
   selected() {
     if (this.state?.selection.length !== 1) return;
@@ -4970,7 +4977,22 @@ class Workspace {
       ctx.fillStyle = selectionColor;
       const caret = range.caret;
       if (caret && !this.textSelection.caretHidden) ctx.fillRect(caret.x, caret.y0, 1.5 / displayScale, caret.y1 - caret.y0);
+      if (range.pathCaret && !this.textSelection.caretHidden) {
+        const { from, to } = range.pathCaret;
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.strokeStyle = selectionColor;
+        ctx.lineWidth = 1.5 / displayScale;
+        ctx.stroke();
+      }
       ctx.globalAlpha = 0.3;
+      for (const quad of range.pathQuads ?? []) {
+        ctx.beginPath();
+        ctx.moveTo(quad[0].x, quad[0].y);
+        for (const p of quad.slice(1)) ctx.lineTo(p.x, p.y);
+        ctx.fill();
+      }
       for (const r of range.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
     }
@@ -5682,16 +5704,16 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
     };
-    const selectLabel = (id = this.state.textTarget, point) => {
+    const selectLabel = (id = this.labelTarget(), point) => {
       return this.run(async () => {
         this.selectingText = c;
         try {
           if (point) await this.applyOnce({ kind: "select", ids: [id] });
-          if (this.closed || this.selectingText !== c || this.state.textTarget !== id) return;
+          if (this.closed || this.selectingText !== c || this.labelTarget() !== id) return;
           const { revision, visit } = this.state;
           const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
           if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
-              this.state.textTarget !== id) return;
+              this.labelTarget() !== id) return;
           this.startLabelInput(c, id, result);
           if (point && !result.text.includes("\r")) {
             beginLabelRange(this.textSelection);
@@ -5748,7 +5770,7 @@ class Workspace {
         this.selectingText = null;
       }
       if (!this.closed && !this.busy && this.host.shadowRoot.activeElement === c &&
-          index === (this.state?.activePane ?? 0) && this.state?.textTarget === hit.id) selectLabel();
+          index === (this.state?.activePane ?? 0) && this.labelTarget() === hit.id) selectLabel();
     };
     let nestedPress, wholeLabelPress;
     c.onmousedown = e => {
@@ -5860,7 +5882,7 @@ class Workspace {
       // selection while either the layer or text request is outstanding.
       const destination = this.switchingLabel?.canvas === c ? this.switchingLabel : null;
       if (!e.button && this.selectingText === c &&
-          this.canvasHit(index, e, false, true, !!destination)?.id === (destination?.id ?? choosingLayer?.id ?? this.state.textTarget)) {
+          this.canvasHit(index, e, false, true, !!destination)?.id === (destination?.id ?? choosingLayer?.id ?? this.labelTarget())) {
         if (destination) {
           const click = { x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale };
           if (destination.edits.length) {
@@ -6395,7 +6417,7 @@ class Workspace {
       if (!mod && e.key === "Tab" && this.steppingCanvas === c) return e.preventDefault();
       if (!mod && !this.hand && !this.zoomKey && !this.drag && !this.busy &&
           index === (this.state.activePane ?? 0) && this.state.selection.length) {
-        if (e.key === "Enter" && !e.shiftKey && !e.repeat && this.state.textTarget) {
+        if (e.key === "Enter" && !e.shiftKey && !e.repeat && this.labelTarget()) {
           e.preventDefault();
           return selectLabel();
         }

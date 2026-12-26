@@ -1213,6 +1213,7 @@ function pickRows(rows, ids) {
         return { x, y };
       };
       const points = Array.from({ length: steps + 1 }, (_, i) => at(sampled.length * i / steps));
+      if (replaceablePath(node, node.parentId) && graph.getNode(node.parentId)?.type === "CANVAS") row.pathInput = true;
       row.letterPath = { box, points, closed: !!sampled.closed, start: at(textPathStartArc(data, sampled)) };
     }
   }
