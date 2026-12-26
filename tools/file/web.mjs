@@ -18237,9 +18237,19 @@ async function labelPaintAlpha(browser, engine) {
     await input.waitFor();
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
     await trigger.click();
+    await tab.evaluate(() => {
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...rest) {
+        if (message.intent?.toggle !== "decorationColor") return send.call(this, message, ...rest);
+        Worker.prototype.postMessage = send;
+        window.releaseAlpha = () => send.call(this, message, ...rest);
+      };
+    });
     await slider.click();
-    await ready(5);
+    await tab.waitForFunction(() => !!window.releaseAlpha);
     await slider.press("ArrowRight");
+    assert.equal(await slider.inputValue(), "50.1");
+    await tab.evaluate(() => window.releaseAlpha());
     await ready(6);
     assert.equal(await slider.inputValue(), "50.1");
     await slider.press("Escape");
@@ -18294,21 +18304,24 @@ async function labelPaintPicker(browser, engine) {
     await channel("Blue").click();
     await channel("Blue").fill("245");
     await tab.keyboard.press("Shift+ArrowUp");
-    await tab.keyboard.press("Enter");
+    await channel("Alpha").click();
     await ready(5);
+    await channel("Alpha").fill("25");
+    await tab.keyboard.press("Enter");
+    await ready(6);
     await input.waitFor();
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     assert.equal(await channel("Decoration color").inputValue(), "FF00FF");
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
-    await saveDecoration(tab, engine, 5, "picker");
+    await saveDecoration(tab, engine, 6, "picker");
     await tab.getByTestId("undo").click();
-    await ready(6);
+    await ready(7);
     assert.equal(await channel("Decoration color").inputValue(), "FF0000");
     // Dispatch both actions in the same turn, ahead of the worker reply.
     const twice = button => button.evaluate(el => { el.click(); el.click(); });
     await twice(tab.getByRole("button", { name: "Remove decoration color" }));
-    await ready(8);
+    await ready(9);
     assert.equal(await channel("Decoration color").inputValue(), "000000");
     await channel("Decoration color").evaluate(el => {
       for (const code of ["FF0000", "000"]) {
@@ -18317,7 +18330,7 @@ async function labelPaintPicker(browser, engine) {
         el.blur();
       }
     });
-    await ready(10);
+    await ready(11);
     assert.equal(await channel("Decoration color").inputValue(), "000000");
     console.log(engine, "RGB preview, Escape, layer alpha, range channel step, Undo and rapid edits");
   }, { persistent: true });

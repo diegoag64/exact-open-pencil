@@ -2278,6 +2278,7 @@ class Workspace {
           selection.raster?.bitmap.close();
           Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
           selection.caseStyle = result.caseStyle;
+          if (!selection.formats) delete selection.pendingPaint;
           this.inspectTypography();
           if (selection.linking?.loading) {
             const link = selection.linking;
@@ -2369,6 +2370,12 @@ class Workspace {
     splitLabelTyping(label, !!this.formatDestination);
     const action = { toggle, start: checkAt ?? selectionStart, end: checkAt ?? selectionEnd, value, steps: label.rich.steps.slice() };
     if (input !== undefined) action.input = input;
+    // Focus can move to the next picker channel before this range
+    // edit reaches the worker or its refreshed measurement arrives.
+    if (toggle === "decorationColor" && input && input !== "TEXT") {
+      label.pendingPaint = { start: action.start, end: action.end, value, input };
+      this.inspectTypography();
+    }
     if (toggle === "numbers" || toggle === "bullets") label.pendingList = true;
     label.formatTail = label.rich.steps.at(-1);
     if (label.formats) return void label.formats.push(action);
@@ -2512,6 +2519,7 @@ class Workspace {
       if (this.afterEdit?.[0] === "tour") followUp = this.afterEdit;
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
+      if (retained && (failure || !retained.next)) delete retained.pendingPaint;
       this.formatDestination = null;
       this.activeFormat = null;
       this.pendingEdits.length = 0;
@@ -3778,7 +3786,9 @@ class Workspace {
       return last ? last.input : matches(this.activeFormat) ? this.activeFormat.input : undefined;
     };
     const [colorLabel, inherited, add, remove] = decorationColorLabels[this.language];
-    const queuedPaint = pending("decorationColor");
+    const range = label?.pendingPaint;
+    const queuedPaint = range && range.start === label.input.selectionStart && range.end === label.input.selectionEnd &&
+      range.value === label.input.value ? range.input : pending("decorationColor");
     // The worker resolves TEXT from the first shown character. Until
     // then allow a second toggle but don't edit an unknown RGB value.
     const color = this.shownPaint = queuedPaint === undefined ? style.decorationColor : queuedPaint === "TEXT" ? null : queuedPaint;
