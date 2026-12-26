@@ -15038,6 +15038,11 @@ async function pathLabel(browser, engine) {
             const point = turned ? { x: 61, y: along } : { x: along, y: 19 };
             const hit = await ask({ op: "textPoint", id: mixed, ...point });
             const range = await ask({ op: "selectText", id: mixed, point: { ...point, word: false } });
+            const text = (mode === "mixed-rtl" ? "A" : "") + "שׁב";
+            const click = await ask({ op: "draftPoint", id: mixed, text, ...point });
+            const redraw = await ask({ op: "draftText", id: mixed, text, start: click.offset, pathHit: click.pathHit });
+            if (click.offset !== expected || ![redraw.pathCaret.from, redraw.pathCaret.to].every(p => Math.abs(p[axis] - edge) < 0.01))
+              throw Error("Descending draft caret " + JSON.stringify([mode, along, click, redraw.pathCaret]));
             if (hit.offset !== expected || range.offset !== expected || range.anchor !== expected ||
                 ![hit.top, hit.bottom, range.pathCaret.from, range.pathCaret.to].every(p => Math.abs(p[axis] - edge) < 0.01))
               throw Error("Descending path click " + JSON.stringify([mode, along, hit, range]));
@@ -15126,6 +15131,42 @@ async function pathLabel(browser, engine) {
     assert.equal(await labelTransfer(canvas, "cut"), "");
     assert.equal(await labelTransfer(canvas, "copy"), "XYZ");
     console.log(engine, "path text selection, replacement, undo and synthetic paste");
+  });
+  await withPaintFixture(browser, engine, "path-label", async (canvas, tab) => {
+    const position = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + x * a, y: f + y * a };
+    }, [x, y]);
+    await canvas.click({ position: await position(12, 10) });
+    await tab.mouse.move(0, 0);
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const { a, e, f } = ctx.getTransform();
+      const pixels = ctx.getImageData(e + 30 * a - 1, f + 20 * a - 1, 3, 3).data;
+      return pixels.some((v, i) => i % 4 === 2 && v - pixels[i - 2] > 60);
+    }, await canvas.elementHandle());
+    await tab.workers().at(-1).evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [node] = graph.getChildren(graph.getPages()[0].id);
+      graph.updateNode(node.id, { text: "שׁב", derivedTextGlyphs: [10, 20, 2, 2].map((advance, i) => ({
+        ...node.derivedTextGlyphs[0], advance, firstCharacter: i ? 0 : 2, x: [0, 10, 30, 32][i], y: 20,
+      })) });
+    });
+    await canvas.press("Enter");
+    const input = tab.locator("textarea.label-input:focus");
+    await input.waitFor();
+    await canvas.click({ position: await position(26, 10) });
+    await tab.waitForFunction(([c, input]) => {
+      if (input.value !== "שׁב" || input.selectionStart !== 0 || input.selectionEnd !== 0) return false;
+      const ctx = c.getContext("2d");
+      const { a, e, f } = ctx.getTransform();
+      const blue = x => {
+        const pixels = ctx.getImageData(e + a * x - 1, f + a * 10, 3, 1).data;
+        return pixels.some((v, i) => i % 4 === 2 && v - pixels[i - 2] > 90);
+      };
+      return blue(34) && !blue(10);
+    }, [await canvas.elementHandle(), await input.elementHandle()]);
+    console.log(engine, "descending draft caret painted");
   });
 }
 

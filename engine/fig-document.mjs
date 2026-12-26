@@ -1100,7 +1100,12 @@ async function draftLabel(node, request) {
       }
       editor.state.selectionAnchor = start;
       editor.state.cursor = end;
-      const ink = selectionInk(editor, label);
+      // A bidi boundary can have two visible edges for the same offset.
+      // Revalidate the local click against this draft before using its edge.
+      const point = request.pathHit;
+      const hit = label.textPathData && start === end && Number.isFinite(point?.x) && Number.isFinite(point?.y)
+        ? descendingPathHit(label, point) : null;
+      const ink = selectionInk(editor, label, hit?.offset === start ? hit.caret : undefined);
       const offset = start === end ? 0 : start;
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
@@ -1460,6 +1465,7 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
         const path = pointCaret ?? editor.getPathCaret();
         if (!path) throw Error("Invalid text point");
         return { id, offset: editor.caretIndex,
+          ...(pointCaret && op === "draftPoint" ? { pathHit: { x: local.x, y: local.y } } : {}),
           top: geometry.toWorld(label, path.to), bottom: geometry.toWorld(label, path.from) };
       }
       const caret = editor.getCaretRect();

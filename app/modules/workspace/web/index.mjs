@@ -2695,7 +2695,10 @@ class Workspace {
   }
   async previewLabel(selection) {
     const { input, id } = selection;
-    selection.next = { op: "draftText", id, revision: this.state.revision, visit: this.state.visit,
+    const hit = selection.pathHit;
+    if (hit && (selection.point || hit.text !== input.value ||
+        hit.offset !== input.selectionStart || hit.offset !== input.selectionEnd)) delete selection.pathHit;
+    selection.next = { op: "draftText", pathHit: selection.pathHit?.point, id, revision: this.state.revision, visit: this.state.visit,
       text: input.value, changes: labelChanges(selection, input.value), start: input.selectionStart, end: input.selectionEnd };
     if (selection.drawing || (selection.preedit && selection.point)) return;
     selection.drawing = true;
@@ -2740,6 +2743,8 @@ class Workspace {
                 this.previewLabel(selection);
                 continue;
               }
+              if (result.pathHit && anchor === cursor)
+                selection.pathHit = { text: request.text, offset: cursor, point: result.pathHit };
               input.setSelectionRange(Math.min(anchor, cursor), Math.max(anchor, cursor),
                 cursor < anchor ? "backward" : "forward");
             } else if (point.motion && point.edits[0]?.needsMotion) {
