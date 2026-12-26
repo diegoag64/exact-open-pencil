@@ -160,6 +160,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .decorations button {width:32px;height:32px;text-align:center;font-weight:600}
 .decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 .paint-picker {max-height:calc(100vh - 8px);overflow:auto;position:fixed;inset:auto;margin:0;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--surface);box-shadow:0 6px 24px #18244126;font-size:12px}
+.paint-picker [data-test-id="color-eyedropper"] {float:right;display:grid;place-items:center;height:22px;width:26px;padding:0;margin-top:-4px}
+.paint-picker [data-test-id="color-eyedropper"][aria-pressed=true] {background:var(--surface);color:var(--panel)}
+.sample-target {position:fixed;z-index:-1;cursor:crosshair;touch-action:none}
 .paint-picker div {display:flex;gap:4px;margin-top:8px}
 .paint-picker input[type="range"] {appearance:none;display:block;width:100%;height:12px;padding:0;margin:14px 0;touch-action:none;cursor:pointer;border-radius:8px;background:var(--fade,linear-gradient(to right,transparent,var(--paint))),repeating-conic-gradient(#ccc 0 25%,white 0 50%) 0/8px 8px}
 .paint-picker input[data-test-id="color-slider-hue"] {background:linear-gradient(to right,red,#ff0,#0f0,#0ff,blue,#f0f,red)}

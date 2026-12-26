@@ -933,6 +933,8 @@ class Workspace {
           </div>
           <div class="paint-picker" popover="auto" role="dialog" dir="ltr">
             <strong></strong>
+            <button type="button" data-test-id="color-eyedropper" aria-pressed="false"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6l6 6m-4-4 5-5a1.5 1.5 0 0 1 2 2l-5 5m-3-3-6 6-1 5 5-1 6-6"/></svg></button>
+            <span class="sample-target" hidden></span>
             <button type="button" class="paint-area" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><canvas width="64" height="64" aria-hidden="true" hidden></canvas></button>
             <input type="range" min="0" max="360" data-test-id="color-slider-hue">
             <input type="range" min="0" max="100" step="0.1" data-test-id="color-slider-alpha">
@@ -1113,6 +1115,7 @@ class Workspace {
     this.colorToggle = this.colorGroup.querySelector("button:last-child");
     this.paintTrigger = this.colorGroup.querySelector(".paint-trigger");
     this.picker = this.find(".paint-picker");
+    this.eyedropper = this.picker.querySelector('[data-test-id="color-eyedropper"]');
     this.area = this.picker.querySelector(".paint-area");
     [this.hue, this.alpha] = this.picker.querySelectorAll('[type="range"]');
     this.paintTracks = this.picker.querySelector(".paint-tracks");
@@ -1131,7 +1134,7 @@ class Workspace {
     this.skipInk = this.underlineOptions.querySelector("button");
     this.lengthModes = [...this.underlineOptions.querySelectorAll(".underline-length select")];
     this.lengthInputs = [...this.underlineOptions.querySelectorAll(".underline-length input")];
-    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
+    this.typography = [this.caseSelect, ...this.decorationButtons, this.underlineStyle, ...this.lengthInputs, ...this.lengthModes, this.skipInk, this.paintTrigger, this.colorHex, this.colorToggle, this.eyedropper, this.area, this.hue, this.alpha, this.paintFormat, ...this.channels, ...this.modelSliders];
     for (const control of this.typography) {
       control.onpointerdown = event => {
         if (!this.textSelection) return;
@@ -1185,6 +1188,68 @@ class Workspace {
       applyStyle(mode.dataset.property, mode.value === "AUTO" ? null : fixed);
     };
     const picker = this.picker, trigger = this.paintTrigger;
+    const pick = this.eyedropper, target = picker.querySelector(".sample-target");
+    // A press on this transparent part of the popover samples the canvas
+    // without light-dismiss, caret movement or selecting the sampled layer.
+    let sampling;
+    const cancelSample = () => {
+      sampling = null;
+      target.hidden = true;
+      pick.setAttribute("aria-pressed", "false");
+    };
+    picker.onbeforetoggle = event => {
+      if (event.newState === "closed") cancelSample();
+    };
+    // WebKit otherwise blurs the button before its second click.
+    pick.onpointerdown = event => event.preventDefault();
+    pick.onclick = () => {
+      pick.focus({ preventScroll: true });
+      if (sampling) return cancelSample();
+      const pane = this.panes[this.state.activePane ?? 0];
+      if (!this.shownPaint || pane.scale < minZoom) return;
+      const box = pane.canvas.getBoundingClientRect();
+      Object.assign(target.style, { left: box.left + "px", top: box.top + "px",
+        width: box.width + "px", height: box.height + "px" });
+      sampling = { pane, worker: this.worker, state: this.state, label: this.textSelection };
+      target.hidden = false;
+      pick.setAttribute("aria-pressed", "true");
+    };
+    const leavePick = pick.onblur;
+    pick.onblur = event => {
+      cancelSample();
+      leavePick(event);
+    };
+    const keyPick = pick.onkeydown;
+    pick.onkeydown = event => {
+      if (event.key !== "Escape" || (!sampling && !event.repeat)) return keyPick(event);
+      event.preventDefault();
+      event.stopPropagation();
+      cancelSample();
+    };
+    target.onpointerdown = async event => {
+      event.preventDefault();
+      if (event.button || !sampling || sampling.pending) return;
+      const request = sampling;
+      const { pane, worker, state, label } = request;
+      const current = () => sampling === request && worker === this.worker && state === this.state &&
+        label === this.textSelection && !this.closed && !pick.disabled && picker.matches(":popover-open");
+      if (!current()) return cancelSample();
+      const rect = pane.canvas.getBoundingClientRect();
+      const x = event.clientX - rect.left, y = event.clientY - rect.top;
+      if (x < 0 || x >= rect.width || y < 0 || y >= rect.height) return cancelSample();
+      request.pending = true;
+      try {
+        const { color } = await this.ask(worker, { op: "sampleColor", page: state.page,
+          revision: state.revision, visit: state.visit, scale: pane.scale,
+          x: (x - pane.left) / pane.scale, y: (y - pane.top) / pane.scale });
+        if (color && current() && this.shownPaint)
+          applyStyle("decorationColor", { ...color, a: this.shownPaint.a }, pick);
+      } catch {
+        // The document may have advanced before the sample reached the worker.
+      } finally {
+        if (sampling === request) cancelSample();
+      }
+    };
     trigger.onclick = () => {
       if (picker.matches(":popover-open")) return picker.hidePopover();
       if (!this.shownPaint) return;
@@ -4033,6 +4098,8 @@ class Workspace {
       this.alpha.value = color.a * 100;
       this.syncPickerProfile(color);
     }
+    this.eyedropper.title = names[10];
+    this.eyedropper.setAttribute("aria-label", names[10]);
     this.picker.firstElementChild.textContent = edit;
     this.picker.setAttribute("aria-label", edit);
     this.paintTrigger.setAttribute("aria-label", edit);

@@ -1471,6 +1471,9 @@ for (const [hangingList, covered] of [[false, false], [true, false], [false, tru
   await Bun.write(path + "-runs.fig", (await figFormat.writeDocument(graph)).data);
   graph.documentColorSpace = "display-p3";
   await Bun.write(path + "-runs-p3.fig", (await figFormat.writeDocument(graph)).data);
+  // Distinguish document-space sampling from the sRGB canvas preview.
+  graph.updateNode(graph.getChildren(page)[0].id, { fills: [ink(128 / 255, 64 / 255, 64 / 255)] });
+  await Bun.write(path + "-sample-p3.fig", (await figFormat.writeDocument(graph)).data);
   const { saturationBrightnessPixels, sliderTrackBackground } = await import("./src/components/color-picker-panel/backgrounds.ts");
   const spaces = { stored: "display-p3", shown: "srgb" };
   await Bun.write(path + "-picker-p3.rgba", saturationBrightnessPixels(180, spaces));

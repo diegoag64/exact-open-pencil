@@ -465,18 +465,18 @@ export const underlineLabels = {
 };
 
 export const pickerLabels = {
-  "en": ["Edit color", "Red", "Green", "Blue", "Alpha", "Hue", "Saturation", "Brightness", "Lightness", "H hue · S saturation · L lightness", "H hue · S saturation · B brightness"],
-  "ar": ["تعديل اللون", "أحمر", "أخضر", "أزرق", "ألفا", "تدرّج اللون", "التشبّع", "السطوع", "الإضاءة", "H تدرّج اللون · S التشبّع · L الإضاءة", "H تدرّج اللون · S التشبّع · B السطوع"],
-  "de": ["Farbe bearbeiten", "Rot", "Grün", "Blau", "Alpha", "Farbton", "Sättigung", "Helligkeit", "Helligkeit", "H Farbton · S Sättigung · L Helligkeit", "H Farbton · S Sättigung · B Helligkeit"],
-  "es": ["Editar color", "Rojo", "Verde", "Azul", "Alfa", "Tono", "Saturación", "Brillo", "Luminosidad", "H tono · S saturación · L luminosidad", "H tono · S saturación · B brillo"],
-  "fr": ["Modifier la couleur", "Rouge", "Vert", "Bleu", "Alpha", "Teinte", "Saturation", "Luminosité", "Clarté", "H teinte · S saturation · L luminosité", "H teinte · S saturation · B luminosité"],
-  "it": ["Modifica colore", "Rosso", "Verde", "Blu", "Alfa", "Tonalità", "Saturazione", "Luminosità", "Chiarezza", "H tonalità · S saturazione · L luminosità", "H tonalità · S saturazione · B luminosità"],
-  "ja": ["色を編集", "赤", "緑", "青", "アルファ", "色相", "彩度", "明度", "明度", "H 色相 · S 彩度 · L 輝度", "H 色相 · S 彩度 · B 明度"],
-  "ko": ["색상 편집", "빨강", "초록", "파랑", "알파", "색조", "채도", "밝기", "명도", "H 색조 · S 채도 · L 명도", "H 색조 · S 채도 · B 밝기"],
-  "pl": ["Edytuj kolor", "Czerwony", "Zielony", "Niebieski", "Alfa", "Odcień", "Nasycenie", "Jasność", "Jasność", "H odcień · S nasycenie · L jasność", "H odcień · S nasycenie · B jasność"],
-  "pt-BR": ["Editar cor", "Vermelho", "Verde", "Azul", "Alfa", "Matiz", "Saturação", "Brilho", "Luminosidade", "H matiz · S saturação · L luminosidade", "H matiz · S saturação · B brilho"],
-  "ru": ["Изменить цвет", "Красный", "Зелёный", "Синий", "Альфа", "Тон", "Насыщенность", "Яркость", "Светлота", "H тон · S насыщенность · L светлота", "H тон · S насыщенность · B яркость"],
-  "zh-CN": ["编辑颜色", "红色", "绿色", "蓝色", "透明度", "色相", "饱和度", "亮度", "明度", "H 色相 · S 饱和度 · L 亮度", "H 色相 · S 饱和度 · B 明度"],
+  "en": ["Edit color", "Red", "Green", "Blue", "Alpha", "Hue", "Saturation", "Brightness", "Lightness", "H hue · S saturation · L lightness", "H hue · S saturation · B brightness", "Pick a color from the canvas"],
+  "ar": ["تعديل اللون", "أحمر", "أخضر", "أزرق", "ألفا", "تدرّج اللون", "التشبّع", "السطوع", "الإضاءة", "H تدرّج اللون · S التشبّع · L الإضاءة", "H تدرّج اللون · S التشبّع · B السطوع", "اختيار لون من لوحة الرسم"],
+  "de": ["Farbe bearbeiten", "Rot", "Grün", "Blau", "Alpha", "Farbton", "Sättigung", "Helligkeit", "Helligkeit", "H Farbton · S Sättigung · L Helligkeit", "H Farbton · S Sättigung · B Helligkeit", "Farbe von der Arbeitsfläche aufnehmen"],
+  "es": ["Editar color", "Rojo", "Verde", "Azul", "Alfa", "Tono", "Saturación", "Brillo", "Luminosidad", "H tono · S saturación · L luminosidad", "H tono · S saturación · B brillo", "Tomar un color del lienzo"],
+  "fr": ["Modifier la couleur", "Rouge", "Vert", "Bleu", "Alpha", "Teinte", "Saturation", "Luminosité", "Clarté", "H teinte · S saturation · L luminosité", "H teinte · S saturation · B luminosité", "Prélever une couleur sur le canevas"],
+  "it": ["Modifica colore", "Rosso", "Verde", "Blu", "Alfa", "Tonalità", "Saturazione", "Luminosità", "Chiarezza", "H tonalità · S saturazione · L luminosità", "H tonalità · S saturazione · B luminosità", "Preleva un colore dalla tela"],
+  "ja": ["色を編集", "赤", "緑", "青", "アルファ", "色相", "彩度", "明度", "明度", "H 色相 · S 彩度 · L 輝度", "H 色相 · S 彩度 · B 明度", "キャンバスから色を取得"],
+  "ko": ["색상 편집", "빨강", "초록", "파랑", "알파", "색조", "채도", "밝기", "명도", "H 색조 · S 채도 · L 명도", "H 색조 · S 채도 · B 밝기", "캔버스에서 색상 추출"],
+  "pl": ["Edytuj kolor", "Czerwony", "Zielony", "Niebieski", "Alfa", "Odcień", "Nasycenie", "Jasność", "Jasność", "H odcień · S nasycenie · L jasność", "H odcień · S nasycenie · B jasność", "Pobierz kolor z kanwy"],
+  "pt-BR": ["Editar cor", "Vermelho", "Verde", "Azul", "Alfa", "Matiz", "Saturação", "Brilho", "Luminosidade", "H matiz · S saturação · L luminosidade", "H matiz · S saturação · B brilho", "Capturar uma cor da tela"],
+  "ru": ["Изменить цвет", "Красный", "Зелёный", "Синий", "Альфа", "Тон", "Насыщенность", "Яркость", "Светлота", "H тон · S насыщенность · L светлота", "H тон · S насыщенность · B яркость", "Взять цвет с холста"],
+  "zh-CN": ["编辑颜色", "红色", "绿色", "蓝色", "透明度", "色相", "饱和度", "亮度", "明度", "H 色相 · S 饱和度 · L 亮度", "H 色相 · S 饱和度 · B 明度", "从画布拾取颜色"],
 };
 
 export const decorationColorLabels = {

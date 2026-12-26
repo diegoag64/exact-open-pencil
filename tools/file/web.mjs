@@ -18352,6 +18352,72 @@ async function labelPaintTracks(browser, engine) {
   });
 }
 
+async function labelPaintSample(browser, engine) {
+  for (const fixture of ["runs", "sample-p3"]) await withPaintFixture(browser, engine, fixture, async (canvas, tab) => {
+    const wide = fixture === "sample-p3";
+    if (wide) await tab.getByTestId("wide-gamut").getByRole("button").click();
+    const expected = wide ? "804040" : "FFFFFF";
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const trigger = tab.getByRole("button", { name: "Edit color", exact: true });
+    const pick = tab.getByRole("button", { name: "Pick a color from the canvas" });
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    const alpha = tab.getByRole("textbox", { name: "Alpha", exact: true });
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await trigger.click();
+    await alpha.fill("50");
+    await alpha.press("Enter");
+    await ready(3);
+    await trigger.click();
+    await pick.click();
+    assert.equal(await pick.getAttribute("aria-pressed"), "true");
+    await tab.keyboard.press("Escape");
+    assert.equal(await pick.getAttribute("aria-pressed"), "false");
+    await pick.click();
+    await pick.click();
+    assert.equal(await pick.getAttribute("aria-pressed"), "false");
+    const sample = async () => {
+      await pick.click();
+      const box = await canvas.boundingBox();
+      await tab.mouse.click(box.x + position.x + 40, box.y + position.y + 60);
+    };
+    await sample();
+    await ready(4);
+    assert.equal(await pick.getAttribute("aria-pressed"), "false");
+    assert.equal(await hex.inputValue(), expected);
+    assert.equal(await alpha.inputValue(), "50");
+    await pick.press("Escape");
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    assert.equal(await hex.inputValue(), "000000");
+    await canvas.dblclick({ position });
+    const input = tab.locator("textarea.label-input");
+    await input.waitFor();
+    for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
+    await trigger.click();
+    await sample();
+    await ready(6);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
+    assert.equal(await hex.inputValue(), expected);
+    assert.equal(await alpha.inputValue(), "50");
+    const paints = await tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph(), n = graph.getChildren(graph.getPages()[0].id)[1];
+      const paint = n.styleRuns.find(run => run.start === 1).style.textDecorationFills[0];
+      return [n.textDecorationFills[0].color.r, Math.round(paint.color.r * 255), paint.opacity];
+    });
+    assert.deepEqual(paints, [0, wide ? 128 : 255, 0.5]);
+    await tab.screenshot({ path: capture + "/" + engine + "-" + fixture + "-sample.png" });
+    console.log(engine, fixture, "document sample, toggle, Escape, opacity, Undo and selected range");
+  });
+}
+
 async function labelChannelScrub(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -21500,6 +21566,7 @@ async function paintOverlap(browser, engine) {
   await paintEmoji(browser, engine);
   await labelUnderline(browser, engine);
   await labelSkipInk(browser, engine);
+  await labelPaintSample(browser, engine);
   await labelChannelScrub(browser, engine);
   await labelPaintTracks(browser, engine);
   await labelPaintFormats(browser, engine);
