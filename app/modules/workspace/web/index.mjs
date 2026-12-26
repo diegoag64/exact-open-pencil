@@ -506,7 +506,11 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
         else drawRaster(ctx, row, bitmap, u, v);
       }
     }
-    if (selection.includes(row.id)) outlines.push({ x, y, row });
+    if (selection.includes(row.id)) {
+      const box = draft?.ready && draft.id === row.id && draft.box;
+      const resized = box && (box.width !== row.width || box.height !== row.height);
+      outlines.push({ x, y, row: resized ? { ...row, ...box, sizeAnchor: null, bounds: null } : row });
+    }
     if (selection.length && (row.parts || row.contents || row.picked)) {
       for (const child of layerRows(row).slice(1)) {
         if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
@@ -2509,7 +2513,8 @@ class Workspace {
     const row = this.selected();
     const x = (event.offsetX - pane.left) / pane.scale, y = (event.offsetY - pane.top) / pane.scale;
     const local = new DOMMatrix(selection.axes).inverse().transformPoint({ x: x - row.x, y: y - row.y });
-    if (!(local.x >= 0 && local.x <= row.width && local.y >= 0 && local.y <= row.height)) return false;
+    const box = selection.ready && selection.box || row;
+    if (!(local.x >= 0 && local.x <= box.width && local.y >= 0 && local.y <= box.height)) return false;
     event.preventDefault();
     const { input } = selection;
     input.focus({ preventScroll: true });
@@ -2651,7 +2656,7 @@ class Workspace {
           continue;
         }
         draft.raster?.bitmap.close();
-        Object.assign(draft, { ready: true, raster });
+        Object.assign(draft, { ready: true, raster, box: result.box });
         this.paint();
       }
     } catch (error) {
@@ -2725,7 +2730,7 @@ class Workspace {
             continue;
           }
           selection.raster?.bitmap.close();
-          Object.assign(selection, { raster, ready: true, caret: result.caret, rects: result.rects });
+          Object.assign(selection, { raster, ready: true, box: result.box, caret: result.caret, rects: result.rects });
           selection.caseStyle = result.caseStyle;
           if (!selection.formats) delete selection.pendingPaint;
           this.inspectTypography();

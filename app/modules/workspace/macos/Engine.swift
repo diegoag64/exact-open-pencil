@@ -520,6 +520,7 @@ struct Checklist: Decodable {
 }
 
 struct LabelPreview {
+  let size: CGSize
   let id: String
   let selection: LabelSelection
   let image: Raster?
@@ -930,6 +931,8 @@ private final class Assets: NSObject, WKURLSchemeHandler {
   func preview(_ replacement: String, in base: LabelSelection, selected: NSRange,
                state: Snapshot, textSession: String) async throws -> LabelPreview {
     struct Draft: Decodable {
+      struct Box: Decodable { let width, height: CGFloat }
+      let box: Box
       let caret: LabelSelection.Caret?
       let rects: [LabelSelection.Highlight]
       let images: [Raster]
@@ -946,7 +949,8 @@ private final class Assets: NSObject, WKURLSchemeHandler {
       "visit": state.visit, "textSession": textSession, "text": text, "changes": [change], "start": start, "end": end])
     let selection = LabelSelection(caseStyle: nil, textLink: nil, caret: draft.caret, offset: end, anchor: start,
       text: text, axes: base.axes, rects: draft.rects)
-    return LabelPreview(id: id, selection: selection, image: draft.images.first)
+    return LabelPreview(size: CGSize(width: draft.box.width, height: draft.box.height),
+                        id: id, selection: selection, image: draft.images.first)
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

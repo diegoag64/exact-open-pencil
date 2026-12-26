@@ -246,6 +246,11 @@ function pageLeaf(node) {
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly && !node.textPathData);
 }
 
+function supportedBox(n) {
+  return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
+    (container(n) && fitsRaster(n.width, n.height)));
+}
+
 function supported(page) {
   const layers = page && graph.getChildren(page.id);
   return !(
@@ -254,9 +259,7 @@ function supported(page) {
       (n, i) =>
         (!pageLeaf(n) && (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
           (n.rotation && !(i === 0 && transformedSection(n))))) ||
-        !(n.width > 0 && n.height > 0) ||
-        ((n.width > 4096 || n.height > 4096) &&
-          (!container(n) || !fitsRaster(n.width, n.height))),
+        !supportedBox(n),
     )
   );
 }
@@ -911,15 +914,19 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   await prepareGraphFonts(preview, [id], { treatUnknownCoverageAsMissing: true });
   await renderer.prepareForExport(preview, label.parentId, [id]);
   // Compute the box after loading fonts, before measuring ink and carets.
-  if (label.textAutoResize === "HEIGHT" && (changed || patch)) {
+  const resize = () => {
+    if (label.textAutoResize !== "HEIGHT" || !(changed || patch)) return true;
     const size = withTextMeasurer((node, width) => renderer.measureTextNode(node, width),
       () => textAutoResizeChanges(preview, label, { ...changed, ...patch }));
     preview.updateNode(id, size);
-  }
+    return supportedBox(label);
+  };
+  if (!resize()) return null;
   // The first measurement can demand a fallback. A missing measurement
   // would make exportBounds silently use the fixed box instead of the ink.
   if (measureInk(renderer, label) === undefined) {
     await renderer.prepareForExport(preview, label.parentId, [id]);
+    if (!resize()) return null;
     if (measureInk(renderer, label) === undefined) throw Error("Text ink unavailable");
   }
   // The editor measures overflowing lines even on fixed boxes. Core uses
@@ -1068,11 +1075,12 @@ async function draftLabel(node, request) {
       const offset = start === end ? 0 : start;
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
-      if (!bounds) return { caret, rects, textLink, caseStyle, images: [] };
+      const box = { width: label.width, height: label.height };
+      if (!bounds) return { box, caret, rects, textLink, caseStyle, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
         () => renderLabel(kit, renderer, [id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
-      return { caret, rects, textLink, caseStyle, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+      return { box, caret, rects, textLink, caseStyle, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
     } finally {
       editor.stop();
     }

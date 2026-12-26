@@ -2478,6 +2478,29 @@ extension Board {
           print("native axis switch committed")
           return
         }
+        if trial == "grow-label" {
+          guard let window, let row = state?.rows.first else { throw Failure("Growing label") }
+          apply(["kind": "select", "ids": [row.id]])
+          try await settle()
+          guard window.makeFirstResponder(self) else { throw Failure("Grow focus") }
+          openLabel(row.id, in: state?.activePane ?? 0)
+          try await settle()
+          setMarkedText("One\nTwo\nThree", selectedRange: NSRange(location: 13, length: 0),
+                        replacementRange: NSRange(location: NSNotFound, length: 0))
+          try await settle()
+          guard markedPreview?.size.height == 96, state?.revision == 0 else { throw Failure("Grow preview") }
+          let point = project(CGRect(x: row.x + 10, y: row.y + 80, width: 0, height: 0)).origin
+          let event = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(point, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+          mouseDown(with: event)
+          release(event)
+          try await settle()
+          guard let caret = selectedText?.offset, (8..<13).contains(caret), state?.revision == 1,
+                state?.selected?.height == 96 else { throw Failure("Grow click") }
+          print("native third line caret", caret)
+          return
+        }
         if trial == "bound-size" {
           guard let id = state?.rows.first?.id else { throw Failure("Bound size fixture") }
           apply(["kind": "select", "ids": [id]])

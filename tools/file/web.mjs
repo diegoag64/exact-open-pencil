@@ -17359,6 +17359,10 @@ async function replaceLabel(browser, engine, preview = false) {
           const one = await ask({ op: "open", name: "Grow.fig", data: new Uint8Array(grow).buffer });
           const id = one.rows[0].id;
           await ask({ intent: { kind: "select", ids: [id] } });
+          const overflow = Array(129).fill("X").join("\n");
+          if (await ask({ op: "draftText", id, text: overflow }) !== "text-too-large" ||
+              await ask({ intent: { kind: "replaceText", id, start: 0, end: 3, text: overflow } }) !== "text-too-large" ||
+              revision !== 0) throw Error("Auto height overflow");
           const text = "One\nTwo\nThree";
           const draft = await ask({ op: "draftText", id, text });
           const three = await ask({ intent: { kind: "replaceText", id, start: 0, end: 3, text } });
@@ -17373,6 +17377,15 @@ async function replaceLabel(browser, engine, preview = false) {
           start();
           const copy = await ask({ op: "open", name: "Grow.fig", data: file.data });
           if (copy.rows[0].height !== 96 || !same(copy.images[0], three.images[0])) throw Error("Auto height reopen");
+          const limit = Array(128).fill("X").join("\n");
+          const atLimit = await ask({ intent: { kind: "replaceText", id: copy.rows[0].id, start: 0, end: text.length, text: limit } });
+          if (atLimit.rows?.[0].height !== 4096) throw Error("Auto height limit " + String(atLimit));
+          const savedLimit = await ask({ op: "save" });
+          await ask({ op: "ack", written: true });
+          worker.terminate();
+          start();
+          const reopenedLimit = await ask({ op: "open", name: "Limit.fig", data: savedLimit.data });
+          if (reopenedLimit.rows?.[0].height !== 4096) throw Error("Auto height limit reopen");
           worker.terminate();
           start();
         }
@@ -17840,6 +17853,30 @@ async function replaceLabel(browser, engine, preview = false) {
     assert.deepEqual(trace, { revisions: [1, 2, 3], dirty: [true, false, true, false, false],
       matches: [false, true, true, true] });
   } finally { await tab.close(); }
+}
+
+async function labelGrowth(browser, engine) {
+  await withPaintFixture(browser, engine, "grow", async (canvas, tab) => {
+    const { e, f, a } = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), stroke = ctx.strokeRect;
+      ctx.strokeRect = function(x, y, w, h) {
+        if (w === 160 && h === 96) c.dataset.grown = "true";
+        return stroke.apply(this, arguments);
+      };
+      const { e, f, a } = ctx.getTransform();
+      return { e, f, a };
+    });
+    const position = y => ({ x: e + 10 * a, y: f + y * a });
+    await canvas.dblclick({ position: position(16) });
+    const input = tab.locator("textarea.label-input:focus");
+    await input.fill("One\nTwo\nThree");
+    await tab.waitForFunction(c => c.dataset.grown, await canvas.elementHandle());
+    await canvas.click({ position: position(80) });
+    await tab.waitForFunction(el => el.matches(":focus") && el.selectionStart >= 8 && el.selectionStart < 13,
+      await input.elementHandle());
+    await tab.locator('[data-revision="0"][data-dirty="false"]').waitFor();
+    console.log(engine, "auto height third line caret", await input.evaluate(el => el.selectionStart));
+  });
 }
 
 async function labelCarets(browser, engine) {
@@ -22792,6 +22829,7 @@ async function paintOverlap(browser, engine) {
   await zoomedLabelCaret(browser, engine);
   await textRasterMoves(browser, engine);
   await snappedText(browser, engine);
+  await labelGrowth(browser, engine);
   await labelCarets(browser, engine);
   await replaceLabel(browser, engine, true);
   await replaceLabel(browser, engine);

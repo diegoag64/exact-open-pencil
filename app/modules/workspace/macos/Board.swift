@@ -3120,7 +3120,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let width = text.size(withAttributes: attributes).width + 12
     var at = CGPoint(x: projected.midX, y: projected.maxY)
     var angle: CGFloat = 0
-    if let anchor = layer?.sizeAnchor, anchor.count == 3 {
+    if let anchor = layer?.sizeAnchor, layer?.box.size == box.size, anchor.count == 3 {
       at = CGPoint(x: projected.minX + anchor[0] * pane.scale, y: projected.minY + anchor[1] * pane.scale)
       angle = anchor[2] * .pi / 180
     }
@@ -3273,6 +3273,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for i in overviewFits.keys where i >= max(1, panes.count) { resetOverview(i) }
     let moving = Set(movable)
     func displayedBox(_ row: Layer) -> CGRect {
+      if let mark = markedPreview, mark.id == row.id { return CGRect(origin: row.box.origin, size: mark.size) }
       guard let preview, let target = moveTarget, moving.contains(row.id) else { return row.box }
       return row.box.offsetBy(dx: preview.minX - target.x, dy: preview.minY - target.y)
     }
@@ -3331,7 +3332,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let box = displayedBox(row)
           if selection.contains(row.id) {
             if selection.count == 1 { sizeLayer = row }
-            selectedBounds = selectedBounds.union(row.localBox.applying(row.transform(at: box.origin)))
+            selectedBounds = selectedBounds.union(CGRect(origin: .zero, size: box.size).applying(row.transform(at: box.origin)))
           }
           Self.selectionColor.setStroke()
           let border = NSBezierPath()
@@ -3348,8 +3349,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             context.restoreGState()
             continue
           }
-          for corner in [CGPoint.zero, CGPoint(x: row.width, y: 0), CGPoint(x: row.width, y: row.height),
-                         CGPoint(x: 0, y: row.height)] {
+          for corner in [CGPoint.zero, CGPoint(x: box.width, y: 0), CGPoint(x: box.width, y: box.height),
+                         CGPoint(x: 0, y: box.height)] {
             let world = corner.applying(placement)
             let point = pane.project(CGRect(origin: world, size: .zero)).origin
             if border.isEmpty { border.move(to: point) } else { border.line(to: point) }
@@ -5336,7 +5337,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     requestLabelSelection(id, engine: engine)
   }
 
-  private func placeLabelCaret(_ event: NSEvent) -> Bool {
+  private func placeLabelCaret(_ event: NSEvent, preview: LabelPreview?) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
           let state, let id = destinationLabel ?? state.textTarget, let row = state.rows.first(where: { $0.id == id }),
           let engine else { return false }
@@ -5351,7 +5352,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
-    if !row.localBox.contains(world.applying(row.transform(at: row.box.origin).inverted())) {
+    var localBox = row.localBox
+    if let preview, preview.id == id { localBox.size = preview.size }
+    if !localBox.contains(world.applying(row.transform(at: row.box.origin).inverted())) {
       guard let target = state.layerHit(in: index, at: world, scale: pane.scale),
             target.id != id, target.editableText == true, target.nested != true,
             event.modifierFlags.contains(.shift) || checklistHit(world, target: target, rows: state.rows) == nil else { return false }
@@ -5395,8 +5398,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if !secondary && samplePaint(at: convert(event.locationInWindow, from: nil)) { return }
     cancelPaintSample()
     labelDrag = nil
+    let composed = markedPreview
     finishMarkedInput()
-    if !secondary, placeLabelCaret(event) { return }
+    if !secondary, placeLabelCaret(event, preview: composed) { return }
     let continuing = event.clickCount >= 3 ? openingKeys : nil
     clearSelectedText()
     guard panDrag == nil else { return }
