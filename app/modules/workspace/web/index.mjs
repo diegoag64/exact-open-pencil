@@ -93,6 +93,9 @@ function splitLabelTyping({ input, preedit, point }, keepFocus = false) {
   input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 }
 
+const endsLabelInput = ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
+  "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"];
+
 function undoQueued(point, redo) {
   if (!point) return false;
   if (redo && point.redo?.length) {
@@ -2249,7 +2252,7 @@ class Workspace {
       this.paintPane(this.panes[index], index);
     }, 530);
   }
-  startLabelInput(canvas, id, result, rejected) {
+  startLabelInput(canvas, id, result, rejected, detached = false) {
     const input = document.createElement("textarea");
     input.className = "label-input";
     input.tabIndex = -1;
@@ -2257,6 +2260,10 @@ class Workspace {
     input.autocomplete = "off";
     input.setAttribute("aria-label", this.selected().name);
     const selection = this.textSelection = { canvas, id, input, ...result };
+    if (detached) {
+      selection.detached = true;
+      return;
+    }
     this.axisGroup.hidden = this.textLengths.hidden = this.fontFace.parentElement.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
     if (rejected !== undefined) {
@@ -2637,12 +2644,21 @@ class Workspace {
       input.setRangeText(text, start, end, "end");
       recordLabelChange(selection, inputType);
     }
-    // Let the reply handler finish any blur first. Commands then see the
-    // replayed buffer or join the ordinary committed-edit queue.
-    if (point.command?.[0] === "undo" && selection.formats && this.active === point.tab) {
-      selection.formats.push({ history: "undo" });
-      return;
+    if (selection.detached) return;
+    if (point.command && selection.formats && this.active === point.tab) {
+      const [name] = point.command;
+      if (name === "undo") {
+        selection.formats.push({ history: name });
+        return;
+      }
+      const endsText = endsLabelInput.includes(name);
+      if (endsText || name === "saveCopy" || name === "openSelected") {
+        if (endsText) selection.finish = true;
+        this.afterEdit ??= point.command;
+        return;
+      }
     }
+    // Let the reply handler finish any blur before replaying other commands.
     if (point.command) queueMicrotask(() => {
       if (!this.closed && this.active === point.tab) this.command(...point.command);
     });
@@ -2893,8 +2909,9 @@ class Workspace {
         const pending = new Set(label.rich.steps);
         const changes = steps.filter(step => pending.has(step)).map(step => step.change);
         if (changes.length) {
+          const revision = this.state.revision;
           await this.commitLabel(label, { kind: "editText", id: label.id, text: value, changes });
-          available = 0;
+          available = Number(this.state.revision !== revision);
         }
         if (this.closed || value !== label.text) break;
         // Check the committed range after preceding typing, even if the
@@ -3442,8 +3459,7 @@ class Workspace {
       this.events.emit("recentLimit", String(count));
       return this.refreshShelf({ key: limitKey });
     }
-    const endsText = ["choose", "activate", "closeTab", "newTab", "newDesign", "undo", "redo",
-      "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"].includes(name);
+    const endsText = endsLabelInput.includes(name);
     if ((name === "saveCopy" || endsText) && this.styleDraft) this.styleDraft.field.blur();
     if ((name === "saveCopy" || endsText) && this.textSelection?.linking) {
       this.endRangeLink();
@@ -3460,6 +3476,12 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
+    const destination = this.switchingLabel;
+    if (name === "focusPane" && destination?.edits.length && !destination.attached) {
+      destination.pane ??= args;
+      this.selectingText = null;
+      return;
+    }
     // A Save can arrive while the outgoing replacement still owns the
     // worker. Replay it after typing at the destination, as for a click.
     const point = this.textSelection?.point ?? (name === "saveCopy" && this.switchingLabel?.canvas === this.selectingText
@@ -3467,6 +3489,11 @@ class Workspace {
     if ((point?.check || point?.edits.length) && name !== "choose") {
       point.tab = this.active;
       point.command ??= [name, args];
+      return;
+    }
+    // Escape can return focus to the canvas before formatting settles.
+    if (name === "undo" && this.textSelection?.finish && this.textSelection.formats) {
+      this.textSelection.formats.push({ history: name });
       return;
     }
     if (this.textSelection && endsText) this.finishLabelInput();
@@ -3625,7 +3652,7 @@ class Workspace {
         };
       }
       const id = this.active;
-      return void this.apply(null, request).then(() => {
+      return this.apply(null, request).then(() => {
         if (this.closed || this.active !== id) return;
         if (name === "focusPane" && this.hand) this.focusAfterPan(this.activeCanvas());
         else this.activeCanvas().focus();
@@ -3994,7 +4021,7 @@ class Workspace {
       } catch (error) {
         // A decode failure follows a committed edit. Only restore the
         // draft if the worker refused it before the projection changed.
-        if (draft && !this.closed && this.state === before && this.labelTarget() === draft.id)
+        if (draft && !draft.detached && !this.closed && this.state === before && this.labelTarget() === draft.id)
           this.startLabelInput(draft.canvas, draft.id, { text: draft.text, axes: draft.axes, rects: [],
             direction: draft.direction, pathQuads: draft.pathQuads, plain: draft.plain, rich: draft.rich, startedFromText: draft.startedFromText }, intent.text);
         throw error;
@@ -4627,7 +4654,7 @@ class Workspace {
     this.unlink.hidden = !link;
     this.unlink.disabled = this.busy;
   }
-  endRangeLink({ cancel, blur, remove } = {}) {
+  endRangeLink({ cancel, blur, remove, keepEditing } = {}) {
     const label = this.textSelection;
     const current = label.linking.current;
     const input = remove ? "" : this.linkInput.value;
@@ -4637,8 +4664,9 @@ class Workspace {
     delete label.linking;
     if (!blur) label.input.focus({ preventScroll: true });
     this.inspectLink();
-    if (change && valid) this.formatLabel(label, "link", undefined, input);
-    if (blur) this.finishLabelInput();
+    const commit = change && valid ? this.formatLabel(label, "link", undefined, input) : undefined;
+    if (blur && !keepEditing) this.finishLabelInput();
+    return commit;
   }
   validLink(input) {
     if (input.isWellFormed() && !input.includes("\0") && linkFromInput(input) !== undefined) return true;
@@ -5711,28 +5739,35 @@ class Workspace {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
     };
-    const selectLabel = (id = this.labelTarget(), point) => {
-      return this.run(async () => {
+    const selectLabel = async (id = this.labelTarget(), point, detached = false) => {
+      const opening = () => !detached && !point?.pane && this.selectingText === c &&
+        this.host.shadowRoot.activeElement === c;
+      let draft;
+      await this.run(async () => {
         this.selectingText = c;
         try {
           if (point) await this.applyOnce({ kind: "select", ids: [id] });
-          if (this.closed || this.selectingText !== c || this.labelTarget() !== id) return;
+          if (this.closed || (!opening() && !point?.edits.length) || this.labelTarget() !== id) return;
           const { revision, visit } = this.state;
           const result = await this.ask(this.worker, { op: "selectText", id, revision, visit });
-          if (this.closed || this.selectingText !== c || this.host.shadowRoot.activeElement !== c ||
-              this.labelTarget() !== id) return;
-          this.startLabelInput(c, id, result);
+          if (this.closed || this.labelTarget() !== id) return;
+          const commitOnly = !opening();
+          if (commitOnly && (!point?.edits.length || result.text.includes("\r"))) return;
+          this.startLabelInput(c, id, result, undefined, commitOnly);
           if (point && !result.text.includes("\r")) {
-            beginLabelRange(this.textSelection);
-            point.attached = true;
-            this.textSelection.point = point;
-            if (point.finish) this.textSelection.finish = true;
-            this.previewLabel(this.textSelection);
+            const label = this.textSelection;
+            beginLabelRange(label, commitOnly);
+            point.attached = !commitOnly;
+            label.point = point;
+            if (point.finish || commitOnly) label.finish = true;
+            if (commitOnly) draft = label;
+            else this.previewLabel(label);
           }
         } finally {
           this.selectingText = null;
         }
       }, false, true);
+      if (draft && this.textSelection === draft) await this.previewLabel(draft);
     };
     let choosingLayer, pressedBox;
     c.onclick = e => {
@@ -5900,7 +5935,7 @@ class Workspace {
         e.preventDefault();
         return;
       }
-      if (this.textSelection?.linking) this.endRangeLink({ blur: true });
+      const linkCommit = this.textSelection?.linking && this.endRangeLink({ blur: true, keepEditing: true });
       if (this.placeLabelCaret(c, pane, e)) return;
       // A textarea normalizes CR to LF. Keep whole-label editing for these
       // labels and wait for the mouse click count before dismissing them.
@@ -5927,24 +5962,25 @@ class Workspace {
           return;
         }
         const hit = this.canvasHit(index, e, false, true, true);
-        if (!this.busy && hit?.editableText && hit.id !== label.id && !tick) {
+        if ((!this.busy || linkCommit) && hit?.editableText && hit.id !== label.id && !tick) {
           e.preventDefault();
           this.clearHover();
           const point = this.switchingLabel = { id: hit.id, canvas: c, outgoing: label,
             x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale,
             anchor: null, edits: [] };
           const tab = this.active, page = this.state.page;
-          const commit = this.finishLabelInput();
+          const commit = this.finishLabelInput() ?? linkCommit;
           if (this.textSelection === label) c.focus({ preventScroll: true });
           this.selectingText = c;
           return Promise.resolve(commit).then(() => {
-            if (this.closed || this.active !== tab || this.state.page !== page || this.textSelection ||
-                this.selectingText !== c || this.host.shadowRoot.activeElement !== c || this.busy) return;
-            return selectLabel(hit.id, point);
-          }).finally(() => {
+            if (this.closed || this.active !== tab || this.state.page !== page || this.textSelection || this.busy) return;
+            const detached = this.selectingText !== c || this.host.shadowRoot.activeElement !== c || !!point.pane;
+            if (!detached || point.edits.length) return selectLabel(hit.id, point, detached);
+          }).finally(async () => {
             if (this.switchingLabel === point) {
               this.switchingLabel = null;
               if (this.selectingText === c) this.selectingText = null;
+              if (point.pane && !this.closed && this.active === tab) await this.command("focusPane", point.pane);
               // If focus moved before the new editor opened, no caret
               // replay will deliver the Save requested for this tab.
               if (!point.attached && point.command && !this.closed && this.active === point.tab)
