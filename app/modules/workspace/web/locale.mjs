@@ -456,6 +456,57 @@ export const variableModeLabels = {
   "zh-CN": ["变量模式", "继承", "模式不可用"],
 };
 
+export const variableBindingLabels = {
+  "en": ["Variable", "None", "Unavailable variable", {
+    "fills/0/color": "Fill", "strokes/0/color": "Stroke", opacity: "Opacity", cornerRadius: "Corner radius",
+    width: "Width", height: "Height", itemSpacing: "Gap", text: "Text", fontSize: "Font size", visible: "Visible",
+  }],
+  "ar": ["متغير", "بلا", "متغير غير متاح", {
+    "fills/0/color": "تعبئة", "strokes/0/color": "حد", opacity: "الشفافية", cornerRadius: "نصف قطر الزاوية",
+    width: "العرض", height: "الارتفاع", itemSpacing: "المسافة", text: "النص", fontSize: "حجم الخط", visible: "مرئي",
+  }],
+  "de": ["Variable", "Keine", "Nicht verfügbare Variable", {
+    "fills/0/color": "Füllung", "strokes/0/color": "Kontur", opacity: "Deckkraft", cornerRadius: "Eckenradius",
+    width: "Breite", height: "Höhe", itemSpacing: "Abstand", text: "Text", fontSize: "Schriftgröße", visible: "Sichtbar",
+  }],
+  "es": ["Variable", "Ninguna", "Variable no disponible", {
+    "fills/0/color": "Relleno", "strokes/0/color": "Trazo", opacity: "Opacidad", cornerRadius: "Radio de esquina",
+    width: "Ancho", height: "Alto", itemSpacing: "Espacio", text: "Texto", fontSize: "Tamaño de fuente", visible: "Visible",
+  }],
+  "fr": ["Variable", "Aucune", "Variable indisponible", {
+    "fills/0/color": "Remplissage", "strokes/0/color": "Contour", opacity: "Opacité", cornerRadius: "Rayon d’angle",
+    width: "Largeur", height: "Hauteur", itemSpacing: "Espacement", text: "Texte", fontSize: "Taille de police", visible: "Visible",
+  }],
+  "it": ["Variabile", "Nessuna", "Variabile non disponibile", {
+    "fills/0/color": "Riempimento", "strokes/0/color": "Traccia", opacity: "Opacità", cornerRadius: "Raggio angolo",
+    width: "Larghezza", height: "Altezza", itemSpacing: "Spaziatura", text: "Testo", fontSize: "Dimensione font", visible: "Visibile",
+  }],
+  "ja": ["変数", "なし", "利用できない変数", {
+    "fills/0/color": "塗り", "strokes/0/color": "線", opacity: "不透明度", cornerRadius: "角丸",
+    width: "幅", height: "高さ", itemSpacing: "間隔", text: "テキスト", fontSize: "フォントサイズ", visible: "表示",
+  }],
+  "ko": ["변수", "없음", "사용할 수 없는 변수", {
+    "fills/0/color": "채우기", "strokes/0/color": "선", opacity: "불투명도", cornerRadius: "모서리 반경",
+    width: "너비", height: "높이", itemSpacing: "간격", text: "텍스트", fontSize: "글꼴 크기", visible: "표시",
+  }],
+  "pl": ["Zmienna", "Brak", "Niedostępna zmienna", {
+    "fills/0/color": "Wypełnienie", "strokes/0/color": "Obrys", opacity: "Krycie", cornerRadius: "Promień narożnika",
+    width: "Szerokość", height: "Wysokość", itemSpacing: "Odstęp", text: "Tekst", fontSize: "Rozmiar czcionki", visible: "Widoczność",
+  }],
+  "pt-BR": ["Variável", "Nenhuma", "Variável indisponível", {
+    "fills/0/color": "Preenchimento", "strokes/0/color": "Traçado", opacity: "Opacidade", cornerRadius: "Raio do canto",
+    width: "Largura", height: "Altura", itemSpacing: "Espaçamento", text: "Texto", fontSize: "Tamanho da fonte", visible: "Visível",
+  }],
+  "ru": ["Переменная", "Нет", "Недоступная переменная", {
+    "fills/0/color": "Заливка", "strokes/0/color": "Обводка", opacity: "Непрозрачность", cornerRadius: "Радиус скругления",
+    width: "Ширина", height: "Высота", itemSpacing: "Интервал", text: "Текст", fontSize: "Размер шрифта", visible: "Видимость",
+  }],
+  "zh-CN": ["变量", "无", "变量不可用", {
+    "fills/0/color": "填充", "strokes/0/color": "描边", opacity: "不透明度", cornerRadius: "圆角半径",
+    width: "宽度", height: "高度", itemSpacing: "间距", text: "文本", fontSize: "字号", visible: "可见",
+  }],
+};
+
 export const flexAlignmentLabels = {
   "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
   "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
@@ -469,6 +520,21 @@ export const flexAlignmentLabels = {
   "pt-BR": ["Alinhamento", "Automático", "Alinhar ao topo", "Centralizar verticalmente", "Alinhar à base", "Alinhar à esquerda", "Centralizar horizontalmente", "Alinhar à direita"],
   "ru": ["Выравнивание", "Авто", "Выровнять по верхнему краю", "Выровнять по центру по вертикали", "Выровнять по нижнему краю", "Выровнять по левому краю", "Выровнять по центру по горизонтали", "Выровнять по правому краю"],
   "zh-CN": ["对齐", "自动", "顶部对齐", "垂直居中", "底部对齐", "左对齐", "水平居中", "右对齐"],
+};
+
+export const layoutModeLabels = {
+  "en": ["Flow", "Freeform", "Vertical layout", "Horizontal layout", "Grid layout"],
+  "ar": ["التدفق", "حر", "تخطيط عمودي", "تخطيط أفقي", "تخطيط شبكي"],
+  "de": ["Fluss", "Freiform", "Vertikales Layout", "Horizontales Layout", "Rasterlayout"],
+  "es": ["Flujo", "Forma libre", "Diseño vertical", "Diseño horizontal", "Diseño de cuadrícula"],
+  "fr": ["Flux", "Forme libre", "Disposition verticale", "Disposition horizontale", "Disposition en grille"],
+  "it": ["Flusso", "Forma libera", "Layout verticale", "Layout orizzontale", "Layout a griglia"],
+  "ja": ["フロー", "フリーフォーム", "縦方向レイアウト", "横方向レイアウト", "グリッドレイアウト"],
+  "ko": ["흐름", "자유 배치", "세로 레이아웃", "가로 레이아웃", "그리드 레이아웃"],
+  "pl": ["Przepływ", "Swobodny", "Układ pionowy", "Układ poziomy", "Układ siatki"],
+  "pt-BR": ["Fluxo", "Livre", "Layout vertical", "Layout horizontal", "Layout em grade"],
+  "ru": ["Поток", "Свободная", "Вертикальная раскладка", "Горизонтальная раскладка", "Сетка"],
+  "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
 };
 
 export const sizingLabels = {

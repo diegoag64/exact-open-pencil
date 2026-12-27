@@ -244,8 +244,10 @@ button:disabled {cursor:default;color:var(--muted)}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}
 .layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
-.layout-sizing select {display:block;margin-top:4px;text-overflow:ellipsis}
-.layout-sizing select:enabled {color:var(--surface)}
+.layout-mode {display:block;margin-top:8px}
+.layout-mode select {width:100%}
+:is(.layout-mode,.layout-sizing) select {display:block;margin-top:4px;text-overflow:ellipsis}
+:is(.layout-mode,.layout-sizing) select:enabled {color:var(--surface)}
 .flex-alignment {display:flex;flex-wrap:wrap;margin:12px 0 8px;align-items:start}
 .flex-alignment > :last-child {flex:1 1 7em;min-width:0;overflow-wrap:anywhere}
 .flex-align-grid {display:grid;flex:0 1 76px;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}

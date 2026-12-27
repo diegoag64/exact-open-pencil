@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`
 
 ## Properties
 
@@ -35,5 +35,11 @@ undo/redo, FIG reopen, and the downloaded SVG and warnings for a single layer.
 Page SVG also runs through the session boundary. Other formats are settings
 only in this slice.
 
-Next open step in item 1: execute scoped raster exports with their options
-and verify packaging of actual files.
+[Step 3 raster exports and packages](../evidence/0305.md#step-3-raster-exports-and-packaged-files):
+one Export button writes every PNG, JPEG, WebP and SVG row, for the page or for
+each selected layer, and zips several files. Decoded images, ZIP entries and
+browser downloads verify scale, width and height, quality, transparency, names
+and refusals. A list with a row in another format cannot be exported yet.
+
+Next open step in item 2: execute PDF export through the same button and parse
+the downloaded file.

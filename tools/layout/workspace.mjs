@@ -14,6 +14,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "suppress-alignment-paint": { type: "boolean" },
     sizing: { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
     "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
+    "grid-mode": { type: "boolean" }, "suppress-grid-mode-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
@@ -46,12 +47,15 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => new URL(route.request().url()).origin === origin
       ? route.continue() : route.abort());
-    await page.addInitScript(({ staleBytes, gridId }) => {
+    await page.addInitScript(({ staleBytes, gridId, trackRows }) => {
       localStorage.setItem("pencil.welcome.v1", "done");
       const post = Worker.prototype.postMessage;
       window.workspaceIntents = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
+        if (trackRows && message?.op === "open") this.addEventListener("message", ({ data }) => {
+          if (data.result?.rows) window.workspaceRows = data.result.rows;
+        });
         // FIG cannot carry grid layout at this pin. Seed it using the real worker
         // transaction before the workspace receives its initial document state.
         if (gridId && message?.op === "open") {
@@ -76,7 +80,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId });
+    }, { staleBytes, gridId, trackRows: !!values["grid-mode"] });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -161,7 +165,9 @@ try {
     });
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
-    const scale = (blue.bottom - blue.top + 1) / boxes[1].height;
+    const scale = values["grid-mode"]
+      ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
+      : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
       const box = boxes[index];
       const actual = [left - frame.left, top - frame.top, right - left + 1, bottom - top + 1];
@@ -174,10 +180,77 @@ try {
     }
     console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
       ", blue left offset " + (boxes[1].x - boxes[0].x) +
-      (values["padding-pairs"] || values.alignment || values.sizing || seedGrid
+      (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (values["grid-reopen"]) {
+  if (values["grid-mode"]) {
+    const flow = page.getByRole("combobox", { name: "Flow", exact: true });
+    const horizontalGap = page.getByRole("spinbutton", { name: "Horizontal gap", exact: true });
+    const verticalGap = page.getByRole("spinbutton", { name: "Vertical gap", exact: true });
+    const padding = page.getByRole("button", { name: "Individual padding", exact: true });
+    const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const id = expected[0][0].id;
+    await expect(flow).toBeHidden();
+    await sibling.click();
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    await expect(flow).toBeHidden();
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await flow.count(), 1, "Selected freeform frame has no inspector Flow control");
+    const point = await colorPoint([0, 128, 255]);
+    assert.ok(point, "Missing blue child on the canvas");
+    await canvas.click({ position: point });
+    await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
+    await expect(flow).toBeHidden();
+    await column.click();
+    await expect(flow.locator("option")).toHaveText(["Freeform", "Vertical layout", "Horizontal layout", "Grid layout"]);
+    const history = [];
+    const checkMode = async (stage, revision, mode) => {
+      await idle(revision);
+      await expect(flow).toHaveValue(mode);
+      await expect(board).toHaveAttribute("data-dirty", String(revision !== 0 && revision !== 2));
+      await (mode === "GRID" || mode === "HORIZONTAL" ? expect(horizontalGap).toBeVisible() : expect(horizontalGap).toBeHidden());
+      await (mode === "GRID" || mode === "VERTICAL" ? expect(verticalGap).toBeVisible() : expect(verticalGap).toBeHidden());
+      await (mode === "NONE" ? expect(padding).toBeHidden() : expect(padding).toBeVisible());
+      const projected = await page.evaluate(id => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [row, ...(row.parts ?? row.contents ?? [])].map(({ id, name, x, y, width, height }) =>
+          ({ id, name, x, y, width, height }));
+      }, id);
+      assert.deepEqual(projected, expected[revision], stage + ": settled worker boxes");
+      assert.deepEqual(await intents(), history);
+      await checkPixels(stage, revision, expected[revision]);
+    };
+    const setMode = async (mode, revision, stage) => {
+      await flow.selectOption(mode);
+      history.push({ kind: "layout", id, field: "layoutMode", value: mode });
+      await checkMode(stage, revision, mode);
+    };
+    await checkMode("Open freeform", 0, "NONE");
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    await flow.selectOption("NONE");
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-grid-mode-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    await setMode("GRID", 1, "Create grid");
+    await undo.click();
+    history.push({ kind: "undo" });
+    await checkMode("Undo grid", 2, "NONE");
+    await expect(undo).toBeDisabled();
+    await redo.click();
+    history.push({ kind: "redo" });
+    await checkMode("Redo grid", 3, "GRID");
+    await expect(redo).toBeDisabled();
+    if (visual) await page.screenshot({ path: visual });
+    await setMode("VERTICAL", 4, "Switch to vertical");
+    await setMode("HORIZONTAL", 5, "Switch to horizontal");
+    await setMode("NONE", 6, "Switch to freeform");
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace Flow modes, canvas repaint and one-step grid history · Chromium " + browser.version());
+  } else if (values["grid-reopen"]) {
     const { edits, boxes: [frame, orange, blue] } = JSON.parse(await readFile(gridOracle, "utf8"));
     let revision = 1;
     for (const [id, changes] of edits) {

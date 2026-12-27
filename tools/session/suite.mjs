@@ -175,6 +175,45 @@ test("direct section frames can be selected without gaining edit rights", () => 
   session.close();
 });
 
+test("move a nested frame in its parent without moving its children locally", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const parent = graph.createNode("FRAME", page.id, { x: 100, y: 100, width: 300, height: 300 });
+  const frame = graph.createNode("FRAME", parent.id, { x: 40, y: 40, width: 80, height: 80 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 20, y: 20, width: 40, height: 40 });
+  const locked = graph.createNode("FRAME", parent.id, { locked: true });
+  const doc = bindDocument("nested-move", graph);
+  const view = doc.attach("canvas");
+  const state = () => [parent.id, frame.id, child.id, locked.id].map(id => {
+    const { parentId, childIds, x, y, width, height } = graph.getNode(id);
+    return { parentId, childIds: [...childIds], x, y, width, height };
+  });
+  send(view, select(frame.id));
+  const initial = state();
+  reject(view, move(locked.id, 10, 20), "unknown-layer");
+  equal(view.beginDrag(locked.id), null);
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 40, 40));
+  equal(view.snapshot().revision, 0);
+  const draft = view.beginDrag(frame.id);
+  equal(draft.sample(100, 70), true);
+  draft.cancel();
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 100, 70));
+  const moved = initial.map((node, i) => i === 1 ? { ...node, x: 100, y: 70 } : node);
+  equal(state(), moved);
+  equal(view.snapshot().selection, [frame.id]);
+  equal(view.snapshot().revision, 1);
+  send(view, undo);
+  equal(state(), initial);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  equal(state(), moved);
+  doc.close();
+});
+
 test("frames in nested sections can be selected for navigation only", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -1342,7 +1381,7 @@ test("selection reaches swatches through section rows without granting edits", (
   session.close();
 });
 
-test("deeper frame selection follows ancestry without changing edit ownership", () => {
+test("deeper frame selection follows ancestry without granting paint or structural edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
   const top = graph.createNode("FRAME", page.id, {});
@@ -1362,10 +1401,10 @@ test("deeper frame selection follows ancestry without changing edit ownership", 
     reject(a, select(id), "unknown-layer");
   }
   for (const id of [inner.id, leaf.id]) {
-    reject(a, move(id, 10), "unknown-layer");
+    if (id === leaf.id) reject(a, move(id, 10), "unknown-layer");
     reject(a, pick(id, 0.5), "unknown-layer");
     reject(a, { kind: "delete", id }, "unknown-layer");
-    equal(a.beginDrag(id), null);
+    if (id === leaf.id) equal(a.beginDrag(id), null);
   }
   equal(a.snapshot().revision, 0);
   equal(a.snapshot().dirty, false);
@@ -3892,9 +3931,9 @@ test("token import cannot erase baked path lettering", () => {
   passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
 }
 
-if (passed.length !== 111) throw Error(`incomplete session suite: ${passed.length} of 111`);
+if (passed.length !== 112) throw Error(`incomplete session suite: ${passed.length} of 112`);
 componentCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 118 : 115;
+const expected = typeof WorkerGlobalScope === "undefined" ? 119 : 116;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
