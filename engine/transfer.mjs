@@ -31,23 +31,30 @@ export class BinaryHandleStore {
 
   get disposed() { return this.#disposed; }
 
-  async acquire(bytes, { mimeType = "application/octet-stream", name = "" } = {}) {
-    if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
+  async acquire(bytes, { mimeType = "application/octet-stream", name = "", signal } = {}, commit) {
+    const ensureActive = () => {
+      if (signal?.aborted) throw new TransferError("CANCELLED");
+      if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
+    };
+    ensureActive();
     checkBytes(bytes, this.#maxBytes);
     const snapshot = Uint8Array.from(bytes);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", snapshot));
     const digest = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
-    if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
-    let handleId = this.#byDigest.get(digest);
-    const deduplicated = handleId !== undefined;
+    ensureActive();
+    const existingId = this.#byDigest.get(digest);
+    const deduplicated = existingId !== undefined;
+    const handleId = existingId ?? "handle:" + (this.#next + 1);
+    const asset = { handleId, digest, byteLength: snapshot.byteLength, mimeType, deduplicated };
+    commit?.(asset);
     if (deduplicated) {
       this.#handles.get(handleId).refCount++;
     } else {
-      handleId = "handle:" + ++this.#next;
+      this.#next++;
       this.#byDigest.set(digest, handleId);
       this.#handles.set(handleId, { bytes: snapshot, digest, name, refCount: 1 });
     }
-    return { handleId, digest, byteLength: snapshot.byteLength, mimeType, deduplicated };
+    return asset;
   }
 
   #live(handleId) {
@@ -120,7 +127,7 @@ function occupiedPagePositions(nodes, pageId) {
 
 export function planPastePlacement({
   nodes, sourcePageId, targetPageId, sourceDocId, targetDocId, existingNodes = [], pasteInPlace = false,
-  offset = { x: 16, y: 16 }, nextId,
+  offset = { x: 16, y: 16 }, nextId, deriveId,
 }) {
   if (!Array.isArray(nodes)) throw malformed();
   const samePage = sourcePageId === targetPageId &&
@@ -136,11 +143,23 @@ export function planPastePlacement({
     ids.set(node.id, id);
     reserved.add(id);
   }
+  const allocated = id => ids.get(id);
+  if (deriveId) {
+    const derived = nodes.map(node => deriveId(node.id, allocated));
+    for (let i = 0; i < nodes.length; i++) {
+      const id = derived[i];
+      if (id === undefined) continue;
+      if (typeof id !== "string" || !id || reserved.has(id)) throw malformed();
+      ids.set(nodes[i].id, id);
+      reserved.add(id);
+    }
+  }
+  const movableRoot = node => !node.dependencyOnly && !ids.has(node.parentId);
   const move = nodes.some(node =>
-    !ids.has(node.parentId) && occupied.has(JSON.stringify([node.x, node.y])));
+    movableRoot(node) && occupied.has(JSON.stringify([node.x, node.y])));
   const remap = id => ids.get(id) ?? id;
   return nodes.map(node => {
-    const moveRoot = move && !ids.has(node.parentId);
+    const moveRoot = move && movableRoot(node);
     const placed = {
       ...node, id: remap(node.id), pageId: targetPageId,
       x: moveRoot ? node.x + offset.x : node.x, y: moveRoot ? node.y + offset.y : node.y,
@@ -180,7 +199,7 @@ export class TransferSession {
   #place(targetDoc, targetPageId, { sourcePageId, sourceDocId, nodes }, pasteInPlace) {
     return planPastePlacement({
       nodes, sourcePageId, targetPageId, sourceDocId, targetDocId: targetDoc.id, pasteInPlace,
-      existingNodes: targetDoc.nodes, nextId: () => targetDoc.nextId(),
+      existingNodes: targetDoc.nodes, nextId: () => targetDoc.nextId(), deriveId: targetDoc.deriveId,
     });
   }
 

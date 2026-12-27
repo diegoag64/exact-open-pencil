@@ -28,8 +28,10 @@
 
 [Directed line drawing](../evidence/0204.md#draw-a-directed-line) covers L, pixel-snapped input, 45° Shift snapping, segment hit testing and one-step undo on the web.
 
-[Top-level Frame drawing](../evidence/0204.md#draw-a-top-level-frame) covers F, stationary Shift constraint, selection, Layers reselection, canvas movement and one-step creation undo on the web. The next open Step 1 slice is top-level Section creation.
+[Top-level Frame drawing](../evidence/0204.md#draw-a-top-level-frame) covers F, stationary Shift constraint, selection, Layers reselection, canvas movement and one-step creation undo on the web.
+
+[Top-level Section drawing](../evidence/0204.md#draw-a-top-level-section) covers Shift+S, plain-S non-arming, light-theme section defaults, stationary Shift constraint, selection, Layers reselection, canvas movement and one-step creation undo on the web. The next open Step 1 slice is top-level Polygon creation.
 
 [Square constraint and pixel snapping](../evidence/0204.md#constrain-and-snap-rectangle-drawing) covers one Step 2 slice. Next in Step 2, replay `viewport.depth.move` and compare the selected frame and its children before and after the auto-layout gap drag. The full authoring property remains unmeasured.
 
-The background macOS Rectangle, Ellipse, Line and Frame witnesses remain unverified. On macOS 26.6.2 arm64, `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` again reached the Swift compile, which was killed by signal 9 (`exact build macos` exit 4). Run the same command alone on a higher-memory Mac to distinguish host resource pressure from a reproducible Swift compiler failure.
+The background macOS Rectangle, Ellipse, Line, Frame and Section witnesses remain unverified. On macOS 26.6.2 arm64, `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` again reached the Swift compile, which was killed by signal 9 (`exact build macos` exit 4). Run the same command alone on a higher-memory Mac to distinguish host resource pressure from a reproducible Swift compiler failure.
