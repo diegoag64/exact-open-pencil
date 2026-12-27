@@ -196,7 +196,7 @@ const rasterFields = new Set([
 // deterministic IDs in the test bundle, independent of renderer startup.
 let nextId = 1;
 function insertShape(editor, page, intent) {
-  const { shape = "RECTANGLE", name, x, y, width, height } = intent;
+  const { shape = "RECTANGLE", parentId = page, name, x, y, width, height } = intent;
   let id;
   if (FIXED_TEST_IDS) {
     do {
@@ -209,7 +209,7 @@ function insertShape(editor, page, intent) {
     () =>
       graph.createNode(
         shape,
-        page,
+        parentId,
         {
           name,
           x,
@@ -325,7 +325,8 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!movableLayer(n, scene) && (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
+        (!movableLayer(n, scene) && !rectangleFrame(n, scene) &&
+          (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
           (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
         !supportedBox(n),
     )
@@ -405,6 +406,30 @@ let chapter = 0;
 function simpleFrame(c) {
   return c.type === "FRAME" && !c.isMask && !c.internalOnly &&
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
+}
+
+function rectangleFrame(node, scene) {
+  return simpleFrame(node) && node.visible && node.layoutMode === "NONE" &&
+    scene.getChildren(node.id).every(child => child.type === "RECTANGLE" && !child.isMask && !child.internalOnly);
+}
+
+function drawFrames(page) {
+  function visit(parent) {
+    const children = graph.getChildren(parent.id);
+    if (parent.itemReverseZIndex && parent.layoutMode !== "NONE") children.reverse();
+    return children.flatMap(node => {
+      if (!node.visible || node.locked || node.internalOnly) return [];
+      const children = node.childIds.length ? visit(node) : [];
+      if (node.type !== "FRAME" && !children.length) return [];
+      const [a, c, x, b, d, y] = getWorldMatrix(node, graph);
+      return [{
+        ...(node.type === "FRAME" && { id: node.id }),
+        transform: [a, b, c, d, x, y], width: node.width, height: node.height,
+        clip: clipsChildren(node), children,
+      }];
+    });
+  }
+  return visit(graph.getNode(page));
 }
 
 // An unclipped grid can use the same bounded search as a clipped frame
@@ -556,7 +581,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
         row.contents = children.map(c => ({
-          id: c.id, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
+          id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
         }));
         hitRows(row.contents);
@@ -577,7 +602,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           ((!row.nested && c.clipsContent) || containedFrame(c, 2 - frameDepth)))));
       const supported = children.every(supportedChild);
       const part = c => ({
-        id: c.id, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
+        id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
         x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
       });
       // Mixed frames stay atomic. Project supported shapes for hit testing only,
@@ -730,6 +755,7 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1 &&
         editableImageFillIndex(graph, graph.getNode(state.selection[0]), state.page) >= 0)
       state.imageTarget = state.selection[0];
@@ -1418,13 +1444,14 @@ function pickRows(rows, ids) {
     const owner = rows.find(row => graph.isDescendant(id, row.id));
     if (!n || !owner) continue;
     const [a, c, x, b, d, y] = getWorldMatrix(n, graph);
-    const row = { id, name: n.name, nested: true, locked: n.locked, x, y, width: n.width, height: n.height };
+    const row = { id, parentId: n.parentId, name: n.name, nested: true, locked: n.locked,
+      x, y, width: n.width, height: n.height };
     if (n.parentId !== owner.id && graph.getNode(n.parentId)?.type === "FRAME")
       row.selectionParent = n.parentId;
     if (n.type === "TEXT") {
       row.textBox = true;
       row.hidden = !n.visible;
-    } else row.frame = true;
+    } else if (n.type !== "RECTANGLE") row.frame = true;
     const parent = graph.getNode(n.parentId);
     if (parent?.type === "SECTION" && frameTypes.has(n.type)) {
       const siblings = graph.getChildren(parent.id).filter(node => !node.internalOnly && frameTypes.has(node.type));
