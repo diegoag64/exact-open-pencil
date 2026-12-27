@@ -60,7 +60,9 @@ and controller probes passed; the packaged native witness did not run.
 writes and reads a Figma Kiwi scene rather than a private JSON body. The
 pinned OpenPencil reader and writer verify both directions for nested frames,
 an image-filled rectangle and text, including image bytes and one-step
-undo. The legacy payload remains readable.
+undo. The legacy payload remains readable. The Kiwi probe also covers strict
+chunk count, explicit text direction, uniform corners, and cross-profile
+solid fills.
 
 Next open step: provision the pinned Exact SDK and run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`

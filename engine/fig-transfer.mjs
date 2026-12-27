@@ -6,6 +6,7 @@ import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash, imageHeader } from "@open-pencil/scene-graph/images";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
 import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
@@ -111,7 +112,7 @@ function clipboardChunks(binary) {
   return chunks;
 }
 
-async function decodeClipboard({ meta, binary }, { maxBytes, signal }) {
+async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetColorSpace) {
   const kiwi = figFileKind(binary) === "design";
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
   if (typeof meta.fileKey !== "string" || !meta.fileKey || !Number.isSafeInteger(meta.pasteID) ||
@@ -164,8 +165,12 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }) {
       !((entry.key === "textDirection" && entry.value === node.textDirection) ||
         (entry.key === "layoutDirection" && entry.value === "AUTO")));
     const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
-    nodes.push({ id, parentId, x, y, childIds, name, text,
-      ...capture({ ...node, pluginData, fontFeatures }, graph) });
+    const captured = capture({ ...node, pluginData, fontFeatures }, graph);
+    for (const fill of captured.props.fills) {
+      if (fill.type === "SOLID")
+        fill.color = convertColor(fill.color, graph.documentColorSpace, targetColorSpace, "map");
+    }
+    nodes.push({ id, parentId, x, y, childIds, name, text, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
   }
   return { sourcePageId, sourceDocId, nodes };
@@ -246,7 +251,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       checkSize(clipboard.length, maxBytes);
       return clipboard;
     },
-    decodeClipboard,
+    decodeClipboard: (envelope, options) => decodeClipboard(envelope, options, graph.documentColorSpace),
     get nodes() { return transferNodes(); },
     nextId: () => graph.nextNodeId(issued),
     async commitBatch(label, inserted) {

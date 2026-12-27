@@ -5,6 +5,7 @@ import { materializeFigFragment } from "@open-pencil/fig";
 import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { forEachImageReference } from "@open-pencil/fig/node-change";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash } from "@open-pencil/scene-graph/images";
 import { buildFigKiwi, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { deflateSync } from "fflate";
@@ -21,8 +22,13 @@ const sha256 = data => createHash("sha256").update(data).digest("hex");
 const imageHash = computeImageHash(png);
 const digest = sha256(png);
 const fixture = new SceneGraph();
+fixture.documentColorSpace = "display-p3";
+const color = { r: 0.75, g: 0.5, b: 0.25, a: 1 };
 const [page] = fixture.getPages();
-const frame = fixture.createNode("FRAME", page.id, { name: "Outer", x: 12, y: 30, width: 160, height: 130 });
+const frame = fixture.createNode("FRAME", page.id, {
+  name: "Outer", x: 12, y: 30, width: 160, height: 130,
+  fills: [{ type: "SOLID", color, visible: true, opacity: 1 }],
+});
 const nested = fixture.createNode("FRAME", frame.id, {
   name: "Inner", x: 5, y: 8, width: 115, height: 100, cornerRadius: 12,
   topLeftRadius: 12, topRightRadius: 12, bottomLeftRadius: 12, bottomRightRadius: 12,
@@ -95,6 +101,11 @@ try {
   assert.ok(result.undoGroupId);
   assert.deepEqual(destination.getChildren(destinationPage.id).map(node => project(destination, node.id)), [expected]);
   assert.equal(destination.getNode(result.inserted[1].id).cornerRadius, 12);
+  assert.equal(imported.graph.documentColorSpace, "display-p3");
+  assert.deepEqual(imported.graph.getNode(imported.rootIds[0]).fills[0].color, color);
+  const pastedColor = destination.getNode(result.inserted[0].id).fills[0].color;
+  assert.notDeepEqual(pastedColor, color);
+  assert.deepEqual(pastedColor, convertColor(color, "display-p3", "srgb", "map"));
   assert.equal(view.snapshot().undo, "Paste");
   const undo = view.apply(view.request({ kind: "undo" }));
   assert.equal(undo.reason, undefined);
