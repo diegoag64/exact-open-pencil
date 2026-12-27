@@ -28,12 +28,17 @@ import { readPPTX } from "./pptx.mjs";
 import { readDotLottie, readLottie } from "./lottie.mjs";
 import { verifyJSX } from "./jsx.mjs";
 import { verifyCode } from "./code.mjs";
+import { verifyDocuments } from "./documents.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
 const pdfNegativeControl = args.includes("--pdf-negative-control");
 const visualOut = args[0] === "--visual-out" ? args[1] : null;
 const io = new IORegistry(BUILTIN_IO_FORMATS);
+const coveredAdapters = new Set();
+const covered = (...formats) => formats.forEach(format => coveredAdapters.add(format));
+await verifyDocuments(io, args.includes("--drawio-negative-control"));
+covered("fig", "drawio");
 const paint = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
 const white = paint(1, 1, 1);
 const glass = { type: "GLASS", radius: 4, color: { r: 0, g: 0, b: 0, a: 0.5 },
@@ -102,6 +107,20 @@ for (const format of ["md", "design-md", "spec"]) {
   await assert.rejects(exportAssets(graph, mixedSpecTarget, settings), /No supported export setting/);
 }
 graph.deleteNode(releaseSpec.id);
+const markdown = "# Release\n\nReady to export.\n";
+const { graph: specGraph } = await io.readDocument({ name: "Release.md", data: new TextEncoder().encode(markdown) });
+const specNode = specGraph.getChildren(specGraph.getPages()[0].id)[0];
+for (const [format, name] of [["design-md", "DESIGN.md"], ["md", "Release.md"], ["spec", "Release.spec.json"]]) {
+  for (const target of [{ scope: "node", nodeId: specNode.id }, { scope: "selection", nodeIds: [specNode.id] }]) {
+    const file = await exportAssets(specGraph, target, [{ format }]);
+    const reference = await io.exportContent(format, { graph: specGraph, target });
+    assert.equal(file.fileName, name);
+    assert.equal(file.data, reference.data);
+    assert.match(format === "spec" ? JSON.parse(file.data).markdown : file.data, /Ready to export/);
+  }
+  covered(format);
+}
+console.log("PASS Markdown, DESIGN.md and spec bundle artifacts match Core");
 assert.deepEqual(pageProjection.target, pageTarget);
 assert.deepEqual(pageProjection.settings, []);
 for (const format of ["fig", "jsx", "md"]) assert(!pageProjection.formats.includes(format));
@@ -200,6 +219,7 @@ for (const target of [
   assert.equal((await exportSVG(graph, target, setting)).data, expected.data, target.scope);
 }
 console.log("PASS SVG bytes match Core on distinct targets; warning identity is preserved and hidden GLASS emits none");
+covered("svg");
 
 function assertCardStructure(result) {
   const root = new DOMParser().parseFromString(result.data, "image/svg+xml").documentElement;
@@ -322,6 +342,7 @@ for (const [target, boxes] of [
   assert.deepEqual(pageBoxes((await exportAssets(deck, target, [{ format: "pdf" }])).data), boxes);
 }
 console.log("PASS PDF scopes, MediaBoxes, embedded searchable text, and Core slide ordering and skips");
+covered("pdf");
 
 const expectedSlides = [["Opening & goals", false], ["Skipped", true], ["Closing <summary>", false]];
 for (const [index, slide] of [opening, skipped, closing].entries()) {
@@ -347,6 +368,7 @@ for (const [target, baseName, expected] of [
 }
 assert.equal(JSON.stringify([...deck.getAllNodes()]), geometryBeforePPTX);
 console.log("PASS PPTX scopes match Core, including deck order across pages, hidden skipped slides and editable text");
+covered("pptx");
 
 const show = new SceneGraph();
 const showPage = show.getPages()[0];
@@ -432,6 +454,7 @@ await Bun.write("deck.html", deckHTML.data);
 await Bun.write("deck.zip", externalDeck.data);
 await Bun.write("deck.json", JSON.stringify({ presented }));
 console.log("PASS HTML deck matches Core, keeps slide order, inert text and bundled assets, inline or packaged");
+covered("html");
 
 for (const target of targets) {
   const file = await one(target, { format: "png", scale: 2 });
@@ -468,6 +491,7 @@ for (const format of ["jpg", "webp"]) {
 }
 assert.equal(JSON.stringify([...graph.getAllNodes()]), before, "export must not change the document");
 console.log("PASS decoded PNG/JPG/WEBP across four scopes: scale, width, height, quality, transparency, clip and mask");
+covered("png", "jpg", "webp");
 
 const packagePage = graph.createNode("CANVAS", graph.rootId, { name: "Package" });
 const swatches = [paint(1, 0, 0), paint(0, 0, 1)].map((fill, i) => graph.createNode("RECTANGLE", packagePage.id,
@@ -499,7 +523,7 @@ for (const [target, settings, message] of [
   [{ scope: "page", pageId: emptyPage.id }, [{ format: "pptx" }], /Nothing to export/],
   [{ scope: "selection", nodeIds: [] }, [{ format: "pptx" }], /Nothing to export/],
   [{ scope: "selection", nodeIds: [card.id, other.id] }, [{ format: "pptx" }], /Export selection must stay on a single page/],
-  [nodeTarget, [rows[0], { format: "pdf" }, { format: "drawio" }], /No supported export setting/],
+  [nodeTarget, [rows[0], { format: "pdf" }, { format: "fig" }], /No supported export setting/],
   [nodeTarget, [{ format: "png", scale: 1024 }], /at most/],
   [nodeTarget, [{ format: "png", size: { type: "WIDTH", value: 1e9 } }], /Export size is out of range/],
 ]) await assert.rejects(exportAssets(graph, target, settings), message);
@@ -509,7 +533,7 @@ assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).expo
 graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }, { format: "pptx", scale: 1 }] });
 assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, true);
 graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }, { format: "drawio", scale: 1 }] });
-assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, false);
+assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, true);
 assert.equal(projectExportSettings(graph, emptyPage.id).exportable, false);
 console.log("PASS multi-asset ZIP entries, names, compression, decoded content, and packaging refusals");
 
@@ -656,6 +680,7 @@ for (const format of ["lottie", "dotlottie"]) {
 assert.deepEqual(graph.getNode(stale.id), beforeMotionLayout,
   "Lottie exports must not lay out the open document");
 console.log("PASS Lottie and dotLottie match Core motion, assets and warnings; static layer, mixed ZIP, and target refusals");
+covered("lottie", "dotlottie");
 
 if (visualOut) {
   const { chromium } = await import("@playwright/test");
@@ -686,9 +711,13 @@ await verifyJSX(io, {
   negativeControl: args.includes("--jsx-negative-control"),
   visualOut: args[0] === "--jsx-out" ? args[1] : null,
 });
+covered("jsx", "tailwind-jsx");
 await verifyCode(io, {
   picture,
   negativeControl: args.includes("--code-negative-control"),
   visualOut: args[0] === "--code-out" ? args[1] : null,
 });
-console.log("19 export checks passed");
+const missingAdapters = EXPORT_ADAPTER_MATRIX.filter(({ format }) => !coveredAdapters.has(format)).map(({ format }) => format);
+assert.deepEqual(missingAdapters, [], `Missing artifact checks for: ${missingAdapters.join(", ")}`);
+console.log(`PASS all ${EXPORT_ADAPTER_MATRIX.length} export adapters have an artifact check`);
+console.log("23 export checks passed");
