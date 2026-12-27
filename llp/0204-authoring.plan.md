@@ -48,7 +48,7 @@
 
 **Step 13:** [Shift resize](../evidence/0204.md#resize-with-shift) passed in the session suite and in Chromium and WebKit. Eight canvas handles preview free and constrained bounds, including Shift changes during a drag. Escape leaves the document unchanged; the committed resize takes one undo step and survives FIG reopen without setting an aspect-ratio lock. Native macOS handles were not implemented or replayed.
 
-**Step 14:** [Alt-drag duplicate](../evidence/0204.md#duplicate-with-alt-drag) passed in the session suite and in Chromium and WebKit. A single eligible top-level layer previews a copy while the original stays in place. The committed copy retains its parent, stacks above the other siblings, becomes selected and takes one undo step. Plain drag still moves; Escape and a stationary Alt click create no copy. FIG Save Copy and reopen preserve both layers and their order.
+**Step 14:** [Alt-drag duplicate](../evidence/0204.md#duplicate-with-alt-drag) passed in the session suite and in Chromium and WebKit. A single eligible top-level layer previews a copy that can snap to the stationary original. The committed copy retains its parent, stacks above the other siblings, becomes selected and takes one undo step. Duplicating a main component creates a linked instance. Plain drag still moves; Escape and a stationary Alt click create no copy. FIG Save Copy and reopen preserve both layers and their order.
 
 Next, replay repeated nudge and verify bounds, selection and undo depth. The full authoring property remains unmeasured.
 

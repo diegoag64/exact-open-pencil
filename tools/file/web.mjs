@@ -30126,7 +30126,7 @@ async function altDuplicate(browser, engine) {
     const [id] = await checkRows(before);
     await tab.locator(`[data-layer="${id}"]`).click();
     await idle(2).and(tab.locator(`[data-selection="${id}"]`)).waitFor();
-    const ink = await pixel(205, 185), background = await pixel(360, 185);
+    const ink = await pixel(205, 190), background = await pixel(360, 190);
     assert.notDeepEqual(ink, background);
 
     await drag(205, 185, 160, 30);
@@ -30142,15 +30142,15 @@ async function altDuplicate(browser, engine) {
 
     await tab.keyboard.down("Alt");
     await drag(205, 185, 160, 0);
-    assert.deepEqual(await pixel(205, 185), ink, "preview retains the original");
-    assert.deepEqual(await pixel(360, 185), ink, "preview draws the copy");
+    assert.deepEqual(await pixel(205, 190), ink, "preview retains the original");
+    assert.deepEqual(await pixel(360, 190), ink, "preview draws the copy");
     await checkRows(before);
     await tab.keyboard.press("Escape");
     await tab.mouse.up();
     await tab.keyboard.up("Alt");
     await idle(4).waitFor();
     await checkRows(before);
-    assert.deepEqual(await pixel(360, 185), background);
+    assert.deepEqual(await pixel(360, 190), background);
     assert.equal(await idle(4).getAttribute("data-redo"), "Move");
 
     await tab.keyboard.down("Alt");
@@ -30164,11 +30164,11 @@ async function altDuplicate(browser, engine) {
 
     await tab.keyboard.down("Shift");
     await drag(205, 185, 160, 30);
-    assert.deepEqual(await pixel(205, 185), background, "plain drag moves the original in the preview");
+    assert.deepEqual(await pixel(205, 190), background, "plain drag moves the original in the preview");
     await tab.keyboard.down("Alt");
-    assert.deepEqual(await pixel(205, 185), ink, "pressing Alt restores the original in the preview");
+    assert.deepEqual(await pixel(205, 190), ink, "pressing Alt restores the original in the preview");
     await tab.keyboard.up("Alt");
-    assert.deepEqual(await pixel(205, 185), background, "releasing Alt restores the move preview");
+    assert.deepEqual(await pixel(205, 190), background, "releasing Alt restores the move preview");
     await tab.keyboard.down("Alt");
     await tab.mouse.up();
     await tab.keyboard.up("Shift");
@@ -30201,8 +30201,17 @@ async function altDuplicate(browser, engine) {
     await checkRows(after);
     if (engine === "chromium" && process.env.PENCIL_ALT_DUPLICATE_PNG)
       await writeFile(process.env.PENCIL_ALT_DUPLICATE_PNG, await readFile(png));
+
+    await drag(205, 185, 92, 0);
+    await tab.keyboard.down("Alt");
+    await tab.mouse.up();
+    await tab.keyboard.up("Alt");
+    await idle(1).waitFor();
+    await checkRows([...after, [source[0] + source[2], source[1], source[2], source[3]]]);
+    assert.equal(await idle(1).getAttribute("data-undo"), "Duplicate");
     console.log("Passed Alt duplicate preview, plain move control, zero-distance and Escape cancellation, undo/redo and FIG reopen",
       engine, browser.version());
+    console.log("Passed Alt duplicate snapping flush to its source", engine, browser.version());
   } finally {
     await profile.close();
   }
