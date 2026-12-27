@@ -862,6 +862,13 @@ effectUndo.updateNode(undoCard.id, { effects: importedEffects,
   pluginData: withShaderPaints(undoCard, undoCard.fills, importedStack.map(({ shader }) => shader), importedEffects) });
 await Bun.write(path + "-effect-poster-undo.fig", (await figFormat.writeDocument(effectUndo)).data);
 
+const hiddenShader = createShaderEffect({ components: [{ type: "WaveDistortion" }, { type: "Twirl" }] });
+const hiddenEffects = [undoCard.effects[0], { ...hiddenShader.effect, visible: false }];
+effectUndo.images.set(hiddenShader.shader.image, posterBytes);
+effectUndo.updateNode(undoCard.id, { effects: hiddenEffects,
+  pluginData: withShaderPaints(undoCard, undoCard.fills, [hiddenShader.shader], hiddenEffects) });
+await Bun.write(path + "-effect-hidden-split.fig", (await figFormat.writeDocument(effectUndo)).data);
+
 const shaders = new SceneGraph();
 const shaderFrame = shaders.createNode("FRAME", shaders.getPages()[0].id, {
   width: 100, height: 20, fills: [],
