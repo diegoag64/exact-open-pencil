@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -469,6 +469,8 @@ const paddingPairs = new Map([
 ]);
 
 const gridGapAxes = new Map([["gridColumnGap", "HORIZONTAL"], ["gridRowGap", "VERTICAL"]]);
+const gridTrackFields = ["gridTemplateColumns", "gridTemplateRows"];
+const gridTrackModes = ["FR", "FIXED", "AUTO"];
 const layoutModes = ["NONE", "VERTICAL", "HORIZONTAL", "GRID"];
 const sizingFields = ["widthSizing", "heightSizing"];
 const canSetLayoutSizing = (row, value) =>
@@ -1278,6 +1280,12 @@ class Workspace {
             <label data-layout-field="paddingBottom" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <button type="button" class="padding-toggle" aria-pressed="false" hidden></button>
+          </div>
+          <div class="grid-tracks" hidden>
+            ${gridTrackFields.map(field => `<div data-grid-tracks="${field}">
+              <div class="grid-track-heading"><span></span><button type="button">+</button></div>
+              <div class="grid-track-list"></div>
+            </div>`).join("")}
           </div>
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
@@ -2594,6 +2602,10 @@ class Workspace {
     this.layoutSizing = this.find(".layout-sizing");
     this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
     for (const menu of this.sizingMenus) menu.onchange = () => this.setLayoutSizing(menu);
+    this.gridTracks = this.find(".grid-tracks");
+    this.gridTrackGroups = [...this.gridTracks.children];
+    for (const group of this.gridTrackGroups)
+      group.querySelector("button").onclick = () => this.setGridTrack(group.dataset.gridTracks, { op: "add" });
     this.individualPadding = false;
     this.paddingToggle = this.find(".padding-toggle");
     this.paddingToggle.onclick = () => {
@@ -4049,6 +4061,7 @@ class Workspace {
       this.layoutMode.disabled = true;
       this.layoutWrap.disabled = true;
       for (const menu of this.sizingMenus) menu.disabled = true;
+      for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
@@ -4475,6 +4488,7 @@ class Workspace {
     this.find("#position-heading").textContent = this.panelText.position;
     this.inspectExport();
     this.labelLayout();
+    this.inspectGridTracks(this.selected());
     this.inspectVariableModes();
     this.inspectVariableBindings();
     this.inspectVector();
@@ -5521,7 +5535,7 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment, variableValue } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue } = this.pendingEdits.shift();
         if (variableValue) {
           await this.applyOnce(variableValue);
           continue;
@@ -5534,7 +5548,8 @@ class Workspace {
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
           const fields = paddingPairs.get(layout.field) ?? [layout.field];
-          if (fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value) &&
+          if (gridTrackCount != null ? row?.[layout.field]?.length === gridTrackCount
+            : fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value) &&
               (!sizingFields.includes(layout.field) || canSetLayoutSizing(row, layout.value)))
             await this.applyOnce(layout);
           continue;
@@ -6018,7 +6033,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
+    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -6317,6 +6332,92 @@ class Workspace {
       menu.value = value;
     }
   }
+  gridTrackValue(row = this.selected()) {
+    const draft = this.gridTrackDraft;
+    if (!draft || draft.tab !== this.active || draft.id !== row?.id || (this.busy && !this.editing)) return;
+    const { input, field, index, original } = draft;
+    const track = row?.[field]?.[index];
+    if (!track || track.sizing === "AUTO" || input.value === original || !Number.isFinite(input.valueAsNumber)) return;
+    const value = Math.min(row.gridTrackBounds.value, Math.max(track.sizing === "FR" ? 1 : 0, input.valueAsNumber));
+    if (value !== track.value) return { op: "value", index, value };
+  }
+  setGridTrack(field, value) {
+    const row = this.selected(), tracks = row?.[field];
+    if (!tracks || (this.busy && !this.editing)) return;
+    if (value.op === "add" && tracks.length >= row.gridTrackBounds.count) return;
+    if (value.op === "remove" && tracks.length <= 1) return;
+    if (value.op === "sizing" && value.sizing === tracks[value.index]?.sizing) return;
+    const layout = { kind: "layout", id: row.id, field, value };
+    if (this.editing) this.pendingEdits.push({ layout, gridTrackCount: tracks.length });
+    else this.apply(layout);
+  }
+  createGridTrack(field, index, id) {
+    const item = document.createElement("div");
+    item.className = "grid-track";
+    item.innerHTML = '<span></span><input type="number" step="any"><select></select><button type="button">−</button>';
+    const [, input, menu, remove] = item.children;
+    menu.replaceChildren(...gridTrackModes.map(mode => new Option("", mode)));
+    menu.onchange = () => {
+      if (this.selected()?.id === id) this.setGridTrack(field, { op: "sizing", index, sizing: menu.value });
+    };
+    remove.onclick = () => {
+      if (this.selected()?.id === id) this.setGridTrack(field, { op: "remove", index });
+    };
+    input.onfocus = () => {
+      this.gridTrackDraft = { tab: this.active, id, field, index, input, original: input.value };
+    };
+    input.oninput = () => this.publishHistory(this.gridTrackValue() !== undefined);
+    input.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.gridTrackDraft = null;
+      input.blur();
+    };
+    input.onblur = () => {
+      const value = this.gridTrackValue();
+      this.gridTrackDraft = null;
+      if (value) this.setGridTrack(field, value);
+      else this.inspect();
+    };
+    return item;
+  }
+  inspectGridTracks(row) {
+    this.gridTracks.hidden = !row?.gridTrackBounds;
+    if (this.gridTrackDraft?.tab !== this.active) this.gridTrackDraft = null;
+    const labels = gridTrackLabels[this.language] ?? gridTrackLabels.en;
+    for (const [axis, group] of this.gridTrackGroups.entries()) {
+      const field = group.dataset.gridTracks, tracks = row?.[field] ?? [];
+      const [heading, list] = group.children, [title, add] = heading.children;
+      const blocked = this.gridTracks.hidden || (this.busy && !this.editing);
+      title.textContent = labels[axis];
+      add.setAttribute("aria-label", labels[axis + 2]);
+      add.disabled = blocked || tracks.length >= row.gridTrackBounds.count;
+      if (list.dataset.layer !== row?.id || list.children.length !== tracks.length) {
+        if (this.gridTrackDraft && list.contains(this.gridTrackDraft.input)) this.gridTrackDraft = null;
+        list.replaceChildren(...tracks.map((_, index) => this.createGridTrack(field, index, row.id)));
+        list.dataset.layer = row?.id ?? "";
+      }
+      tracks.forEach(({ sizing, value }, index) => {
+        const [name, input, menu, remove] = list.children[index].children;
+        const label = labels[axis] + " " + (index + 1), unit = sizing === "FR" ? "fr" : "px";
+        name.textContent = (axis ? "R" : "C") + (index + 1);
+        input.hidden = sizing === "AUTO";
+        input.disabled = blocked || input.hidden;
+        input.min = sizing === "FR" ? "1" : "0";
+        input.max = row.gridTrackBounds.value;
+        input.setAttribute("aria-label", label + " (" + unit + ")");
+        if (this.gridTrackDraft?.input !== input) input.value = value;
+        menu.disabled = blocked;
+        menu.setAttribute("aria-label", label);
+        for (const [i, option] of [...menu.options].entries()) option.textContent = labels[i + 6];
+        menu.value = sizing;
+        remove.hidden = tracks.length <= 1;
+        remove.disabled = blocked || remove.hidden;
+        remove.setAttribute("aria-label", labels[axis + 4] + " " + (index + 1));
+      });
+    }
+  }
   setFlexAlignment(choice) {
     const row = this.selected();
     if (!row?.primaryAxisAlign || (this.busy && !this.editing)) return;
@@ -6539,7 +6640,8 @@ class Workspace {
       this.instanceSwap.replaceChildren(...options);
     }
     this.inspectLibrary();
-    this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
+    this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
+      this.gridTrackValue(row) !== undefined);
     this.updateSelectionName(row);
     this.layoutMode.parentElement.hidden = row?.layoutMode == null;
     this.layoutMode.disabled = this.layoutMode.parentElement.hidden || (this.busy && !this.editing);
@@ -6554,6 +6656,7 @@ class Workspace {
     const wrap = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row?.id);
     this.layoutWrap.setAttribute("aria-pressed", String((wrap?.layout.value ?? row?.layoutWrap) === "WRAP"));
     this.inspectLayoutSizing(row);
+    this.inspectGridTracks(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
       layoutFieldValue(row, "paddingHorizontal") != null && layoutFieldValue(row, "paddingVertical") != null;
@@ -8270,6 +8373,7 @@ class Workspace {
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+        (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused);
       c.focus();
       if (commitsOnBlur && this.editing) {

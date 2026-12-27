@@ -23,7 +23,7 @@ import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt,
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
-import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
+import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
@@ -166,6 +166,9 @@ const autoModes = [...flexModes, "GRID"];
 const layoutModes = ["NONE", ...autoModes];
 const alignments = ["MIN", "CENTER", "MAX"];
 const sizingAxes = new Map([["widthSizing", "HORIZONTAL"], ["heightSizing", "VERTICAL"]]);
+const gridTrackFields = new Set(["gridTemplateColumns", "gridTemplateRows"]);
+const gridTrackDefaults = new Map([["FR", 1], ["FIXED", 100], ["AUTO", 0]]);
+const gridTrackTitles = new Map([["add", "Add grid track"], ["remove", "Remove grid track"]]);
 const paddingPairs = new Map([
   ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
   ["paddingVertical", ["paddingTop", "paddingBottom"]],
@@ -177,6 +180,22 @@ const layoutLengths = new Map([
   ...[...paddingPairs.keys()].map(field => [field, autoModes]),
 ]);
 const visibleSolid = fill => fill.visible && fill.type === "SOLID";
+
+function gridTrackChange(tracks, edit) {
+  if (!edit || typeof edit !== "object" || Array.isArray(edit)) return null;
+  if (edit.op === "add")
+    return tracks.length < MAX_GRID_TRACKS ? [...tracks, { sizing: "FR", value: 1 }] : null;
+  const { index, op, sizing, value } = edit;
+  if (!Number.isInteger(index) || index < 0 || index >= tracks.length) return null;
+  const track = tracks[index];
+  if (op === "remove") return tracks.length > 1 ? tracks.filter((_, i) => index !== i) : null;
+  if (op === "sizing" && gridTrackDefaults.has(sizing))
+    return sizing === track.sizing ? tracks : tracks.with(index, { sizing, value: gridTrackDefaults.get(sizing) });
+  if (op === "value" && track.sizing !== "AUTO" && Number.isFinite(value) &&
+      value >= (track.sizing === "FR" ? 1 : 0) && value <= MAX_LAYOUT_LENGTH)
+    return value === track.value ? tracks : tracks.with(index, { ...track, value });
+  return null;
+}
 
 export function nestedSizingParent(graph, node, page) {
   if (!node?.visible || node.locked || node.internalOnly || node.isMask ||
@@ -983,6 +1002,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (error) return error;
         const { type, layoutMode, layoutWrap } = node;
         if (!frameTypes.has(type)) return "invalid";
+        if (gridTrackFields.has(field))
+          return layoutMode === "GRID" && node.visible && !node.locked && !node.internalOnly && !node.isMask &&
+            gridTrackChange(node[field], value) !== null ? null : "invalid";
         if (field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
         if (field === "layoutWrap")
           return flexModes.includes(layoutMode) && (value === "NO_WRAP" || value === "WRAP") ? null : "invalid";
@@ -1311,6 +1333,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             ...(value === "WRAP" && node.primaryAxisAlign === "SPACE_BETWEEN" ? { primaryAxisAlign: "MIN" } : {}),
           }
         : axis ? axisSizingUpdates(graph, node, axis, value)
+        : gridTrackFields.has(field) ? { [field]: gridTrackChange(node[field], value) }
         : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
       if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
       // Core would estimate the size of any auto-resizing text it lays out again.
@@ -1393,7 +1416,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           editor.setLayoutMode(id, value);
           break;
         }
-        const title = field === "layoutWrap" ? "Toggle layout wrap"
+        const title = gridTrackFields.has(field) ? gridTrackTitles.get(value.op) ?? "Change grid track"
+          : field === "layoutWrap" ? "Toggle layout wrap"
           : field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
         const change = () => editor.updateNodeWithUndo(id, layoutChange, title);
         const bound = graph.getNode(id).boundVariables;

@@ -3,7 +3,7 @@ import { createEditor } from "@open-pencil/core";
 import { computeAllLayouts, computeLayout } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { fitEnclosingGroups } from "@open-pencil/scene-graph/group-bounds";
-import { axisSizing, axisSizingUpdates } from "@open-pencil/scene-graph/layout";
+import { axisSizing, axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { constrainedChildRect, collectResizeDescendants, computeConstrainedResizeChanges } from "@open-pencil/scene-graph/resize";
 
 function fixture(build, graph = new SceneGraph(), page = graph.getPages()[0]) {
@@ -356,7 +356,7 @@ function toolbar(frame, add, page) {
 const layoutFields = ["x", "y", "width", "height", "layoutMode", "primaryAxisSizing", "counterAxisSizing",
   "primaryAxisAlign", "counterAxisAlign", "relativeWidth", "relativeHeight",
   "itemSpacing", "gridColumnGap", "gridRowGap", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
-  "boundVariables"];
+  "gridTemplateColumns", "gridTemplateRows", "boundVariables"];
 const state = ({ graph, nodes }) => Object.fromEntries(Object.entries(nodes).map(([name, { id }]) => {
   const node = graph.getNode(id);
   return [name, structuredClone(Object.fromEntries(layoutFields.map((field) => [field, node[field]])))];
@@ -472,6 +472,71 @@ function settledFixture(build, changes) {
   assert.deepEqual(state(target), before);
   session.close();
   console.log("Grid gaps: column and row edits matched Core and undid");
+}
+
+{
+  const columns = "gridTemplateColumns", rows = "gridTemplateRows";
+  const { target, reference, core, view, send, edit, settled, session } = transaction(grid);
+  const fr = { sizing: "FR", value: 1 }, fixed = { sizing: "FIXED", value: 68 }, auto = { sizing: "AUTO", value: 0 };
+  const steps = [
+    [columns, { op: "add" }, [fixed, fr, fr], "Add grid track"],
+    [columns, { op: "value", index: 1, value: 2.5 }, [fixed, { ...fr, value: 2.5 }, fr], "Change grid track"],
+    [columns, { op: "sizing", index: 1, sizing: "FIXED" }, [fixed, { ...fixed, value: 100 }, fr], "Change grid track"],
+    [columns, { op: "sizing", index: 1, sizing: "FR" }, [fixed, fr, fr], "Change grid track"],
+    [columns, { op: "remove", index: 0 }, [fr, fr], "Remove grid track"],
+    [rows, { op: "sizing", index: 0, sizing: "AUTO" }, [auto, fr], "Change grid track"],
+    [rows, { op: "remove", index: 1 }, [auto], "Remove grid track"],
+  ];
+  const before = state(target);
+  for (const [field, value, template, title] of steps) {
+    const revision = view.snapshot().revision;
+    const reply = edit(field, value);
+    assert.equal(reply.reason, undefined, title);
+    assert.equal(reply.revision, revision + 1, title);
+    assert.equal(reply.undo, title);
+    core.updateNodeWithUndo(reference.root.id, { [field]: template }, title);
+    settled(title);
+  }
+  assert.notDeepEqual(state(target)["Cell 2"], before["Cell 2"]);
+  const after = view.snapshot().revision;
+  for (const [field, value] of [
+    [rows, { op: "remove", index: 0 }], [rows, { op: "value", index: 0, value: 15 }],
+    [columns, { op: "remove", index: -1 }], [columns, { op: "remove", index: { toString: null } }],
+    [columns, { op: "sizing", index: 2, sizing: "AUTO" }],
+    [columns, { op: "sizing", index: 0, sizing: "HUG" }], [columns, { op: "value", index: 0, value: 0 }],
+    [columns, { op: "value", index: 0, value: Infinity }], [columns, { op: "value", index: 0, value: MAX_LAYOUT_LENGTH + 1 }],
+    [columns, []],
+  ]) assert.equal(edit(field, value).reason, "invalid");
+  assert.equal(edit(columns, { op: "add" }, "Cell 1").reason, "unknown-layer");
+  assert.equal(edit(columns, { op: "sizing", index: 0, sizing: "FR" }).revision, after);
+  assert.equal(edit(columns, { op: "value", index: 0, value: 1 }).revision, after);
+  for (const undo of [true, false]) {
+    for (let i = 0; i < steps.length; i++) {
+      const kind = undo ? "undo" : "redo";
+      assert.equal(send({ kind }).reason, undefined);
+      core.undo[kind]();
+      settled(kind + " " + i);
+    }
+    assert.equal(view.snapshot().dirty, !undo);
+  }
+  session.close();
+  const empty = transaction(grid, ({ graph, root }) => graph.updateNode(root.id, { [columns]: [] }));
+  assert.equal(empty.edit(columns, { op: "remove", index: 0 }).reason, "invalid");
+  assert.equal(empty.edit(columns, { op: "add" }).reason, undefined);
+  assert.deepEqual(empty.target.root[columns], [fr]);
+  empty.session.close();
+  const max = transaction(grid, ({ graph, root }) => graph.updateNode(root.id, { [rows]: Array(MAX_GRID_TRACKS).fill(fr) }));
+  assert.equal(max.edit(rows, { op: "add" }).reason, "invalid");
+  max.session.close();
+  for (const changes of [{ locked: true }, { visible: false }]) {
+    const unavailable = transaction(grid, ({ graph, root }) => graph.updateNode(root.id, changes));
+    assert.equal(unavailable.edit(columns, { op: "add" }).reason, "invalid");
+    unavailable.session.close();
+  }
+  const flex = transaction(wrapped);
+  assert.equal(flex.edit(columns, { op: "add" }).reason, "invalid");
+  flex.session.close();
+  console.log("Grid tracks: add, remove, sizing and numeric edits matched Core through Undo and Redo; empty, unchanged and invalid edits checked");
 }
 
 {
