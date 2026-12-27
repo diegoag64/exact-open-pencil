@@ -49,6 +49,8 @@ const changed = (before, after) => among(before, after).filter((layer, i) =>
 
 async function run(name, setup, edit) {
   const port = await open(name), reference = await open(name);
+  for (const archive of [port, reference])
+    for (const page of archive.graph.getPages()) await archive.load(page.id);
   setup(port.graph);
   setup(reference.graph);
   const source = createEditor({ graph: reference.graph });
@@ -72,6 +74,7 @@ async function run(name, setup, edit) {
   const computed = edit({ graph: port.graph, view, both });
   const edited = state(port.graph);
   const reopened = await openArchive((await port.save()).data);
+  for (const page of reopened.graph.getPages()) await reopened.load(page.id);
   // Saving can load layers into the graph, so the reference saves too.
   await reference.save();
   equal(state(reopened.graph).variables, edited.variables, "reopened values");
@@ -99,6 +102,7 @@ async function run(name, setup, edit) {
   computed.reflowedAfterUndo = changed(original, restored);
   equal(view.snapshot().dirty, false, "dirty");
   const undone = await openArchive((await port.save()).data);
+  for (const page of undone.graph.getPages()) await undone.load(page.id);
   equal(state(undone.graph).variables, original.variables, "reopened undo");
   equal(links(state(undone.graph)), links(original), "reopened undo links");
   for (const item of [session, port, reference, reopened, undone]) item.close();
@@ -369,6 +373,60 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
     seed.close();
     port?.close();
     reference?.close();
+  }
+}
+
+// A value edit can reach imported path lettering on an unopened page.
+{
+  const seed = await open("circle-text");
+  let port;
+  try {
+    const path = [...seed.graph.getAllNodes()].find(node => node.textPathData && node.derivedTextGlyphs?.length);
+    const late = seed.graph.addPage("Unopened lettering").id;
+    seed.graph.reparentNode(path.id, late);
+    seed.graph.addCollection({
+      id: "900:1", name: "Lettering", defaultModeId: "900:2", variableIds: [],
+      modes: [{ modeId: "900:2", name: "Default" }],
+    });
+    seed.graph.addVariable({
+      id: "900:3", collectionId: "900:1", name: "Size", type: "FLOAT",
+      valuesByMode: { "900:2": path.fontSize }, description: "", hiddenFromPublishing: false,
+    });
+    seed.graph.updateNode(path.id, { boundVariables: { ...path.boundVariables, fontSize: "900:3" } });
+    const { data } = await seed.save();
+    port = await openArchive(data);
+    equal(port.pending(late), true, "path lettering page initially unopened");
+    const doc = bindDocument("unopened lettering", port.graph);
+    try {
+      const view = doc.attach("writer");
+      const before = view.snapshot();
+      const intent = setValue("900:3", "900:2", path.fontSize + 8);
+      reject(view, intent, "invalid");
+      equal(view.snapshot(), before, "refusal leaves the current view and history unchanged");
+      const lettering = graph => {
+        const { fontSize, textPathData, derivedTextGlyphs, boundVariables } = graph.getNode(path.id);
+        return { fontSize, textPathData, derivedTextGlyphs, boundVariables };
+      };
+      const original = await openArchive(data);
+      try {
+        await original.load(late);
+        await port.load(late);
+        const expected = lettering(original.graph);
+        equal(!!expected.textPathData && !!expected.derivedTextGlyphs?.length, true, "FIG holds baked lettering");
+        equal(expected.boundVariables.fontSize, "900:3", "FIG holds the shaping binding");
+        equal(lettering(port.graph), expected, "untouched lettering after the refusal");
+        equal(port.graph.variables.get("900:3").valuesByMode["900:2"], expected.fontSize, "unchanged value");
+        console.log("Unopened FIG page: variableValue refused; path and", expected.derivedTextGlyphs.length,
+          "baked glyphs preserved with value, revision and history unchanged");
+      } finally {
+        original.close();
+      }
+    } finally {
+      doc.close();
+    }
+  } finally {
+    port?.close();
+    seed.close();
   }
 }
 

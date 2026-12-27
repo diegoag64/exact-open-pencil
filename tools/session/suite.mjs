@@ -1866,6 +1866,46 @@ test("create and move a top-level polygon in separate undo steps", () => {
   doc.close();
 });
 
+test("create a top-level star with independent move and creation history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("star", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const star = { ...create, shape: "STAR", name: "Star", x: 380, y: 220, width: 80, height: 60 };
+  const id = send(view, star).created;
+  const created = view.snapshot();
+  const check = () => {
+    const node = graph.getNode(id);
+    equal([node.type, node.pointCount, node.starInnerRadius, node.parentId, node.name, node.strokes, node.childIds],
+      ["STAR", 5, (3 - Math.sqrt(5)) / 2, before.page, "Star", [], []]);
+    equal(node.fills, [{ type: "SOLID", color: { r: 217 / 255, g: 217 / 255, b: 217 / 255, a: 1 },
+      opacity: 1, visible: true }]);
+  };
+  check();
+  const { kind, shape, ...bounds } = star;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1 }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create star"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...star, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 404, 220));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [404, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 404);
+  doc.close();
+});
+
 test("selection restoration, nested batches, redo branch and replay", () => {
   const doc = openDocument("A", ids());
   const a = doc.attach("a"),
@@ -2731,6 +2771,73 @@ test("variable bindings refuse to reshape path lettering", () => {
   doc.close();
 });
 
+test("variable values and modes cannot erase pre-bound path lettering", () => {
+  const results = [];
+  for (const kind of ["variableValue", "variableMode"]) {
+    const { graph, outer, inner, variable } = variables();
+    variable("path-size", "FLOAT", "primitives", { base: { aliasId: "size" } });
+    const id = graph.createNode("TEXT", inner, {
+      text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "path-size" },
+    }).id;
+    graph.updateNode(id, {
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+    });
+    const doc = bindDocument("path variable", graph);
+    const view = doc.attach("writer");
+    send(view, create);
+    send(view, undo);
+    const state = () => {
+      const { revision, undo, redo, dirty } = view.snapshot();
+      const { fontSize, textPathData, derivedTextGlyphs } = graph.getNode(id);
+      return structuredClone({ revision, undo, redo, dirty, fontSize,
+        path: !!textPathData, glyphs: derivedTextGlyphs?.length ?? 0,
+        value: graph.variables.get("size").valuesByMode.light, modes: graph.getNode(outer).variableModes,
+        textPathData, derivedTextGlyphs });
+    };
+    const before = state();
+    const intent = kind === "variableValue" ? setValue("size", "light", 52) : setMode(outer, "dark");
+    const reason = measured(() => view.apply(view.request(intent))).reason ?? null;
+    results.push({ kind, reason, actual: state(), expected: before });
+    doc.close();
+  }
+  equal(results.map(({ kind, reason, actual }) => ({ kind, reason, ...actual })),
+    results.map(({ kind, expected }) => ({ kind, reason: "invalid", ...expected })));
+});
+
+test("unaffected variable values and modes still apply with path lettering present", () => {
+  const { graph, page, outer, leaf } = variables();
+  const ordinary = graph.createNode("TEXT", outer, {
+    text: "Go", textAutoResize: "NONE", boundVariables: { text: "label" },
+  }).id;
+  const path = graph.createNode("TEXT", page, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  }).id;
+  graph.updateNode(path, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const { textPathData, derivedTextGlyphs } = graph.getNode(path);
+  graph.updateNode(leaf, { boundVariables: { width: "size" } });
+  const doc = bindDocument("unaffected path variable", graph);
+  const view = doc.attach("writer");
+  const initial = view.snapshot();
+  measured(() => {
+    send(view, setValue("size", "light", 40));
+    send(view, setMode(outer, null));
+  });
+  equal(view.snapshot(), initial);
+  measured(() => {
+    send(view, setValue("size", "dark", 64));
+    send(view, setValue("label", "base", "Stop"));
+    send(view, setMode(outer, "dark"));
+  });
+  equal([view.snapshot().revision, graph.getNode(ordinary).text, graph.getNode(leaf).width,
+    graph.getNode(path).textPathData, graph.getNode(path).derivedTextGlyphs],
+  [3, "Stop", 64, textPathData, derivedTextGlyphs]);
+  doc.close();
+});
+
 test("variable bindings and their history require a text measurer", () => {
   const { graph, leaf, label } = bindable();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -3463,8 +3570,35 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
+{
+  const { graph, page } = variables();
+  const component = graph.createNode("COMPONENT", page);
+  const source = graph.createNode("TEXT", component.id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  });
+  const instance = graph.createInstance(component.id, page);
+  const copy = graph.getNode(instance.childIds[0]);
+  graph.updateNode(copy.id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("instance path variable", graph);
+  const view = doc.attach("writer");
+  const state = () => structuredClone({
+    snapshot: view.snapshot(), modes: source.variableModes, size: source.fontSize,
+    copySize: copy.fontSize, path: copy.textPathData, glyphs: copy.derivedTextGlyphs,
+  });
+  const before = state();
+  const { reason } = measured(() => view.apply(view.request(setMode(source.id, "dark"))));
+  await Promise.resolve();
+  test("a variable mode cannot erase path lettering during component sync", () =>
+    equal([reason, state()], ["invalid", before]));
+  doc.close();
+}
+
+if (passed.length !== 102) throw Error(`incomplete session suite: ${passed.length} of 102`);
 componentCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 103 : 102;
+const expected = typeof WorkerGlobalScope === "undefined" ? 107 : 106;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
