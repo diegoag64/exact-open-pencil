@@ -502,7 +502,7 @@ function supportedCardChildren(children, auto, nestedFrames = false) {
       (nestedFrames && simpleFrame(c))))));
 }
 
-function canvasGapFrame(node, page) {
+function canvasSpacingFrame(node, page) {
   return node && node.parentId === page && node.visible && !node.locked && simpleFrame(node) &&
     (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL");
 }
@@ -553,6 +553,16 @@ function canvasGapMarks(node, scene) {
     }
   }
   return marks;
+}
+
+function canvasPaddingMarks(node) {
+  const height = Math.min(node.paddingTop, node.height);
+  if (!(height > 0 && node.width > 0)) return [];
+  return [{
+    field: "paddingTop", horizontal: false, direction: 1, index: 0,
+    rect: { x: 0, y: 0, width: node.width, height },
+    tick: { x: node.width / 2, y: height / 2 },
+  }];
 }
 
 function movableFrame(node, scene) {
@@ -709,8 +719,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.counterAxisAlign = n.counterAxisAlign;
         row.layoutWrap = n.layoutWrap;
         if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
-        if (canvasGapFrame(n, n.parentId)) {
+        if (canvasSpacingFrame(n, n.parentId)) {
           row.canvasGaps = canvasGapMarks(n, graph);
+          row.canvasPadding = canvasPaddingMarks(n);
           if (n.layoutMode === "HORIZONTAL")
             row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
         }
@@ -1730,13 +1741,19 @@ async function withLayoutTrial(root, page, intent, inspect) {
   }
 }
 
-function draftCanvasGap(current, { id, field, index, value }, rasterizer) {
+function draftCanvasPadding(current, { id, value }, rasterizer) {
+  if (!Number.isFinite(value)) throw Error("Invalid canvas padding draft");
+  return draftCanvasSpacing(current, { id, field: "paddingTop", index: 0, value: Math.max(0, value) }, rasterizer, true);
+}
+
+function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, padding = false) {
   const node = graph.getNode(id);
   if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
-      !canvasGapFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
-      !canvasGapMarks(node, graph).some(gap => gap.field === field && gap.index === index) ||
+      !canvasSpacingFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
+      !(padding ? canvasPaddingMarks(node) : canvasGapMarks(node, graph))
+        .some(mark => mark.field === field && mark.index === index) ||
       !Number.isFinite(Math.fround(value)) ||
-      !Number.isFinite(value) || value < 0) throw Error("Invalid canvas gap draft");
+      !Number.isFinite(value) || value < 0) throw Error(padding ? "Invalid canvas padding draft" : "Invalid canvas gap draft");
   const intent = { kind: "layout", id, field, value };
   return withLayoutTrial(node, current.page, intent, async (preview, frame, trial) => {
     const posters = new Map(preview.images);
@@ -1744,11 +1761,17 @@ function draftCanvasGap(current, { id, field, index, value }, rasterizer) {
       await drawEffectFrames(preview, trial, current.page, rasterizer);
       const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
       const { width, height } = frame;
-      const gaps = canvasGapMarks(frame, preview);
-      const tick = gaps.find(gap => gap.field === field && gap.index === index)?.tick ??
-        (field === "itemSpacing" ? gapTick(frame, preview, index)
+      const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
+      const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
+        (padding ? { x: width / 2, y: 0 } : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
-      return { images, box: { width, height }, gaps, tick };
+      const previewBoxes = padding ? [
+        { id, x: frame.x, y: frame.y, width, height },
+        ...preview.getChildren(id).map(child => ({
+          id: child.id, x: frame.x + child.x, y: frame.y + child.y, width: child.width, height: child.height,
+        })),
+      ] : undefined;
+      return { images, box: { width, height }, marks, tick, ...(padding && { previewBoxes }) };
     } finally {
       // The headless renderer is shared with the live graph, but the trial's posters are not.
       const changed = [...preview.images].filter(([key, bytes]) => posters.get(key) !== bytes);
@@ -2516,7 +2539,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "draftCanvasGap") return draftCanvasGap(current, message, rasterizer);
+  if (message.op === "draftCanvasGap") return draftCanvasSpacing(current, message, rasterizer);
+  if (message.op === "draftCanvasPadding") return draftCanvasPadding(current, message, rasterizer);
   if (message.op === "browseVariable") {
     if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
       throw Error("unknown-variable");
