@@ -8,11 +8,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
-def package(work, out, test):
+def package(work, out, test, scoped_files=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -34,6 +35,27 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testTransferFixture") {
+    const graph = self.viewportTestGraph();
+    const photo = graph.getNode(message.photo);
+    const frame = graph.createNode("FRAME", photo.parentId,
+      { name: "Clipboard Frame", x: 12, y: 30, width: 160, height: 130 });
+    const nested = graph.createNode("FRAME", frame.id,
+      { name: "Clipboard Nested", x: 5, y: 8, width: 115, height: 100 });
+    graph.createNode("RECTANGLE", nested.id,
+      { name: "Clipboard Photo", x: 2, y: 3, width: 100, height: 75, fills: photo.fills });
+    return JSON.stringify(frame.id);
+  }
+  if (message.op === "testTransferTree") {
+    const graph = self.viewportTestGraph();
+    const inspect = id => {
+      const n = graph.getNode(id);
+      const hash = n.fills.find(f => f.type === "IMAGE")?.imageHash;
+      return { name: n.name, x: n.x, y: n.y, children: n.childIds.map(inspect),
+        png: hash && Array.from(graph.images.get(hash)) };
+    };
+    return JSON.stringify(inspect(message.id));
+  }
   if (message.op === "testDeleteLayer") {
     const { reason, revision, visit } = self.testDeleteLayer(message.id);
     if (reason) throw Error(reason);
@@ -88,19 +110,31 @@ window.exchange = async message => {
         call = "chooseSaveURL(window, name: name) {"
         if board.read_text().count(call) != 1:
             raise RuntimeError("Expected one save panel call to replace in the test board")
+        witness_source = (ROOT / "tools/native/Witness.swift").read_text()
+        if scoped_files:
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native/ScopedFilesWitness.swift").read_text())
         board.write_text(board.read_text().replace(call, "testSaveURL {")
-                         .replace("var failure: Error?", "try await holdDialogSave()\n      var failure: Error?")
+                         .replace("let grant = ScopedFile(url, access: .create)",
+                                  "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
                          .replace("active = UUID().uuidString",
                                   'active = trial.hasPrefix("search-close-") ? "probeDoc" : UUID().uuidString')
-                         .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+                         .replace("UserDefaults.standard", "TestRecents()") + "\n" + witness_source)
         cache = module / "FontCache.swift"
         assert cache.read_text().count("URL.cachesDirectory") == 1
         cache.write_text(cache.read_text().replace("URL.cachesDirectory",
                          'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
+        storage = module / "ScopedFiles.swift"
+        storage.write_text(storage.read_text().replace("URL.applicationSupportDirectory",
+                           'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
         engine = module / "Engine.swift"
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
+        transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
+        if not scoped_files:
+            engine.write_text(engine.read_text().replace(transfer_write,
+                              "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
                           .replace('let files = FontFile.list(query["family"])',
                                    'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])')
@@ -127,7 +161,7 @@ FOREGROUND = False
 
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
-    opening = "" if trial.startswith("welcome") else "press:open;"
+    opening = "" if trial.startswith("welcome") or trial == "scoped-files-relaunch" else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
     if panel and not FOREGROUND:
         raise RuntimeError("Real panels require --check-panel")
@@ -147,6 +181,20 @@ def launch(product, folder, trial, script, appearance=None):
     print(trial, data["launch_ms"], data["texts"])
     assert "retired true" in result.stdout
     return result.stdout
+
+
+def verify_scoped_files(product, folder):
+    (folder / "welcome.done").touch()
+    source = folder / "gold-preview.fig"
+    shutil.copyfile(SOURCE / FIXTURE, source)
+    (folder / "recent-paths.json").write_text(json.dumps([str(source)]))
+    output = launch(product, folder, "scoped-files-edit", "wait:10000")
+    assert "scoped-files migrated path-only recent" in output
+    assert "scoped-files draft ready for relaunch" in output
+    output = launch(product, folder, "scoped-files-relaunch", "wait:10000", "light")
+    assert "scoped-files workspace passed" in output
+    assert (folder / "scoped-files-relaunch-host.png").stat().st_size > 0
+    assert (folder / "scoped-files-restored.png").stat().st_size > 0
 
 
 def verify_palette_history(product, folder):
@@ -577,6 +625,37 @@ def verify_drop(product, folder):
     assert "drops true" in result, result
 
 
+def verify_transfer(product, folder, bun):
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
+    (folder / "opened.pen").write_text("{}")
+    (folder / "welcome.done").touch()
+    result = launch(product, folder, "canvas-transfer", "wait:17000", "light")
+    assert "native canvas transfer passed" in result, result
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { materializeFigFragment } from "@open-pencil/fig";
+      import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
+      const html = await Bun.file(process.argv[1]).text();
+      const parsed = await parseFigmaClipboard(html);
+      assert.ok(parsed);
+      const { graph, rootIds } = materializeFigFragment(parsed.nodes, parsed.blobs);
+      const tree = id => {
+        const { name, x, y, childIds } = graph.getNode(id);
+        return [name, x, y, childIds.map(tree)];
+      };
+      assert.deepEqual(rootIds.map(tree), [
+        ["Clipboard Frame", 12, 30, [["Clipboard Nested", 5, 8, [["Clipboard Photo", 2, 3, []]]]]],
+      ]);
+      console.log("OpenPencil reader: Figma Kiwi selection materialized");
+    """, folder / "transfer.html"], cwd=SOURCE / "packages/core", check=True)
+    root = ET.parse(folder / "transfer.svg").getroot()
+    assert root.tag == "{http://www.w3.org/2000/svg}svg" and len(root) == 1
+    print("Independent XML reader: SVG pasteboard bytes parsed", flush=True)
+    if proof := os.environ.get("TRANSFER_PROOF"):
+        shutil.copyfile(folder / "canvas-transfer-host.png", proof)
+
+
 def verify_search(product, folder):
     for appearance in ["light", "dark"]:
         for place, opening in [("home", ""), ("new", "press:tabbar-new;wait:450;")]:
@@ -686,7 +765,7 @@ def verify_menu_keys(product, folder):
     for name, script, focus in [
         ("empty", start + forward, "edit-select-all"),
         ("view", start + forward * 2, "zoom-100"),
-        ("help", start + forward * 4, "help-shortcuts"),
+        ("help", start + forward * 4, "help-docs"),
         ("edit", "wait:2600;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
     ]:
         trial = "menu-keys-" + name
@@ -2986,6 +3065,8 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
+    mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
+    mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -3001,16 +3082,21 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring:
+        if args.viewport or args.paint or args.authoring or args.scoped_files or args.transfer:
             target = Path(tmp) / "scoped-test"
-        product = package(Path(tmp), target, not out)
+        product = package(Path(tmp), target, not out, scoped_files=args.scoped_files)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
-            if args.paint:
+            if args.scoped_files:
+                verify_scoped_files(product, folder)
+            elif args.paint:
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
+            elif args.transfer:
+                verify_transfer(product, folder, bun)
+                verify_drop(product, folder)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)

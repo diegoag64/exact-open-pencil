@@ -14,6 +14,7 @@ import {
   decodeTransferDocument, encodeTransferDocument,
 } from "../../engine/transfer-providers.mjs";
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
+import { assertScopedUrl, createPreviewSession, normalizeCropRect } from "../../engine/transfer-media.mjs";
 import { WorkspaceTransferController, bindWebWorkspace } from "../../engine/transfer-workspace.mjs";
 
 const tests = [];
@@ -821,6 +822,230 @@ test("workspace close and caller abort cancel pending decode without a late batc
   }
 });
 
+const photoUrl = "https://photos.example/photo.png";
+const previewUrl = "https://photos.example/preview.png";
+const photoLink = { url: "https://photos.example/credit", provider: "Stock", author: "Test photographer", license: "CC0" };
+const photo = { assetUrl: photoUrl, previewUrl, linkUrl: photoLink.url, ...photoLink };
+const origins = ["https://photos.example"];
+const mediaResponse = (data, type = "image/png", headers = {}) =>
+  new Response(data, { headers: { "content-type": type, ...headers } });
+
+function mediaDocument(fills = []) {
+  const doc = { id: "media", nodes: [node("target", 12, 30, { fills })] };
+  const undo = [];
+  doc.updateNode = (id, patch, label) => {
+    const index = doc.nodes.findIndex(node => node.id === id);
+    undo.push({ nodes: doc.nodes, label });
+    doc.nodes = doc.nodes.map((node, i) => i === index ? { ...node, ...patch } : node);
+    return label;
+  };
+  doc.undo = () => { doc.nodes = undo.pop().nodes; };
+  doc.snapshot = () => structuredClone({ nodes: doc.nodes, undo: undo.map(entry => entry.label) });
+  return doc;
+}
+
+test("media URL scope allows listed HTTPS and explicit loopback only, including redirects", async () => {
+  assert.equal(assertScopedUrl(photoUrl, origins), photoUrl);
+  assert.equal(assertScopedUrl("http://127.0.0.1:8080/asset", ["http://127.0.0.1:8080"]),
+    "http://127.0.0.1:8080/asset");
+  assert.equal(assertScopedUrl("http://localhost:8080/asset", ["http://localhost:8080"]),
+    "http://localhost:8080/asset");
+  for (const url of ["https://other.example/a", "file:///local", "data:image/png;base64,AAAA",
+    "javascript:alert(1)", "https://user:secret@photos.example/a", "http://photos.example/a", "http://localhost/a"]) {
+    assert.throws(() => assertScopedUrl(url, [...origins, "http://photos.example", "file://"]), error("PERMISSION_DENIED"));
+  }
+  const controller = new WorkspaceTransferController({});
+  const doc = mediaDocument();
+  const options = { doc, item: photo, allowedOrigins: origins };
+  const requests = [];
+  const redirect = (url, location) => {
+    requests.push(url);
+    return Response.redirect(location);
+  };
+  await assert.rejects(controller.acquireStockPhoto({ ...options, fetchImpl: url =>
+    redirect(url, "https://other.example/asset") }), error("PERMISSION_DENIED"));
+  assert.deepEqual(requests, [photoUrl]);
+  const wrongOrigin = mediaResponse(bytes("photo"));
+  Object.defineProperty(wrongOrigin, "url", { value: "https://other.example/asset" });
+  await assert.rejects(controller.acquireStockPhoto({ ...options, fetchImpl: () => wrongOrigin }), error("PERMISSION_DENIED"));
+  assert.equal(controller.getHandleStore(doc.id).stats().liveCount, 0);
+  for (const key of ["assetUrl", "previewUrl", "linkUrl"]) {
+    await assert.rejects(controller.acquireStockPhoto({ ...options, item: { ...photo, [key]: "file:///local" },
+      fetchImpl: () => assert.fail("Denied media must not be requested") }), error("PERMISSION_DENIED"));
+  }
+  const result = await controller.acquireStockPhoto({ ...options, fetchImpl: (url, init) => {
+    assert.equal(init.redirect, "manual");
+    assert.equal(init.credentials, "omit");
+    return url === photoUrl ? new Response(null, { status: 302, headers: { location: "/preview.png" } })
+      : (assert.equal(url, previewUrl), mediaResponse(bytes("photo")));
+  } });
+  assert.equal(result.byteLength, 5);
+  controller.dispose();
+});
+
+test("stock photo selection bounds downloads, preserves credit and deduplicates bytes", async () => {
+  const controller = new WorkspaceTransferController({ maxBytes: 5 });
+  const doc = mediaDocument();
+  const store = controller.getHandleStore(doc.id);
+  const options = { doc, item: photo, allowedOrigins: origins };
+  const content = bytes("photo");
+  const select = create => controller.acquireStockPhoto({ ...options, fetchImpl: () => create() });
+  const first = await select(() => mediaResponse(content, "image/png", { "content-length": "5" }));
+  assert.deepEqual(first, { handleId: "handle:1", digest: createHash("sha256").update(content).digest("hex"),
+    mimeType: "image/png", byteLength: 5, editableLink: photoLink });
+  assert.deepEqual(await select(() => mediaResponse(content)), first);
+  const before = store.stats();
+  let cancelled = false;
+  await assert.rejects(select(() => mediaResponse(new ReadableStream({
+    pull(stream) { stream.enqueue(bytes("too big")); },
+    cancel() { cancelled = true; },
+  }))), error("PAYLOAD_TOO_LARGE"));
+  assert.equal(cancelled, true);
+  await assert.rejects(select(() => mediaResponse(content, "image/png", { "content-length": "1000" })),
+    error("PAYLOAD_TOO_LARGE"));
+  await assert.rejects(select(() => mediaResponse(content, "text/html")), error("UNSUPPORTED_FLAVOR"));
+  await assert.rejects(select(() => mediaResponse(null)), error("MALFORMED_PAYLOAD"));
+  await assert.rejects(select(() => new Response(null, { status: 404 })), error("FETCH_FAILED"));
+  assert.deepEqual(store.stats(), before);
+  controller.dispose();
+});
+
+test("closing a tab cancels a stock download after it starts reading the body", async () => {
+  const controller = new WorkspaceTransferController({});
+  const doc = mediaDocument();
+  const store = controller.getHandleStore(doc.id);
+  let started, observed, cancelled = false;
+  const reading = new Promise(resolve => { started = resolve; });
+  const pending = controller.acquireStockPhoto({ doc, item: photo, allowedOrigins: origins,
+    fetchImpl: (_, { signal }) => {
+      observed = signal;
+      return mediaResponse(new ReadableStream({ pull() { started(); return new Promise(() => {}); },
+        cancel() { cancelled = true; } }, { highWaterMark: 0 }));
+    },
+  });
+  await reading;
+  controller.closeTab(doc.id);
+  await assert.rejects(pending, error("CANCELLED"));
+  assert.equal(observed.aborted, true);
+  assert.equal(cancelled, true);
+  assert.equal(store.disposed, true);
+  assert.deepEqual(store.stats(), { liveCount: 0, releasedCount: 0, totalBytes: 0 });
+});
+
+test("icon acquisition accepts bounded inline and fetched SVG and refuses unsafe markup", async () => {
+  const controller = new WorkspaceTransferController({ maxBytes: 96 });
+  const doc = mediaDocument();
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M1 2h3v4z"/></svg>';
+  const options = { doc, allowedOrigins: origins };
+  const expected = { kind: "svg", markup: svg, editableLink: photoLink };
+  assert.deepEqual(await controller.acquireIcon({ ...options, item: { ...photo, svg } }), expected);
+  assert.deepEqual(await controller.acquireIcon({ ...options, item: photo,
+    fetchImpl: () => mediaResponse(svg, "image/svg+xml; charset=utf-8") }), expected);
+  const before = doc.snapshot();
+  for (const svg of ["<svg><script/></svg>", '<svg onload="run()"/>',
+    '<svg><a href="javascript:run()"/></svg>', "<svg><foreignObject/></svg>"]) {
+    await assert.rejects(controller.acquireIcon({ ...options, item: { svg } }), error("UNSAFE_MARKUP"));
+  }
+  await assert.rejects(controller.acquireIcon({ ...options, item: { svg: "" } }), error("MALFORMED_PAYLOAD"));
+  await assert.rejects(controller.acquireIcon({ ...options, item: { svg: svg.repeat(5) } }), error("PAYLOAD_TOO_LARGE"));
+  assert.deepEqual(doc.snapshot(), before);
+  assert.equal(controller.getHandleStore(doc.id).stats().liveCount, 0);
+  controller.dispose();
+});
+
+test("preview supersession and disposal abort old requests even if the provider ignores the signal", async () => {
+  const starts = [];
+  const pendingSignals = [];
+  const session = createPreviewSession({ allowedOrigins: origins, maxBytes: 5, fetchImpl: (url, { signal }) => {
+    if (url === previewUrl) return mediaResponse(bytes("new"));
+    if (url.endsWith("large")) return mediaResponse(bytes("oversized"));
+    pendingSignals.push(signal);
+    starts.shift()();
+    return new Promise(() => {});
+  } });
+  let started = new Promise(resolve => starts.push(resolve));
+  const old = session.request(photoUrl);
+  await started;
+  assert.deepEqual(await session.request(previewUrl), { bytes: bytes("new"), mimeType: "image/png", url: previewUrl });
+  assert.equal(await old, null);
+  assert.equal(pendingSignals[0].aborted, true);
+  await assert.rejects(session.request("https://other.example/a"), error("PERMISSION_DENIED"));
+  await assert.rejects(session.request("https://photos.example/large"), error("PAYLOAD_TOO_LARGE"));
+  started = new Promise(resolve => starts.push(resolve));
+  const last = session.request(photoUrl);
+  await started;
+  session.dispose();
+  assert.equal(await last, null);
+  assert.equal(pendingSignals[1].aborted, true);
+  assert.equal(await session.request(previewUrl), null);
+});
+
+test("crop affects only the first image fill and undoes as one edit", () => {
+  const crop = { x: 0.25, y: 0.125, width: 0.75, height: 0.5 };
+  const imageTransform = { m00: 0.75, m01: 0, m02: 0.25, m10: 0, m11: 0.5, m12: 0.125 };
+  const original = { type: "IMAGE", imageScaleMode: "FILL" };
+  const fills = [{ type: "SOLID" }, original, { type: "IMAGE", imageScaleMode: "TILE" }];
+  const doc = mediaDocument(fills);
+  const controller = new WorkspaceTransferController({});
+  const before = doc.snapshot();
+  assert.deepEqual(normalizeCropRect(crop), crop);
+  assert.equal(controller.applyImageCrop({ doc, nodeId: "target", crop }), "Crop image");
+  assert.deepEqual(doc.nodes[0].fills, [fills[0], { ...original, imageScaleMode: "CROP", imageTransform, cropRect: crop }, fills[2]]);
+  doc.undo();
+  assert.deepEqual(doc.snapshot(), before);
+  for (const invalid of [null, {}, { ...crop, width: 0 }, { ...crop, x: 0.5 }, { ...crop, y: -0.1 },
+    { ...crop, height: NaN }]) {
+    assert.throws(() => controller.applyImageCrop({ doc, nodeId: "target", crop: invalid }), error("MALFORMED_PAYLOAD"));
+  }
+  assert.throws(() => controller.applyImageCrop({ doc, nodeId: "missing", crop }), error("MALFORMED_PAYLOAD"));
+  assert.throws(() => controller.applyImageCrop({ doc: mediaDocument(), nodeId: "target", crop }),
+    error("MALFORMED_PAYLOAD"));
+  assert.throws(() => controller.applyImageCrop({ doc, nodeId: "target", crop, signal: AbortSignal.abort() }),
+    error("CANCELLED"));
+  assert.deepEqual(doc.snapshot(), before);
+  controller.dispose();
+});
+
+test("replacement deduplicates, preserves crop by default and retains the original handle for undo", async () => {
+  const controller = new WorkspaceTransferController({ maxBytes: 5 });
+  const store = controller.getHandleStore("media");
+  const original = await store.acquire(bytes("old"));
+  const existing = await store.acquire(bytes("new"));
+  const doc = mediaDocument([{ type: "IMAGE", imageHandleId: original.handleId, imageDigest: original.digest }]);
+  const options = { doc, nodeId: "target", bytes: bytes("new"), mimeType: "image/jpeg", editableLink: photoLink };
+  controller.applyImageCrop({ doc, nodeId: "target", crop: { x: 0.25, y: 0, width: 0.75, height: 1 } });
+  const before = doc.snapshot();
+  const assets = store.stats();
+  const result = await controller.replaceImageAsset(options);
+  assert.equal(result.undoGroupId, "Replace image");
+  assert.deepEqual(doc.nodes[0].fills[0], { ...before.nodes[0].fills[0], imageHandleId: existing.handleId,
+    imageDigest: existing.digest, editableLink: photoLink });
+  assert.deepEqual(store.stats(), assets);
+  doc.undo();
+  assert.deepEqual(doc.snapshot(), before);
+  assert.deepEqual(store.read(original.handleId), bytes("old"));
+  await controller.replaceImageAsset({ ...options, resetCrop: true });
+  const { imageScaleMode, imageTransform, cropRect } = doc.nodes[0].fills[0];
+  assert.deepEqual([imageScaleMode, imageTransform, cropRect], ["FILL", undefined, undefined]);
+  doc.undo();
+  for (const [patch, code] of [[{ bytes: bytes("") }, "MALFORMED_PAYLOAD"],
+    [{ bytes: bytes("oversized") }, "PAYLOAD_TOO_LARGE"], [{ mimeType: "text/html" }, "UNSUPPORTED_FLAVOR"],
+    [{ nodeId: "missing" }, "MALFORMED_PAYLOAD"], [{ signal: AbortSignal.abort() }, "CANCELLED"],
+    [{ editableLink: { url: "javascript:run()" } }, "PERMISSION_DENIED"]]) {
+    await assert.rejects(controller.replaceImageAsset({ ...options, ...patch }), error(code));
+  }
+  const refusal = Error("Document revision changed");
+  const invalidDoc = { ...doc, updateNode() { throw refusal; } };
+  await assert.rejects(controller.replaceImageAsset({ ...options, doc: invalidDoc, bytes: bytes("never") }), refusal);
+  assert.deepEqual(doc.snapshot(), before);
+  assert.deepEqual(store.stats(), assets);
+  const pending = controller.replaceImageAsset({ ...options, bytes: bytes("later") });
+  controller.closeTab(doc.id);
+  await assert.rejects(pending, error("CANCELLED"));
+  assert.deepEqual(doc.snapshot(), before);
+  assert.equal(store.stats().liveCount, 0);
+});
+
 test("web workspace routes canvas transfers, bypasses native fields and removes listeners", async () => {
   const target = new EventTarget();
   const state = { doc: {}, pageId: destination, selectionIds: ["one"] };
@@ -865,15 +1090,19 @@ if (process.platform === "darwin") {
     const provider = new MacOSTransferProvider({ pasteboard });
     const { figmaHtml } = await sourceSelection();
     const plainText = "Instance with photo 日本語";
-    const types = ["public.html", "public.png", "public.utf8-plain-text"];
+    const types = ["public.html", "public.png", "public.utf8-plain-text", "public.svg-image"];
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="10"/></svg>';
     const folder = await mkdtemp(".transfer-files-");
     try {
-      await pasteboard.write({ [types[0]]: bytes(figmaHtml), [types[1]]: png, [types[2]]: bytes(plainText) });
+      await pasteboard.write({
+        [types[0]]: bytes(figmaHtml), [types[1]]: png, [types[2]]: bytes(plainText), [types[3]]: bytes(svg),
+      });
       const stored = await pasteboard.readTypes();
       assert.ok(types.every(type => stored.types.includes(type)));
       const offers = await provider.readFlavors();
       assert.deepEqual((await provider.readFlavor("image", { offers })).bytes, png);
       assert.equal(await provider.readFlavor("text", { offers }), plainText);
+      assert.equal(await provider.readFlavor("svg", { offers }), svg);
       const digest = await verifyDocumentPaste(provider);
       await provider.writeTransfer({ plainText });
       await assert.rejects(provider.readFlavor("image", { offers }), error("PASTEBOARD_CHANGED"));
@@ -887,7 +1116,7 @@ if (process.platform === "darwin") {
       await pasteboard.write({ "public.png": png });
       const bounded = new MacOSTransferProvider({ pasteboard, maxBytes: 1 });
       await refused(new TransferSession({ provider: bounded }), document(), "PAYLOAD_TOO_LARGE");
-      console.log("NSPasteboard proof: HTML + PNG + text; nested coordinates 12,30 / 5,8 / 2,3; SHA-256 " +
+      console.log("NSPasteboard proof: HTML + PNG + text + SVG; nested coordinates 12,30 / 5,8 / 2,3; SHA-256 " +
         digest + "; one-step undo; text fallback; file URL");
     } finally {
       await rm(folder, { recursive: true });
