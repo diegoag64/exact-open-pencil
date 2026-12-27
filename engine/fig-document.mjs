@@ -2783,7 +2783,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (result.reason) return result;
       if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
       const ids = result.created ? [result.created]
-        : ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
       for (const id of ids) {
         const node = preview.getNode(id);
         if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))

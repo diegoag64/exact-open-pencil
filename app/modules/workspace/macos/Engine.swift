@@ -691,6 +691,43 @@ struct VectorVertex: Decodable {
   let cornerRadius: Double
 }
 
+struct OpenVectorPath: Decodable {
+  struct Point: Decodable {
+    let x, y: CGFloat
+    var position: CGPoint { CGPoint(x: x, y: y) }
+  }
+  struct Endpoint: Decodable {
+    let index: Int
+    let x, y: CGFloat
+    var position: CGPoint { CGPoint(x: x, y: y) }
+  }
+  struct Segment: Decodable {
+    let start, end: Int
+    let tangentStart, tangentEnd: Point
+  }
+  let id: String
+  let endpoints: [Endpoint]
+  let vertices: [Point]
+  let segments: [Segment]
+
+  func outline() -> CGPath {
+    let path = CGMutablePath()
+    for segment in segments {
+      let from = vertices[segment.start], to = vertices[segment.end]
+      path.move(to: from.position)
+      path.addCurve(to: to.position,
+                    control1: CGPoint(x: from.x + segment.tangentStart.x, y: from.y + segment.tangentStart.y),
+                    control2: CGPoint(x: to.x + segment.tangentEnd.x, y: to.y + segment.tangentEnd.y))
+    }
+    return path
+  }
+
+  func hits(_ point: CGPoint, scale: CGFloat) -> Bool {
+    scale > 0 && outline().copy(strokingWithWidth: 7 / scale, lineCap: .round,
+                               lineJoin: .round, miterLimit: 1).contains(point)
+  }
+}
+
 struct Snapshot: Decodable {
   struct ToolProfile: Decodable {
     let tools: [String]?
@@ -794,6 +831,7 @@ struct Snapshot: Decodable {
   let selection: [String]
   let vectorEndpoints: VectorEndpoints?
   let vectorVertices: [VectorVertex]?
+  let openVectorPath: OpenVectorPath?
   let rows: [Layer]
   let drawFrames: [DrawFrame]?
   let images: [Raster]
