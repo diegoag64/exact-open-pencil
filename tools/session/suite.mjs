@@ -3931,9 +3931,38 @@ test("token import cannot erase baked path lettering", () => {
   passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
 }
 
-if (passed.length !== 112) throw Error(`incomplete session suite: ${passed.length} of 112`);
+if (typeof WorkerGlobalScope === "undefined") {
+  const session = openDocument("pdf", ids());
+  const view = session.attach("canvas");
+  const page = view.snapshot().exportSettings.target;
+  const { created } = send(view, create);
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "add" });
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pdf" });
+  const before = view.snapshot();
+  equal(before.exportSettings.exportable, true);
+  const file = await view.exportCurrent(page);
+  const raw = new TextDecoder().decode(file.data);
+  equal(file.mimeType, "application/pdf");
+  equal(raw.slice(0, 5), "%PDF-");
+  equal(raw.match(/\/Count\s+(\d+)/)?.[1], "1");
+  equal(raw.match(/\/MediaBox\s*\[([^\]]+)\]/)?.[1].trim().split(/\s+/).map(Number), [0, 0, 80, 60]);
+  equal(view.snapshot(), before);
+  send(view, select(created));
+  for (const [target, message] of [[page, "stale"], [undefined, "No supported export setting"]]) {
+    await view.exportCurrent(target).then(
+      () => { throw Error("export should have refused"); },
+      error => equal(error.message, message),
+    );
+  }
+  session.close();
+  passed.push("session exports fixed-size PDF without editing and refuses stale or empty targets");
+}
+
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 113 : 112;
+if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 119 : 116;
+const expected = typeof WorkerGlobalScope === "undefined" ? 120 : 116;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");

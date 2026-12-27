@@ -17,8 +17,8 @@ if len(args) == 2 and args[0] == "--visual-out":
 elif len(args) == 2 and args[0] == "--workspace-out":
     workspace_out = [str(Path(args[1]).resolve())]
     args = []
-elif args not in ([], ["--negative-control"]):
-    sys.exit("usage: tools/export.py [--negative-control | --visual-out PROOF.png | --workspace-out PROOF.png]")
+elif args not in ([], ["--negative-control"], ["--pdf-negative-control"]):
+    sys.exit("usage: tools/export.py [--negative-control | --pdf-negative-control | --visual-out PROOF.png | --workspace-out PROOF.png]")
 
 bun = runtime()
 print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], flush=True)
