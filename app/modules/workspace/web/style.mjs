@@ -182,6 +182,9 @@ button:disabled {cursor:default;color:var(--muted)}
 #workspace-find label {display:flex;align-items:center;gap:4px}
 #workspace-find input[type=checkbox] {width:auto;margin:0}
 .find-navigation {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px;text-align:center}
+.find-replace-controls {display:grid;gap:4px}
+.find-replace-controls[hidden] {display:none}
+.find-replace-actions {display:grid;grid-template-columns:1fr 1fr;gap:4px}
 .find-results {max-block-size:12em;overflow:auto;overscroll-behavior:contain}
 .find-results button {display:grid;width:100%;gap:2px;margin-bottom:2px;text-align:start}
 .find-results button[aria-current=true] {background:var(--selected)}
@@ -283,6 +286,14 @@ button:disabled {cursor:default;color:var(--muted)}
 #icon-picker > div {display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;margin-top:8px;max-height:176px;overflow:auto}
 #icon-picker > div button {display:grid;place-items:center;height:36px;padding:0;background:#fff}
 #icon-picker img {width:24px;height:24px}
+#photo-picker {margin-block:8px 12px}
+#photo-picker label {display:block;margin-block:6px}
+#photo-picker :is(input,select) {box-sizing:border-box;width:100%}
+#photo-picker p {margin-block:8px 0}
+#photo-picker > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px;max-height:220px;overflow:auto}
+#photo-picker > div button {display:block;width:100%;height:64px;padding:0;overflow:hidden}
+#photo-picker img {display:block;width:100%;height:100%;object-fit:cover}
+#photo-picker a {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #image-crop {margin-block:8px 12px}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}

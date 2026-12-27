@@ -1,3 +1,5 @@
+import { createRoomVoice } from "./room-voice.mjs";
+
 export const LOCAL_ORIGIN = Symbol("room local edit");
 export const REMOTE_ORIGIN = Symbol("room remote edit");
 export const FILE_LOAD_ORIGIN = Symbol("room file load");
@@ -206,7 +208,7 @@ export function openRoom({
   let clock = 0, localEdits = 0, connected = false, left = false, ready = seed;
   let presence = null, presenceVersion = 0, guestName = "Guest", following = null, transport;
   let backgrounded = false, loadGeneration = 0;
-  let voiceStatus = "idle", muted = false, tracks = [], voiceRequest, voiceGeneration = 0;
+  const voice = createRoomVoice(requestMicrophone, () => connected);
   const document = session.bindRoomDocument({ onEdit: capture, onClose: leave, seed });
   let previous = { nodes: [], comments: [] };
 
@@ -355,54 +357,13 @@ export function openRoom({
     setComment({ ...thread, resolved, resolvedAt: resolved ? now : null, updatedAt: now });
   }
 
-  async function joinVoice() {
-    if (!connected) return false;
-    if (voiceStatus === "active") return true;
-    if (voiceRequest) return voiceRequest;
-    if (typeof requestMicrophone !== "function") {
-      voiceStatus = "unavailable";
-      return false;
-    }
-    const generation = ++voiceGeneration;
-    voiceStatus = "requesting";
-    voiceRequest = Promise.resolve().then(async () => {
-      if (generation !== voiceGeneration) return false;
-      try {
-        const acquired = (await requestMicrophone()).getTracks();
-        if (generation !== voiceGeneration) {
-          for (const track of acquired) track.stop();
-          return false;
-        }
-        tracks = acquired;
-        voiceStatus = tracks.length ? "active" : "unavailable";
-        return tracks.length > 0;
-      } catch (error) {
-        if (generation === voiceGeneration) voiceStatus = error?.name === "NotAllowedError" ? "denied" : "unavailable";
-        return false;
-      } finally {
-        if (generation === voiceGeneration) voiceRequest = undefined;
-      }
-    });
-    return voiceRequest;
-  }
-
-  function leaveVoice() {
-    voiceGeneration++;
-    voiceRequest = undefined;
-    voiceStatus = "idle";
-    muted = false;
-    const acquired = tracks;
-    tracks = [];
-    for (const track of acquired) track.stop();
-  }
-
   function disconnected() {
     connected = false;
     loadGeneration++;
     peers.clear();
     presence = null;
     unfollow();
-    leaveVoice();
+    voice.leave();
   }
 
   function disconnect() {
@@ -512,14 +473,10 @@ export function openRoom({
     },
     unfollow,
     getFollowingPeerId: () => following,
-    joinVoice, leaveVoice,
-    setMuted(value) {
-      if (voiceStatus !== "active") return false;
-      muted = Boolean(value);
-      for (const track of tracks) track.enabled = !muted;
-      return true;
-    },
-    getVoiceState: () => ({ status: voiceStatus, muted }),
+    joinVoice: voice.join,
+    leaveVoice: voice.leave,
+    setMuted: voice.setMuted,
+    getVoiceState: voice.state,
     getPeers: () => [...peers].sort(([a], [b]) => compare(a, b))
       .filter(([, { value }]) => value !== null)
       .map(([peerId, { value }]) => ({ peerId, presence: structuredClone(value) })),

@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -18,7 +18,7 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, iconPreviewUrl, searchIcons, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -732,6 +732,7 @@ function strokeLine(ctx, x, y, endX, endY) {
 const canvasSpacingTickHalf = 12;
 const paddingPriorityTickReach = 8;
 const paddingPriorityBandReach = 20;
+const paddingHitOrder = ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
 
 function canvasSpacingMarks(row) {
   return [...(row.canvasGaps ?? []), ...(row.canvasPadding ?? [])];
@@ -742,15 +743,17 @@ function hitCanvasSpacing(row, x, y, scale) {
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
     Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasSpacingTickHalf) &&
     Math.abs(y - tick.y) * scale <= (horizontal ? canvasSpacingTickHalf : 8);
-  const mark = canvasSpacingMarks(row).find(hits);
-  if (mark?.field !== "paddingTop") return mark;
-  const right = row.canvasPadding.find(candidate => candidate.field === "paddingRight" && hits(candidate));
-  if (!right) return mark;
+  const gap = row.canvasGaps?.find(hits);
+  if (gap) return gap;
+  const padding = row.canvasPadding?.filter(hits) ?? [];
+  if (padding.length < 2) return padding[0];
+  padding.sort((a, b) => paddingHitOrder.indexOf(a.field) - paddingHitOrder.indexOf(b.field));
   const near = tick => Math.abs(x - tick.x) <= paddingPriorityTickReach && Math.abs(y - tick.y) <= paddingPriorityTickReach;
-  if (near(mark.tick) || y <= Math.min(mark.rect.height, paddingPriorityBandReach)) return mark;
-  if (near(right.tick) || row.width - x <= Math.min(right.rect.width, paddingPriorityBandReach))
-    return right;
-  return mark;
+  return padding.find(({ horizontal, direction, rect, tick }) => {
+    const distance = horizontal ? (direction > 0 ? x : row.width - x) : (direction > 0 ? y : row.height - y);
+    const depth = horizontal ? rect.width : rect.height;
+    return near(tick) || distance <= Math.min(depth, paddingPriorityBandReach);
+  }) ?? padding[0];
 }
 
 function drawCanvasSpacing(ctx, row, marks, tick, value, scale) {
@@ -1333,6 +1336,14 @@ class Workspace {
             <select><option value="page"></option><option value="document"></option></select>
             <label><input type="checkbox" class="find-case" /><span></span></label>
             <label><input type="checkbox" class="find-word" /><span></span></label>
+            <label><input type="checkbox" class="find-replace-toggle" /><span></span></label>
+            <div class="find-replace-controls" hidden>
+              <input type="text" class="find-replacement" autocomplete="off" />
+              <div class="find-replace-actions">
+                <button class="find-replace"></button>
+                <button class="find-replace-all"></button>
+              </div>
+            </div>
             <div class="find-navigation">
               <button class="find-previous">↑</button><span role="status"></span><button class="find-next">↓</button>
             </div>
@@ -1431,6 +1442,15 @@ class Workspace {
           <button type="button" id="insert-icon" aria-controls="icon-picker" aria-expanded="false" disabled></button>
           <form id="icon-picker" role="search" hidden>
             <input type="search" maxlength="64" autocomplete="off" aria-labelledby="insert-icon">
+            <p role="status" hidden></p>
+            <div></div>
+          </form>
+          <button type="button" id="insert-photo" aria-controls="photo-picker" aria-expanded="false" disabled></button>
+          <form id="photo-picker" role="search" aria-labelledby="insert-photo" autocomplete="off" hidden>
+            <label for="photo-provider"><span></span></label>
+            <select id="photo-provider"><option value="unsplash">Unsplash</option><option value="pexels">Pexels</option></select>
+            <label><span></span><input type="password" maxlength="512" autocomplete="off"></label>
+            <label><span></span><input type="search" maxlength="128" autocomplete="off"></label>
             <p role="status" hidden></p>
             <div></div>
           </form>
@@ -1852,6 +1872,7 @@ class Workspace {
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
     this.bindIconPicker();
+    this.bindPhotoPicker();
     this.propertyPanels = propertyPanels.map(config => {
       const panel = this.find("#" + config.key + "-properties");
       const form = panel.querySelector(".property-create");
@@ -4444,6 +4465,7 @@ class Workspace {
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
     this.iconButton.disabled = true;
+    this.photoButton.disabled = true;
     this.libraryPublishButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
@@ -4650,6 +4672,132 @@ class Workspace {
       button.focus({ preventScroll: true });
     };
   }
+  bindPhotoPicker() {
+    const button = this.photoButton = this.find("#insert-photo");
+    const form = this.photoPicker = this.find("#photo-picker");
+    const service = form.querySelector("select");
+    const password = form.querySelector('input[type="password"]');
+    const field = form.querySelector('input[type="search"]');
+    const status = form.querySelector("p");
+    const results = form.querySelector("div");
+    const keys = new Map();
+    let timer, request;
+    const report = (index = 0) => {
+      status.hidden = !index;
+      status.dataset.label = index;
+      status.textContent = index ? photoLabels[this.language][index] : "";
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    };
+    const choose = async item => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || button.disabled) return;
+      stop();
+      const current = request = new AbortController();
+      const apiKey = keys.get(item.provider);
+      report(8);
+      try {
+        const { bytes, mimeType } = await fetchStockPhotoBytes({ item, signal: current.signal });
+        if (request !== current) return;
+        if (this.tabs.get(this.active) !== tab || button.disabled) return report();
+        const canvas = this.activeCanvas();
+        const pane = this.panes[this.state.activePane ?? 0];
+        const point = { x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
+          y: (canvas.clientHeight / 2 - pane.top) / pane.scale };
+        this.closePhotoPicker();
+        canvas.focus({ preventScroll: true });
+        await this.canvasTransfer("insertPhoto", { doc: tab, bytes, mimeType, name: "Stock photo", point,
+          onCommit: () => void reportStockPhotoUse({ item, apiKey }).catch(() => {}) });
+      } catch {
+        if (request === current) report(9);
+      } finally {
+        if (request === current) request = undefined;
+      }
+    };
+    const search = async () => {
+      stop();
+      results.replaceChildren();
+      const provider = service.value;
+      const apiKey = keys.get(provider);
+      if (!apiKey) return report(4);
+      const current = request = new AbortController();
+      report(7);
+      try {
+        const items = await searchStockPhotos({ provider, apiKey, query: field.value, signal: current.signal });
+        if (request !== current) return;
+        results.replaceChildren(...items.map(item => {
+          const tile = document.createElement("div");
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.setAttribute("aria-label", item.alt ? `${item.alt} — ${item.author}` : item.author);
+          const preview = Object.assign(document.createElement("img"),
+            { alt: "", loading: "lazy", crossOrigin: "anonymous", referrerPolicy: "no-referrer" });
+          preview.src = item.previewUrl;
+          const credit = Object.assign(document.createElement("a"), {
+            href: item.authorUrl, textContent: item.author, title: item.author, target: "_blank", rel: "noopener noreferrer",
+          });
+          choice.append(preview);
+          choice.onclick = () => choose(item);
+          tile.append(choice, credit);
+          return tile;
+        }));
+        report(items.length ? 0 : 5);
+      } catch {
+        if (request === current) report(6);
+      } finally {
+        if (request === current) request = undefined;
+      }
+    };
+    const queueSearch = () => {
+      stop();
+      results.replaceChildren();
+      if (!keys.get(service.value)) return report(4);
+      report(7);
+      timer = setTimeout(search, 300);
+    };
+    this.closePhotoPicker = () => {
+      stop();
+      form.hidden = true;
+      password.value = "";
+      field.value = "";
+      results.replaceChildren();
+      report();
+      button.setAttribute("aria-expanded", "false");
+    };
+    button.onclick = () => {
+      if (!form.hidden) return this.closePhotoPicker();
+      form.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      password.value = keys.get(service.value) ?? "";
+      void search();
+      (password.value ? field : password).focus({ preventScroll: true });
+    };
+    service.onchange = () => {
+      password.value = keys.get(service.value) ?? "";
+      void search();
+    };
+    password.oninput = () => {
+      const key = password.value.trim();
+      if (key) keys.set(service.value, key);
+      else keys.delete(service.value);
+      queueSearch();
+    };
+    field.oninput = queueSearch;
+    form.onsubmit = event => {
+      event.preventDefault();
+      void search();
+    };
+    form.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePhotoPicker();
+      button.focus({ preventScroll: true });
+    };
+  }
   bindImageCrop() {
     const button = this.cropImageButton = this.find("#crop-image");
     const form = this.imageCropForm = this.find("#image-crop");
@@ -4709,7 +4857,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name, onCommit }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -4739,8 +4887,10 @@ class Workspace {
         await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
           nodeId, crop, bytes, mimeType, resetCrop, name,
           revision: this.state.revision, pane: this.state.activePane });
+        onCommit?.();
       } catch (error) {
         if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
+        if (action === "insertPhoto") throw Error(photoLabels[this.language][9]);
         if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
         if (action !== "replaceImage") throw error;
         throw Error(imageReplacementLabels[this.language][1]);
@@ -4794,6 +4944,11 @@ class Workspace {
     iconSearch.placeholder = searchIcon;
     const iconStatus = this.iconPicker.querySelector("p");
     if (!iconStatus.hidden) iconStatus.textContent = iconLabels[code][iconStatus.dataset.label];
+    const [insertPhoto, ...photoFields] = photoLabels[code];
+    this.photoButton.textContent = insertPhoto;
+    this.photoPicker.querySelectorAll("label span").forEach((label, index) => label.textContent = photoFields[index]);
+    const photoStatus = this.photoPicker.querySelector("p");
+    if (!photoStatus.hidden) photoStatus.textContent = photoLabels[code][photoStatus.dataset.label];
     this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [crop, ...cropLabels] = imageCropLabels[code];
     this.cropImageButton.textContent = crop;
@@ -5573,14 +5728,28 @@ class Workspace {
     this.findControls = {
       panel, field, toggle: this.find(".find-toggle"), scope: panel.querySelector("select"),
       matchCase: panel.querySelector(".find-case"), wholeWord: panel.querySelector(".find-word"),
+      replaceToggle: panel.querySelector(".find-replace-toggle"),
+      replaceControls: panel.querySelector(".find-replace-controls"),
+      replacement: panel.querySelector(".find-replacement"),
+      replaceOne: panel.querySelector(".find-replace"),
+      replaceAll: panel.querySelector(".find-replace-all"),
       status: panel.querySelector("[role=status]"), results: panel.querySelector(".find-results"),
       previous: panel.querySelector(".find-previous"), next: panel.querySelector(".find-next"),
     };
-    const { toggle, previous, next } = this.findControls;
+    const { toggle, replaceToggle, replaceControls, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
     toggle.onclick = () => this.documentFind ? this.closeFind(toggle) : this.openFind();
     field.oninput = event => { if (!event.isComposing) this.searchDocument(); };
     field.oncompositionend = () => this.searchDocument();
-    panel.onchange = event => { if (event.target !== field) this.searchDocument(); };
+    replacement.oninput = () => {
+      if (this.documentFind) this.documentFind.tab.findOptions = { ...this.documentFind.tab.findOptions, replacement: replacement.value };
+    };
+    panel.onchange = event => {
+      if (event.target === replaceToggle) {
+        replaceControls.hidden = !replaceToggle.checked;
+        if (replaceToggle.checked) replacement.focus({ preventScroll: true });
+      }
+      if (event.target !== field && event.target !== replacement) this.searchDocument();
+    };
     panel.onkeydown = event => {
       if (event.isComposing) return;
       if (event.key === "Escape") {
@@ -5590,14 +5759,19 @@ class Workspace {
       } else if (event.target === field && event.key === "Enter") {
         event.preventDefault();
         this.stepFind(event.shiftKey ? -1 : 1);
+      } else if (event.target === replacement && event.key === "Enter") {
+        event.preventDefault();
+        this.replaceFind(false);
       }
     };
     previous.onclick = () => this.stepFind(-1);
     next.onclick = () => this.stepFind(1);
+    replaceOne.onclick = () => this.replaceFind(false);
+    replaceAll.onclick = () => this.replaceFind(true);
   }
   labelFind() {
-    const { panel, toggle, field, scope, matchCase, wholeWord, previous, next } = this.findControls;
-    const [find, searchIn, page, document, match, word, back, forward] = findLabels[this.language].split("|");
+    const { panel, toggle, field, scope, matchCase, wholeWord, replaceToggle, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
+    const [find, searchIn, page, document, match, word, back, forward, , , replace, replaceWith, replaceAllLabel] = findLabels[this.language].split("|");
     toggle.textContent = find;
     panel.setAttribute("aria-label", find);
     field.setAttribute("aria-label", find);
@@ -5607,6 +5781,11 @@ class Workspace {
     scope.options[1].textContent = document;
     matchCase.nextElementSibling.textContent = match;
     wholeWord.nextElementSibling.textContent = word;
+    replaceToggle.nextElementSibling.textContent = replace;
+    replacement.setAttribute("aria-label", replaceWith);
+    replacement.placeholder = replaceWith;
+    replaceOne.textContent = replace;
+    replaceAll.textContent = replaceAllLabel;
     previous.setAttribute("aria-label", back);
     previous.title = back;
     next.setAttribute("aria-label", forward);
@@ -5615,7 +5794,7 @@ class Workspace {
   }
   openFind() {
     if (!this.state || this.state.tour || this.presentation) return;
-    const { panel, toggle, field, scope, matchCase, wholeWord } = this.findControls;
+    const { panel, toggle, field, scope, matchCase, wholeWord, replaceToggle, replaceControls, replacement } = this.findControls;
     const tab = this.tabs.get(this.active);
     if (this.compact.matches) this.setDrawer("layer-panel");
     else if (tab.collapsed) this.command("toggleUI");
@@ -5626,6 +5805,9 @@ class Workspace {
       scope.value = options?.scope ?? "page";
       matchCase.checked = options?.matchCase ?? false;
       wholeWord.checked = options?.wholeWord ?? false;
+      replaceToggle.checked = options?.replace ?? false;
+      replaceControls.hidden = !replaceToggle.checked;
+      replacement.value = options?.replacement ?? "";
       panel.hidden = false;
       toggle.setAttribute("aria-expanded", "true");
       this.searchDocument();
@@ -5652,10 +5834,14 @@ class Workspace {
   }
   searchDocument() {
     const search = this.documentFind;
-    const { field, scope, matchCase, wholeWord, results } = this.findControls;
-    const options = { query: field.value, scope: scope.value, matchCase: matchCase.checked, wholeWord: wholeWord.checked };
+    const { field, scope, matchCase, wholeWord, replaceToggle, replacement, results } = this.findControls;
+    const options = {
+      query: field.value, scope: scope.value, matchCase: matchCase.checked,
+      wholeWord: wholeWord.checked, names: !replaceToggle.checked,
+    };
     clearTimeout(search.timer);
-    search.options = search.tab.findOptions = options;
+    search.options = options;
+    search.tab.findOptions = { ...options, replace: replaceToggle.checked, replacement: replacement.value };
     search.context = this.findContext(options.scope);
     if (search.mark) {
       search.mark = null;
@@ -5717,11 +5903,14 @@ class Workspace {
     search.timer = setTimeout(query, 120);
   }
   showFindStatus() {
-    const { status, previous, next, results } = this.findControls;
+    const { status, previous, next, replaceToggle, replaceOne, replaceAll, results } = this.findControls;
     const search = this.documentFind;
     const [, , , , , , , , count, empty] = findLabels[this.language].split("|");
     const total = search?.matches.length ?? 0;
+    const canReplace = replaceToggle.checked && !search?.pending && total > 0;
     previous.disabled = next.disabled = !total;
+    replaceOne.disabled = !canReplace || search?.matches[search.index]?.field !== "text";
+    replaceAll.disabled = !canReplace || !search?.matches.some(match => match.field === "text");
     status.textContent = search?.error ? operationLabels[this.language].page
       : search?.pending ? operationLabels[this.language].working
       : total ? count.replace("{current}", (search.index + 1).toLocaleString(this.language))
@@ -5730,6 +5919,29 @@ class Workspace {
       if (index === search?.index) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
     }
+  }
+  replaceFind(all) {
+    const search = this.documentFind;
+    if (!search || this.busy || search.pending || !search.matches.length) return;
+    const targets = all ? search.matches.filter(match => match.field === "text")
+      : [search.matches[search.index]].filter(match => match?.field === "text");
+    if (!targets.length) return;
+    const { replacement } = this.findControls;
+    this.cancelMove();
+    return this.run(async () => {
+      try {
+        await this.applyOnce({
+          kind: "replaceFindMatches",
+          matches: targets,
+          replacement: replacement.value,
+          keepCase: !search.options.matchCase,
+        });
+      } catch {
+        if (this.documentFind !== search) return;
+        search.error = true;
+        this.showFindStatus();
+      }
+    }, false, true);
   }
   stepFind(direction) {
     const search = this.documentFind;
@@ -5809,7 +6021,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -6493,11 +6705,12 @@ class Workspace {
     const sameDocument = this.state?.incarnation === state.incarnation;
     const selectionChanged = sameDocument && (this.state.selection.length !== state.selection.length ||
       state.selection.some((id, i) => id !== this.state.selection[i]));
-    if (this.pathEdit && (!sameDocument || selectionChanged || this.state.page !== state.page ||
-        this.state.visit !== state.visit || this.state.activePane !== state.activePane ||
+    const changedPage = this.state?.page !== state.page || this.state?.visit !== state.visit ||
+        this.state?.activePane !== state.activePane || !sameDocument;
+    if (this.pathEdit && (changedPage || selectionChanged ||
         this.state.revision !== state.revision || state.openVectorPath?.id !== this.pathEdit)) this.cancelMove();
-    if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane || !sameDocument || selectionChanged) this.clearNudge();
+    if (changedPage) this.closePhotoPicker();
+    if (changedPage || selectionChanged) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane ||
         ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
@@ -7769,6 +7982,8 @@ class Workspace {
     this.inspectLink();
     this.iconButton.disabled = !this.state || this.state.tour || this.busy;
     if (this.state?.tour) this.closeIconPicker();
+    this.photoButton.disabled = this.iconButton.disabled;
+    if (!this.state || this.state.tour) this.closePhotoPicker();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     this.cropImageButton.hidden = !this.state?.imageCropWindow;
@@ -8335,14 +8550,16 @@ class Workspace {
       pres.slideIndex === 0 && !pres.buildClicks)));
     this.presentationNext.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null && pres.slideIndex === slides.length - 1 &&
       pres.buildClicks + 1 >= (pres.slide.buildDurations?.length ?? 0))));
-    const indicator = pres ? `${slide} ${(pres.slideIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
+    const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;
+    const displayedSlide = slides[displayedIndex];
+    const indicator = pres ? `${slide} ${(displayedIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
     if (this.presentationSlide.textContent !== indicator) this.presentationSlide.textContent = indicator;
     this.presentationPlay.textContent = (pres?.transition ? pres.transition.playing : pres && pres.startedAt !== null) ? pause : play;
     this.presentationPlay.disabled = pres?.transition ? pres.transition.time >= pres.transition.duration : !pres?.slide.duration;
     this.presentationRange.disabled = !pres?.slide.duration;
     this.presentationRange.max = pres?.slide.duration ?? 0;
     this.presentationRange.value = pres?.time ?? 0;
-    const notes = typeof pres?.slide.notes === "string" ? pres.slide.notes : "";
+    const notes = typeof displayedSlide?.notes === "string" ? displayedSlide.notes : "";
     this.presentationNotes.setAttribute("aria-label", speakerNotes);
     this.presentationNotes.hidden = !notes;
     if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
@@ -8614,7 +8831,7 @@ class Workspace {
           this.schedulePresentationFrame(pres);
         }
       }
-      this.presentationBar.dataset.slide = transition ? slideIndex + 1 : result.slideNumber;
+      this.presentationBar.dataset.slide = transition ? transition.slideIndex + 1 : result.slideNumber;
       this.presentationBar.dataset.time = time;
       this.paint();
       if (!transition) this.armPresentationDeadline(pres);
@@ -9928,7 +10145,7 @@ class Workspace {
             draft.preview = null;
           } else {
             const { id } = row;
-            const op = field === "paddingTop" || field === "paddingRight" ? "draftCanvasPadding" : "draftCanvasGap";
+            const op = field.startsWith("padding") ? "draftCanvasPadding" : "draftCanvasGap";
             const result = await this.ask(worker, { op, id, field, index, value: sample, revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
@@ -11331,6 +11548,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    this.closePhotoPicker();
     this.clearNudge();
     this.panes.forEach(releaseTiles);
     this.panes.forEach(resetMinimap);
