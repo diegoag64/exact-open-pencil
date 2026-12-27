@@ -8479,14 +8479,16 @@ class Workspace {
       pres.slideIndex === 0 && !pres.buildClicks)));
     this.presentationNext.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null && pres.slideIndex === slides.length - 1 &&
       pres.buildClicks + 1 >= (pres.slide.buildDurations?.length ?? 0))));
-    const indicator = pres ? `${slide} ${(pres.slideIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
+    const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;
+    const displayedSlide = slides[displayedIndex];
+    const indicator = pres ? `${slide} ${(displayedIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
     if (this.presentationSlide.textContent !== indicator) this.presentationSlide.textContent = indicator;
     this.presentationPlay.textContent = (pres?.transition ? pres.transition.playing : pres && pres.startedAt !== null) ? pause : play;
     this.presentationPlay.disabled = pres?.transition ? pres.transition.time >= pres.transition.duration : !pres?.slide.duration;
     this.presentationRange.disabled = !pres?.slide.duration;
     this.presentationRange.max = pres?.slide.duration ?? 0;
     this.presentationRange.value = pres?.time ?? 0;
-    const notes = typeof pres?.slide.notes === "string" ? pres.slide.notes : "";
+    const notes = typeof displayedSlide?.notes === "string" ? displayedSlide.notes : "";
     this.presentationNotes.setAttribute("aria-label", speakerNotes);
     this.presentationNotes.hidden = !notes;
     if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
@@ -8758,7 +8760,7 @@ class Workspace {
           this.schedulePresentationFrame(pres);
         }
       }
-      this.presentationBar.dataset.slide = transition ? slideIndex + 1 : result.slideNumber;
+      this.presentationBar.dataset.slide = transition ? transition.slideIndex + 1 : result.slideNumber;
       this.presentationBar.dataset.time = time;
       this.paint();
       if (!transition) this.armPresentationDeadline(pres);
