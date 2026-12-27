@@ -1,11 +1,13 @@
+import { parse, serialize } from "parse5";
 import { filename } from "pathe/utils";
+import { createEditor } from "@open-pencil/core";
 import { TRANSPARENT } from "@open-pencil/core/constants";
 import { finishRenderPlacement, renderRoots, resolveRenderPlacement } from "@open-pencil/core/design-jsx";
 import { BUILTIN_IO_FORMATS, IORegistry, findPageId } from "@open-pencil/core/io";
 import {
   defaultTokenImportOptions, importTokensIntoGraph, planTokenImport, readDesignTokens,
 } from "@open-pencil/core/io/formats/design-tokens";
-import { readHTMLDocument } from "@open-pencil/core/io/formats/html/import";
+import { headlessHTMLReader as coreHTMLReader, readHTMLDocument } from "@open-pencil/core/io/formats/html/import";
 import { sceneGraphFromStyledHTML } from "@open-pencil/core/io/formats/html/layers";
 import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg";
 import { fetchRemoteFile, MAX_REMOTE_FILE_BYTES, parseWebAddress } from "@open-pencil/core/io/remote";
@@ -13,16 +15,43 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { computeImageHash, imageHeader, imageMimeType, IMPORTABLE_RASTER_TYPES, isSVGFile } from "@open-pencil/scene-graph/images";
 import { findDocumentReader, readDocument } from "./formats.mjs";
 
-export { headlessHTMLReader } from "@open-pencil/core/io/formats/html/import";
 export {
   MAX_PAGE_FILE_BYTES, MAX_PAGE_RESOURCE_BYTES, MAX_REMOTE_FILE_BYTES, RefusedPageError,
 } from "@open-pencil/core/io/remote";
 
 const io = new IORegistry(BUILTIN_IO_FORMATS);
 const IMAGE_MAX_DIMENSION = 4096;
+const jsxImports = new WeakMap();
+
+function withoutFrameNavigation(html) {
+  const document = parse(html);
+  let changed = false;
+  const pending = [document];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node.tagName === "iframe" || node.tagName === "frame") {
+      const attrs = node.attrs.filter(({ name }) => name !== "src" && name !== "srcdoc");
+      changed ||= attrs.length !== node.attrs.length;
+      node.attrs = attrs;
+    }
+    for (const child of node.childNodes ?? []) pending.push(child);
+  }
+  return changed ? serialize(document) : html;
+}
+
+export const headlessHTMLReader = {
+  ...coreHTMLReader,
+  readDocument(input, context) {
+    const html = new TextDecoder().decode(input.data);
+    const safe = withoutFrameNavigation(html);
+    return coreHTMLReader.readDocument(safe === html ? input : {
+      ...input, data: new TextEncoder().encode(safe),
+    }, context);
+  },
+};
 
 export function importHTMLHeadless(html, options) {
-  return readHTMLDocument(html, options);
+  return readHTMLDocument(withoutFrameNavigation(html), options);
 }
 
 export function importStyledHTML(styled, options) {
@@ -79,10 +108,25 @@ export async function importCapturedURL(input, { fetch, signal, maxBytes, contex
   throw new Error(`Unsupported remote document (${file.contentType ?? file.kind}): ${file.url}`);
 }
 
-export async function importDesignJSX(tree, graph, parentId, options = {}) {
-  const placement = resolveRenderPlacement(graph, { ...options, parent_id: parentId }, parentId);
-  const results = await renderRoots(graph, tree, placement);
-  return finishRenderPlacement(graph, results, placement);
+export function importDesignJSX(tree, graph, parentId, options = {}) {
+  const previous = jsxImports.get(graph) ?? Promise.resolve();
+  const pending = previous.catch(() => {}).then(async () => {
+    const placement = resolveRenderPlacement(graph, { ...options, parent_id: parentId }, parentId);
+    const editor = createEditor({ graph, skipInitialGraphSetup: true });
+    try {
+      return await editor.recordEditAsync({ label: "Import Design JSX", pageId: placement.pageId,
+        push: false, selection: "keep" }, async () => {
+        const results = await renderRoots(graph, tree, placement);
+        return finishRenderPlacement(graph, results, placement);
+      });
+    } finally {
+      editor.dispose();
+    }
+  });
+  jsxImports.set(graph, pending);
+  return pending.finally(() => {
+    if (jsxImports.get(graph) === pending) jsxImports.delete(graph);
+  });
 }
 
 export function importDesignTokens(files, graph, { pageId = graph.getPages()[0]?.id, choices } = {}) {

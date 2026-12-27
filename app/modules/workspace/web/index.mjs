@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -469,6 +469,7 @@ const paddingPairs = new Map([
 ]);
 
 const gridGapAxes = new Map([["gridColumnGap", "HORIZONTAL"], ["gridRowGap", "VERTICAL"]]);
+const layoutModes = ["NONE", "VERTICAL", "HORIZONTAL", "GRID"];
 
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
@@ -516,8 +517,8 @@ function rectangleDrawParent(frames, point) {
   }
 }
 
-// Page guides apply to the whole moving selection. Nested layers are
-// still read-only. Rows with rotation already carry their world box.
+// Page guides apply to the whole moving top-level selection.
+// Rows with rotation already carry their world box.
 function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const ids = drag.group ?? new Set([drag.id]);
   const boxes = [], targets = [];
@@ -633,7 +634,10 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
     }
     if (selection.length && (row.parts || row.contents || row.picked)) {
       for (const child of layerRows(row).slice(1)) {
-        if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
+        if (!child.hidden && selection.includes(child.id)) {
+          const { x, y } = moving?.id === child.id ? moving : child;
+          outlines.push({ x, y, row: child });
+        }
       }
     }
   }
@@ -1122,6 +1126,9 @@ class Workspace {
           <div class="fields" id="instance-swap" hidden>
             <label><span></span><select disabled></select></label>
           </div>
+          <label class="layout-mode" hidden><span></span>
+            <select disabled>${layoutModes.map(mode => `<option value="${mode}"></option>`).join("")}</select>
+          </label>
           <div class="fields layout-sizing" hidden>
             ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
               <select data-sizing-field="${field}" disabled>
@@ -1151,6 +1158,8 @@ class Workspace {
             <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <button type="button" class="padding-toggle" aria-pressed="false" hidden></button>
           </div>
+          <div class="fields variable-modes" hidden></div>
+          <div class="fields variable-bindings" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -1244,6 +1253,7 @@ class Workspace {
             <legend></legend><button type="button" class="add-export"></button>
             <small class="mixed-export" hidden></small>
             <div class="export-rows"></div>
+            <button type="button" class="run-export" hidden></button>
           </fieldset>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -2268,6 +2278,14 @@ class Workspace {
     this.layoutFields = [...root.querySelectorAll("[data-layout-field]")].map(group => ({
       group, input: group.querySelector("input"), field: group.dataset.layoutField, draft: null,
     }));
+    this.layoutMode = this.find(".layout-mode select");
+    this.layoutMode.onchange = () => {
+      const row = this.selected(), value = this.layoutMode.value;
+      if (this.layoutMode.disabled || row?.layoutMode == null || !layoutModes.includes(value)) return;
+      const layout = { kind: "layout", id: row.id, field: "layoutMode", value };
+      if (this.editing) this.pendingEdits.push({ layout });
+      else if (row.layoutMode !== value) this.apply(layout);
+    };
     this.layoutSizing = this.find(".layout-sizing");
     this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
     for (const menu of this.sizingMenus) menu.onchange = () => this.setLayoutSizing(menu);
@@ -2305,6 +2323,34 @@ class Workspace {
     };
     this.autoGap = this.find(".auto-gap");
     this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
+    this.variableModeGroup = this.find(".variable-modes");
+    this.variableModeGroup.onchange = ({ target }) => {
+      const row = this.selected();
+      if (!row || !target.matches("select")) return;
+      const { collectionId } = target.dataset;
+      const choice = this.state.variableModes?.find(mode => mode.collectionId === collectionId);
+      const modeId = target.value || null;
+      if (!choice || target.disabled || this.busy) {
+        target.value = choice?.explicitModeId ?? "";
+        return;
+      }
+      if (modeId !== choice.explicitModeId)
+        this.apply({ kind: "variableMode", id: row.id, collectionId, modeId });
+    };
+    this.variableBindingGroup = this.find(".variable-bindings");
+    this.variableBindingGroup.onchange = ({ target }) => {
+      const row = this.selected();
+      if (!row || !target.matches("select")) return;
+      const { field } = target.dataset;
+      const choice = this.state.variableBindings?.find(binding => binding.field === field);
+      const variableId = target.value || null;
+      if (!choice || target.disabled || this.busy) {
+        target.value = choice?.boundVariableId ?? "";
+        return;
+      }
+      if (variableId !== choice.boundVariableId)
+        this.apply({ kind: "variableBinding", id: row.id, field, variableId });
+    };
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -3646,6 +3692,7 @@ class Workspace {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
+      this.layoutMode.disabled = true;
       for (const menu of this.sizingMenus) menu.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -3981,6 +4028,8 @@ class Workspace {
     this.find("#position-heading").textContent = this.panelText.position;
     this.inspectExport();
     this.labelLayout();
+    this.inspectVariableModes();
+    this.inspectVariableBindings();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -5495,7 +5544,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
+    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5749,6 +5798,9 @@ class Workspace {
     const padding = paddingLabels[this.language] ?? paddingLabels.en;
     const [alignment, auto, ...positions] = flexAlignmentLabels[this.language] ?? flexAlignmentLabels.en;
     const [width, height, ...modes] = sizingLabels[this.language] ?? sizingLabels.en;
+    const [flow, ...flows] = layoutModeLabels[this.language] ?? layoutModeLabels.en;
+    this.layoutMode.previousElementSibling.textContent = flow;
+    for (const [index, label] of flows.entries()) this.layoutMode.options[index].textContent = label;
     for (const [index, menu] of this.sizingMenus.entries()) {
       menu.previousElementSibling.textContent = index ? height : width;
       for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
@@ -5812,6 +5864,76 @@ class Workspace {
     this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     return automatic;
   }
+  inspectVariableModes(row = this.selected()) {
+    const group = this.variableModeGroup;
+    const choices = row ? this.state.variableModes ?? [] : [];
+    const [field, inherit, unavailable] = variableModeLabels[this.language] ?? variableModeLabels.en;
+    group.hidden = !choices.length;
+    if (group.children.length !== choices.length ||
+        choices.some(({ collectionId }, index) => group.children[index].dataset.collectionId !== collectionId)) {
+      group.replaceChildren(...choices.map(({ collectionId }) => {
+        const label = document.createElement("label");
+        label.dataset.collectionId = collectionId;
+        const select = document.createElement("select");
+        select.dataset.collectionId = collectionId;
+        label.append(document.createElement("span"), select);
+        return label;
+      }));
+    }
+    choices.forEach(({ collectionName, modes, explicitModeId }, index) => {
+      const [labelText, select] = group.children[index].children;
+      labelText.textContent = `${field}: ${collectionName}`;
+      const options = [{ id: "", name: inherit }, ...modes];
+      if (explicitModeId !== null && !modes.some(({ id }) => id === explicitModeId))
+        options.push({ id: explicitModeId, name: unavailable, disabled: true });
+      if (select.options.length !== options.length ||
+          options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
+            select.options[i].text !== name || select.options[i].disabled !== !!disabled))
+        select.replaceChildren(...options.map(({ name, id, disabled }) => {
+          const option = new Option(name, id);
+          option.disabled = !!disabled;
+          return option;
+        }));
+      select.value = explicitModeId ?? "";
+      select.disabled = this.busy;
+    });
+  }
+  inspectVariableBindings(row = this.selected()) {
+    const group = this.variableBindingGroup;
+    const choices = row ? this.state?.variableBindings ?? [] : [];
+    const [prefix, none, unavailable, fields] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
+    group.hidden = !choices.length;
+    if (group.children.length !== choices.length ||
+        choices.some(({ field }, index) => group.children[index].dataset.field !== field)) {
+      group.replaceChildren(...choices.map(({ field }) => {
+        const label = document.createElement("label");
+        label.dataset.field = field;
+        const select = document.createElement("select");
+        select.dataset.field = field;
+        label.append(document.createElement("span"), select);
+        return label;
+      }));
+    }
+    choices.forEach(({ field, boundVariableId, variables }, index) => {
+      const [labelText, select] = group.children[index].children;
+      labelText.textContent = `${prefix}: ${fields[field] ?? field}`;
+      const options = [{ id: "", name: none }, ...variables.map(({ id, name, collectionName }) => ({
+        id, name: collectionName ? `${collectionName} / ${name}` : name,
+      }))];
+      if (boundVariableId !== null && !variables.some(({ id }) => id === boundVariableId))
+        options.push({ id: boundVariableId, name: unavailable, disabled: true });
+      if (select.options.length !== options.length ||
+          options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
+            select.options[i].text !== name || select.options[i].disabled !== !!disabled))
+        select.replaceChildren(...options.map(({ name, id, disabled }) => {
+          const option = new Option(name, id);
+          option.disabled = !!disabled;
+          return option;
+        }));
+      select.value = boundVariableId ?? "";
+      select.disabled = this.busy;
+    });
+  }
   inspect() {
     this.inspectExport();
     this.inspectLink();
@@ -5832,11 +5954,17 @@ class Workspace {
     }
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
+    this.layoutMode.parentElement.hidden = row?.layoutMode == null;
+    this.layoutMode.disabled = this.layoutMode.parentElement.hidden || (this.busy && !this.editing);
+    const mode = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutMode" && edit.layout.id === row?.id);
+    this.layoutMode.value = mode?.layout.value ?? row?.layoutMode ?? "";
+    this.inspectVariableModes(row);
+    this.inspectVariableBindings(row);
     this.inspectLayoutSizing(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
       layoutFieldValue(row, "paddingHorizontal") != null && layoutFieldValue(row, "paddingVertical") != null;
-    this.paddingToggle.hidden = row?.layoutMode == null;
+    this.paddingToggle.hidden = row?.paddingTop == null;
     this.paddingToggle.disabled = (this.busy && !this.editing) || this.paddingToggle.hidden;
     this.paddingToggle.setAttribute("aria-pressed", String(this.individualPadding));
     for (const entry of this.layoutFields) {
@@ -5867,8 +5995,8 @@ class Workspace {
     panel.hidden = !projection;
     if (!projection) return;
     panel.disabled = this.busy;
-    const { target, formats, settings, mixed } = projection;
-    const canDownload = target.scope === "page" ? this.state.rows.length > 0 : target.nodeIds.length === 1;
+    const { target, formats, settings, mixed, exportable } = projection;
+    const canDownload = exportable && (target.scope !== "page" || this.state.rows.length > 0);
     const key = JSON.stringify([this.language, projection, canDownload]);
     if (key === this.exportControlsKey) return;
     this.exportControlsKey = key;
@@ -5881,6 +6009,11 @@ class Workspace {
     const mixedNote = panel.querySelector(".mixed-export");
     mixedNote.textContent = mixedLabel;
     mixedNote.hidden = !mixed;
+    const run = panel.querySelector(".run-export");
+    run.textContent = heading;
+    run.hidden = !settings.length;
+    run.disabled = !canDownload;
+    run.onclick = () => this.downloadExport(target);
     const rows = panel.querySelector(".export-rows");
     rows.replaceChildren(...settings.map((setting, index) => {
       const row = document.createElement("div");
@@ -5918,22 +6051,14 @@ class Workspace {
       removeButton.setAttribute("aria-label", remove);
       removeButton.onclick = () => edit("remove", { index });
       row.append(removeButton);
-      if (setting.format === "svg") {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = heading + " SVG";
-        button.disabled = !canDownload;
-        button.onclick = () => this.downloadSVG(index, target);
-        row.append(button);
-      }
       return row;
     }));
   }
-  downloadSVG(index, target) {
+  downloadExport(target) {
     return this.run(async () => {
       const { revision, visit } = this.state;
       const tab = this.active;
-      const file = await this.ask(this.worker, { op: "exportSVG", revision, visit, index, target });
+      const file = await this.ask(this.worker, { op: "export", revision, visit, target });
       if (this.closed || this.active !== tab) return;
       const url = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
       const link = document.createElement("a");
@@ -7166,7 +7291,14 @@ class Workspace {
       if (drag?.canvas !== c || !drag.id || drag.touch) return;
       e.preventDefault();
       this.cancelMove();
-      if (drag.group) {
+      if (drag.moveOrigin) {
+        const hit = this.canvasHit(index, e, false, true, false, true);
+        if (hit && hit.id !== drag.id) {
+          this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
+          nestedPress = hit.id;
+          this.apply({ kind: "select", ids: [hit.id] }).finally(() => { nestedPress = null; });
+        }
+      } else if (drag.group) {
         const ids = [drag.id];
         if (this.busy) this.pendingEdits.push({ selection: ids });
         else this.apply({ kind: "select", ids });
@@ -7446,8 +7578,8 @@ class Workspace {
       if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {
         const rows = (this.state.panePages?.[index] ?? this.state).rows;
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-        // A nested selection has no move intent yet. Toggle it without
-        // arming a top-level drag. Adding a child replaces its ancestor.
+        // Toggle nested members without arming a group drag.
+        // Adding a child replaces its ancestor.
         if ((hit.frame && !hit.movableFrame) || hit.nested || selected.some(id => parentOf(rows, id))) {
           const ancestors = new Set();
           for (let parent = parentOf(rows, hit.id); parent; parent = parentOf(rows, parent.id))
@@ -7531,7 +7663,9 @@ class Workspace {
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
-      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || (hit.frame && !hit.movableFrame)) {
+      const nestedMove = hit?.moveOrigin && prior.length === 1 && prior[0] === hit.id;
+      if (!hit || (hit.nested && !nestedMove) || (e.pointerType === "touch" && hit !== this.selected()) ||
+          (hit.frame && !hit.movableFrame)) {
         const ids = pressIds;
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -7689,7 +7823,7 @@ class Workspace {
       dx /= pane.scale;
       dy /= pane.scale;
       const page = this.state.panePages?.[index] ?? this.state;
-      const snap = e.ctrlKey ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
+      const snap = e.ctrlKey || row.moveOrigin ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
       this.drag.snaps = snap?.guides;
       // OpenPencil chooses the dominant axis again after applying both corrections.
       dx += snap?.correction.x ?? 0;
@@ -7776,7 +7910,7 @@ class Workspace {
       }
       // Like OpenPencil onMouseUp, commit the last displayed move or pan.
       if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin } = this.drag;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -7805,7 +7939,7 @@ class Workspace {
       }
       if (dragStarted) {
         const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
-          : { kind: "move", id, x, y };
+          : { kind: "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
@@ -7813,6 +7947,8 @@ class Workspace {
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);
+      } else if (moveOrigin && e.pointerType === "mouse") {
+        this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
       }
     };
     const zoomAlt = held => {

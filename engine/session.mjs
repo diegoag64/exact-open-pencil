@@ -18,9 +18,10 @@ import {
   numberStyleChanges, numberStyleOf, withFeatures,
 } from "../node_modules/@open-pencil/vue/src/controls/typography/features.ts";
 import { isEqual } from "es-toolkit/predicate";
-import { exportSVG, planExportSettingEdit, projectExportSettings, summarizeExportWarnings } from "./export.mjs";
+import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -29,7 +30,10 @@ import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
   onPage, planDesignTokens, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles, variableDefinition } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
-import { componentEdits, componentError, editComponent, remapComponent, unchangedComponent } from "./components.mjs";
+import {
+  componentEdits, componentError, editComponent, editLibrary, libraryEdits, libraryIntent, planLibraryEdit,
+  remapComponent, unchangedComponent,
+} from "./components.mjs";
 import { boardEdits, boardError, editBoard, remapBoard, routePageConnectors } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -41,6 +45,13 @@ const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
+
+export function movableNestedFrame(graph, node, page) {
+  const plain = frame => frame.type === "FRAME" && frame.visible && !frame.locked &&
+    !frame.isMask && !frame.internalOnly && frame.layoutMode === "NONE" && !isTransformed(frame);
+  if (!node || !plain(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
+  return graph.closest(node.id, frame => !plain(frame))?.id === page;
+}
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
@@ -163,7 +174,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -606,6 +617,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
     return getNodeEditCapability(graph, id).reason ?? null;
   }
+  function moveError(page, id) {
+    return movableNestedFrame(graph, graph.getNode(id), page)
+      ? getNodeEditCapability(graph, id).reason ?? null : liveError(page, id);
+  }
   function shaderLayer(page, id) {
     const node = graph.getNode(id);
     return node && id !== page && graph.pageOf(id) === page &&
@@ -817,7 +832,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       }
       case "move":
-        return liveError(page, id) ?? (finite(x, y) ? null : "invalid");
+        return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
@@ -1141,9 +1156,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
       return metadata(view);
     }
+    const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent) : null;
     const settingEdit = kind === "exportSetting" && planExportSettingEdit(graph, exportSettings(view), intent);
-    const error = settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
+    const error = library ? library.reason : settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
     if (error) return refuse(error);
+    if (library?.unchanged) return metadata(view);
     if (settingEdit) {
       for (const [id] of settingEdit.changes) {
         const { reason } = getNodeEditCapability(graph, id);
@@ -1395,6 +1412,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       default:
         if (componentEdits.has(kind)) created = editComponent(editor, page, intent);
+        else if (library) editLibrary(editor, intent, library);
         else if (boardEdits.has(kind)) created = editBoard(editor, page, intent, view.selection);
         else if (collectionEdits.has(kind)) created = editCollection(editor, intent);
     }
@@ -1423,11 +1441,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       request.attachment !== view.token
     )
       return refuse("wrong-session");
-    const { requestId, baseRevision, intent } = request;
+    const { requestId, baseRevision } = request;
     if (!key(requestId) || !Number.isSafeInteger(baseRevision)) return refuse("invalid");
     // A document revision alone cannot distinguish leaving and revisiting a page.
     const visit = request.visit === undefined ? 0 : request.visit;
     if (!Number.isSafeInteger(visit) || visit < 0) return refuse("invalid");
+    const intent = libraryIntent(request.intent);
     const signature = JSON.stringify([view.token, baseRevision, visit, intent]);
     const prior = replies.get(requestId);
     if (prior)
@@ -1474,7 +1493,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       baseRevision,
       visit,
       requestId,
-      intent: structuredClone(intent),
+      intent: structuredClone(libraryIntent(intent)),
     });
     return {
       request,
@@ -1536,22 +1555,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
-      async exportCurrentSVG(index, expectedTarget) {
+      async exportCurrent(expectedTarget) {
         if (!active()) throw Error("detached");
         const { target, settings } = exportSettings(view);
         if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
-        if (target.scope === "selection" && target.nodeIds.length > 1)
-          throw Error("Select one layer to export an SVG");
-        const setting = Number.isInteger(index) && settings[index];
-        if (setting?.format !== "svg") throw Error("No SVG export setting");
         const at = { revision, visit: view.visit };
-        const file = await exportSVG(graph, target, setting);
-        const warningSummary = summarizeExportWarnings([file]);
+        const file = await exportAssets(graph, target, settings);
         if (active() && at.revision === revision && at.visit === view.visit &&
             isEqual(target, exportSettings(view).target)) {
           view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
         }
-        return { ...file, warningSummary };
+        return file;
       },
       resolveVariable(nodeId, variableId) {
         if (!active()) return refuse("detached");
@@ -1585,7 +1599,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       },
       beginDrag(layer, baseRevision = revision, visit = view.visit) {
         if (baseRevision !== revision || visit !== view.visit || !active() ||
-            access === "read" || liveError(view.page, layer))
+            access === "read" || moveError(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;

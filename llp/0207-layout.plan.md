@@ -39,7 +39,11 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 13. Preserve grid mode, track sizing, gaps and child placement in the standard FIG fields on Save Copy and full writes. Reopen the downloaded bytes without a mode edit, and compare the clean workspace with the settled Core layout.
 
-**Next:** Re-run the standard Step 13 command with the pinned FIG bundle's effect-binding rewrite enabled. Once that check passes, expose grid creation through inspector layout-mode controls. Still open in Step 2: nested layers (including Fill sizing), wrap and counter-axis gap, grid track controls, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
+    The standard scratch command now passes with the pinned FIG bundle's effect-binding rewrite enabled, without a workaround.
+
+14. Expose Freeform, Vertical, Horizontal and Grid in the localized web inspector for a single eligible top-level frame, component, component set or instance. Route each mode change through the existing layout intent as one Core undo step. Create a grid through the inspector and compare settled boxes and canvas pixels with Core through the change, Undo and Redo.
+
+**Next:** Wire wrap and counter-axis gap for a single top-level flex container and check the reflow and history against Core. Still open in Step 2: nested layers (including Fill sizing), grid track controls, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
 
 ## Verification
 
@@ -47,7 +51,9 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 ## Proof
 
-[Step 13 evidence](../evidence/0207.md#step-13-grid-fig-save-and-reopen) records the Chromium checks and the local build blocker.
+[Step 14 evidence](../evidence/0207.md#step-14-workspace-layout-mode-controls) covers inspector grid creation, switching modes and Core geometry through Undo and Redo.
+
+[Step 13 evidence](../evidence/0207.md#step-13-grid-fig-save-and-reopen) records the standard Chromium check with the effect-binding rewrite enabled.
 
 [Step 12 evidence](../evidence/0207.md#step-12-workspace-grid-gaps) covers the web workspace grid gap controls, repaint and history.
 
