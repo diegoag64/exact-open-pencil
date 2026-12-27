@@ -3218,6 +3218,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = () => {
+      const spacingEditor = this.closeCanvasSpacingEditor();
       this.drawTool = null;
       this.syncModeTools();
       const pen = this.penDraft;
@@ -3227,7 +3228,7 @@ class Workspace {
       this.cancelWheel();
       this.releaseHand();
       if (!this.drag) {
-        if (pen) this.paint();
+        if (pen || spacingEditor) this.paint();
         return;
       }
       const { canvas, pointer, mapPane } = this.drag;
@@ -5842,7 +5843,7 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      if (this.drawTool || this.drag?.canvasSpacing) this.cancelMove();
+      if (this.drawTool || this.drag?.canvasSpacing || this.canvasSpacingEditor) this.cancelMove();
       this.find(".spec-source").close();
       this.endMotionScrub(false);
       this.endPresentation(false);
@@ -6481,6 +6482,11 @@ class Workspace {
     if (spacing && (spacing.page !== state.page || spacing.visit !== state.visit ||
         spacing.revision !== state.revision || this.state.activePane !== state.activePane ||
         state.selection.length !== 1 || state.selection[0] !== spacing.row.id)) this.cancelMove();
+    const spacingEditor = this.canvasSpacingEditor;
+    if (spacingEditor && (!sameDocument || state.tour || spacingEditor.page !== state.page ||
+        spacingEditor.visit !== state.visit || spacingEditor.revision !== state.revision ||
+        this.state.activePane !== state.activePane || state.selection.length !== 1 ||
+        state.selection[0] !== spacingEditor.row.id)) this.closeCanvasSpacingEditor();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -8683,7 +8689,8 @@ class Workspace {
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
     const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
-    const canvasSpacing = this.drag?.canvas === canvas && this.drag.canvasSpacing;
+    const spacingEditor = this.canvasSpacingEditor?.canvas === canvas && this.canvasSpacingEditor;
+    const canvasSpacing = spacingEditor || (this.drag?.canvas === canvas && this.drag.canvasSpacing);
     const draft = canvasSpacing?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
@@ -8869,8 +8876,17 @@ class Workspace {
     const spacingHover = this.hover?.index === index && this.hover.spacingRow && this.hover;
     if (canvasSpacing) {
       const { row, mark, preview } = canvasSpacing;
-      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row),
-        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row[mark.field], displayScale);
+      const tick = preview?.tick ?? mark.tick;
+      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row), spacingEditor ? null : tick,
+        preview?.value ?? row[mark.field], displayScale);
+      if (spacingEditor) {
+        const { input } = spacingEditor;
+        const half = input.offsetWidth / 2;
+        const x = Math.max(half + 4, Math.min(width - half - 4, left + (row.x + tick.x) * scale + 18));
+        const y = Math.max(input.offsetHeight + 4, top + (row.y + tick.y) * scale - 18);
+        input.style.left = canvas.offsetLeft + x + "px";
+        input.style.top = canvas.offsetTop + y + "px";
+      }
     } else if (spacingHover && !this.drag) {
       const { spacingRow, spacingMark } = spacingHover;
       drawCanvasSpacing(ctx, spacingRow, canvasSpacingMarks(spacingRow),
@@ -9399,6 +9415,14 @@ class Workspace {
     this.labelPanes();
     this.paint();
   }
+  closeCanvasSpacingEditor() {
+    const draft = this.canvasSpacingEditor;
+    if (!draft) return;
+    this.canvasSpacingEditor = null;
+    draft.input.remove();
+    draft.preview?.raster?.bitmap.close();
+    return draft;
+  }
   bindMinimap(pane, index) {
     const { canvas, map } = pane;
     const menu = pane.section.querySelector(".map-menu");
@@ -9636,7 +9660,7 @@ class Workspace {
       }, false, true);
       if (draft && this.textSelection === draft) await this.previewLabel(draft);
     };
-    let choosingLayer, pressedBox;
+    let choosingLayer, pressedBox, spacingClick;
     c.onclick = e => {
       const destination = this.switchingLabel;
       if (e.detail >= 3 && destination?.canvas === c && this.selectingText === c) {
@@ -9675,6 +9699,11 @@ class Workspace {
       }
       if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
+      if (spacingClick && !this.busy && currentSpacing(spacingClick)) {
+        e.preventDefault();
+        openSpacingEditor(spacingClick);
+        return;
+      }
       const hit = this.canvasHit(index, e, false, true);
       if (!hit || (hit.nested && !hit.editableText) || hit.frame) return;
       // A fast second click can land while the first is still selecting.
@@ -9841,7 +9870,8 @@ class Workspace {
     const scrubSpacing = async (draft, value) => {
       draft.value = value;
       if (draft.drawing) return;
-      const live = () => this.drag?.canvasSpacing === draft && currentSpacing(draft);
+      const live = () => (this.drag?.canvasSpacing === draft || this.canvasSpacingEditor === draft) &&
+        currentSpacing(draft);
       draft.drawing = true;
       try {
         while (live() && draft.sampled !== draft.value) {
@@ -9872,7 +9902,51 @@ class Workspace {
         if (live() && draft.sampled !== draft.value) void scrubSpacing(draft, draft.value);
       }
     };
+    const openSpacingEditor = spacing => {
+      const { row, mark: { field } } = spacing;
+      const current = row[field];
+      const input = document.createElement("input");
+      input.className = "canvas-spacing-editor";
+      input.inputMode = "decimal";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.setAttribute("aria-label", (paddingLabels[this.language] ?? paddingLabels.en)[field]);
+      input.value = String(current);
+      const draft = this.canvasSpacingEditor = { ...spacing, canvas: c, input, sampled: current, preview: null };
+      const number = () => {
+        const parsed = evaluateNumberExpression(input.value, { current });
+        const value = parsed.ok ? Math.max(0, parsed.value) : NaN;
+        return Number.isFinite(Math.fround(value)) ? value : undefined;
+      };
+      input.oninput = () => {
+        const value = number();
+        if (value === undefined && input.value.trim()) input.setAttribute("aria-invalid", "true");
+        else input.removeAttribute("aria-invalid");
+        void scrubSpacing(draft, value ?? current);
+      };
+      const finish = (cancel, restoreFocus) => {
+        if (this.canvasSpacingEditor !== draft) return;
+        const value = cancel ? undefined : number();
+        const commit = !this.busy && value !== undefined && value !== current && currentSpacing(draft);
+        this.closeCanvasSpacingEditor();
+        this.paintPane(pane, index);
+        if (restoreFocus) c.focus({ preventScroll: true });
+        if (commit) this.apply({ kind: "layout", id: row.id, field, value });
+      };
+      input.onkeydown = event => {
+        if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) finish(event.key === "Escape", true);
+      };
+      input.onblur = () => finish(false, false);
+      pane.section.append(input);
+      this.paintPane(pane, index);
+      input.focus({ preventScroll: true });
+      input.select();
+    };
     c.onpointerdown = (e) => {
+      spacingClick = null;
       this.endMotionScrub();
       if (this.presentation) {
         this.endPresentation();
@@ -10201,7 +10275,8 @@ class Workspace {
       const value = position?.ids.length === 1 && position.ids[0] === hit?.id
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
-      const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+      const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
+        focused === this.linkInput || this.variableValueGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
@@ -10472,6 +10547,7 @@ class Workspace {
         const value = spacingValue(draft, e);
         const { field } = draft.mark;
         this.cancelMove();
+        if (!draft.started && field === "paddingTop") spacingClick = draft;
         if (!this.busy && currentSpacing(draft) && value !== draft.row[field])
           return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
