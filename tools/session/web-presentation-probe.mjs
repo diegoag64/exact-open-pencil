@@ -24,7 +24,7 @@ const mutations = {
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
-const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "transfer"]);
+const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer"]);
 const imports = new Map();
 const paintChannels = readFileSync(new URL("./paint-channels.mjs", workspaceURL), "utf8");
 for (const [, names, path, module] of (source + "\n" + paintChannels).matchAll(/import\s*\{([^}]+)\}\s*from\s*"(\.\/([\w-]+)\.mjs)";/g)) {
@@ -86,7 +86,8 @@ function element() {
 }
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
-  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form"]
+  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
+  ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
 const notes = find(".presentation-notes");
@@ -119,7 +120,8 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   tabs: new Map([["one", { state: initial, worker: firstWorker, images: new Map() }],
     ["two", { state: projection(), worker: secondWorker, images: new Map() }]]),
   motionControl: element(), motionButton: element(), motionPlay: element(), motionRange: element(),
-  motionClock: { ...element(), querySelector: element }, host: element(), gamut: element(),
+  motionClock: { ...element(), querySelector: element },
+  host: { ...element(), shadowRoot: { querySelectorAll: () => [] } }, gamut: element(),
   images: new Map(), previews: { updated: noOp }, events: { emit: noOp }, trackDraft: noOp, paint: noOp,
   showFontIssues: noOp, layoutPanes: noOp, showRevision: noOp, inspect: noOp, clearTextSelection: noOp,
   cancelWheel: noOp, closeFileMenu: noOp, clearLibraryPreview: noOp, setDrawer: noOp, redrawFonts: noOp,

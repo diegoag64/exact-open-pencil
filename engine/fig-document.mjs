@@ -2887,12 +2887,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     if (result.reason) throw Error(result.reason);
     return projection();
   }
-  if (message.op === "previousPage" || message.op === "nextPage" || message.op === "revealFind") {
+  if (["previousPage", "nextPage", "revealFind", "roomViewport"].includes(message.op)) {
     const pages = graph.getPages();
     const index = pages.findIndex(page => page.id === current.page);
     const finding = message.op === "revealFind";
+    const following = message.op === "roomViewport";
     const target = finding ? pages.find(page => page.id === message.match?.pageId)
-      : pages[index + (message.op === "nextPage" ? 1 : -1)];
+      : following ? pages.find(page => page.id === (message.pageId ?? current.page))
+        : pages[index + (message.op === "nextPage" ? 1 : -1)];
     if (finding && !target) throw Error("unknown-page");
     if (!target) return projection();
     // Prepare the destination before giving up the current selection and camera.
@@ -2906,6 +2908,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     }
     const mark = finding && await findMark(reveal.node, message.match);
     if (target.id !== current.page) visit(view, target.id);
+    if (following && message.viewport) setCamera(view, message.viewport);
     if (finding) {
       const { node, size, maxZoom } = reveal;
       const selection = view.apply(view.request({ kind: "select", ids: [node.id] }));
