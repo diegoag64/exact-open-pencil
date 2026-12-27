@@ -15,6 +15,7 @@ import {
   vectorNetworksEqual,
 } from "@open-pencil/scene-graph/vector-network";
 import { createVectorController, exportVectorSVG, importVectorSVG } from "../../engine/vector.mjs";
+import { bindDocument, replay } from "../../engine/session.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
@@ -26,6 +27,7 @@ const flattenSVGNegativeControl = process.env.EXACT_VECTOR_FLATTEN_SVG_NEGATIVE_
 // "export" or "import" puts that half of the SVG exchange back on Core's rounding path.
 const svgPrecisionNegativeControl = process.env.EXACT_VECTOR_SVG_PRECISION_NEGATIVE_CONTROL;
 const imageNegativeControl = process.env.EXACT_VECTOR_IMAGE_NEGATIVE_CONTROL === "1";
+const workspaceNegativeControl = process.env.EXACT_VECTOR_WORKSPACE_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -184,6 +186,139 @@ async function runCase(name, fn) {
   results.push(name);
   console.log(`PASS ${name}`);
 }
+
+await runCase("workspace_vector_intents_history_and_fig", async () => {
+  const { editor, pageId, vec } = makeEditor();
+  const { graph } = editor;
+  const session = bindDocument("workspace vectors", graph);
+  const view = session.attach("canvas");
+  const send = (op, args) => view.apply(view.request({ kind: "vector", op, ...args }), { renderer, ck });
+  const edit = (op, args) => {
+    const before = view.snapshot();
+    const result = send(op, args);
+    assert.equal(result.reason, undefined, `workspace vector ${op} refused`);
+    assert.equal(result.revision, before.revision + 1);
+    assert.equal(result.sequence, before.sequence + 1);
+    assert(result.dirty && result.undo && !result.redo);
+    return result;
+  };
+  const refuse = (op, args, reason) => {
+    const before = view.snapshot();
+    const journal = session.log();
+    assert.equal(send(op, args).reason, reason);
+    assert.deepEqual(view.snapshot(), before);
+    assert.deepEqual(session.log(), journal);
+  };
+  const history = (kind, selection, children) => {
+    const before = view.snapshot();
+    const result = view.apply(view.request({ kind }));
+    assert.equal(result.reason, undefined);
+    assert.equal(result.revision, before.revision + 1);
+    assert.equal(result.sequence, before.sequence + 1);
+    assert.deepEqual(result.selection, selection);
+    assert.deepEqual(view.snapshot().rows.map(row => row.id), children);
+    return result;
+  };
+  const open = { points: [{ x: 16, y: 42, tangent: { dx: 12, dy: -18 } }, { x: 76, y: 34 }] };
+  const { created: path } = edit("penCommit", open);
+  assert.deepEqual(view.snapshot().selection, [path]);
+  assert.deepEqual(graph.getNode(path).vectorNetwork.segments[0].tangentStart, { x: 12, y: -18 });
+  const pathPixels = await renderNodeRgba(graph, path);
+  const undone = history("undo", [], []);
+  assert(!undone.dirty && !undone.undo && undone.redo, "one undo removes the entire committed pen gesture");
+  history("redo", [path], [path]);
+  assert.equal(diffPixels(pathPixels, await renderNodeRgba(graph, path)).changed, 0);
+  edit("setStrokeEndpoint", { ids: [path], end: "start", cap: "ARROW_EQUILATERAL" });
+  edit("swapStrokeEndpoints", { ids: [path] });
+  assert.equal(vec.inspectStrokeEndpoints([path]).end, "ARROW_EQUILATERAL");
+  edit("reverseOpenPath", { id: path });
+  assert.equal(vec.inspectStrokeEndpoints([path]).start, "ARROW_EQUILATERAL");
+
+  const { created: closed } = edit("penCommit", { closed: true,
+    points: [{ x: 110, y: 20 }, { x: 150, y: 32 }, { x: 110, y: 68 }] });
+  assert.deepEqual(graph.getNode(closed).vectorNetwork.regions[0].loops, [[0, 1, 2]]);
+  edit("setVertexCornerRadius", { id: closed, vertexIndex: 1, radius: 8 });
+  assert.equal(graph.getNode(closed).vectorNetwork.vertices[1].cornerRadius, 8);
+  const { created: pencil } = edit("pencilCommit", { straight: true,
+    points: [{ x: 16, y: 85 }, { x: 44, y: 96 }, { x: 82, y: 85 }] });
+  assert(graph.getNode(pencil).vectorNetwork.segments.length);
+
+  const make = (name, x, y, width, height) => view.apply(view.request({
+    kind: "create", shape: "RECTANGLE", name, x, y, width, height,
+  })).created;
+  const base = make("Workspace base", 8, 110, 144, 90);
+  const cutter = make("Workspace cutter", 66, 128, 34, 54);
+  const targets = { operation: "SUBTRACT", ids: [cutter, base] };
+  refuse("penCommit", { points: [] }, "invalid");
+  refuse("penCommit", { points: [open.points[0], { x: Infinity, y: 10 }] }, "invalid");
+  refuse("pencilCommit", { points: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }, "vector-refused");
+  refuse("boolean", { operation: "SUBTRACT", ids: [base] }, "vector-refused");
+  refuse("setStrokeEndpoint", { ids: [path], end: "start", cap: "unknown" }, "invalid");
+  refuse("reverseOpenPath", { id: closed }, "vector-refused");
+  graph.updateNode(base, { locked: true });
+  refuse("boolean", targets, "unknown-layer");
+  graph.updateNode(base, { locked: false });
+  for (const access of ["read", "move"]) {
+    const other = session.attach(access, access);
+    assert.equal(other.apply(other.request({ kind: "vector", op: "penCommit", ...open })).reason, "forbidden");
+  }
+  assert.equal(view.apply(view.request({ kind: "vector", op: "penCommit", ...open }, undefined, 0)).reason, "stale");
+
+  const { created: boolean } = edit("boolean", targets);
+  assert.deepEqual(graph.getNode(boolean).childIds, [base, cutter]);
+  assert.deepEqual(view.snapshot().selection, [boolean]);
+  const booleanPixels = await renderNodeRgba(graph, boolean);
+  const { created: flat } = edit("flatten", { ids: [boolean] });
+  assert.deepEqual(view.snapshot().selection, [flat]);
+  assert.equal(graph.getNode(flat).type, "VECTOR");
+  const flatPixels = await renderNodeRgba(graph, flat);
+  assert.equal(diffPixels(booleanPixels, flatPixels).changed, 0);
+  history("undo", [boolean], [path, closed, pencil, boolean]);
+  assert.deepEqual(graph.getNode(boolean).childIds, [base, cutter]);
+  assert.equal(diffPixels(booleanPixels, await renderNodeRgba(graph, boolean)).changed, 0);
+  history("redo", [flat], [path, closed, pencil, flat]);
+  assert.equal(diffPixels(flatPixels, await renderNodeRgba(graph, flat)).changed, 0);
+
+  const copy = replay("workspace replay", session.log(), undefined, undefined, { renderer, ck });
+  const replayed = copy.views.get("canvas").snapshot();
+  assert.equal(replayed.revision, view.snapshot().revision);
+  assert.equal(replayed.sequence, view.snapshot().sequence);
+  assert.equal(replayed.selection[0], replayed.rows.at(-1).id);
+  copy.session.close();
+
+  const ticket = session.beginSave();
+  const saved = await figFormat.writeDocument(graph);
+  ticket.complete(true);
+  assert(!view.snapshot().dirty);
+  const { graph: reopened } = await figFormat.readDocument({ name: "workspace.fig", data: saved.data });
+  const reopenedPage = reopened.getPages()[0];
+  assert.equal(reopenedPage.childIds.length, 4);
+  const figNetwork = network => ({
+    ...network,
+    vertices: network.vertices.map(vertex => ({
+      ...vertex, x: Math.fround(vertex.x), y: Math.fround(vertex.y),
+      ...(vertex.strokeCap ? { handleMirroring: vertex.handleMirroring ?? "NONE" } : {}),
+    })),
+  });
+  assert.deepEqual(figNetwork(reopened.getNode(path).vectorNetwork), figNetwork(graph.getNode(path).vectorNetwork));
+  assert.equal(reopened.getNode(closed).vectorNetwork.vertices[1].cornerRadius, 8);
+  if (workspaceNegativeControl) {
+    const fills = [solidPaint(1, 0, 0)];
+    const network = structuredClone(reopened.getNode(flat).vectorNetwork);
+    for (const region of network.regions) region.fills = fills;
+    reopened.updateNode(flat, { fills, vectorNetwork: network });
+  }
+  const reopenedPixels = await renderNodeRgba(reopened, flat);
+  const diff = diffPixels(flatPixels, reopenedPixels);
+  console.log(`WORKSPACE_FIG_PIXELS changed=${diff.changed}/${diff.total} maxChannelDiff=${diff.maxChannelDiff}`);
+  assert.equal(diff.changed, 0, "workspace FIG changed flattened pixels");
+  if (visualOut) {
+    const output = visualOut.replace(/(?:\.png)?$/, "-workspace.png");
+    await Bun.write(output, reopenedPixels.png);
+    console.log(`VISUAL ${output} (${reopenedPixels.width}x${reopenedPixels.height})`);
+  }
+  session.close();
+});
 
 // 1. Pen mid-handle cancel leaves no dangling point or layer.
 await runCase("pen_cancel_mid_handle_no_dangling_point", async () => {

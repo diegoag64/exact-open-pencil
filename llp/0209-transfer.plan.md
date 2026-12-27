@@ -88,7 +88,8 @@ worker's rendered pixels through replacement, undo/redo and reopen.
 replacement picker for a selected editable image fill. The web host reads
 the file and sends the bytes to the FIG worker without resetting the crop.
 Packaged Chromium witnesses cancellation, invalid input, replacement and
-one-step undo.
+one-step undo. FIG crop and replacement target the first visible image
+fill, leaving earlier hidden fills unchanged.
 
 [Step 11 web workspace crop](../evidence/0209.md#step-11): edit the
 image-space window of a selected image fill from the web inspector. The

@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0202/storage` | Every interrupted write recovers a consistent version and never marks a later edit clean. (Step 3) | — | unmeasured |
+| `0202/storage` | Every interrupted write recovers a consistent version and never marks a later edit clean. (Step 3) | `python3 tools/storage.py`, `python3 tools/file.py --drafts`, `python3 tools/native.py --scoped-files` | holds |
 
 ## Implementation
 
@@ -68,5 +68,13 @@ The background two-launch witness restores the inserted layer, reopens the
 unchanged original from recents, clears the draft after Save Copy, and
 prunes the original after it is deleted.
 
-Next open step: run Step 3 interruption and revision races through the
-shipped hosts.
+[Step 7 shipped-host interruption and revision races](../evidence/0202.md#step-7-shipped-host-interruption-and-revision-races):
+web Save Copy persists the current dirty draft before publishing the copy.
+Chromium, WebKit and the macOS workspace recover the edited draft after
+process kills on both sides of publication. A second edit during a draft
+write stays dirty and is recovered. Concurrent same-name browser saves
+produce distinct copies, and macOS refuses a racing destination writer.
+
+Next open step: verify real file panels, OS-level scope revocation and
+sandboxed distribution on macOS, and repeat applicable checks on non-macOS
+desktop hosts.

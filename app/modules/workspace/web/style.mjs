@@ -229,7 +229,16 @@ button:disabled {cursor:default;color:var(--muted)}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #image-crop {margin-block:8px 12px}
 #image-crop label {min-width:0}
-.flex-gap {margin-top:12px}
+.layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.layout-sizing select {display:block;margin-top:4px;text-overflow:ellipsis}
+.layout-sizing select:enabled {color:var(--surface)}
+.flex-alignment {display:flex;flex-wrap:wrap;margin:12px 0 8px;align-items:start}
+.flex-alignment > :last-child {flex:1 1 7em;min-width:0;overflow-wrap:anywhere}
+.flex-align-grid {display:grid;flex:0 1 76px;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
+.flex-align-grid button {display:grid;place-items:center;padding:0;min-height:24px}
+.flex-align-grid button::after {content:"";width:4px;height:4px;border-radius:100%;background:currentColor}
+.auto-gap {margin-top:4px;font-size:12px}
+.flex-align-grid button[aria-pressed=true],.auto-gap[aria-pressed=true] {background:var(--selected);color:var(--surface);box-shadow:inset 0 0 0 1px var(--primary)}
 .padding-toggle {grid-column:1/-1;justify-self:start;font-size:12px}
 .padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}
