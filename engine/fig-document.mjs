@@ -2505,6 +2505,24 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       trial.close();
     }
   }
+  if (intent.kind === "connectorCreate") {
+    const { graph: preview } = extractExportGraph(graph, { scope: "page", pageId: current.page });
+    const trial = bindDocument(crypto.randomUUID(), preview);
+    try {
+      const draft = trial.attach("canvas");
+      visit(draft, current.page);
+      const result = draft.apply(draft.request(intent));
+      if (result.reason) throw Error(result.reason);
+      const node = preview.getNode(result.created);
+      await withHeadlessExport(async renderer => {
+        await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
+        await renderer.prepareForExport(preview, node.parentId, [node.id]);
+        withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+      });
+    } finally {
+      trial.close();
+    }
+  }
   const request = view.request(intent, message.requestId, message.revision);
   function applyVector(renderContext) {
     // A vector can grow beyond the workspace raster budget. Check a copy

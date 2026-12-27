@@ -113,6 +113,15 @@ try {
   await press("d");
   assert.equal(await page.evaluate(() => workspace.drawTool), null);
   console.log("Negative control: design D does not arm a spec in a board and board toolbar hides it");
+  const boardRevision = (await snapshot()).revision;
+  await assert.rejects(page.evaluate(() => {
+    const { revision, visit } = workspace.state;
+    return workspace.ask(workspace.worker, {
+      op: "apply", revision, visit,
+      intent: { kind: "connectorCreate", start: { position: { x: 0, y: 0 } }, end: { position: { x: 12000, y: 0 } } },
+    });
+  }), /Unsupported page|DocumentFailure/i);
+  assert.equal((await page.evaluate(() => workspace.ask(workspace.worker, { op: "automationSnapshot" }))).revision, boardRevision);
   await press("r");
   assert.equal(await page.evaluate(() => workspace.drawTool), "SHAPE_WITH_TEXT");
   await draw(90, 75, 200, 155);
