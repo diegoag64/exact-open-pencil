@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { openDocument } from "../../engine/session.mjs";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { bindDocument, openDocument } from "../../engine/session.mjs";
 
 const replay = await import("../../engine/agent-edits.mjs").catch(error => {
   if (error.code !== "ERR_MODULE_NOT_FOUND" || !error.message.includes("agent-edits.mjs")) throw error;
@@ -262,6 +263,46 @@ await check(async () => {
   f.expect(10, [reply("completed", [call("committed"), call("committed")])]);
   assert.equal(f.owner.undo(), true);
   f.expect(0, [reply("completed", [call("undone"), call("undone")])], { redo: "Move" });
+});
+
+await check(async () => {
+  const graph = new SceneGraph(() => crypto.randomUUID());
+  const [page] = graph.getPages();
+  const parent = graph.createNode("FRAME", page.id, { width: 200, height: 200 });
+  const frame = graph.createNode("FRAME", parent.id, { x: 5, width: 50, height: 50 });
+  const locked = graph.createNode("FRAME", parent.id, { locked: true });
+  const session = bindDocument("nested", graph);
+  const agent = session.attach("agent", "move");
+  const lockedProposed = deferred(), proposed = deferred(), proposeMove = deferred(), proceed = deferred();
+  const intent = move(frame.id, 20);
+  const owner = createAgentEdits({
+    view: agent,
+    resolveCredential: async () => null,
+    async *openStream() {
+      yield proposal("locked", move(locked.id, 20));
+      lockedProposed.resolve();
+      await proposeMove.promise;
+      yield proposal("nested", intent);
+      proposed.resolve();
+      await proceed.promise;
+      yield commit("nested", intent);
+    },
+  });
+  const turn = owner.send("Move a nested frame");
+  await lockedProposed.promise;
+  assert.equal(owner.snapshot().preview, null);
+  proposeMove.resolve();
+  await proposed.promise;
+  assert.deepEqual(owner.snapshot().preview?.intent, intent, "movable nested frame has no preview");
+  assert.equal(graph.getNode(frame.id).x, 5);
+  assert.equal(agent.sync(-1).undo, null);
+  proceed.resolve();
+  assert.equal(await turn, true);
+  assert.equal(graph.getNode(frame.id).x, 20);
+  assert.equal(agent.sync(-1).undo, "Move");
+  assert.equal(owner.snapshot().preview, null);
+  assert.equal(owner.undo(), true);
+  assert.equal(graph.getNode(frame.id).x, 5);
 });
 
 await check(async () => {

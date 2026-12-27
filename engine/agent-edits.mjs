@@ -92,7 +92,7 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
     }
     if (event.type === "preview") {
       call.state = "preview";
-      call.preview = state.rows.some(row => row.id === intent.id) ? { intent, revision: state.revision } : null;
+      call.preview = view.canMove(intent.id) ? { intent, revision: state.revision } : null;
       return;
     }
     const before = view.undoStep();

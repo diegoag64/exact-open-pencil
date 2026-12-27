@@ -1935,6 +1935,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
       undoStep: () => active() ? history.peekUndo()?.id : undefined,
       undoState: id => active() ? history.stateOf(id) : null,
       undoSteps(ids) {
